@@ -30,7 +30,6 @@
 .done-report { gap: 12px; }
 .cal-totals { display: flex; flex-wrap: wrap; gap: 6px 20px; margin: 0; font-size: 14px; color: var(--ink-2); }
 .cal-totals strong { color: var(--ink); font-size: 18px; margin-right: 4px; }
-.cal-rate strong { color: var(--good); }
 .cal-group { display: flex; flex-direction: column; gap: 8px; }
 .cal-group-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin: 6px 0 0; font-size: 14px; font-weight: 600; }
 .cal-group-sum { font-weight: 400; }
@@ -40,6 +39,7 @@ table.cal-table { min-width: 760px; }
 .cal-open { display: flex; flex-direction: column; gap: 6px; }
 .cal-open-list li { flex-wrap: wrap; }
 .cal-print-only { display: none; }
+.done-report .task-link .key, .cal-open .task-link .key { margin-right: 0.45em; }
 
 /* Export and import */
 .cal-export { gap: 18px; }

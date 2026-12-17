@@ -51,7 +51,7 @@ function FeedsPanel() {
           A subscribe link keeps a calendar app such as Google Calendar, Outlook or Apple Calendar up to date with
           your tasks. Those apps fetch the link over the internet, and they can't reach a workspace kept on this
           computer, so subscribe links work only when the workspace is on a team server. Use <strong>Export .ics</strong>{' '}
-          below instead, or connect Google Calendar.
+          above instead, or connect Google Calendar.
         </p>
       ) : (
         <>
