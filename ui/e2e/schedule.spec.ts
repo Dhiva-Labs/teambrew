@@ -337,6 +337,35 @@ test('calendar: week and month, drag to another day, deadlines, all projects', a
   await expect(seg).toBeVisible();
 });
 
+test('calendar: a held drag shows the tasks it will push, and the drop pushes them', async ({ page, browserName }) => {
+  await ensureSetup(page);
+  const p = await project(page, 'CP', browserName, true);
+  const mon = thisMonday();
+  const a = await task(page, p.id, 'Brief', { planned_start: ymd(mon), planned_end: ymd(mon) });
+  const b = await task(page, p.id, 'Review', { planned_start: ymd(plusDays(mon, 1)), planned_end: ymd(plusDays(mon, 1)) });
+  await link(page, a, b);
+
+  await page.goto(`/p/${p.key}/calendar`);
+  await page.getByRole('group', { name: 'Calendar range' }).getByRole('button', { name: 'Week' }).click();
+  const seg = page.locator(`.cal-seg[data-task="${a.key}"]`);
+  await expect(seg).toBeVisible();
+  const sb = (await seg.boundingBox())!;
+  const tb = (await page.locator(`.cal-day[data-day="${ymd(plusDays(mon, 1))}"]`).boundingBox())!;
+  await page.mouse.move(sb.x + sb.width / 2, sb.y + sb.height / 2);
+  await page.mouse.down();
+  await page.mouse.move((sb.x + tb.x) / 2 + tb.width / 4, sb.y + sb.height / 2);
+  await page.mouse.move(tb.x + tb.width / 2, sb.y + sb.height / 2);
+  // Held over Tuesday: Review already shows on Wednesday, and nothing is saved yet.
+  await expect(page.locator(`.cal-seg[data-task="${b.key}"]`)).toHaveAttribute('data-start', ymd(plusDays(mon, 2)));
+  await expect(page.locator('.cal-seg.pushing')).toHaveCount(1);
+  await expect(page.locator('.cal-hint')).toContainText('Drop here and 1 task after it moves too');
+  expect(await dates(page, b)).toEqual([ymd(plusDays(mon, 1)), ymd(plusDays(mon, 1))]);
+  await page.mouse.up();
+  await expect(page.getByRole('status').filter({ hasText: 'pushed later' })).toContainText(b.key);
+  expect(await dates(page, b)).toEqual([ymd(plusDays(mon, 2)), ymd(plusDays(mon, 2))]);
+  await expect(page.locator('.cal-seg.pushing')).toHaveCount(0);
+});
+
 test('portfolio and workload', async ({ page, browserName }) => {
   await ensureSetup(page);
   const p = await project(page, 'PW', browserName, false);

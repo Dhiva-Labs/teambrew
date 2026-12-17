@@ -442,14 +442,20 @@ export function TimelineView({ project }: ProjectViewProps) {
           <input type="checkbox" checked={auto} onChange={(e) => act(() => api.patch<Project>(`/api/projects/${project.id}`, { auto_schedule: e.target.checked }))} />
           Auto-schedule
         </label>
-        <span className="muted small push sched-hint">
-          {livePushed > 0
-            ? `Drop here and ${plural(livePushed, 'task')} after it ${livePushed === 1 ? 'moves' : 'move'} too, shown with dashed edges.`
-            : liveFlags > 0
-              ? `Drop here and ${plural(liveFlags, 'task')} will start before the task ${liveFlags === 1 ? 'it waits' : 'they wait'} for: a red flag.`
-              : auto
-                ? 'Drag a bar to move it, or its ends to stretch it; the tasks after it move too, as one undoable change.'
-                : 'Drag a bar to move it, or its ends to stretch it. Auto-schedule is off: tasks after it that start too early get a red flag.'}
+        {/* Both lines share one cell, so nothing shifts while dragging. */}
+        <span className="muted small push sched-swap sched-hintbox">
+          <span className={livePushed > 0 || liveFlags > 0 ? 'gone' : ''}>
+            {auto
+              ? 'Drag a bar to move it, or its ends to stretch it; the tasks after it move too, as one undoable change.'
+              : 'Drag a bar to move it, or its ends to stretch it. Auto-schedule is off: tasks after it that start too early get a red flag.'}
+          </span>
+          <span className={`sched-hint${livePushed > 0 || liveFlags > 0 ? '' : ' gone'}`}>
+            {livePushed > 0
+              ? `Drop here and ${plural(livePushed, 'task')} after it ${livePushed === 1 ? 'moves' : 'move'} too, shown with dashed edges.`
+              : liveFlags > 0
+                ? `Drop here and ${plural(liveFlags, 'task')} will start before the task ${liveFlags === 1 ? 'it waits' : 'they wait'} for: a red flag.`
+                : ''}
+          </span>
         </span>
       </div>
       {conflicts.length > 0 && (

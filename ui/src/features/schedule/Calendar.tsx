@@ -2,11 +2,12 @@
 // deadlines marked, for one project or all of them, filtered by person.
 // Drag a span to another day, or its end to stretch it; arrow keys too.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { Person } from '../../api';
+import { api, type Person } from '../../api';
 import { navigate } from '../../router';
 import { useAct, useFetch } from '../../store';
 import type { ProjectViewProps } from '../slots';
 import {
+  type DatesPreview,
   type Holiday,
   MONTH_NAMES,
   WEEKDAYS,
@@ -17,6 +18,7 @@ import {
   mondayOf,
   moveSentence,
   parts,
+  plural,
   setDates,
   span,
   todayNum,
@@ -48,6 +50,23 @@ type CalData = {
 
 type Item = { t: CalTask; s: number; e: number; deadline: boolean };
 type Drag = { id: string; kind: 'move' | 'end'; grab: number; s: number; e: number; delta: number };
+
+function dragged(d: Drag): [number, number] {
+  return d.kind === 'move' ? [d.s + d.delta, d.e + d.delta] : [d.s, Math.max(d.s, d.e + d.delta)];
+}
+
+/** The patch a drop makes: a move keeps a one-date task one-date; a stretch sets the end. */
+function patchOf(t: CalTask, kind: Drag['kind'], s: number, e: number): { planned_start?: string; planned_end?: string } {
+  const patch: { planned_start?: string; planned_end?: string } = {};
+  if (kind === 'move') {
+    if (t.planned_start) patch.planned_start = dayStr(s);
+    if (t.planned_end) patch.planned_end = dayStr(e);
+  } else {
+    patch.planned_end = dayStr(e);
+    if (!t.planned_start) patch.planned_start = dayStr(s);
+  }
+  return patch;
+}
 
 function firstOfMonth(n: number): number {
   const p = parts(n);
@@ -88,6 +107,10 @@ export function CalendarView({ project }: ProjectViewProps) {
   const [drag, setDrag] = useState<Drag | null>(null);
   const dragRef = useRef<Drag | null>(null);
   const [pending, setPending] = useState<Map<string, [number, number]>>(new Map());
+  // What dropping the dragged bar now would push, as the server plans it.
+  const [live, setLive] = useState<Map<string, [number, number]> | null>(null);
+  const liveRef = useRef<Map<string, [number, number]> | null>(null);
+  const liveSeq = useRef(0);
   const [toast, setToast] = useState<ToastMsg | null>(null);
 
   const first = mode === 'month' ? mondayOf(firstOfMonth(anchor)) : mondayOf(anchor);
@@ -107,9 +130,9 @@ export function CalendarView({ project }: ProjectViewProps) {
     for (const t of data?.tasks ?? []) {
       if (who === 'none' ? t.assignee_id !== null : who && t.assignee_id !== who) continue;
       let sp = span(t);
-      if (drag && drag.id === t.id) {
-        sp = drag.kind === 'move' ? [drag.s + drag.delta, drag.e + drag.delta] : [drag.s, Math.max(drag.s, drag.e + drag.delta)];
-      } else if (pending.has(t.id)) sp = pending.get(t.id)!;
+      if (drag && drag.id === t.id) sp = dragged(drag);
+      else if (drag && live?.has(t.id)) sp = live.get(t.id)!;
+      else if (pending.has(t.id)) sp = pending.get(t.id)!;
       if (sp) out.push({ t, s: sp[0], e: sp[1], deadline: false });
       if (t.deadline) {
         const d = dayNum(t.deadline);
@@ -117,20 +140,43 @@ export function CalendarView({ project }: ProjectViewProps) {
       }
     }
     return out;
-  }, [data, who, drag, pending]);
+  }, [data, who, drag, pending, live]);
+
+  // While a bar is dragged, ask the server what the drop would push, at each new day.
+  const dragKey = drag && drag.delta !== 0 ? `${drag.id} ${drag.kind} ${drag.delta}` : '';
+  useEffect(() => {
+    const seq = ++liveSeq.current;
+    const d = dragRef.current;
+    const t = d ? byId.get(d.id) : undefined;
+    if (!dragKey || !d || !t) {
+      liveRef.current = null;
+      setLive(null);
+      return;
+    }
+    const [s, e] = dragged(d);
+    api.post<DatesPreview>(`/api/schedule/tasks/${t.id}/dates/preview`, patchOf(t, d.kind, s, e)).then(
+      (p) => {
+        if (seq !== liveSeq.current) return;
+        const spans = new Map<string, [number, number]>();
+        for (const m of p.moved) {
+          const sp = m.pushed ? span({ planned_start: m.new_start, planned_end: m.new_end }) : null;
+          if (sp) spans.set(m.id, sp);
+        }
+        liveRef.current = spans;
+        setLive(spans);
+      },
+      () => {
+        if (seq !== liveSeq.current) return;
+        liveRef.current = null;
+        setLive(null);
+      },
+    );
+  }, [dragKey, byId]);
 
   const save = useCallback(
     async (t: CalTask, kind: Drag['kind'], s: number, e: number) => {
       setPending((p) => new Map(p).set(t.id, [s, e]));
-      const patch: { planned_start?: string; planned_end?: string } = {};
-      if (kind === 'move') {
-        if (t.planned_start) patch.planned_start = dayStr(s);
-        if (t.planned_end) patch.planned_end = dayStr(e);
-      } else {
-        patch.planned_end = dayStr(e);
-        if (!t.planned_start) patch.planned_start = dayStr(s);
-      }
-      const out = await act(() => setDates(t.id, patch));
+      const out = await act(() => setDates(t.id, patchOf(t, kind, s, e)));
       if (!out) setPending(new Map());
       else setToast({ text: moveSentence(out, keyOf), eventId: out.event_id, id: Date.now() });
     },
@@ -165,7 +211,16 @@ export function CalendarView({ project }: ProjectViewProps) {
         navigate(`/t/${t.key}`);
         return;
       }
-      const [s, e] = d.kind === 'move' ? [d.s + d.delta, d.e + d.delta] : [d.s, Math.max(d.s, d.e + d.delta)];
+      const [s, e] = dragged(d);
+      // The pushed bars stay where the preview put them until the new plan loads.
+      const l = liveRef.current;
+      if (l && l.size > 0) {
+        setPending((p) => {
+          const n = new Map(p);
+          for (const [id, sp] of l) n.set(id, sp);
+          return n;
+        });
+      }
       void save(t, d.kind, s, e);
     };
     window.addEventListener('pointermove', move);
@@ -235,7 +290,11 @@ export function CalendarView({ project }: ProjectViewProps) {
           </select>
         </label>
       </div>
-      <p className="muted small">Drag a bar to another day, or drag its right end to stretch it. The tasks after it move too when auto-schedule is on, as one undoable change. With a bar focused, Left and Right move it a day and Shift stretches it.</p>
+      {/* Both lines share one cell, so the grid never shifts under the pointer while dragging. */}
+      <p className="muted small sched-swap">
+        <span className={drag && live && live.size > 0 ? 'gone' : ''}>Drag a bar to another day, or drag its right end to stretch it. The tasks after it move too when auto-schedule is on, as one undoable change. With a bar focused, Left and Right move it a day and Shift stretches it.</span>
+        <span className={`cal-hint${drag && live && live.size > 0 ? '' : ' gone'}`}>{drag && live && live.size > 0 ? `Drop here and ${plural(live.size, 'task')} after it ${live.size === 1 ? 'moves' : 'move'} too, shown with dashed edges.` : ''}</span>
+      </p>
       <UndoToast msg={toast} onDone={() => setToast(null)} />
       {error && <p className="error-text">{error}</p>}
       <div className={`cal ${mode}${drag ? ' dragging' : ''}`} role="grid" aria-label={title}>
@@ -281,7 +340,7 @@ export function CalendarView({ project }: ProjectViewProps) {
                 const startsHere = it.s === a;
                 const endsHere = it.e === b;
                 return (
-                  <div key={`s-${it.t.id}-${ws}`} className={`cal-seg${done ? ' done' : ''}${startsHere ? ' starts' : ''}${endsHere ? ' ends' : ''}${drag?.id === it.t.id ? ' dragging' : ''}`}
+                  <div key={`s-${it.t.id}-${ws}`} className={`cal-seg${done ? ' done' : ''}${startsHere ? ' starts' : ''}${endsHere ? ' ends' : ''}${drag?.id === it.t.id ? ' dragging' : ''}${drag && drag.id !== it.t.id && live?.has(it.t.id) ? ' pushing' : ''}`}
                     style={{ ...style, background: colour }} tabIndex={startsHere ? 0 : -1} role="button" data-task={it.t.key}
                     data-start={dayStr(it.s)} data-end={dayStr(it.e)}
                     aria-label={`${it.t.key} ${it.t.title}, ${it.s === it.e ? label(it.s) : `${label(it.s)} to ${label(it.e)}`}${done ? ', finished' : ''}`}
