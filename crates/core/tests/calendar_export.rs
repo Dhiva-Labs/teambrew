@@ -22,7 +22,13 @@ fn tasks_csv_filters_and_round_trips_through_import() {
         .command(&ws.owner, None, |w| {
             let web = project::create(
                 w,
-                &NewProject { key: "WEB".into(), name: "Website".into(), colour: None, description: None, status: None },
+                &NewProject {
+                    key: "WEB".into(),
+                    name: "Website".into(),
+                    colour: None,
+                    description: None,
+                    status: None,
+                },
             )?;
             let ops = project::create(
                 w,
@@ -120,7 +126,13 @@ fn the_json_export_holds_content_and_no_credentials() {
         .command(&ws.owner, None, |w| {
             let web = project::create(
                 w,
-                &NewProject { key: "WEB".into(), name: "Website".into(), colour: None, description: None, status: None },
+                &NewProject {
+                    key: "WEB".into(),
+                    name: "Website".into(),
+                    colour: None,
+                    description: None,
+                    status: None,
+                },
             )?;
             task::create(w, &web, &t("Content audit", json!({"planned_end": "2026-12-11"})))?;
             Ok(web)
@@ -136,6 +148,7 @@ fn the_json_export_holds_content_and_no_credentials() {
                 &cal::LinkInput {
                     user_id: &me,
                     google_email: "asha@example.com",
+                    google_hd: None,
                     selection: "mine",
                     projects: &[],
                     refresh_token_enc: "v1:SEALEDTOKEN",

@@ -42,7 +42,13 @@ fn fixture() -> Fixture {
         .command(&ws.owner, None, |w| {
             let web = project::create(
                 w,
-                &NewProject { key: "WEB".into(), name: "Website".into(), colour: None, description: None, status: None },
+                &NewProject {
+                    key: "WEB".into(),
+                    name: "Website".into(),
+                    colour: None,
+                    description: None,
+                    status: None,
+                },
             )?;
             let ops = project::create(
                 w,
@@ -112,7 +118,9 @@ fn tasks_become_all_day_events_by_section_8s_rule() {
     // Archiving or deleting a project takes its tasks out.
     let ops = f.ops.clone();
     f.ws.svc
-        .command(&f.ws.owner, None, move |w| project::update(w, &ops, json!({"status": "archived"}).as_object().unwrap()))
+        .command(&f.ws.owner, None, move |w| {
+            project::update(w, &ops, json!({"status": "archived"}).as_object().unwrap())
+        })
         .unwrap();
     let mine = f.ws.svc.store().read(|c| events::events(c, &Set::Person(f.me.clone()), today, None)).unwrap();
     assert_eq!(mine.len(), 2);
@@ -131,11 +139,16 @@ fn tasks_become_all_day_events_by_section_8s_rule() {
     assert!(ics.contains("SUMMARY:Due: WEB-2 Launch\r\n"));
 }
 
-fn serve(svc: Service, lock: crewline_core::ops::DataLock, dir: &std::path::Path, kind: AppKind, port: u16) -> Arc<App> {
+fn serve(
+    svc: Service,
+    lock: crewline_core::ops::DataLock,
+    dir: &std::path::Path,
+    kind: AppKind,
+    port: u16,
+) -> Arc<App> {
     let storage = crewline_core::config::Storage::inspect(dir);
-    let app = Arc::new(
-        App::new(Mode::Normal(Arc::new(svc)), port, "a".repeat(64), Arc::new(lock), storage).with_kind(kind),
-    );
+    let app =
+        Arc::new(App::new(Mode::Normal(Arc::new(svc)), port, "a".repeat(64), Arc::new(lock), storage).with_kind(kind));
     let app2 = app.clone();
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
@@ -156,8 +169,7 @@ fn serve(svc: Service, lock: crewline_core::ops::DataLock, dir: &std::path::Path
 }
 
 fn get(port: u16, path: &str, secret: Option<&str>) -> (u16, String, String) {
-    let agent: ureq::Agent =
-        ureq::Agent::config_builder().http_status_as_error(false).max_redirects(0).build().into();
+    let agent: ureq::Agent = ureq::Agent::config_builder().http_status_as_error(false).max_redirects(0).build().into();
     let mut rb = agent.get(&format!("http://127.0.0.1:{port}{path}"));
     if let Some(s) = secret {
         rb = rb.header("x-crewline-launch", s);

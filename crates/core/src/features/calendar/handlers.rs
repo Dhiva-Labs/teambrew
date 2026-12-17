@@ -491,14 +491,13 @@ pub async fn google_confirm(
     Path(id): Path<String>,
 ) -> ApiResult {
     let uid = me(&actor)?;
-    let oauth::Confirmed { selection, projects, email, refresh_token: refresh, access } =
-        oauth::take_confirmed(&app.slices.calendar.google, &id, &uid).map_err(ApiError)?;
+    let confirmed = oauth::take_confirmed(&app.slices.calendar.google, &id, &uid).map_err(ApiError)?;
     let svc = service(&app)?;
     let app2 = app.clone();
     let link_id = blocking(move || {
         let dir = google::data_dir(svc.store());
         let st = &app2.slices.calendar.google;
-        let id = push::save_confirmed(&svc, st, &actor, &dir, (&selection, &projects, &email, &refresh), access)?;
+        let id = push::save_confirmed(&svc, st, &actor, &dir, &confirmed)?;
         let _ = push::push_link(&svc, st, app2.kind, &id, true);
         Ok(id)
     })

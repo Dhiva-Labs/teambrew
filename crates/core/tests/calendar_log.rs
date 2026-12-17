@@ -112,7 +112,11 @@ struct Checker<'a> {
 }
 
 impl Checker<'_> {
-    fn run<T>(&mut self, name: &str, f: impl FnOnce(&mut crewline_core::service::W<'_>) -> crewline_core::Result<T>) -> T
+    fn run<T>(
+        &mut self,
+        name: &str,
+        f: impl FnOnce(&mut crewline_core::service::W<'_>) -> crewline_core::Result<T>,
+    ) -> T
     where
         T: serde::Serialize + serde::de::DeserializeOwned,
     {
@@ -179,10 +183,8 @@ fn every_calendar_write_is_logged_exactly() {
     ck.secrets.push(hash3.clone());
     ck.run("reset the person feed", |w| cal::feed_create(w, &me, None, &hash3));
     ck.run("remove the project feed", |w| cal::feed_revoke(w, &me, &pfeed.id));
-    let revoked: Option<String> = ck
-        .conn
-        .query_row("SELECT revoked_at FROM feed_token WHERE id = ?1", [&feed.id], |r| r.get(0))
-        .unwrap();
+    let revoked: Option<String> =
+        ck.conn.query_row("SELECT revoked_at FROM feed_token WHERE id = ?1", [&feed.id], |r| r.get(0)).unwrap();
     assert!(revoked.is_some(), "reset revokes the old link");
     let n: i64 = ck
         .conn
@@ -240,6 +242,7 @@ fn every_calendar_write_is_logged_exactly() {
             &cal::LinkInput {
                 user_id: &me,
                 google_email: "asha@example.com",
+                google_hd: None,
                 selection: "mine",
                 projects: &[],
                 refresh_token_enc: sealed,
@@ -254,6 +257,7 @@ fn every_calendar_write_is_logged_exactly() {
             &cal::LinkInput {
                 user_id: &me,
                 google_email: "asha@example.com",
+                google_hd: None,
                 selection: "mine",
                 projects: &[],
                 refresh_token_enc: "v1:another-sealed-token",
@@ -270,10 +274,8 @@ fn every_calendar_write_is_logged_exactly() {
         .map(Result::unwrap)
         .collect();
     assert_eq!(kinds, ["created", "updated", "updated", "updated", "deleted"]);
-    let all: String = ck
-        .conn
-        .query_row("SELECT group_concat(changes, ' ') FROM activity_event", [], |r| r.get(0))
-        .unwrap();
+    let all: String =
+        ck.conn.query_row("SELECT group_concat(changes, ' ') FROM activity_event", [], |r| r.get(0)).unwrap();
     assert!(!all.contains("sealed"), "no token in the log");
 }
 
@@ -285,7 +287,13 @@ fn a_bad_import_writes_nothing() {
         .command(&ws.owner, None, |w| {
             project::create(
                 w,
-                &NewProject { key: "WEB".into(), name: "Website".into(), colour: None, description: None, status: None },
+                &NewProject {
+                    key: "WEB".into(),
+                    name: "Website".into(),
+                    colour: None,
+                    description: None,
+                    status: None,
+                },
             )
         })
         .unwrap();

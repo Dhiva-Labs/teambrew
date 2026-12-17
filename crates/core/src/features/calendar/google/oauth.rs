@@ -59,6 +59,7 @@ pub struct Flow {
     pub status: FlowStatus,
     /// The refresh token, in memory only until the person confirms.
     pub refresh_token: Option<String>,
+    pub hd: Option<String>,
     pub access: Option<(String, u64)>,
     pub stop: Option<tokio::sync::oneshot::Sender<()>>,
 }
@@ -88,10 +89,21 @@ pub async fn start(app: &Arc<App>, user_id: &str, selection: &str, projects: Vec
     let verifier = util::new_secret()?;
     let challenge = util::b64url(&util::sha256(verifier.as_bytes()));
     let flow_id = util::new_secret()?;
+    // One flow per person: end any earlier one (and its listener) first.
+    {
+        let mut flows = st.flows.lock().unwrap_or_else(|e| e.into_inner());
+        flows.retain(|_, f| {
+            let keep = f.user_id != user_id && !f.expired();
+            if !keep && let Some(s) = f.stop.take() {
+                let _ = s.send(());
+            }
+            keep
+        });
+    }
     let (redirect_uri, stop) = match (app.kind, client.kind.as_str()) {
         (AppKind::Desktop, "desktop") => {
             let port = st.timing().listener_port.unwrap_or(0);
-            let listener = tokio::net::TcpListener::bind(SocketAddr::from((Ipv4Addr::LOCALHOST, port))).await?;
+            let listener = bind(port).await?;
             let port = listener.local_addr()?.port();
             let (tx, rx) = tokio::sync::oneshot::channel();
             let app2 = app.clone();
@@ -123,14 +135,6 @@ pub async fn start(app: &Arc<App>, user_id: &str, selection: &str, projects: Vec
         enc(&challenge),
     );
     let mut flows = st.flows.lock().unwrap_or_else(|e| e.into_inner());
-    // One flow per person; drop expired ones.
-    flows.retain(|_, f| {
-        let keep = f.user_id != user_id && !f.expired();
-        if !keep && let Some(s) = f.stop.take() {
-            let _ = s.send(());
-        }
-        keep
-    });
     flows.insert(
         flow_id.clone(),
         Flow {
@@ -143,11 +147,29 @@ pub async fn start(app: &Arc<App>, user_id: &str, selection: &str, projects: Vec
             started: Instant::now(),
             status: FlowStatus::Waiting,
             refresh_token: None,
+            hd: None,
             access: None,
             stop,
         },
     );
     Ok(Started { flow_id, auth_url })
+}
+
+/// Binds the one-time listener on 127.0.0.1. A fixed port (tests) may
+/// still be held for a moment by the listener of a flow that just ended.
+async fn bind(port: u16) -> Result<tokio::net::TcpListener> {
+    let mut tries = 0;
+    loop {
+        match tokio::net::TcpListener::bind(SocketAddr::from((Ipv4Addr::LOCALHOST, port))).await {
+            Ok(l) => return Ok(l),
+            Err(e) if port != 0 && tries < 40 => {
+                let _ = e;
+                tries += 1;
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+            Err(e) => return Err(e.into()),
+        }
+    }
 }
 
 /// Who may connect what, by the admin's policy. On just this computer there
@@ -192,6 +214,7 @@ pub struct Confirmed {
     pub selection: String,
     pub projects: Vec<String>,
     pub email: String,
+    pub hd: Option<String>,
     pub refresh_token: String,
     pub access: Option<(String, u64)>,
 }
@@ -206,7 +229,14 @@ pub fn take_confirmed(st: &GoogleState, flow_id: &str, user_id: &str) -> Result<
     let f = flows.remove(flow_id).expect("checked above");
     let FlowStatus::Confirm { email } = f.status else { unreachable!() };
     let token = f.refresh_token.ok_or_else(|| Error::Refused("Google sent no refresh token; connect again.".into()))?;
-    Ok(Confirmed { selection: f.selection, projects: f.projects, email, refresh_token: token, access: f.access })
+    Ok(Confirmed {
+        selection: f.selection,
+        projects: f.projects,
+        email,
+        hd: f.hd,
+        refresh_token: token,
+        access: f.access,
+    })
 }
 
 #[derive(Debug, Deserialize)]
@@ -232,14 +262,20 @@ fn flow_for(st: &GoogleState, state: &str) -> Option<String> {
         .map(|(id, _)| id.clone())
 }
 
-fn set_status(st: &GoogleState, flow_id: &str, status: FlowStatus, tokens: Option<(String, String, u64)>) {
+fn set_status(
+    st: &GoogleState,
+    flow_id: &str,
+    status: FlowStatus,
+    tokens: Option<(String, String, u64, Option<String>)>,
+) {
     let mut flows = st.flows.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(f) = flows.get_mut(flow_id) {
         f.status = status;
         // The state is single-use: a second reply with it finds nothing.
         f.state_hash = String::new();
-        if let Some((refresh, access, exp)) = tokens {
+        if let Some((refresh, access, exp, hd)) = tokens {
             f.refresh_token = Some(refresh);
+            f.hd = hd;
             f.access = Some((access, exp));
         }
         if let Some(s) = f.stop.take() {
@@ -274,7 +310,7 @@ pub async fn handle_reply(app: &Arc<App>, flow_id: &str, reply: Reply) -> String
     };
     let Some(svc) = app.service() else { return "Crewline is in recovery.".into() };
     let app2 = app.clone();
-    let result = tokio::task::spawn_blocking(move || -> std::result::Result<(String, String, String, u64), String> {
+    let result = tokio::task::spawn_blocking(move || -> std::result::Result<(String, String, String, u64, Option<String>), String> {
         let st = &app2.slices.calendar.google;
         let dir = super::data_dir(svc.store());
         let (client, (_policy, domain)) = svc
@@ -306,13 +342,14 @@ pub async fn handle_reply(app: &Arc<App>, flow_id: &str, reply: Reply) -> String
                 domain.unwrap_or_default()
             ));
         }
-        Ok((email, refresh, t.access_token, t.expires_in))
+        let hd = claims["hd"].as_str().map(str::to_string);
+        Ok((email, refresh, t.access_token, t.expires_in, hd))
     })
     .await
     .unwrap_or_else(|e| Err(format!("worker failed: {e}")));
     match result {
-        Ok((email, refresh, access, exp)) => {
-            set_status(st, flow_id, FlowStatus::Confirm { email: email.clone() }, Some((refresh, access, exp)));
+        Ok((email, refresh, access, exp, hd)) => {
+            set_status(st, flow_id, FlowStatus::Confirm { email: email.clone() }, Some((refresh, access, exp, hd)));
             format!("Google answered for {email}. Go back to Crewline and confirm to finish. You can close this tab.")
         }
         Err(message) => {

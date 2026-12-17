@@ -43,6 +43,7 @@ pub struct Link {
     pub id: String,
     pub user_id: String,
     pub google_email: String,
+    pub google_hd: Option<String>,
     pub calendar_id: Option<String>,
     pub selection: String,
     pub projects: Vec<String>,
@@ -59,7 +60,7 @@ pub struct Link {
 
 const LINK_COLS: &str =
     "id, user_id, google_email, calendar_id, selection, projects, refresh_token, status, paused_reason,
-    last_seq, last_event_id, last_full_check_at, last_push_at, last_error, check_requested";
+    last_seq, last_event_id, last_full_check_at, last_push_at, last_error, check_requested, google_hd";
 
 fn link_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Link> {
     let projects: String = r.get(5)?;
@@ -79,6 +80,7 @@ fn link_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Link> {
         last_push_at: r.get(12)?,
         last_error: r.get(13)?,
         check_requested: r.get(14)?,
+        google_hd: r.get(15)?,
     })
 }
 
@@ -708,7 +710,7 @@ pub fn apply_policy(svc: &Service, st: &GoogleState, kind: AppKind) -> Result<Ve
     let all = svc.store().read(links)?;
     let mut removed = Vec::new();
     for l in all {
-        let refused = policy == "off" || !super::domain_ok(domain.as_deref(), &l.google_email, None);
+        let refused = policy == "off" || !super::domain_ok(domain.as_deref(), &l.google_email, l.google_hd.as_deref());
         if refused {
             disconnect(svc, st, kind, &l.id, "policy")?;
             removed.push(l.id);
@@ -739,20 +741,26 @@ pub fn save_confirmed(
     st: &GoogleState,
     actor: &Actor,
     dir: &Path,
-    input: (&str, &[String], &str, &str),
-    access: Option<(String, u64)>,
+    c: &super::oauth::Confirmed,
 ) -> Result<String> {
-    let (selection, projects, email, refresh) = input;
+    let refresh = c.refresh_token.as_str();
     let user_id = actor.user_id.clone().ok_or_else(|| Error::Refused("Set up the workspace first".into()))?;
     let key = super::token_key(dir)?;
     let sealed = super::seal(&key, refresh, &user_id)?;
     let saved = svc.command(actor, None, |w| {
         cal::link_save(
             w,
-            &cal::LinkInput { user_id: &user_id, google_email: email, selection, projects, refresh_token_enc: &sealed },
+            &cal::LinkInput {
+                user_id: &user_id,
+                google_email: &c.email,
+                google_hd: c.hd.as_deref(),
+                selection: &c.selection,
+                projects: &c.projects,
+                refresh_token_enc: &sealed,
+            },
         )
     })?;
-    if let Some((token, exp)) = access {
+    if let Some((token, exp)) = c.access.clone() {
         st.access
             .lock()
             .unwrap_or_else(|e| e.into_inner())

@@ -1,0 +1,842 @@
+//! Google Calendar (D23, section 8) against a fake Google: OAuth (auth page,
+//! token endpoint with PKCE, refresh, revoke, ID tokens) and the Calendar
+//! API (calendars, events, tagged lists, 409 on a used event id, 429).
+//!
+//! Covers the one-time listener's rules, the granted-scope check, the
+//! "Connect <address>?" step, encrypted tokens, the first push, incremental
+//! pushes (task edits, a project key rename, deletions), "Check now" putting
+//! back what was changed in Google and leaving hand-made events, the seq
+//! cursor check, backoff, "Reconnect Google", the fence, a calendar deleted
+//! in Google, the server callback, the admin policy and domain, and
+//! Disconnect.
+
+mod common;
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use axum::extract::{Form, Path, Query, State};
+use axum::http::{HeaderMap, StatusCode, header};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use crewline_core::api::{self, App, AppKind, Mode};
+use crewline_core::features::calendar::google::{self, Endpoints, Timing, oauth, push};
+use crewline_core::features::calendar::{export, service as cal, util};
+use crewline_core::service::project::{self, NewProject};
+use crewline_core::service::task::{self, NewTask};
+use crewline_core::service::{Actor, Service};
+use serde_json::{Value, json};
+
+const CLIENT_ID: &str = "fake-client.apps.googleusercontent.com";
+const CLIENT_SECRET: &str = "GOCSPX-fake-desktop-secret";
+
+// ---- The fake Google ----
+
+#[derive(Default)]
+struct Fake {
+    /// code -> (challenge, redirect_uri, scope)
+    codes: HashMap<String, (String, String)>,
+    /// refresh token -> revoked
+    refresh: HashMap<String, bool>,
+    /// access token -> refresh token it came from
+    access: HashMap<String, String>,
+    revoked_access: HashSet<String>,
+    calendars: BTreeMap<String, Cal>,
+    n: u64,
+    next_email: String,
+    next_hd: Option<String>,
+    next_scope: String,
+    deny: bool,
+    rate_limit: u32,
+    requests: u64,
+    token_requests: Vec<String>,
+}
+
+#[derive(Default, Clone)]
+struct Cal {
+    summary: String,
+    description: String,
+    events: BTreeMap<String, Value>,
+}
+
+type FakeState = Arc<Mutex<Fake>>;
+
+fn b64(v: &Value) -> String {
+    util::b64url(v.to_string().as_bytes())
+}
+
+async fn auth(State(f): State<FakeState>, Query(q): Query<HashMap<String, String>>) -> Response {
+    let mut f = f.lock().unwrap();
+    for (k, v) in [
+        ("response_type", "code"),
+        ("code_challenge_method", "S256"),
+        ("access_type", "offline"),
+        ("prompt", "consent"),
+    ] {
+        assert_eq!(q.get(k).map(String::as_str), Some(v), "{k}");
+    }
+    assert_eq!(q["client_id"], CLIENT_ID);
+    assert!(q["scope"].split(' ').any(|s| s == "https://www.googleapis.com/auth/calendar.app.created"));
+    assert!(q["scope"].split(' ').any(|s| s == "openid") && q["scope"].split(' ').any(|s| s == "email"));
+    let redirect = q["redirect_uri"].clone();
+    let state = q["state"].clone();
+    let loc = if f.deny {
+        format!("{redirect}?error=access_denied&state={}", google::http::enc(&state))
+    } else {
+        f.n += 1;
+        let code = format!("code-{}", f.n);
+        f.codes.insert(code.clone(), (q["code_challenge"].clone(), redirect.clone()));
+        format!("{redirect}?code={code}&state={}&scope=x", google::http::enc(&state))
+    };
+    (StatusCode::FOUND, [(header::LOCATION, loc)]).into_response()
+}
+
+fn bad(status: StatusCode, err: &str) -> Response {
+    (status, Json(json!({ "error": err }))).into_response()
+}
+
+async fn token(State(f): State<FakeState>, Form(p): Form<HashMap<String, String>>) -> Response {
+    let mut f = f.lock().unwrap();
+    f.token_requests.push(p["grant_type"].clone());
+    if p.get("client_id").map(String::as_str) != Some(CLIENT_ID)
+        || p.get("client_secret").map(String::as_str) != Some(CLIENT_SECRET)
+    {
+        return bad(StatusCode::UNAUTHORIZED, "invalid_client");
+    }
+    f.n += 1;
+    let n = f.n;
+    match p["grant_type"].as_str() {
+        "authorization_code" => {
+            let Some((challenge, redirect)) = f.codes.remove(&p["code"]) else {
+                return bad(StatusCode::BAD_REQUEST, "invalid_grant");
+            };
+            let verifier = &p["code_verifier"];
+            if util::b64url(&util::sha256(verifier.as_bytes())) != challenge {
+                return bad(StatusCode::BAD_REQUEST, "invalid_grant");
+            }
+            if p["redirect_uri"] != redirect {
+                return bad(StatusCode::BAD_REQUEST, "redirect_uri_mismatch");
+            }
+            let refresh = format!("1//refresh-{n}");
+            let access = format!("ya29.access-{n}");
+            f.refresh.insert(refresh.clone(), false);
+            f.access.insert(access.clone(), refresh.clone());
+            let mut claims =
+                json!({ "iss": "https://accounts.google.com", "email": f.next_email, "email_verified": true });
+            if let Some(hd) = &f.next_hd {
+                claims["hd"] = json!(hd);
+            }
+            let id_token = format!("{}.{}.sig", b64(&json!({"alg": "RS256"})), b64(&claims));
+            Json(json!({
+                "access_token": access, "refresh_token": refresh, "expires_in": 3599,
+                "scope": f.next_scope, "token_type": "Bearer", "id_token": id_token,
+            }))
+            .into_response()
+        }
+        "refresh_token" => {
+            let r = p["refresh_token"].clone();
+            if f.refresh.get(&r) != Some(&false) {
+                return bad(StatusCode::BAD_REQUEST, "invalid_grant");
+            }
+            let access = format!("ya29.access-{n}");
+            f.access.insert(access.clone(), r);
+            Json(json!({ "access_token": access, "expires_in": 3599, "scope": f.next_scope, "token_type": "Bearer" }))
+                .into_response()
+        }
+        _ => bad(StatusCode::BAD_REQUEST, "unsupported_grant_type"),
+    }
+}
+
+async fn revoke(State(f): State<FakeState>, Form(p): Form<HashMap<String, String>>) -> Response {
+    let mut f = f.lock().unwrap();
+    let t = p["token"].clone();
+    if let Some(r) = f.refresh.get_mut(&t) {
+        *r = true;
+    } else if f.access.contains_key(&t) {
+        f.revoked_access.insert(t);
+    } else {
+        return bad(StatusCode::BAD_REQUEST, "invalid_token");
+    }
+    StatusCode::OK.into_response()
+}
+
+/// The checks every Calendar call goes through: rate limit, bearer token.
+fn gate(f: &mut Fake, h: &HeaderMap) -> Option<Response> {
+    f.requests += 1;
+    if f.rate_limit > 0 {
+        f.rate_limit -= 1;
+        return Some(
+            (StatusCode::TOO_MANY_REQUESTS, Json(json!({"error": {"message": "Rate Limit Exceeded"}}))).into_response(),
+        );
+    }
+    let t = h.get("authorization").and_then(|v| v.to_str().ok()).and_then(|v| v.strip_prefix("Bearer ")).unwrap_or("");
+    let ok = f.access.get(t).is_some_and(|r| f.refresh.get(r) == Some(&false)) && !f.revoked_access.contains(t);
+    if !ok {
+        return Some(
+            (StatusCode::UNAUTHORIZED, Json(json!({"error": {"message": "Invalid Credentials"}}))).into_response(),
+        );
+    }
+    None
+}
+
+async fn create_cal(State(f): State<FakeState>, h: HeaderMap, Json(b): Json<Value>) -> Response {
+    let mut f = f.lock().unwrap();
+    if let Some(r) = gate(&mut f, &h) {
+        return r;
+    }
+    f.n += 1;
+    let id = format!("c{}@group.calendar.google.com", f.n);
+    let cal = Cal {
+        summary: b["summary"].as_str().unwrap_or_default().into(),
+        description: b["description"].as_str().unwrap_or_default().into(),
+        events: BTreeMap::new(),
+    };
+    f.calendars.insert(id.clone(), cal);
+    Json(json!({ "id": id, "summary": b["summary"], "description": b["description"] })).into_response()
+}
+
+async fn one_cal(
+    State(f): State<FakeState>,
+    h: HeaderMap,
+    method: axum::http::Method,
+    Path(id): Path<String>,
+    body: Option<Json<Value>>,
+) -> Response {
+    let mut f = f.lock().unwrap();
+    if let Some(r) = gate(&mut f, &h) {
+        return r;
+    }
+    let Some(cal) = f.calendars.get_mut(&id) else { return bad(StatusCode::NOT_FOUND, "notFound") };
+    if method == axum::http::Method::PATCH {
+        let b = body.map(|Json(b)| b).unwrap_or_default();
+        if let Some(s) = b["summary"].as_str() {
+            cal.summary = s.into();
+        }
+        if let Some(s) = b["description"].as_str() {
+            cal.description = s.into();
+        }
+    }
+    Json(json!({ "id": id, "summary": cal.summary, "description": cal.description })).into_response()
+}
+
+async fn events_of(
+    State(f): State<FakeState>,
+    h: HeaderMap,
+    method: axum::http::Method,
+    Path(id): Path<String>,
+    Query(q): Query<HashMap<String, String>>,
+    body: Option<Json<Value>>,
+) -> Response {
+    let mut f = f.lock().unwrap();
+    if let Some(r) = gate(&mut f, &h) {
+        return r;
+    }
+    f.n += 1;
+    let n = f.n;
+    let Some(cal) = f.calendars.get_mut(&id) else { return bad(StatusCode::NOT_FOUND, "notFound") };
+    if method == axum::http::Method::GET {
+        let (k, v) = q["privateExtendedProperty"].split_once('=').unwrap();
+        let items: Vec<Value> = cal
+            .events
+            .values()
+            .filter(|e| e["status"] != "cancelled" && e["extendedProperties"]["private"][k] == v)
+            .cloned()
+            .collect();
+        return Json(json!({ "items": items })).into_response();
+    }
+    let mut b = body.map(|Json(b)| b).unwrap_or_default();
+    let eid = b["id"].as_str().unwrap_or_default().to_string();
+    assert!(eid.len() >= 5 && eid.chars().all(|c| c.is_ascii_digit() || ('a'..='v').contains(&c)), "id {eid}");
+    if cal.events.contains_key(&eid) {
+        return bad(StatusCode::CONFLICT, "duplicate");
+    }
+    b["etag"] = json!(format!("\"{n}\""));
+    cal.events.insert(eid, b.clone());
+    Json(b).into_response()
+}
+
+async fn one_event(
+    State(f): State<FakeState>,
+    h: HeaderMap,
+    method: axum::http::Method,
+    Path((id, eid)): Path<(String, String)>,
+    body: Option<Json<Value>>,
+) -> Response {
+    let mut f = f.lock().unwrap();
+    if let Some(r) = gate(&mut f, &h) {
+        return r;
+    }
+    f.n += 1;
+    let n = f.n;
+    let Some(cal) = f.calendars.get_mut(&id) else { return bad(StatusCode::NOT_FOUND, "notFound") };
+    match method {
+        axum::http::Method::PUT => {
+            if !cal.events.contains_key(&eid) {
+                return bad(StatusCode::NOT_FOUND, "notFound");
+            }
+            let mut b = body.map(|Json(b)| b).unwrap_or_default();
+            b["etag"] = json!(format!("\"{n}\""));
+            cal.events.insert(eid, b.clone());
+            Json(b).into_response()
+        }
+        axum::http::Method::DELETE => match cal.events.get_mut(&eid) {
+            Some(e) if e["status"] != "cancelled" => {
+                e["status"] = json!("cancelled");
+                StatusCode::NO_CONTENT.into_response()
+            }
+            _ => bad(StatusCode::GONE, "deleted"),
+        },
+        _ => match cal.events.get(&eid) {
+            Some(e) => Json(e.clone()).into_response(),
+            None => bad(StatusCode::NOT_FOUND, "notFound"),
+        },
+    }
+}
+
+fn start_fake(rt: &tokio::runtime::Runtime, port: u16) -> FakeState {
+    let f: FakeState = Arc::new(Mutex::new(Fake {
+        next_email: "asha@example.com".into(),
+        next_scope:
+            "openid https://www.googleapis.com/auth/calendar.app.created https://www.googleapis.com/auth/userinfo.email"
+                .into(),
+        ..Default::default()
+    }));
+    let router = Router::new()
+        .route("/o/oauth2/v2/auth", get(auth))
+        .route("/token", post(token))
+        .route("/revoke", post(revoke))
+        .route("/calendar/v3/calendars", post(create_cal))
+        .route("/calendar/v3/calendars/{id}", get(one_cal).patch(one_cal))
+        .route("/calendar/v3/calendars/{id}/events", get(events_of).post(events_of))
+        .route("/calendar/v3/calendars/{id}/events/{eid}", get(one_event).put(one_event).delete(one_event))
+        .with_state(f.clone());
+    let l = rt.block_on(tokio::net::TcpListener::bind(("127.0.0.1", port))).unwrap();
+    rt.spawn(async move { axum::serve(l, router).await.unwrap() });
+    f
+}
+
+// ---- The Crewline side ----
+
+struct Env {
+    rt: tokio::runtime::Runtime,
+    app: Arc<App>,
+    svc: Arc<Service>,
+    owner: Actor,
+    me: String,
+    web: String,
+    fake: FakeState,
+    dir: std::path::PathBuf,
+    _tmp: tempfile::TempDir,
+}
+
+fn t(title: &str, rest: Value) -> NewTask {
+    NewTask { title: title.into(), rest: rest.as_object().unwrap().clone() }
+}
+
+fn env(kind: AppKind, fake_port: u16, listener_port: u16) -> Env {
+    let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
+    let fake = start_fake(&rt, fake_port);
+    let common::Ws { dir: tmp, lock, svc, owner } = common::workspace();
+    let me = owner.user_id.clone().unwrap();
+    let me2 = me.clone();
+    let web = svc
+        .command(&owner, None, move |w| {
+            let web = project::create(
+                w,
+                &NewProject {
+                    key: "WEB".into(),
+                    name: "Website".into(),
+                    colour: None,
+                    description: None,
+                    status: None,
+                },
+            )?;
+            task::create(
+                w,
+                &web,
+                &t(
+                    "Content audit",
+                    json!({"planned_start": "2026-12-07", "planned_end": "2026-12-11", "assignee_id": me2}),
+                ),
+            )?;
+            task::create(w, &web, &t("Launch", json!({"deadline": "2027-01-29", "assignee_id": me2})))?;
+            task::create(w, &web, &t("Not mine", json!({"planned_end": "2026-12-20"})))?;
+            Ok(web)
+        })
+        .unwrap();
+    let svc = Arc::new(Service::new(svc.store_arc()));
+    let storage = crewline_core::config::Storage::inspect(tmp.path());
+    let app = Arc::new(App::new(Mode::Normal(svc.clone()), 1, "a".repeat(64), Arc::new(lock), storage).with_kind(kind));
+    let st = &app.slices.calendar.google;
+    *st.endpoints.write().unwrap() = Endpoints::at(&format!("http://127.0.0.1:{fake_port}"));
+    *st.timing.write().unwrap() = Timing {
+        gather: Duration::ZERO,
+        backoff: Duration::from_millis(5),
+        retries: 3,
+        poll: Duration::from_secs(3600),
+        full_check: chrono::Duration::hours(24),
+        listener_port: Some(listener_port),
+    };
+    let dir = tmp.path().to_path_buf();
+    Env { rt, app, svc, owner, me, web, fake, dir, _tmp: tmp }
+}
+
+impl Env {
+    fn set_desktop_client(&self) {
+        let json = json!({"installed": {"client_id": CLIENT_ID, "client_secret": CLIENT_SECRET,
+            "redirect_uris": ["http://localhost"]}})
+        .to_string();
+        google::set_client(
+            &self.svc,
+            &self.owner,
+            &self.dir,
+            &google::ClientInput { kind: "desktop".into(), json: Some(json), ..Default::default() },
+        )
+        .unwrap();
+    }
+
+    fn kind(&self) -> AppKind {
+        self.app.kind
+    }
+
+    fn st(&self) -> &google::GoogleState {
+        &self.app.slices.calendar.google
+    }
+
+    /// Starts a flow and plays the browser: Google's page, then the reply.
+    fn connect_flow(&self, selection: &str, projects: Vec<String>) -> (String, String) {
+        let started = self.rt.block_on(oauth::start(&self.app, &self.me, selection, projects)).unwrap();
+        let page = browse(&started.auth_url);
+        (started.flow_id, page)
+    }
+
+    fn confirm(&self, flow: &str) -> String {
+        let c = oauth::take_confirmed(self.st(), flow, &self.me).unwrap();
+        push::save_confirmed(&self.svc, self.st(), &self.owner, &self.dir, &c).unwrap()
+    }
+
+    fn connect(&self) -> String {
+        let (flow, page) = self.connect_flow("mine", vec![]);
+        assert!(page.contains("Go back to Crewline"), "{page}");
+        self.confirm(&flow)
+    }
+
+    fn push_full(&self, link: &str) -> push::PushReport {
+        push::push_link(&self.svc, self.st(), self.kind(), link, true).unwrap()
+    }
+
+    fn push_due(&self) -> Vec<push::PushReport> {
+        push::push_due(&self.svc, self.st(), self.kind()).unwrap()
+    }
+
+    fn link(&self, id: &str) -> push::Link {
+        self.svc.store().read(|c| push::link(c, id)).unwrap().unwrap()
+    }
+
+    fn cal(&self, link: &str) -> Cal {
+        let id = self.link(link).calendar_id.unwrap();
+        self.fake.lock().unwrap().calendars[&id].clone()
+    }
+
+    fn live_events(&self, link: &str) -> Vec<Value> {
+        self.cal(link).events.into_values().filter(|e| e["status"] != "cancelled").collect()
+    }
+
+    fn task_id(&self, key: &str) -> String {
+        self.svc.store().read(|c| crewline_core::service::query::task(c, key)).unwrap().id
+    }
+
+    fn edit(&self, key: &str, patch: Value) {
+        let id = self.task_id(key);
+        self.svc.command(&self.owner, None, |w| task::update(w, &id, patch.as_object().unwrap())).unwrap();
+    }
+}
+
+fn agent() -> ureq::Agent {
+    ureq::Agent::config_builder().http_status_as_error(false).max_redirects(0).build().into()
+}
+
+/// GET without following redirects: (status, Location, body).
+fn fetch(url: &str) -> Result<(u16, Option<String>, String), String> {
+    let mut res = agent().get(url).call().map_err(|e| e.to_string())?;
+    let loc = res.headers().get("location").map(|v| v.to_str().unwrap().to_string());
+    Ok((res.status().as_u16(), loc, res.body_mut().read_to_string().unwrap_or_default()))
+}
+
+/// The system browser: Google's page answers a redirect, which lands on
+/// Crewline's listener or callback.
+fn browse(auth_url: &str) -> String {
+    let (status, loc, _) = fetch(auth_url).unwrap();
+    assert_eq!(status, 302);
+    let (status, _, body) = fetch(&loc.unwrap()).unwrap();
+    assert_eq!(status, 200);
+    body
+}
+
+fn summaries(events: &[Value]) -> Vec<String> {
+    let mut s: Vec<String> = events.iter().map(|e| e["summary"].as_str().unwrap().to_string()).collect();
+    s.sort();
+    s
+}
+
+#[test]
+fn connect_push_check_now_and_disconnect() {
+    let e = env(AppKind::Desktop, 47182, 47183);
+    // No client yet: connecting is refused with a plain reason.
+    let err = e.rt.block_on(oauth::start(&e.app, &e.me, "mine", vec![])).err().unwrap();
+    assert!(err.to_string().contains("Set up the Google client"), "{err}");
+    e.set_desktop_client();
+    let secrets = std::fs::read_to_string(google::secrets_path(&e.dir)).unwrap();
+    assert!(secrets.contains(CLIENT_SECRET));
+    use std::os::unix::fs::PermissionsExt;
+    let mode = std::fs::metadata(google::secrets_path(&e.dir)).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode, 0o600);
+
+    let started = e.rt.block_on(oauth::start(&e.app, &e.me, "mine", vec![])).unwrap();
+    let url = &started.auth_url;
+    for part in ["prompt=consent", "access_type=offline", "code_challenge_method=S256", "code_challenge="] {
+        assert!(url.contains(part), "{part} in {url}");
+    }
+    assert!(url.contains(&google::http::enc("http://127.0.0.1:47183/oauth/google")), "{url}");
+    // The one-time listener answers only its path with the expected state.
+    assert_eq!(fetch("http://127.0.0.1:47183/").unwrap().0, 404);
+    assert_eq!(fetch("http://127.0.0.1:47183/oauth/google?state=wrong&code=x").unwrap().0, 404);
+    let (status, loc, _) = fetch(url).unwrap();
+    assert_eq!(status, 302);
+    let reply = loc.unwrap();
+    let (status, _, page) = fetch(&reply).unwrap();
+    assert_eq!(status, 200);
+    assert!(page.contains("asha@example.com"), "{page}");
+    // Single use, and the listener closes on success.
+    std::thread::sleep(Duration::from_millis(100));
+    assert!(fetch(&reply).is_err(), "the listener is closed");
+    match oauth::status(e.st(), &started.flow_id, &e.me).unwrap() {
+        oauth::FlowStatus::Confirm { email } => assert_eq!(email, "asha@example.com"),
+        other => panic!("{other:?}"),
+    }
+    // Nothing is kept until the window confirms.
+    let links: i64 =
+        e.svc.store().read(|c| Ok(c.query_row("SELECT count(*) FROM google_link", [], |r| r.get(0))?)).unwrap();
+    assert_eq!(links, 0);
+    assert!(oauth::take_confirmed(e.st(), &started.flow_id, "someone-else").is_err());
+    let link = e.confirm(&started.flow_id);
+    let l = e.link(&link);
+    assert!(l.refresh_token.as_deref().unwrap().starts_with("v1:"));
+    assert_eq!(l.status, "active");
+
+    // First push: the calendar, the fence, my tasks as all-day free events.
+    let r = e.push_full(&link);
+    assert_eq!((r.inserted, r.stopped.clone()), (2, None), "{r:?}");
+    let cal = e.cal(&link);
+    assert_eq!(cal.summary, "Crewline: Northwind Studio");
+    let instance = e.svc.store().read(crewline_core::ops::file_info).unwrap().instance_id.unwrap();
+    assert!(cal.description.contains(&format!("crewline-fence: instance={instance} epoch=0:")), "{}", cal.description);
+    let evs = e.live_events(&link);
+    assert_eq!(summaries(&evs), ["Due: WEB-2 Launch", "WEB-1 Content audit"]);
+    let audit = evs.iter().find(|x| x["summary"] == "WEB-1 Content audit").unwrap();
+    assert_eq!(audit["start"]["date"], "2026-12-07");
+    assert_eq!(audit["end"]["date"], "2026-12-12");
+    assert_eq!(audit["transparency"], "transparent");
+    assert_eq!(audit["id"], util::event_id_for_task(&e.task_id("WEB-1")));
+    assert_eq!(audit["extendedProperties"]["private"]["crewline_instance"], instance.as_str());
+    assert!(!audit["description"].as_str().unwrap().contains("Every page"));
+
+    // Nothing changed: nothing is sent.
+    let before = e.fake.lock().unwrap().requests;
+    assert!(e.push_due().is_empty(), "nothing is due");
+    assert_eq!(e.fake.lock().unwrap().requests, before);
+
+    // A task edit, then a project key rename, reach Google as changed rows.
+    e.edit("WEB-1", json!({"title": "Content audit, all pages", "planned_end": "2026-12-12"}));
+    let r = e.push_due();
+    assert_eq!((r[0].full, r[0].updated), (false, 1), "{r:?}");
+    let web = e.web.clone();
+    e.svc.command(&e.owner, None, |w| project::update(w, &web, json!({"key": "WWW"}).as_object().unwrap())).unwrap();
+    let r = e.push_due();
+    assert_eq!(r[0].updated, 2, "{r:?}");
+    assert_eq!(summaries(&e.live_events(&link)), ["Due: WWW-2 Launch", "WWW-1 Content audit, all pages"]);
+    // Unassigning takes the event out of "My tasks"; done tasks say so.
+    e.edit("WWW-2", json!({"assignee_id": null}));
+    e.edit("WWW-1", json!({"status": "done"}));
+    let r = e.push_due();
+    assert_eq!((r[0].deleted, r[0].updated), (1, 1), "{r:?}");
+    assert_eq!(summaries(&e.live_events(&link)), ["Done: WWW-1 Content audit, all pages"]);
+    e.edit("WWW-1", json!({"status": "in_progress"}));
+    e.push_due();
+
+    // "Check now" puts back what was changed or deleted in Google, and
+    // leaves an event the person added.
+    let cal_id = e.link(&link).calendar_id.unwrap();
+    let eid = util::event_id_for_task(&e.task_id("WWW-1"));
+    {
+        let mut f = e.fake.lock().unwrap();
+        let c = f.calendars.get_mut(&cal_id).unwrap();
+        c.events.get_mut(&eid).unwrap()["start"]["date"] = json!("2026-12-01");
+        c.events.insert("handmade1".into(), json!({"id": "handmade1", "summary": "Dentist", "status": "confirmed"}));
+    }
+    let r = e.push_full(&link);
+    assert_eq!(r.updated, 1, "{r:?}");
+    assert_eq!(e.cal(&link).events[&eid]["start"]["date"], "2026-12-07");
+    e.fake.lock().unwrap().calendars.get_mut(&cal_id).unwrap().events.get_mut(&eid).unwrap()["status"] =
+        json!("cancelled");
+    let r = e.push_full(&link);
+    assert_eq!(r.inserted, 1, "{r:?}");
+    assert_eq!(e.cal(&link).events[&eid]["status"], "confirmed", "a deleted event comes back under its id");
+    assert!(e.cal(&link).events.contains_key("handmade1"));
+
+    // A cursor that no longer matches the log (a restore) runs a full check.
+    e.svc
+        .store()
+        .write(|tx| Ok(tx.execute("UPDATE google_link SET last_event_id = 'gone' WHERE id = ?1", [&link])?))
+        .unwrap();
+    e.edit("WWW-1", json!({"description": "never sent"}));
+    let r = e.push_due();
+    assert!(r[0].full, "{r:?}");
+
+    // No readable token in the database file, the log or a JSON export.
+    let refresh_tokens: Vec<String> = e.fake.lock().unwrap().refresh.keys().cloned().collect();
+    let raw = String::from_utf8_lossy(&std::fs::read(e.dir.join("crewline.db")).unwrap()).into_owned();
+    let wal = String::from_utf8_lossy(&std::fs::read(e.dir.join("crewline.db-wal")).unwrap_or_default()).into_owned();
+    let export = e.svc.store().read(export::workspace_json).unwrap().to_string();
+    for rt in &refresh_tokens {
+        assert!(!raw.contains(rt.as_str()) && !wal.contains(rt.as_str()), "token in the database file");
+        assert!(!export.contains(rt.as_str()));
+    }
+    assert!(!export.contains("asha@example.com"));
+
+    // Disconnect: Crewline's events go, the calendar and the hand-made event
+    // stay, the token is revoked, and the link is forgotten.
+    let out = push::disconnect(&e.svc, e.st(), e.kind(), &link, "disconnected").unwrap();
+    assert_eq!(out.events_removed, 1, "WWW-1; WWW-2 left when it was unassigned");
+    assert!(out.revoked);
+    assert!(out.message.contains("stays in your Google account"), "{}", out.message);
+    let cal = e.fake.lock().unwrap().calendars[&cal_id].clone();
+    let live: Vec<_> = cal.events.values().filter(|x| x["status"] != "cancelled").collect();
+    assert_eq!(live.len(), 1);
+    assert_eq!(live[0]["summary"], "Dentist");
+    assert!(e.fake.lock().unwrap().refresh.values().any(|revoked| *revoked));
+    assert!(e.svc.store().read(|c| push::link(c, &link)).unwrap().is_none());
+    let actions: Vec<String> = e
+        .svc
+        .store()
+        .read(|c| {
+            let mut s =
+                c.prepare("SELECT action FROM activity_event WHERE entity_type = 'google_link' ORDER BY seq")?;
+            Ok(s.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?)
+        })
+        .unwrap();
+    assert_eq!(actions, ["created", "deleted"]);
+}
+
+#[test]
+fn refusals_reconnect_and_backoff() {
+    let e = env(AppKind::Desktop, 47184, 47185);
+    e.set_desktop_client();
+    // Unticking calendar.app.created on Google's page: nothing is kept.
+    e.fake.lock().unwrap().next_scope = "openid email".into();
+    let (flow, page) = e.connect_flow("mine", vec![]);
+    assert!(page.contains("kept nothing"), "{page}");
+    assert!(matches!(oauth::status(e.st(), &flow, &e.me).unwrap(), oauth::FlowStatus::Failed { .. }));
+    assert!(e.fake.lock().unwrap().refresh.values().all(|revoked| *revoked), "the token is revoked");
+    assert!(oauth::take_confirmed(e.st(), &flow, &e.me).is_err());
+    // Cancelling on Google's page.
+    {
+        let mut f = e.fake.lock().unwrap();
+        f.next_scope = "openid email https://www.googleapis.com/auth/calendar.app.created".into();
+        f.deny = true;
+    }
+    let (_, page) = e.connect_flow("mine", vec![]);
+    assert!(page.contains("cancelled"), "{page}");
+    e.fake.lock().unwrap().deny = false;
+
+    let link = e.connect();
+    e.push_full(&link);
+    let cal_id = e.link(&link).calendar_id.unwrap();
+
+    // Google slows down: backoff, then it goes through.
+    e.edit("WEB-1", json!({"title": "Slow"}));
+    e.fake.lock().unwrap().rate_limit = 2;
+    let r = e.push_due();
+    assert_eq!((r[0].updated, r[0].stopped.clone()), (1, None), "{r:?}");
+    // Still slowed after every retry: the push stops and says so.
+    e.edit("WEB-1", json!({"title": "Slower"}));
+    e.fake.lock().unwrap().rate_limit = 100;
+    let r = e.push_due();
+    assert!(r[0].stopped.as_deref().unwrap().contains("slowing"), "{r:?}");
+    assert_eq!(e.link(&link).status, "active");
+    assert!(e.link(&link).last_error.unwrap().contains("slowing"));
+    e.fake.lock().unwrap().rate_limit = 0;
+    e.push_due();
+    assert!(e.link(&link).last_error.is_none());
+
+    // Access removed in Google: "Reconnect Google", calendar_id kept.
+    {
+        let mut f = e.fake.lock().unwrap();
+        for v in f.refresh.values_mut() {
+            *v = true;
+        }
+    }
+    e.st().access.lock().unwrap().clear();
+    e.edit("WEB-1", json!({"title": "After revoke"}));
+    let r = e.push_due();
+    assert!(r[0].stopped.as_deref().unwrap().starts_with("reconnect"), "{r:?}");
+    let l = e.link(&link);
+    assert_eq!(l.status, "reconnect");
+    assert_eq!(l.calendar_id.as_deref(), Some(cal_id.as_str()));
+    assert!(e.push_due().is_empty(), "a link waiting for Reconnect is not pushed");
+
+    // Reconnecting brings the same calendar up to date.
+    let link2 = e.connect();
+    assert_eq!(link2, link, "the same link");
+    let r = e.push_due();
+    assert!(r[0].full, "{r:?}");
+    assert_eq!(e.link(&link).calendar_id.as_deref(), Some(cal_id.as_str()));
+    assert!(summaries(&e.live_events(&link)).contains(&"WEB-1 After revoke".to_string()));
+    let calendars = e.fake.lock().unwrap().calendars.len();
+    assert_eq!(calendars, 1, "no second calendar");
+    // Reconnecting while connected revokes the token it replaces.
+    let before: Vec<String> =
+        e.fake.lock().unwrap().refresh.iter().filter(|(_, r)| !**r).map(|(t, _)| t.clone()).collect();
+    assert_eq!(before.len(), 1);
+    e.connect();
+    assert!(e.fake.lock().unwrap().refresh[&before[0]], "the previous token was revoked");
+}
+
+#[test]
+fn the_fence_and_a_calendar_deleted_in_google() {
+    let e = env(AppKind::Desktop, 47186, 47187);
+    e.set_desktop_client();
+    let link = e.connect();
+    e.push_full(&link);
+    let cal_id = e.link(&link).calendar_id.unwrap();
+    // Another copy took the calendar over: this link pauses.
+    let theirs = "crewline-fence: instance=0193-another-copy epoch=3:abc";
+    e.fake.lock().unwrap().calendars.get_mut(&cal_id).unwrap().description = theirs.into();
+    e.edit("WEB-1", json!({"title": "Edited here"}));
+    e.push_due();
+    let l = e.link(&link);
+    assert_eq!((l.status.as_str(), l.paused_reason.as_deref()), ("paused", Some("other_copy")));
+    assert!(!summaries(&e.live_events(&link)).iter().any(|s| s.contains("Edited here")), "never written over");
+    push::recheck_fences(&e.svc, e.st(), e.kind()).unwrap();
+    assert_eq!(e.link(&link).status, "paused");
+    // Once the fence is this copy's again (a restore made it the newest), it resumes.
+    let instance = e.svc.store().read(crewline_core::ops::file_info).unwrap().instance_id.unwrap();
+    e.fake.lock().unwrap().calendars.get_mut(&cal_id).unwrap().description =
+        push::fence_line(&instance, &(0, String::new()));
+    push::recheck_fences(&e.svc, e.st(), e.kind()).unwrap();
+    assert_eq!(e.link(&link).status, "active");
+    e.push_due();
+    assert!(summaries(&e.live_events(&link)).iter().any(|s| s.contains("Edited here")));
+
+    // The fence's rules.
+    let mine = (5, "n1".to_string());
+    assert_eq!(push::judge_fence(&push::fence_line("i", &mine), "i", &mine), push::Fence::Ours);
+    assert_eq!(push::judge_fence(&push::fence_line("i", &(4, "x".into())), "i", &mine), push::Fence::Older);
+    assert_eq!(push::judge_fence(&push::fence_line("i", &(6, "x".into())), "i", &mine), push::Fence::Other);
+    assert_eq!(push::judge_fence(&push::fence_line("i", &(5, "n2".into())), "i", &mine), push::Fence::Other);
+    assert_eq!(push::judge_fence(&push::fence_line("j", &mine), "i", &mine), push::Fence::Other);
+    assert_eq!(push::judge_fence("no fence", "i", &mine), push::Fence::Missing);
+
+    // A paused link's Disconnect only forgets the token here.
+    e.fake.lock().unwrap().calendars.get_mut(&cal_id).unwrap().description = theirs.into();
+    e.push_full(&link);
+    assert_eq!(e.link(&link).paused_reason.as_deref(), Some("other_copy"));
+    let out = push::disconnect(&e.svc, e.st(), e.kind(), &link, "disconnected").unwrap();
+    assert_eq!((out.events_removed, out.revoked), (0, false));
+    assert_eq!(e.fake.lock().unwrap().calendars[&cal_id].events.len(), 2, "events stay for the other copy");
+
+    // The calendar deleted in Google: the link pauses and offers to make it again.
+    let link = e.connect();
+    e.push_full(&link);
+    let cal2 = e.link(&link).calendar_id.unwrap();
+    e.fake.lock().unwrap().calendars.remove(&cal2);
+    e.push_full(&link);
+    let l = e.link(&link);
+    assert_eq!((l.status.as_str(), l.paused_reason.as_deref()), ("paused", Some("calendar_deleted")));
+    push::recreate(&e.svc, &link).unwrap();
+    let r = e.push_full(&link);
+    assert_eq!(r.inserted, 2, "{r:?}");
+    assert_ne!(e.link(&link).calendar_id.unwrap(), cal2);
+}
+
+#[test]
+fn a_server_callback_the_policy_and_the_domain() {
+    let e = env(AppKind::Server, 47188, 47189);
+    // A web client: plain http only on loopback; IPs and local names refused.
+    for bad in ["http://plan.example.com", "https://10.0.0.5", "https://crewline.local"] {
+        let err = google::set_client(
+            &e.svc,
+            &e.owner,
+            &e.dir,
+            &google::ClientInput {
+                kind: "web".into(),
+                client_id: Some(CLIENT_ID.into()),
+                client_secret: Some(CLIENT_SECRET.into()),
+                public_url: Some(bad.into()),
+                ..Default::default()
+            },
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("Google"), "{bad}: {err}");
+    }
+    google::set_client(
+        &e.svc,
+        &e.owner,
+        &e.dir,
+        &google::ClientInput {
+            kind: "web".into(),
+            json: Some(json!({"web": {"client_id": CLIENT_ID, "client_secret": CLIENT_SECRET}}).to_string()),
+            public_url: Some("http://127.0.0.1:47189".into()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    // Serve the routes, so Google's reply lands on /api/calendar/google/callback.
+    let l = e.rt.block_on(tokio::net::TcpListener::bind(("127.0.0.1", 47189))).unwrap();
+    let router = api::routes().with_state(e.app.clone());
+    e.rt.spawn(async move { axum::serve(l, router).await.unwrap() });
+
+    // The policy: "My tasks only" refuses projects.
+    e.svc.command(&e.owner, None, |w| cal::set_policy(w, "my_tasks", Some("example.com"))).unwrap();
+    let err = e.rt.block_on(oauth::start(&e.app, &e.me, "projects", vec![e.web.clone()])).err().unwrap();
+    assert!(err.to_string().contains("only My tasks"), "{err}");
+    e.svc.command(&e.owner, None, |w| cal::set_policy(w, "members_choose", Some("example.com"))).unwrap();
+    // An account outside the domain is refused, and nothing is kept.
+    e.fake.lock().unwrap().next_email = "asha@gmail.com".into();
+    let started = e.rt.block_on(oauth::start(&e.app, &e.me, "projects", vec![e.web.clone()])).unwrap();
+    assert!(started.auth_url.contains(&google::http::enc("http://127.0.0.1:47189/api/calendar/google/callback")));
+    let (_, loc, _) = fetch(&started.auth_url).unwrap();
+    let (_, _, page) = fetch(&loc.clone().unwrap()).unwrap();
+    assert!(page.contains("only Google accounts at example.com"), "{page}");
+    // The state is single-use.
+    let (_, _, page) = fetch(&loc.unwrap()).unwrap();
+    assert!(page.contains("expired or was already used"), "{page}");
+    // A Workspace account (hd claim) in the domain connects.
+    {
+        let mut f = e.fake.lock().unwrap();
+        f.next_email = "asha@northwind.example".into();
+        f.next_hd = Some("example.com".into());
+    }
+    let (flow, page) = e.connect_flow("projects", vec![e.web.clone()]);
+    assert!(page.contains("Go back to Crewline"), "{page}");
+    let link = e.confirm(&flow);
+    e.push_full(&link);
+    assert_eq!(e.live_events(&link).len(), 3, "all tasks in the project");
+
+    // Narrowed to "My tasks only": the project's other tasks leave Google.
+    e.svc.command(&e.owner, None, |w| cal::set_policy(w, "my_tasks", Some("example.com"))).unwrap();
+    push::apply_policy(&e.svc, e.st(), e.kind()).unwrap();
+    assert_eq!(e.link(&link).selection, "mine");
+    e.push_due();
+    assert_eq!(e.live_events(&link).len(), 2);
+
+    // Off: every link is disconnected, as Disconnect does.
+    e.svc.command(&e.owner, None, |w| cal::set_policy(w, "off", None)).unwrap();
+    let removed = push::apply_policy(&e.svc, e.st(), e.kind()).unwrap();
+    assert_eq!(removed, std::slice::from_ref(&link));
+    assert!(e.svc.store().read(|c| push::link(c, &link)).unwrap().is_none());
+    let err = e.rt.block_on(oauth::start(&e.app, &e.me, "mine", vec![])).err().unwrap();
+    assert!(err.to_string().contains("turned Google Calendar off"), "{err}");
+}

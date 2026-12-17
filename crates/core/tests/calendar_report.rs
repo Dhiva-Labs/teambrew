@@ -26,7 +26,13 @@ fn the_done_report_groups_and_measures_against_plan() {
         .command(&ws.owner, None, |w| {
             let web = project::create(
                 w,
-                &NewProject { key: "WEB".into(), name: "Website".into(), colour: None, description: None, status: None },
+                &NewProject {
+                    key: "WEB".into(),
+                    name: "Website".into(),
+                    colour: None,
+                    description: None,
+                    status: None,
+                },
             )?;
             let ops = project::create(
                 w,

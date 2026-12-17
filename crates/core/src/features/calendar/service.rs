@@ -449,6 +449,8 @@ pub fn project_for_import(c: &Connection, project_id: &str) -> Result<Map<String
 pub struct LinkInput<'a> {
     pub user_id: &'a str,
     pub google_email: &'a str,
+    /// The ID token's hd claim (a Google Workspace domain), if any.
+    pub google_hd: Option<&'a str>,
     pub selection: &'a str,
     pub projects: &'a [String],
     pub refresh_token_enc: &'a str,
@@ -492,8 +494,16 @@ pub fn link_save(w: &mut W<'_>, input: &LinkInput<'_>) -> Result<LinkSaved> {
             w.tx.execute(
                 "UPDATE google_link SET google_email = ?1, selection = ?2, projects = ?3, refresh_token = ?4,
                    status = 'active', paused_reason = NULL, last_error = NULL, check_requested = 1,
-                   last_seq = NULL, last_event_id = NULL, updated_at = ?5 WHERE id = ?6",
-                params![input.google_email, input.selection, projects, input.refresh_token_enc, w.at, id],
+                   last_seq = NULL, last_event_id = NULL, google_hd = ?7, updated_at = ?5 WHERE id = ?6",
+                params![
+                    input.google_email,
+                    input.selection,
+                    projects,
+                    input.refresh_token_enc,
+                    w.at,
+                    id,
+                    input.google_hd
+                ],
             )?;
             let mut changes = vec![];
             for (f, o, n) in [
@@ -516,8 +526,8 @@ pub fn link_save(w: &mut W<'_>, input: &LinkInput<'_>) -> Result<LinkSaved> {
             let id = crate::clock::new_id();
             w.tx.execute(
                 "INSERT INTO google_link (id, workspace_id, user_id, google_email, selection, projects, refresh_token,
-                   status, check_requested, created_at, updated_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'active', 1, ?8, ?8)",
+                   status, check_requested, created_at, updated_at, google_hd)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'active', 1, ?8, ?8, ?9)",
                 params![
                     id,
                     w.workspace_id,
@@ -526,7 +536,8 @@ pub fn link_save(w: &mut W<'_>, input: &LinkInput<'_>) -> Result<LinkSaved> {
                     input.selection,
                     projects,
                     input.refresh_token_enc,
-                    w.at
+                    w.at,
+                    input.google_hd
                 ],
             )?;
             w.event(

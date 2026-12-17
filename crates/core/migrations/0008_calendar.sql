@@ -42,6 +42,7 @@ CREATE TABLE google_link (
   workspace_id       TEXT NOT NULL REFERENCES workspace(id),
   user_id            TEXT NOT NULL REFERENCES user(id),
   google_email       TEXT NOT NULL,
+  google_hd          TEXT,              -- the ID token's hd claim, for the domain check
   calendar_id        TEXT,
   selection          TEXT NOT NULL,
   projects           TEXT NOT NULL DEFAULT '[]',
