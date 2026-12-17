@@ -35,16 +35,17 @@ pub const EDITABLE: &[&str] = &[
 /// The most people who can watch one task.
 const MAX_WATCHERS: usize = 100;
 
-/// A person who can be assigned to or watch a task: in this workspace, not
-/// deleted and not disabled. Owners, admins and members see every project;
-/// a guest only the projects they are a member of (plan, section 8).
-fn check_person(w: &W<'_>, uid: &str, project_id: &str) -> Result<()> {
+/// Why `uid` can't be assigned to or watch a task of `project_id`, if they
+/// can't: they must be in this workspace, not deleted and not disabled.
+/// Owners, admins and members see every project; a guest only the projects
+/// they are a member of (plan, section 8).
+pub(crate) fn person_problem(w: &W<'_>, uid: &str, project_id: &str) -> Result<Option<&'static str>> {
     let role: Option<String> = w
         .tx
         .query_row("SELECT role FROM user WHERE id = ?1 AND deleted_at IS NULL AND disabled = 0", [uid], |r| r.get(0))
         .optional()?;
     match role.as_deref() {
-        None => Err(invalid("that person is not in this workspace")),
+        None => Ok(Some("that person is not in this workspace")),
         Some("guest") => {
             let member: Option<i64> =
                 w.tx.query_row(
@@ -53,12 +54,16 @@ fn check_person(w: &W<'_>, uid: &str, project_id: &str) -> Result<()> {
                     |r| r.get(0),
                 )
                 .optional()?;
-            if member.is_none() {
-                return Err(invalid("that guest is not a member of this project"));
-            }
-            Ok(())
+            Ok(member.is_none().then_some("that guest is not a member of this project"))
         }
-        Some(_) => Ok(()),
+        Some(_) => Ok(None),
+    }
+}
+
+pub(crate) fn check_person(w: &W<'_>, uid: &str, project_id: &str) -> Result<()> {
+    match person_problem(w, uid, project_id)? {
+        Some(why) => Err(invalid(why)),
+        None => Ok(()),
     }
 }
 
@@ -152,20 +157,28 @@ fn set_field(w: &W<'_>, row: &mut Map<String, Value>, statuses: &[(String, Strin
             let pid = row["project_id"].as_str().unwrap_or_default().to_string();
             label::check_task_labels(w, &pid, v)?
         }
+        // Only a change is checked: a person removed later stays assigned
+        // (and watching) until someone changes it, and saving the rest of the
+        // task must not trip over them.
         "assignee_id" => match v {
             Value::Null => Value::Null,
             Value::String(uid) => {
-                check_person(w, uid, row["project_id"].as_str().unwrap_or_default())?;
+                if row.get("assignee_id").and_then(Value::as_str) != Some(uid.as_str()) {
+                    check_person(w, uid, row["project_id"].as_str().unwrap_or_default())?;
+                }
                 v.clone()
             }
             _ => return Err(invalid("assignee_id must be text or null")),
         },
         "watchers" => {
             let list = v.as_array().ok_or_else(|| invalid("watchers must be a list of person ids"))?;
+            let before: Vec<Value> = row.get("watchers").and_then(Value::as_array).cloned().unwrap_or_default();
             let mut out: Vec<Value> = Vec::new();
             for x in list {
                 let uid = x.as_str().ok_or_else(|| invalid("watchers must be a list of person ids"))?;
-                check_person(w, uid, row["project_id"].as_str().unwrap_or_default())?;
+                if !before.contains(x) {
+                    check_person(w, uid, row["project_id"].as_str().unwrap_or_default())?;
+                }
                 if !out.contains(x) {
                     out.push(x.clone());
                 }

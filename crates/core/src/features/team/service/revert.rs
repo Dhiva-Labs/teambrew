@@ -124,8 +124,16 @@ fn read_row(w: &W<'_>, e: &Ev) -> Result<Option<RowWithCols>> {
     Ok(fields::read(w.tx, &e.entity_type, &cols, &e.entity_id)?.map(|row| (cols, row)))
 }
 
-/// The project an event about this row belongs under now.
-fn project_of(e: &Ev, row: &Map<String, Value>) -> Option<String> {
+/// The project an event about this row belongs under now. A comment's is
+/// its task's, which may have moved since.
+fn project_of(w: &W<'_>, e: &Ev, row: &Map<String, Value>) -> Result<Option<String>> {
+    if e.entity_type == "comment" {
+        return super::comments::project_now(w, row);
+    }
+    Ok(project_of_row(e, row))
+}
+
+fn project_of_row(e: &Ev, row: &Map<String, Value>) -> Option<String> {
     if let Some(p) = row.get("project_id").and_then(Value::as_str) {
         return Some(p.to_string());
     }
@@ -230,7 +238,7 @@ fn set_deleted_row(w: &mut W<'_>, e: &Ev, deleted: bool) -> Result<()> {
     let new = if deleted { Value::String(w.at.clone()) } else { Value::Null };
     let changes = vec![Change { field: "deleted_at".into(), old: cur, new }];
     fields::apply(w.tx, &e.entity_type, &cols, &e.entity_id, &changes, &w.at)?;
-    let pid = project_of(e, &row);
+    let pid = project_of(w, e, &row)?;
     w.event(&e.entity_type, &e.entity_id, pid.as_deref(), if deleted { "deleted" } else { "restored" }, &changes)?;
     Ok(())
 }
@@ -246,11 +254,26 @@ fn remove(w: &mut W<'_>, e: &Ev) -> Result<()> {
     }
 }
 
-fn bring_back(w: &mut W<'_>, e: &Ev, whole_batch: bool) -> Result<()> {
+/// `restoring` holds the tasks this revert brings back, so a subtask may come
+/// back with its parent but never under a parent that stays deleted.
+fn bring_back(w: &mut W<'_>, e: &Ev, whole_batch: bool, restoring: &HashSet<String>) -> Result<()> {
     match e.entity_type.as_str() {
         // One event: as "Restore task" does, with the subtasks deleted with
-        // it. A whole batch restores each of its rows itself.
+        // it. A whole batch restores each of its rows itself, under the same
+        // rule: its parent must be live or come back in this batch.
         "task" if !whole_batch => task::restore(w, &e.entity_id),
+        "task" => {
+            let t = fields::read(w.tx, "task", fields::TASK, &e.entity_id)?.ok_or(Error::NotFound("task"))?;
+            if let Some(p) = t["parent_id"].as_str()
+                && !restoring.contains(p)
+            {
+                let parent = fields::read(w.tx, "task", fields::TASK, p)?;
+                if parent.is_none_or(|x| !x["deleted_at"].is_null()) {
+                    return Err(Error::Refused("Restore its parent task first".into()));
+                }
+            }
+            set_deleted_row(w, e, false)
+        }
         "project" => project::set_deleted(w, &e.entity_id, false),
         "user" => super::people::set_deleted(w, &e.entity_id, false),
         "label" => {
@@ -318,6 +341,56 @@ fn check_task_row(w: &W<'_>, id: &str, row: &Map<String, Value>, moving: &HashSe
     Ok(())
 }
 
+/// The entity's own rules for the values a revert puts back, as its edit
+/// command checks them. Values that are not changing are not checked.
+fn check_rules(w: &W<'_>, e: &Ev, row: &Map<String, Value>, new: &Map<String, Value>) -> Result<()> {
+    let changed = |f: &str| new.get(f).is_some_and(|v| row.get(f) != Some(v));
+    match e.entity_type.as_str() {
+        "task" => {
+            check_task_row(w, &e.entity_id, new, &HashSet::new())?;
+            if changed("assignee_id")
+                && let Some(uid) = new["assignee_id"].as_str()
+            {
+                task::check_person(w, uid, new["project_id"].as_str().unwrap_or_default())
+                    .map_err(|err| Error::Refused(format!("Reverting can't assign the task: {err}")))?;
+            }
+        }
+        "project" => {
+            if changed("key")
+                && let Some(k) = new["key"].as_str()
+            {
+                let taken: Option<String> = w
+                    .tx
+                    .query_row("SELECT id FROM project WHERE key = ?1 AND id <> ?2", [k, &e.entity_id], |r| r.get(0))
+                    .optional()?;
+                if taken.is_some() {
+                    return Err(Error::Conflict(format!("The key {k} is now used by another project")));
+                }
+            }
+        }
+        "label" => {
+            if changed("name")
+                && new.get("deleted_at").is_none_or(Value::is_null)
+                && let (Some(name), Some(pid)) = (new["name"].as_str(), new["project_id"].as_str())
+                && label::find_by_name(w, pid, name)?.is_some_and(|other| other != e.entity_id)
+            {
+                return Err(Error::Conflict(format!("This project already has a label called {name}")));
+            }
+        }
+        "user" => {
+            super::people::check_may_change(w, &e.entity_id)?;
+            if changed("email") && new.get("deleted_at").is_none_or(Value::is_null) {
+                super::people::clean_email(w, &new["email"], Some(&e.entity_id))?;
+            }
+        }
+        "comment" if changed("mentions") => {
+            super::comments::check_mentions(w, &ids(&new["mentions"]), &ids(&row["mentions"]))?;
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
 fn update_back(w: &mut W<'_>, e: &Ev) -> Result<()> {
     let Some((cols, row)) = read_row(w, e)? else { return Err(Error::NotFound("row")) };
     let mut new = row.clone();
@@ -333,6 +406,18 @@ fn update_back(w: &mut W<'_>, e: &Ev) -> Result<()> {
                 if !out.contains(x) {
                     out.push(x.clone());
                 }
+            }
+            if c.field == "watchers" {
+                // Only people who may still watch the task come back.
+                let pid = row["project_id"].as_str().unwrap_or_default().to_string();
+                let now = ids(&row["watchers"]);
+                let mut kept = Vec::new();
+                for x in out {
+                    if now.contains(&x) || task::person_problem(w, &x, &pid)?.is_none() {
+                        kept.push(x);
+                    }
+                }
+                out = kept;
             }
             if c.field == "labels" {
                 // Only labels still live in the task's project come back.
@@ -358,26 +443,13 @@ fn update_back(w: &mut W<'_>, e: &Ev) -> Result<()> {
         };
         new.insert(c.field.clone(), value);
     }
-    if e.entity_type == "task" {
-        check_task_row(w, &e.entity_id, &new, &HashSet::new())?;
-    }
-    if e.entity_type == "project"
-        && new["key"] != row["key"]
-        && let Some(k) = new["key"].as_str()
-    {
-        let taken: Option<String> =
-            w.tx.query_row("SELECT id FROM project WHERE key = ?1 AND id <> ?2", [k, &e.entity_id], |r| r.get(0))
-                .optional()?;
-        if taken.is_some() {
-            return Err(Error::Conflict(format!("The key {k} is now used by another project")));
-        }
-    }
+    check_rules(w, e, &row, &new)?;
     let changes = fields::diff(&cols, &row, &new);
     if changes.is_empty() {
         return Ok(());
     }
     fields::apply(w.tx, &e.entity_type, &cols, &e.entity_id, &changes, &w.at)?;
-    let pid = project_of(e, &new);
+    let pid = project_of(w, e, &new)?;
     w.event(&e.entity_type, &e.entity_id, pid.as_deref(), "reverted", &changes)?;
     // New planned dates push successors, as any date change does (contract,
     // docs/dev/SLICES.md); the pushes land in this same batch.
@@ -488,6 +560,18 @@ pub fn revert(w: &mut W<'_>, reference: &str, batch: bool, confirm: bool) -> Res
     evs.retain(|e| kind(e) != Kind::Move || moved_once.insert(e.entity_id.clone()));
     let moving: HashSet<String> = moved_once;
 
+    // Only its author changes a comment, a revert included.
+    for e in evs.iter().filter(|e| e.entity_type == "comment") {
+        if let Some(c) = fields::read(w.tx, "comment", fields::COMMENT, &e.entity_id)? {
+            super::comments::check_author(w, &c)?;
+        }
+    }
+    let restoring: HashSet<String> = evs
+        .iter()
+        .filter(|e| e.entity_type == "task" && kind(e) == Kind::Delete)
+        .map(|e| e.entity_id.clone())
+        .collect();
+
     let found = conflicts(w, &evs)?;
     if !found.is_empty() && !confirm {
         return Ok(RevertOutcome {
@@ -500,7 +584,7 @@ pub fn revert(w: &mut W<'_>, reference: &str, batch: bool, confirm: bool) -> Res
     for e in &evs {
         match kind(e) {
             Kind::Create | Kind::Restore => remove(w, e)?,
-            Kind::Delete => bring_back(w, e, batch)?,
+            Kind::Delete => bring_back(w, e, batch, &restoring)?,
             Kind::Move => move_back(w, e, &moving)?,
             Kind::Update => update_back(w, e)?,
         }

@@ -245,6 +245,20 @@ test('revert with the later-change warning, the audit page and export', async ({
   const res = await page.request.get(`/api/events/export?format=csv&type=task`);
   expect(res.headers()['content-type']).toContain('text/csv');
   expect(await res.text()).toContain('"reverted"');
+  // A failed export says so and saves nothing.
+  await page.route('**/api/events/export**', (r) =>
+    r.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ error: 'The workspace is not ready' }) }),
+  );
+  let saved = false;
+  const onDownload = () => {
+    saved = true;
+  };
+  page.on('download', onDownload);
+  await page.getByRole('button', { name: 'Export CSV' }).click();
+  await expect(page.getByRole('alert')).toContainText('The export failed: The workspace is not ready');
+  page.off('download', onDownload);
+  expect(saved).toBe(false);
+  await page.unroute('**/api/events/export**');
   await page.getByLabel('Made by AI').check();
   await expect(page.getByText('No events match these filters.')).toBeVisible();
 });

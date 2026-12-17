@@ -30,7 +30,21 @@ pub fn mentions(body: &str) -> Vec<String> {
     out
 }
 
-fn check_body(w: &W<'_>, body: &str) -> Result<(String, Value)> {
+/// Every id in `ids` that is not in `known` must be a person still in the
+/// workspace. A mention already in the comment may name someone removed
+/// since: it stays, and the comment can still be edited around it.
+pub(crate) fn check_mentions(w: &W<'_>, ids: &[String], known: &[String]) -> Result<()> {
+    for id in ids.iter().filter(|id| !known.contains(id)) {
+        let ok: Option<i64> =
+            w.tx.query_row("SELECT 1 FROM user WHERE id = ?1 AND deleted_at IS NULL", [id], |r| r.get(0)).optional()?;
+        if ok.is_none() {
+            return Err(invalid("A mentioned person is not in this workspace"));
+        }
+    }
+    Ok(())
+}
+
+fn check_body(w: &W<'_>, body: &str, known: &[String]) -> Result<(String, Value)> {
     let t = body.trim();
     if t.is_empty() {
         return Err(invalid("A comment can't be empty"));
@@ -39,21 +53,25 @@ fn check_body(w: &W<'_>, body: &str) -> Result<(String, Value)> {
         return Err(invalid(format!("A comment is at most {MAX_BODY} characters")));
     }
     let ids = mentions(t);
-    for id in &ids {
-        let ok: Option<i64> =
-            w.tx.query_row("SELECT 1 FROM user WHERE id = ?1 AND deleted_at IS NULL", [id], |r| r.get(0)).optional()?;
-        if ok.is_none() {
-            return Err(invalid("A mentioned person is not in this workspace"));
-        }
-    }
+    check_mentions(w, &ids, known)?;
     Ok((t.to_string(), Value::Array(ids.into_iter().map(Value::String).collect())))
+}
+
+/// The project a comment's events go under: its task's project now, since
+/// the task may have moved since the comment was written.
+pub(crate) fn project_now(w: &W<'_>, c: &Map<String, Value>) -> Result<Option<String>> {
+    let from_task: Option<String> = match c.get("task_id").and_then(Value::as_str) {
+        Some(t) => w.tx.query_row("SELECT project_id FROM task WHERE id = ?1", [t], |r| r.get(0)).optional()?,
+        None => None,
+    };
+    Ok(from_task.or_else(|| c.get("project_id").and_then(Value::as_str).map(str::to_string)))
 }
 
 fn load(w: &W<'_>, id: &str) -> Result<Map<String, Value>> {
     fields::read(w.tx, "comment", fields::COMMENT, id)?.ok_or(Error::NotFound("comment"))
 }
 
-fn check_author(w: &W<'_>, c: &Map<String, Value>) -> Result<()> {
+pub(crate) fn check_author(w: &W<'_>, c: &Map<String, Value>) -> Result<()> {
     if c["author_id"].as_str() != w.actor_id.as_deref() {
         return Err(Error::Refused("Only the person who wrote a comment can change it".into()));
     }
@@ -66,7 +84,7 @@ pub fn add(w: &mut W<'_>, task_id: &str, body: &str) -> Result<String> {
     if !task["deleted_at"].is_null() {
         return Err(Error::Refused("Restore the task before commenting on it".into()));
     }
-    let (body, mentioned) = check_body(w, body)?;
+    let (body, mentioned) = check_body(w, body, &[])?;
     let project_id = task["project_id"].as_str().unwrap_or_default().to_string();
     let mut row: Map<String, Value> =
         json!({ "project_id": project_id, "task_id": task_id, "body": body, "mentions": mentioned })
@@ -100,7 +118,11 @@ pub fn edit(w: &mut W<'_>, id: &str, body: &str) -> Result<()> {
         return Err(Error::Refused("That comment is deleted".into()));
     }
     check_author(w, &old)?;
-    let (body, mentioned) = check_body(w, body)?;
+    let known: Vec<String> = old["mentions"]
+        .as_array()
+        .map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect())
+        .unwrap_or_default();
+    let (body, mentioned) = check_body(w, body, &known)?;
     let mut new = old.clone();
     new.insert("body".into(), Value::String(body));
     new.insert("mentions".into(), mentioned);
@@ -109,8 +131,8 @@ pub fn edit(w: &mut W<'_>, id: &str, body: &str) -> Result<()> {
         return Ok(());
     }
     fields::apply(w.tx, "comment", fields::COMMENT, id, &changes, &w.at)?;
-    let pid = old["project_id"].as_str().unwrap_or_default().to_string();
-    w.event("comment", id, Some(&pid), "updated", &changes)?;
+    let pid = project_now(w, &old)?;
+    w.event("comment", id, pid.as_deref(), "updated", &changes)?;
     Ok(())
 }
 
@@ -123,8 +145,8 @@ pub fn delete(w: &mut W<'_>, id: &str) -> Result<()> {
     check_author(w, &old)?;
     let changes = vec![Change { field: "deleted_at".into(), old: Value::Null, new: Value::String(w.at.clone()) }];
     fields::apply(w.tx, "comment", fields::COMMENT, id, &changes, &w.at)?;
-    let pid = old["project_id"].as_str().unwrap_or_default().to_string();
-    w.event("comment", id, Some(&pid), "deleted", &changes)?;
+    let pid = project_now(w, &old)?;
+    w.event("comment", id, pid.as_deref(), "deleted", &changes)?;
     Ok(())
 }
 

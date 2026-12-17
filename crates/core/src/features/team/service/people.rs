@@ -46,7 +46,7 @@ fn check_colour(c: &str) -> Result<()> {
 
 /// An optional email: empty means none. Checked loosely (one @, a dot after
 /// it, no spaces) and unique among people in the workspace.
-fn clean_email(w: &W<'_>, v: &Value, except: Option<&str>) -> Result<Value> {
+pub(crate) fn clean_email(w: &W<'_>, v: &Value, except: Option<&str>) -> Result<Value> {
     let s = match v {
         Value::Null => return Ok(Value::Null),
         Value::String(s) => s.trim(),
@@ -72,6 +72,19 @@ fn clean_email(w: &W<'_>, v: &Value, except: Option<&str>) -> Result<Value> {
         return Err(Error::Conflict(format!("Someone in this workspace already has the email {s}")));
     }
     Ok(Value::String(s.to_string()))
+}
+
+/// These routes are for people without sign-in. An account that signs in
+/// (or the owner) is changed only by its own holder, in Settings.
+pub(crate) fn check_may_change(w: &W<'_>, id: &str) -> Result<()> {
+    let found: Option<(bool, String)> =
+        w.tx.query_row("SELECT can_sign_in, role FROM user WHERE id = ?1", [id], |r| Ok((r.get(0)?, r.get(1)?)))
+            .optional()?;
+    let Some((signs_in, role)) = found else { return Err(Error::NotFound("person")) };
+    if (signs_in || role == "owner") && w.actor_id.as_deref() != Some(id) {
+        return Err(Error::Refused("This person signs in; only they can change their own details".into()));
+    }
+    Ok(())
 }
 
 pub(crate) fn load(w: &W<'_>, id: &str) -> Result<Map<String, Value>> {
@@ -127,6 +140,7 @@ pub fn update(w: &mut W<'_>, id: &str, patch: &Map<String, Value>) -> Result<()>
     if !old["deleted_at"].is_null() {
         return Err(Error::Refused("Restore this person before editing them".into()));
     }
+    check_may_change(w, id)?;
     let mut new = old.clone();
     for (k, v) in patch {
         let value = match k.as_str() {
@@ -163,6 +177,10 @@ pub fn set_deleted(w: &mut W<'_>, id: &str, deleted: bool) -> Result<()> {
         if w.actor_id.as_deref() == Some(id) {
             return Err(Error::Refused("You can't remove yourself".into()));
         }
+    }
+    let signs_in: bool = w.tx.query_row("SELECT can_sign_in FROM user WHERE id = ?1", [id], |r| r.get(0))?;
+    if signs_in {
+        return Err(Error::Refused("Someone who signs in is removed or brought back in Settings, not here".into()));
     }
     if old["deleted_at"].is_null() != deleted {
         return Ok(());

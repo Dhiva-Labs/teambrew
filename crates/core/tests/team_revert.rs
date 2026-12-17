@@ -3,12 +3,13 @@
 
 mod common;
 
+use crewline_core::Error;
+use crewline_core::features::team::service::{board, comments, people};
 use crewline_core::features::team::{self, RevertOutcome};
 use crewline_core::service::label::{self, NewLabel};
 use crewline_core::service::project::{self, NewProject};
 use crewline_core::service::task::{self, NewTask};
 use crewline_core::service::{Actor, Service, Via, query};
-use crewline_core::{Error, features::team::service::people};
 use serde_json::{Map, json};
 
 fn proj(svc: &Service, a: &Actor, key: &str) -> String {
@@ -276,4 +277,180 @@ fn the_board_places_a_card_between_two_cards_that_share_a_key() {
     let s2 = new_task(svc, a, &p, "One, second part", json!({"parent_id": t1}));
     let subs: Vec<String> = order().into_iter().filter(|x| *x == s1 || *x == s2).collect();
     assert_eq!(subs, vec![s1, s2]);
+}
+
+fn person(svc: &Service, a: &Actor, name: &str, email: Option<&str>) -> String {
+    svc.command(a, None, |w| {
+        people::create(w, &people::NewPerson { name: name.into(), email: email.map(str::to_string), colour: None })
+    })
+    .unwrap()
+}
+
+fn deleted(svc: &Service, t: &str) -> bool {
+    svc.store().read(|c| query::task(c, t)).unwrap().deleted_at.is_some()
+}
+
+#[test]
+fn a_batch_revert_never_restores_a_subtask_under_a_deleted_parent() {
+    let ws = common::workspace();
+    let (svc, a) = (&ws.svc, &ws.owner);
+    let p = proj(svc, a, "WEB");
+    let top = new_task(svc, a, &p, "Launch", json!({}));
+    let s1 = new_task(svc, a, &p, "Pages", json!({"parent_id": top}));
+    let s1a = new_task(svc, a, &p, "Home page", json!({"parent_id": s1}));
+    svc.command(a, None, |w| task::delete(w, &s1)).unwrap();
+    let (_, s1_deleted) = last_event(svc);
+    svc.command(a, None, |w| task::delete(w, &top)).unwrap();
+
+    let before = count(svc);
+    for batch in [false, true] {
+        let e = svc.command(a, None, |w| team::revert(w, &s1_deleted, batch, true)).err().unwrap();
+        assert!(matches!(&e, Error::Refused(m) if m.contains("parent")), "batch {batch}: {e:?}");
+    }
+    assert_eq!(count(svc), before, "a refused revert writes nothing");
+    assert!(deleted(svc, &s1) && deleted(svc, &s1a));
+
+    // With the parent back, the batch comes back whole.
+    svc.command(a, None, |w| task::restore(w, &top)).unwrap();
+    let out = revert(svc, a, &s1_deleted, true, true);
+    assert!(out.reverted, "{out:?}");
+    assert!(!deleted(svc, &s1) && !deleted(svc, &s1a));
+}
+
+#[test]
+fn a_revert_keeps_each_entitys_own_rules() {
+    let ws = common::workspace();
+    let (svc, a) = (&ws.svc, &ws.owner);
+    let me = a.user_id.clone().unwrap();
+    let p = proj(svc, a, "WEB");
+
+    // Label names stay unique in the project.
+    let bug = svc.command(a, None, |w| label::create(w, &p, &NewLabel { name: "Bug".into(), colour: None })).unwrap();
+    svc.command(a, None, |w| label::update(w, &bug, json!({"name": "Defect"}).as_object().unwrap())).unwrap();
+    let (_, renamed) = last_event(svc);
+    svc.command(a, None, |w| label::create(w, &p, &NewLabel { name: "Bug".into(), colour: None })).unwrap();
+    let e = svc.command(a, None, |w| team::revert(w, &renamed, false, true)).err().unwrap();
+    assert!(matches!(&e, Error::Conflict(m) if m.contains("label called Bug")), "{e:?}");
+
+    // A removed person is not assigned again, nor put back as a watcher.
+    let bea = person(svc, a, "Bea", None);
+    let t = new_task(svc, a, &p, "Copy", json!({"assignee_id": bea, "watchers": [bea, me]}));
+    patch(svc, a, &t, json!({"assignee_id": null, "watchers": [me]}));
+    let (_, cleared) = last_event(svc);
+    svc.command(a, None, |w| people::set_deleted(w, &bea, true)).unwrap();
+    let e = svc.command(a, None, |w| team::revert(w, &cleared, false, true)).err().unwrap();
+    assert!(matches!(&e, Error::Refused(m) if m.contains("not in this workspace")), "{e:?}");
+    let now = svc.store().read(|c| query::task(c, &t)).unwrap();
+    assert!(now.assignee_id.is_none());
+    let t2 = new_task(svc, a, &p, "Images", json!({}));
+    let cy = person(svc, a, "Cy", None);
+    patch(svc, a, &t2, json!({"watchers": [cy, me]}));
+    patch(svc, a, &t2, json!({"watchers": [me]}));
+    let (_, unwatched) = last_event(svc);
+    svc.command(a, None, |w| people::set_deleted(w, &cy, true)).unwrap();
+    let out = revert(svc, a, &unwatched, false, true);
+    assert!(!out.reverted, "{out:?}");
+    assert_eq!(svc.store().read(|c| query::task(c, &t2)).unwrap().watchers, json!([me]));
+
+    // Emails stay unique among people.
+    let tom = person(svc, a, "Tom", Some("tom@example.com"));
+    svc.command(a, None, |w| people::update(w, &tom, json!({"email": "tom@example.org"}).as_object().unwrap()))
+        .unwrap();
+    let (_, moved_email) = last_event(svc);
+    person(svc, a, "Other Tom", Some("tom@example.com"));
+    let e = svc.command(a, None, |w| team::revert(w, &moved_email, false, true)).err().unwrap();
+    assert!(matches!(&e, Error::Conflict(m) if m.contains("tom@example.com")), "{e:?}");
+}
+
+#[test]
+fn a_removed_person_never_blocks_watching_or_editing_a_comment() {
+    let ws = common::workspace();
+    let (svc, a) = (&ws.svc, &ws.owner);
+    let me = a.user_id.clone().unwrap();
+    let p = proj(svc, a, "WEB");
+    let cy = person(svc, a, "Cy", None);
+    let zed = person(svc, a, "Zed", None);
+    let dee = person(svc, a, "Dee", None);
+    let t = new_task(svc, a, &p, "Copy", json!({"assignee_id": cy}));
+    svc.command(a, None, |w| board::set_watching(w, &t, &cy, true)).unwrap();
+    let c = svc.command(a, None, |w| comments::add(w, &t, &format!("hi <@{cy}>"))).unwrap();
+    svc.command(a, None, |w| people::set_deleted(w, &cy, true)).unwrap();
+    svc.command(a, None, |w| people::set_deleted(w, &zed, true)).unwrap();
+
+    svc.command(a, None, |w| board::set_watching(w, &t, &me, true)).unwrap();
+    svc.command(a, None, |w| board::set_watching(w, &t, &dee, true)).unwrap();
+    svc.command(a, None, |w| board::set_watching(w, &t, &me, false)).unwrap();
+    assert_eq!(svc.store().read(|c| query::task(c, &t)).unwrap().watchers, json!([cy, dee]));
+    // Saving the task with its removed assignee unchanged is fine; assigning
+    // a removed person is not.
+    patch(svc, a, &t, json!({"assignee_id": cy, "title": "Copy, final"}));
+    let e = svc.command(a, None, |w| task::update(w, &t, json!({"assignee_id": zed}).as_object().unwrap())).err();
+    assert!(e.is_some());
+    let e = svc.command(a, None, |w| board::set_watching(w, &t, &zed, true)).err();
+    assert!(e.is_some(), "a removed person can't start watching");
+    svc.command(a, None, |w| board::set_watching(w, &t, &cy, false)).unwrap();
+
+    // The comment keeps its mention; a new one must be someone still here.
+    svc.command(a, None, |w| comments::edit(w, &c, &format!("hi <@{cy}>, see above"))).unwrap();
+    let e = svc.command(a, None, |w| comments::edit(w, &c, &format!("hi <@{cy}> <@{zed}>"))).err().unwrap();
+    assert!(matches!(&e, Error::Invalid(m) if m.contains("mentioned")), "{e:?}");
+}
+
+#[test]
+fn comment_events_follow_their_task_and_only_the_author_reverts_them() {
+    let ws = common::workspace();
+    let (svc, a) = (&ws.svc, &ws.owner);
+    let aa = proj(svc, a, "AA");
+    let bb = proj(svc, a, "BB");
+    let t = new_task(svc, a, &aa, "Copy", json!({}));
+    let c = svc.command(a, None, |w| comments::add(w, &t, "first")).unwrap();
+    let (_, commented) = last_event(svc);
+    svc.command(a, None, |w| task::move_to_project(w, &t, &bb)).unwrap();
+    let last_project = || -> Option<String> {
+        svc.store()
+            .read(|c| {
+                Ok(c.query_row("SELECT project_id FROM activity_event ORDER BY seq DESC LIMIT 1", [], |r| r.get(0))?)
+            })
+            .unwrap()
+    };
+    svc.command(a, None, |w| comments::edit(w, &c, "second")).unwrap();
+    assert_eq!(last_project().as_deref(), Some(bb.as_str()));
+    let (_, edited) = last_event(svc);
+
+    // Someone else can't revert the author's comment or its edit.
+    let mei = person(svc, a, "Mei", None);
+    let as_mei = Actor { user_id: Some(mei), via: Via::Web, agent: None };
+    for ev in [&commented, &edited] {
+        let e = svc.command(&as_mei, None, |w| team::revert(w, ev, false, true)).err().unwrap();
+        assert!(matches!(&e, Error::Refused(m) if m.contains("wrote")), "{e:?}");
+    }
+    let out = revert(svc, a, &edited, false, true);
+    assert!(out.reverted);
+    assert_eq!(last_project().as_deref(), Some(bb.as_str()));
+    svc.command(a, None, |w| comments::delete(w, &c)).unwrap();
+    assert_eq!(last_project().as_deref(), Some(bb.as_str()));
+}
+
+#[test]
+fn people_routes_leave_sign_in_accounts_to_their_holders() {
+    let ws = common::workspace();
+    let (svc, a) = (&ws.svc, &ws.owner);
+    let owner = a.user_id.clone().unwrap();
+    let mei = person(svc, a, "Mei", None);
+    let as_mei = Actor { user_id: Some(mei.clone()), via: Via::Web, agent: None };
+    let e = svc
+        .command(&as_mei, None, |w| people::update(w, &owner, json!({"email": "x@y.z"}).as_object().unwrap()))
+        .err()
+        .unwrap();
+    assert!(matches!(e, Error::Refused(_)), "{e:?}");
+    // The owner edits their own row.
+    svc.command(a, None, |w| people::update(w, &owner, json!({"email": "me@example.com"}).as_object().unwrap()))
+        .unwrap();
+    // A person who signs in is neither edited nor removed here by someone else.
+    let sam = person(svc, a, "Sam", None);
+    svc.store().write(|tx| Ok(tx.execute("UPDATE user SET can_sign_in = 1 WHERE id = ?1", [&sam])?)).unwrap();
+    let e = svc.command(a, None, |w| people::update(w, &sam, json!({"name": "Samuel"}).as_object().unwrap())).err();
+    assert!(matches!(e, Some(Error::Refused(_))), "{e:?}");
+    let e = svc.command(a, None, |w| people::set_deleted(w, &sam, true)).err();
+    assert!(matches!(e, Some(Error::Refused(_))), "{e:?}");
 }

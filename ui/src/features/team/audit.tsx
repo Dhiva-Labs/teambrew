@@ -38,7 +38,7 @@ function query(f: Filter): string {
 const DOWN = <path d="M12 4v12M6 11l6 6 6-6M4 20h16" />;
 
 export function AuditPage() {
-  const { version, projects } = useStore();
+  const { version, projects, setError } = useStore();
   const { all: people } = usePeople();
   const names = useNames(null);
   const [f, setF] = useState<Filter>(readFilter);
@@ -68,7 +68,20 @@ export function AuditPage() {
   };
 
   const download = async (format: 'csv' | 'jsonl') => {
-    const res = await fetch(`/api/events/export?format=${format}${qs ? `&${qs}` : ''}`);
+    let res: Response;
+    try {
+      res = await fetch(`/api/events/export?format=${format}${qs ? `&${qs}` : ''}`);
+    } catch (e) {
+      setError(`The export failed: ${e instanceof Error ? e.message : String(e)}`);
+      return;
+    }
+    if (!res.ok) {
+      // Never save an error body as if it were the log.
+      const body = await res.json().catch(() => null);
+      setError(`The export failed: ${(body && body.error) || `request failed (${res.status})`}`);
+      return;
+    }
+    setError(null);
     const blob = await res.blob();
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
