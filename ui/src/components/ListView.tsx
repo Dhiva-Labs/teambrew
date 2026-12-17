@@ -26,8 +26,6 @@ function ordered(tasks: Task[]): { t: Task; depth: number }[] {
 
 export function ListView({ project, newTaskSignal }: { project: Project; newTaskSignal: number }) {
   const [showDeleted, setShowDeleted] = useState(false);
-  const [statusFilter, setStatusFilter] = useState('');
-  const [labelFilter, setLabelFilter] = useState('');
   const { data: tasks } = useFetch<Task[]>(`/api/projects/${project.id}/tasks${showDeleted ? '?deleted=1' : ''}`);
   const { data: labels } = useFetch<Label[]>(`/api/projects/${project.id}/labels`);
   const [title, setTitle] = useState('');
@@ -40,12 +38,7 @@ export function ListView({ project, newTaskSignal }: { project: Project; newTask
   }, [newTaskSignal]);
 
   const labelMap = useMemo(() => new Map((labels ?? []).map((l) => [l.id, l])), [labels]);
-  const rows = useMemo(() => {
-    const all = ordered(tasks ?? []);
-    return all.filter(
-      ({ t }) => (!statusFilter || t.status === statusFilter) && (!labelFilter || t.labels.includes(labelFilter)),
-    );
-  }, [tasks, statusFilter, labelFilter]);
+  const rows = useMemo(() => ordered(tasks ?? []), [tasks]);
 
   // j / k / Enter move through the list.
   useEffect(() => {
@@ -82,25 +75,6 @@ export function ListView({ project, newTaskSignal }: { project: Project; newTask
         <button type="submit" className="btn primary">Add task</button>
       </form>
       <div className="toolbar">
-        <span className="toolbar-title">Filter</span>
-        <label className="select">
-          <span className="sr">Status</span>
-          <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
-            <option value="">Status: all</option>
-            {project.statuses.map((s) => (
-              <option key={s.id} value={s.id}>Status: {s.name}</option>
-            ))}
-          </select>
-        </label>
-        <label className="select">
-          <span className="sr">Label</span>
-          <select value={labelFilter} onChange={(e) => setLabelFilter(e.target.value)}>
-            <option value="">Label: any</option>
-            {(labels ?? []).filter((l) => !l.deleted_at).map((l) => (
-              <option key={l.id} value={l.id}>Label: {l.name}</option>
-            ))}
-          </select>
-        </label>
         <label className="check">
           <input type="checkbox" checked={showDeleted} onChange={(e) => setShowDeleted(e.target.checked)} />
           Show deleted
@@ -184,7 +158,7 @@ export function ListView({ project, newTaskSignal }: { project: Project; newTask
             })}
           </tbody>
         </table>
-        {tasks && rows.length === 0 && <p className="muted pad">No tasks {statusFilter || labelFilter ? 'match these filters' : 'yet. Add the first one above'}.</p>}
+        {tasks && rows.length === 0 && <p className="muted pad">No tasks yet. Add the first one above.</p>}
       </div>
       <p className="note">
         <strong>Actual against plan.</strong> Finished is the result date, set when a task moves to a done status; you

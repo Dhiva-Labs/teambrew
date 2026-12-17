@@ -9,7 +9,7 @@
   "homepage": "https://dhivalabs.com",
   "scripts": {
     "start": "electron .",
-    "test": "node --test test/",
+    "test": "node --test \"test/*.test.js\"",
     "dist": "electron-builder --linux deb --config ../packaging/electron-builder.yml"
   },
   "devDependencies": {

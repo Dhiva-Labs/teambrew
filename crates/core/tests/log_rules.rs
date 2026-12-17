@@ -361,6 +361,59 @@ fn a_cross_project_move_shows_in_both_feeds() {
 }
 
 #[test]
+fn a_deleted_subtask_moves_with_its_parent_and_restores_there() {
+    let ws = common::workspace();
+    let (web, app) = ws
+        .svc
+        .command(&ws.owner, None, |w| {
+            let a = project::create(
+                w,
+                &NewProject {
+                    key: "WEB".into(),
+                    name: "Website".into(),
+                    colour: None,
+                    description: None,
+                    status: None,
+                },
+            )?;
+            let b = project::create(
+                w,
+                &NewProject {
+                    key: "APP".into(),
+                    name: "Mobile app".into(),
+                    colour: None,
+                    description: None,
+                    status: None,
+                },
+            )?;
+            Ok((a, b))
+        })
+        .unwrap();
+    let (parent, sub) = ws
+        .svc
+        .command(&ws.owner, None, |w| {
+            let p = task::create(w, &web, &NewTask { title: "Store listing".into(), rest: Map::new() })?;
+            let s = task::create(
+                w,
+                &web,
+                &NewTask { title: "Old draft".into(), rest: json!({"parent_id": p}).as_object().unwrap().clone() },
+            )?;
+            Ok((p, s))
+        })
+        .unwrap();
+    ws.svc.command(&ws.owner, None, |w| task::delete(w, &sub)).unwrap();
+    ws.svc.command(&ws.owner, None, |w| task::move_to_project(w, &parent, &app)).unwrap();
+    let store = ws.svc.store();
+    let moved_sub = store.read(|c| query::task(c, &sub)).unwrap();
+    assert_eq!(moved_sub.project_id, app, "the deleted subtask moved with its parent");
+    assert!(moved_sub.deleted_at.is_some(), "and is still deleted");
+    ws.svc.command(&ws.owner, None, |w| task::restore(w, &sub)).unwrap();
+    let restored = store.read(|c| query::task(c, &sub)).unwrap();
+    assert_eq!((restored.project_id.as_str(), restored.parent_id.as_deref()), (app.as_str(), Some(parent.as_str())));
+    assert!(restored.deleted_at.is_none());
+}
+
+#[test]
 fn a_retried_request_is_applied_once() {
     let ws = common::workspace();
     let make = |w: &mut crewline_core::service::W<'_>| {

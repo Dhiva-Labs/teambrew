@@ -352,11 +352,10 @@ pub fn move_to_project(w: &mut W<'_>, id: &str, to_project: &str) -> Result<()> 
     let target_statuses = project::statuses(&target);
     let source_statuses = project::statuses(&project::load(w, &from_project)?);
 
+    // Deleted subtasks move too, still deleted, so a later restore puts them
+    // back under their parent in the project it now lives in.
     for tid in with_descendants(w, id)? {
         let old = load(w, &tid)?;
-        if !old["deleted_at"].is_null() {
-            continue; // deleted subtasks stay behind
-        }
         let mut new = old.clone();
         new.insert("project_id".into(), Value::String(to_project.to_string()));
         new.insert("number".into(), Value::from(next_number(w, to_project)?));

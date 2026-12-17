@@ -27,7 +27,7 @@ Toolchains: Rust 1.90+ and Node 24.
 
 ```bash
 npm --prefix ui ci && npm --prefix ui run build    # the UI, embedded by the next step
-cargo test                                         # 30 Rust tests: log, processes, upgrades, listener
+cargo test                                         # 31 Rust tests: log, processes, upgrades, listener
 npm --prefix ui run test:e2e                       # Playwright: Chromium, Firefox, WebKit
 ./scripts/build-static.sh                          # static crewline -> desktop/resources/
 npm --prefix desktop ci && npm --prefix desktop run dist   # the dev .deb in desktop/dist/
