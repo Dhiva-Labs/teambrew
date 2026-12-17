@@ -60,6 +60,16 @@ pub fn is_open(_method: &Method, _path: &str) -> bool {
     false
 }
 
+/// Paths a server's guard must answer without a session (hook for the
+/// server slice's guard): the iCal feed, which carries its own secret and
+/// never challenges or redirects (section 8), and Google's callback, which
+/// carries a single-use state bound to the person who started (section 10).
+pub fn is_open_on_server(method: &Method, path: &str) -> bool {
+    *method == Method::GET
+        && ((path.starts_with("/feed/") && path.ends_with(".ics") && path[6..].len() > 4 && !path[6..].contains('/'))
+            || path == "/api/calendar/google/callback")
+}
+
 /// Tables this slice adds that are not content tables (never logged).
 pub const NOT_CONTENT: &[&str] =
     &["feed_token", "google_client", "google_link", "google_event", "google_calendar_kept"];
@@ -123,4 +133,20 @@ pub fn after_restore(app: &App) -> crate::Result<()> {
     google::push::request_check_all(&svc)?;
     app.slices.calendar.google.kick.notify_one();
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn open_paths_on_a_server() {
+        assert!(is_open_on_server(&Method::GET, "/feed/abc.ics"));
+        assert!(is_open_on_server(&Method::GET, "/api/calendar/google/callback"));
+        assert!(!is_open_on_server(&Method::POST, "/feed/abc.ics"));
+        assert!(!is_open_on_server(&Method::GET, "/feed/.ics"));
+        assert!(!is_open_on_server(&Method::GET, "/feed/a/b.ics"));
+        assert!(!is_open_on_server(&Method::GET, "/api/calendar/feeds"));
+        assert!(!is_open(&Method::GET, "/feed/abc.ics"), "the desktop listener keeps feeds closed");
+    }
 }
