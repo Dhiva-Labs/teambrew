@@ -93,19 +93,28 @@ pub fn produce_in_transaction(
     out
 }
 
+/// Streams the snapshot on its own read-only connection, never one of the
+/// store's pooled readers, so a device that reads slowly can't hold up the
+/// authority's other reads. At most [`super::MAX_SNAPSHOTS`] stream at once.
 pub async fn handler(State(app): State<Arc<App>>, caller: DeviceCaller) -> Result<Response, SyncError> {
     let svc = service(&app)?;
+    let permit = super::settings(&app)
+        .snapshots
+        .clone()
+        .try_acquire_owned()
+        .map_err(|_| SyncError::unavailable("The team is sending other offline copies; trying again shortly."))?;
+    let conn = crate::db::connect(svc.store().path()).map_err(SyncError::from)?;
+    conn.pragma_update(None, "query_only", "ON").map_err(SyncError::from)?;
     let (tx, rx) = tokio::sync::mpsc::channel::<String>(64);
     let caller: Caller = caller.0;
     tokio::task::spawn_blocking(move || {
-        let out = svc.store().read(|c| {
-            produce_in_transaction(c, &caller, &mut |line| match serde_json::to_string(line) {
-                Ok(mut s) => {
-                    s.push('\n');
-                    tx.blocking_send(s).is_ok()
-                }
-                Err(_) => false,
-            })
+        let _permit = permit;
+        let out = produce_in_transaction(&conn, &caller, &mut |line| match serde_json::to_string(line) {
+            Ok(mut s) => {
+                s.push('\n');
+                tx.blocking_send(s).is_ok()
+            }
+            Err(_) => false,
         });
         if let Err(e) = out {
             eprintln!("crewline: snapshot stopped: {e}");

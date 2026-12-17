@@ -62,7 +62,13 @@ pub struct Settings {
     credentials: RwLock<Option<Arc<dyn Credentials>>>,
     protocols: RwLock<ProtocolRange>,
     page_size: AtomicUsize,
+    /// Snapshots streaming at once. Each holds its own connection and read
+    /// transaction for as long as the device reads, so they are capped.
+    pub(crate) snapshots: Arc<tokio::sync::Semaphore>,
 }
+
+/// How many snapshots an authority streams at once; more answer 503.
+pub const MAX_SNAPSHOTS: usize = 4;
 
 impl Default for Settings {
     fn default() -> Settings {
@@ -70,6 +76,7 @@ impl Default for Settings {
             credentials: RwLock::new(None),
             protocols: RwLock::new(ProtocolRange::served()),
             page_size: AtomicUsize::new(pull::PAGE_SIZE),
+            snapshots: Arc::new(tokio::sync::Semaphore::new(MAX_SNAPSHOTS)),
         }
     }
 }
