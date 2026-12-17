@@ -49,6 +49,9 @@ export type AuditEvent = LogEvent & {
   reverted_by_batch: string | null;
 };
 
+/** GET /api/events/batches: what else a batch holds. */
+export type BatchInfo = { total: number; events: AuditEvent[] };
+
 export type Conflict = {
   event_seq: number;
   entity_type: string;

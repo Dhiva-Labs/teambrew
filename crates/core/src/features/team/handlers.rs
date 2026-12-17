@@ -269,6 +269,26 @@ pub async fn audit(State(app): State<Arc<App>>, Query(f): Query<AuditFilter>) ->
 }
 
 #[derive(Deserialize)]
+pub struct BatchQuery {
+    /// Batch ids, separated by commas.
+    #[serde(default)]
+    ids: String,
+}
+
+/// GET /api/events/batches?ids=a,b: what else each batch changed.
+pub async fn batches(State(app): State<Arc<App>>, Query(q): Query<BatchQuery>) -> ApiResult {
+    let ids: Vec<String> = q
+        .ids
+        .split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && s.len() <= 64)
+        .take(query::MAX_BATCHES)
+        .map(str::to_string)
+        .collect();
+    to_json(read(&app, move |c| query::batches(c, &ids)).await?)
+}
+
+#[derive(Deserialize)]
 pub struct ExportQuery {
     #[serde(default)]
     format: Option<String>,

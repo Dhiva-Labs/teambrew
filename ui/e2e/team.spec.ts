@@ -292,3 +292,65 @@ test('live updates reach other windows without a reload', async ({ page, context
   expect(head).toBe('no');
   await other.close();
 });
+
+test('a task History reverts its whole batch, other tasks included', async ({ page, browserName }) => {
+  const b = B(browserName);
+  await ensureSetup(page);
+  await newProject(page, `Batch test ${b}`, `BT${b}`);
+  await addTask(page, 'Pricing page');
+  await page.getByRole('link', { name: 'Pricing page', exact: true }).click();
+  await page.getByLabel('New subtask title').fill('Pricing table');
+  await page.getByRole('button', { name: 'Add subtask' }).click();
+  await expect(page.getByRole('link', { name: 'Pricing table', exact: true })).toBeVisible();
+
+  // Deleting the parent deletes the subtask in the same batch. The parent's
+  // History shows only its own event, and says what else the batch did.
+  await page.getByRole('button', { name: 'Delete task and its subtasks' }).click();
+  await expect(page.getByRole('button', { name: 'Restore task' })).toBeVisible();
+  const deleted = history(page).locator('.event[data-action="deleted"]');
+  await expect(deleted.locator('.same-batch')).toContainText(`BT${b}-2`);
+  await expect(deleted.locator('.same-batch')).toContainText('Pricing table');
+  await deleted.getByRole('button', { name: 'Revert batch' }).click();
+  await expect(page.getByRole('button', { name: 'Delete task and its subtasks' })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Pricing table', exact: true })).toBeVisible();
+  // Two restored events, in one new batch; the log was only added to.
+  const restored = history(page).locator('.event[data-action="restored"]');
+  await expect(restored).toHaveCount(1);
+  await expect(restored.locator('.same-batch')).toContainText('Pricing table');
+  await expect(history(page).locator('.event[data-action="deleted"]')).toHaveCount(1);
+});
+
+test('a notification kind turned off sends nothing until it is on again', async ({ page, browserName }) => {
+  const b = B(browserName);
+  await ensureSetup(page);
+  await newProject(page, `Quiet test ${b}`, `QT${b}`);
+  await addTask(page, 'File the receipts');
+  const bell = page.getByRole('button', { name: /^Notifications/ });
+  const panel = page.getByRole('region', { name: 'Notifications' });
+  await bell.click();
+  await panel.getByRole('button', { name: 'Choose which notifications you get' }).click();
+  await panel.getByLabel('A task of yours is overdue').uncheck();
+  await expect(panel.getByLabel('A task of yours is overdue')).not.toBeChecked();
+  await page.keyboard.press('Escape');
+
+  await page.getByRole('link', { name: 'File the receipts', exact: true }).click();
+  await page.getByLabel('Assignee', { exact: true }).selectOption({ label: 'Asha Rao' });
+  await page.getByLabel('Deadline', { exact: true }).fill(day(-3));
+  await page.getByLabel('Deadline', { exact: true }).blur();
+  await expect(history(page).locator('.change', { hasText: 'Deadline' }).first()).toBeVisible();
+  const overdue = `QT${b}-1 File the receipts is overdue`;
+  // The pump has seen the change once the API answers with it; give it a beat.
+  await page.waitForTimeout(600);
+  const quiet = await (await page.request.get('/api/notifications?limit=200')).json();
+  expect(quiet.map((n: { task_key: string; kind: string }) => `${n.task_key} ${n.kind}`)).not.toContain(`QT${b}-1 overdue`);
+
+  // On again: the reminder comes at the next look.
+  await bell.click();
+  // The settings stay open from before.
+  await expect(panel.getByRole('button', { name: 'Hide notification settings' })).toBeVisible();
+  await panel.getByLabel('A task of yours is overdue').check();
+  await page.keyboard.press('Escape');
+  await page.getByRole('combobox', { name: /^Priority/ }).selectOption('high');
+  await bell.click();
+  await expect(panel).toContainText(overdue);
+});

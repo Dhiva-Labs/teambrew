@@ -1,10 +1,11 @@
-import { useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { Change, LogEvent } from '../api';
 import { DATE_FIELDS, clock, dayHeading, fieldName, localDay, numberAsKey, showValue, visibleChanges, type Names } from '../format';
 import { linkProps } from '../router';
 import { usePeople } from '../features/team/people';
 import { RevertControl } from '../features/team/revert';
-import type { PersonRow } from '../features/team/types';
+import type { AuditEvent, BatchInfo, PersonRow } from '../features/team/types';
+import { useFetch } from '../store';
 
 const VIA: Record<string, string> = { app: 'app', web: 'web', api: 'API', mcp: 'MCP', cli: 'command line', system: 'system' };
 
@@ -17,6 +18,7 @@ const TEAM_FIELDS: Record<string, string> = {
   body: 'Comment',
   mentions: 'Mentions',
   author_id: 'Author',
+  disabled: 'Disabled',
 };
 
 /** Fields a comment's events carry that its headline already says. */
@@ -123,14 +125,89 @@ function Subject({ e }: { e: LogEvent }) {
   return null;
 }
 
+/** One line for an event of the same batch that this list doesn't show. */
+function otherSummary(e: LogEvent, names: Names, people: Map<string, PersonRow>): string {
+  switch (e.action) {
+    case 'created':
+    case 'imported':
+      return 'created';
+    case 'commented':
+      return 'comment added';
+    case 'deleted':
+      return 'deleted';
+    case 'restored':
+      return 'restored';
+    case 'moved':
+    case 'left_project':
+      return verb(e, names).replace('this task ', '');
+    default: {
+      const parts = visibleChanges(e.action, e.changes)
+        .filter((c) => c.field !== 'sort_key' && c.field !== 'deleted_at')
+        .slice(0, 2)
+        .map((c) => {
+          const field = e.entity_type === 'project' && c.field === 'status' ? 'status_project' : c.field;
+          const old = show(field, c.old, names, people, e.project_id) ?? 'none';
+          const neu = show(field, c.new, names, people, e.project_id) ?? 'none';
+          return `${TEAM_FIELDS[c.field] ?? fieldName(c.field)} ${old} → ${neu}`;
+        });
+      if (parts.length === 0) return e.changes.some((c) => c.field === 'sort_key') ? 'place changed' : 'changed';
+      return parts.join('; ') + (e.changes.length > 2 ? '; …' : '');
+    }
+  }
+}
+
+/** The rest of a batch, when this list shows only part of it (a task's
+ * History shows the task's own events; a push or a delete may have
+ * changed other tasks in the same batch). */
+function SameBatch({ others, more, names, people }: {
+  others: LogEvent[];
+  more: number;
+  names: Names;
+  people: Map<string, PersonRow>;
+}) {
+  if (others.length === 0 && more === 0) return null;
+  return (
+    <div className="same-batch">
+      <span>Same batch, also changed:</span>
+      <ul>
+        {others.map((o) => (
+          <li key={o.seq}>
+            {o.entity_key && <span className="mono">{o.entity_key}</span>}
+            {o.entity_title && <span className="same-title">{o.entity_title}</span>}
+            {!o.entity_key && !o.entity_title && <span>a {o.entity_type.replace('_', ' ')}</span>}
+            <span className="muted">{otherSummary(o, names, people)}</span>
+          </li>
+        ))}
+      </ul>
+      {more > 0 && <span>and {more} more event{more === 1 ? '' : 's'}; see the audit page.</span>}
+    </div>
+  );
+}
+
+/** What else is in a group's batch: the events this list doesn't show. */
+type BatchRest = { others: LogEvent[]; more: number };
+
+function restOf(group: LogEvent[], batches: Record<string, BatchInfo> | null): BatchRest | null {
+  const b = group[0].batch_id;
+  const info = b && batches ? batches[b] : undefined;
+  if (!info) return null;
+  const shown = new Set(group.map((g) => g.id));
+  const others = info.events.filter((e: AuditEvent) => !shown.has(e.id));
+  const hiddenTotal = info.total - group.length;
+  if (hiddenTotal <= 0) return null;
+  return { others, more: Math.max(0, hiddenTotal - others.length) };
+}
+
 const canRevert = (e: LogEvent) => !NOT_UNDOABLE.has(e.entity_type) && !(e.entity_type === 'workspace' && e.action === 'created');
 
-function EventItem({ e, names, people, showSubject, revert }: {
+function EventItem({ e, names, people, showSubject, revert, rest }: {
   e: LogEvent;
   names: Names;
   people: Map<string, PersonRow>;
   showSubject: boolean;
   revert: boolean;
+  /** Set when this event is alone here but its batch has more events. */
+  rest?: BatchRest | null;
 }) {
   const action = e.action === 'commented' || e.action === 'imported' ? 'created' : e.action;
   const changes = visibleChanges(action, e.changes).filter((c) => e.entity_type !== 'comment' || !COMMENT_HIDDEN.has(c.field));
@@ -160,8 +237,16 @@ function EventItem({ e, names, people, showSubject, revert }: {
             ))}
           </dl>
         )}
-        {revert && canRevert(e) && (
-          <RevertControl eventId={e.id} seq={e.seq} batch={false} projectId={e.project_id} names={names} people={people} />
+        {rest && <SameBatch others={rest.others} more={rest.more} names={names} people={people} />}
+        {revert && (canRevert(e) || rest) && (
+          <div className="revert-row">
+            {canRevert(e) && (
+              <RevertControl eventId={e.id} seq={e.seq} batch={false} projectId={e.project_id} names={names} people={people} />
+            )}
+            {rest && (
+              <RevertControl eventId={e.id} seq={e.seq} batch projectId={e.project_id} names={names} people={people} />
+            )}
+          </div>
         )}
       </div>
     </li>
@@ -178,6 +263,19 @@ export function EventList({ events, names, showSubject, label, revert = true }: 
   revert?: boolean;
 }) {
   const { byId } = usePeople();
+  // What else each batch holds, so a batch only partly shown here still
+  // says what it changed and offers "Revert batch".
+  const batchIds = useMemo(() => [...new Set(events.map((e) => e.batch_id).filter((b): b is string => !!b))], [events]);
+  const { data: fetched } = useFetch<Record<string, BatchInfo>>(
+    revert && batchIds.length > 0 ? `/api/events/batches?ids=${batchIds.slice(0, 200).join(',')}` : null,
+  );
+  // Keep the last answer while a new list's answer loads, so the batch
+  // notes don't blink on every live update.
+  const [kept, setKept] = useState<Record<string, BatchInfo> | null>(null);
+  useEffect(() => {
+    if (fetched) setKept(fetched);
+  }, [fetched]);
+  const batches = fetched ?? kept;
   const allNames = useMemo<Names>(
     () => ({ ...names, people: new Map([...names.people, ...[...byId.values()].map((p) => [p.id, p.name] as [string, string])]) }),
     [names, byId],
@@ -205,20 +303,23 @@ export function EventList({ events, names, showSubject, label, revert = true }: 
               {h.rel && <span>{h.rel}</span>} <span className="muted">{h.date}</span>
             </h3>
             <ol className="events">
-              {d.items.map((group) =>
-                group.length === 1 ? (
-                  <EventItem key={group[0].seq} e={group[0]} names={allNames} people={byId} showSubject={showSubject} revert={revert} />
+              {d.items.map((group) => {
+                const rest = restOf(group, batches);
+                return group.length === 1 ? (
+                  <EventItem key={group[0].seq} e={group[0]} names={allNames} people={byId} showSubject={showSubject} revert={revert}
+                    rest={rest} />
                 ) : (
                   <li key={group[0].seq} className="batch">
                     <div className="batch-head">
                       <span>
-                        One change, {group.length} events in one batch
+                        One change, {group.length + (rest ? rest.others.length + rest.more : 0)} events in one batch
                         {group.some((g) => g.action === 'moved' || g.action === 'left_project') ? ' (a move between projects)' : ''}
                       </span>
-                      {revert && group.some(canRevert) && (
+                      {revert && (group.some(canRevert) || rest) && (
                         <RevertControl eventId={group[0].id} seq={group[0].seq} batch projectId={group[0].project_id}
                           names={allNames} people={byId} strong />
                       )}
+                      {rest && <SameBatch others={rest.others} more={rest.more} names={allNames} people={byId} />}
                     </div>
                     <ol className="events">
                       {group.map((e) => (
@@ -226,8 +327,8 @@ export function EventList({ events, names, showSubject, label, revert = true }: 
                       ))}
                     </ol>
                   </li>
-                ),
-              )}
+                );
+              })}
             </ol>
           </section>
         );

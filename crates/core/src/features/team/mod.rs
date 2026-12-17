@@ -32,6 +32,7 @@ pub fn routes() -> Router<Arc<App>> {
         .route("/api/notifications/settings", get(h::get_settings).post(h::put_settings))
         .route("/api/events", get(h::audit))
         .route("/api/events/export", get(h::export))
+        .route("/api/events/batches", get(h::batches))
         .route("/api/events/live", get(live::stream))
         .route("/api/events/{event_id}/revert", post(h::revert_event))
 }

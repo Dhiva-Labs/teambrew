@@ -345,6 +345,40 @@ pub fn export_rows(c: &Connection, f: &AuditFilter) -> Result<Vec<AuditEvent>> {
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
+/// What one batch holds: its first events (oldest first) and how many it
+/// has in all, so History can say what else a batch changed and offer
+/// "Revert batch" for it.
+#[derive(Debug, Serialize)]
+pub struct BatchInfo {
+    pub total: i64,
+    pub events: Vec<AuditEvent>,
+}
+
+/// The most batches one request asks about, and the events listed per batch.
+pub const MAX_BATCHES: usize = 200;
+pub const EVENTS_PER_BATCH: i64 = 20;
+
+/// Each batch in `ids` that has more than one event, with its first events.
+pub fn batches(c: &Connection, ids: &[String]) -> Result<std::collections::BTreeMap<String, BatchInfo>> {
+    let mut out = std::collections::BTreeMap::new();
+    let mut count = c.prepare("SELECT count(*) FROM activity_event WHERE batch_id = ?1")?;
+    let mut first = c.prepare(&format!("{AUDIT_SQL} WHERE e.batch_id = ?1 ORDER BY e.seq LIMIT ?2"))?;
+    for id in ids.iter().take(MAX_BATCHES) {
+        if out.contains_key(id) {
+            continue;
+        }
+        let total: i64 = count.query_row([id], |r| r.get(0))?;
+        if total < 2 {
+            continue;
+        }
+        let events = first
+            .query_map(rusqlite::params![id, EVENTS_PER_BATCH], audit_row)?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        out.insert(id.clone(), BatchInfo { total, events });
+    }
+    Ok(out)
+}
+
 /// One CSV cell: quoted, and with a leading quote mark on anything a
 /// spreadsheet would run as a formula.
 fn cell(s: &str) -> String {
