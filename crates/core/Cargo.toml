@@ -1,5 +1,6 @@
 [package]
 name = "crewline-core"
+build = "build.rs"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -8,10 +9,13 @@ publish.workspace = true
 [lib]
 name = "crewline_core"
 
+[build-dependencies]
+
 [dependencies]
 anyhow.workspace = true
 axum.workspace = true
 chrono.workspace = true
+futures-util.workspace = true
 libc.workspace = true
 mime_guess.workspace = true
 rusqlite.workspace = true

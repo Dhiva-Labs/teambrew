@@ -271,6 +271,7 @@ dependencies = [
  "anyhow",
  "axum",
  "chrono",
+ "futures-util",
  "libc",
  "mime_guess",
  "rusqlite",

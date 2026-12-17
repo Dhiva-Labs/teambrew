@@ -9,5 +9,6 @@ pub mod error;
 pub mod health;
 pub mod ops;
 pub mod service;
+pub mod api;
 
 pub use error::{Error, Result};
