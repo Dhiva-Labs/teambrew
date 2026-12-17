@@ -195,7 +195,12 @@ impl TeamWorker {
         if self.settings.team_name.is_empty() { "this team".into() } else { self.settings.team_name.clone() }
     }
 
-    fn save(&self) -> Result<()> {
+    /// Saves the settings. The bridge's token check is written by another
+    /// process (`crewline mcp --team`), so the file's copy of it is kept.
+    fn save(&mut self) -> Result<()> {
+        if let Ok(Some(disk)) = CopySettings::load(&self.paths) {
+            self.settings.bridge = disk.bridge;
+        }
         self.settings.save(&self.paths)
     }
 

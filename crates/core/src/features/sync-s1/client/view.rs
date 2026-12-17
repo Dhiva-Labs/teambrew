@@ -90,12 +90,16 @@ pub fn view_app(lock: Arc<DataLock>, instance_id: &str, port: u16, secret: Strin
 /// The copy view's router: the core's routes (reads), the status route, the
 /// copy guard, then the desktop guard outermost.
 pub fn router(app: Arc<App>) -> Router {
-    api::routes()
+    // The guards wrap the whole router as one service, so they also run
+    // before a method the route doesn't have (no 405 slips past them).
+    let inner = api::routes()
         .route(STATUS_PATH, get(status))
+        .with_state(app.clone())
+        .method_not_allowed_fallback(|| async { (StatusCode::METHOD_NOT_ALLOWED, "Method not allowed") });
+    Router::new()
+        .fallback_service(inner)
         .layer(middleware::from_fn_with_state(app.clone(), copy_guard))
-        .layer(middleware::from_fn_with_state(app.clone(), api::guard::check))
-        .with_state(app)
-        .method_not_allowed_fallback(|| async { (StatusCode::METHOD_NOT_ALLOWED, "Method not allowed") })
+        .layer(middleware::from_fn_with_state(app, api::guard::check))
         .layer(axum::extract::DefaultBodyLimit::max(1 << 20))
 }
 

@@ -67,17 +67,28 @@ CREATE TRIGGER baseline_updated_at AFTER UPDATE ON baseline FOR EACH ROW
   WHEN NEW.updated_at IS OLD.updated_at AND NEW.row_seq IS OLD.row_seq
   BEGIN UPDATE baseline SET updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = NEW.id; END;
 
--- 5. Backfill, once: the newest event naming each row; 0 when none does.
-UPDATE workspace  SET row_seq = COALESCE((SELECT max(e.seq) FROM activity_event e WHERE e.entity_type = 'workspace'  AND e.entity_id = workspace.id), 0);
-UPDATE user       SET row_seq = COALESCE((SELECT max(e.seq) FROM activity_event e WHERE e.entity_type IN ('user', 'user_access') AND e.entity_id = user.id), 0);
-UPDATE project    SET row_seq = COALESCE((SELECT max(e.seq) FROM activity_event e WHERE e.entity_type = 'project'    AND e.entity_id = project.id), 0);
-UPDATE task       SET row_seq = COALESCE((SELECT max(e.seq) FROM activity_event e WHERE e.entity_type = 'task'       AND e.entity_id = task.id), 0);
-UPDATE label      SET row_seq = COALESCE((SELECT max(e.seq) FROM activity_event e WHERE e.entity_type = 'label'      AND e.entity_id = label.id), 0);
-UPDATE membership SET row_seq = COALESCE((SELECT max(e.seq) FROM activity_event e WHERE e.entity_type = 'membership' AND e.entity_id = membership.id), 0);
-UPDATE dependency SET row_seq = COALESCE((SELECT max(e.seq) FROM activity_event e WHERE e.entity_type = 'dependency' AND e.entity_id = dependency.id), 0);
-UPDATE comment    SET row_seq = COALESCE((SELECT max(e.seq) FROM activity_event e WHERE e.entity_type = 'comment'    AND e.entity_id = comment.id), 0);
-UPDATE baseline   SET row_seq = COALESCE((SELECT max(e.seq) FROM activity_event e WHERE e.entity_type = 'baseline'   AND e.entity_id = baseline.id), 0);
-UPDATE holiday    SET row_seq = COALESCE((SELECT max(e.seq) FROM activity_event e WHERE e.entity_type = 'holiday'    AND e.entity_id = holiday.id), 0);
+-- 5. Backfill, once: the newest event naming each row. A row no event names
+-- keeps 0 and is not touched, so its updated_at stays as it was.
+UPDATE workspace  SET row_seq = (SELECT max(e.seq) FROM activity_event e WHERE e.entity_type = 'workspace' AND e.entity_id = workspace.id)
+  WHERE EXISTS (SELECT 1 FROM activity_event e WHERE e.entity_type = 'workspace' AND e.entity_id = workspace.id);
+UPDATE user       SET row_seq = (SELECT max(e.seq) FROM activity_event e WHERE e.entity_type IN ('user', 'user_access') AND e.entity_id = user.id)
+  WHERE EXISTS (SELECT 1 FROM activity_event e WHERE e.entity_type IN ('user', 'user_access') AND e.entity_id = user.id);
+UPDATE project    SET row_seq = (SELECT max(e.seq) FROM activity_event e WHERE e.entity_type = 'project' AND e.entity_id = project.id)
+  WHERE EXISTS (SELECT 1 FROM activity_event e WHERE e.entity_type = 'project' AND e.entity_id = project.id);
+UPDATE task       SET row_seq = (SELECT max(e.seq) FROM activity_event e WHERE e.entity_type = 'task' AND e.entity_id = task.id)
+  WHERE EXISTS (SELECT 1 FROM activity_event e WHERE e.entity_type = 'task' AND e.entity_id = task.id);
+UPDATE label      SET row_seq = (SELECT max(e.seq) FROM activity_event e WHERE e.entity_type = 'label' AND e.entity_id = label.id)
+  WHERE EXISTS (SELECT 1 FROM activity_event e WHERE e.entity_type = 'label' AND e.entity_id = label.id);
+UPDATE membership SET row_seq = (SELECT max(e.seq) FROM activity_event e WHERE e.entity_type = 'membership' AND e.entity_id = membership.id)
+  WHERE EXISTS (SELECT 1 FROM activity_event e WHERE e.entity_type = 'membership' AND e.entity_id = membership.id);
+UPDATE dependency SET row_seq = (SELECT max(e.seq) FROM activity_event e WHERE e.entity_type = 'dependency' AND e.entity_id = dependency.id)
+  WHERE EXISTS (SELECT 1 FROM activity_event e WHERE e.entity_type = 'dependency' AND e.entity_id = dependency.id);
+UPDATE comment    SET row_seq = (SELECT max(e.seq) FROM activity_event e WHERE e.entity_type = 'comment' AND e.entity_id = comment.id)
+  WHERE EXISTS (SELECT 1 FROM activity_event e WHERE e.entity_type = 'comment' AND e.entity_id = comment.id);
+UPDATE baseline   SET row_seq = (SELECT max(e.seq) FROM activity_event e WHERE e.entity_type = 'baseline' AND e.entity_id = baseline.id)
+  WHERE EXISTS (SELECT 1 FROM activity_event e WHERE e.entity_type = 'baseline' AND e.entity_id = baseline.id);
+UPDATE holiday    SET row_seq = (SELECT max(e.seq) FROM activity_event e WHERE e.entity_type = 'holiday' AND e.entity_id = holiday.id)
+  WHERE EXISTS (SELECT 1 FROM activity_event e WHERE e.entity_type = 'holiday' AND e.entity_id = holiday.id);
 
 CREATE INDEX workspace_row_seq  ON workspace(row_seq);
 CREATE INDEX user_row_seq       ON user(row_seq);
