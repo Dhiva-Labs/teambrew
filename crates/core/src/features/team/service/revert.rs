@@ -348,6 +348,13 @@ fn check_rules(w: &W<'_>, e: &Ev, row: &Map<String, Value>, new: &Map<String, Va
     match e.entity_type.as_str() {
         "task" => {
             check_task_row(w, &e.entity_id, new, &HashSet::new())?;
+            if changed("parent_id")
+                && new.get("deleted_at").is_none_or(Value::is_null)
+                && let Some(p) = new["parent_id"].as_str()
+                && fields::read(w.tx, "task", fields::TASK, p)?.is_some_and(|t| !t["deleted_at"].is_null())
+            {
+                return Err(Error::Refused("The old parent task is deleted; restore it first".into()));
+            }
             if changed("assignee_id")
                 && let Some(uid) = new["assignee_id"].as_str()
             {

@@ -454,3 +454,18 @@ fn people_routes_leave_sign_in_accounts_to_their_holders() {
     let e = svc.command(a, None, |w| people::set_deleted(w, &sam, true)).err();
     assert!(matches!(e, Some(Error::Refused(_))), "{e:?}");
 }
+
+#[test]
+fn a_revert_never_puts_a_task_under_a_deleted_parent() {
+    let ws = common::workspace();
+    let (svc, a) = (&ws.svc, &ws.owner);
+    let p = proj(svc, a, "WEB");
+    let top = new_task(svc, a, &p, "Launch", json!({}));
+    let sub = new_task(svc, a, &p, "Pages", json!({"parent_id": top}));
+    patch(svc, a, &sub, json!({"parent_id": null}));
+    let (_, unparented) = last_event(svc);
+    svc.command(a, None, |w| task::delete(w, &top)).unwrap();
+    let e = svc.command(a, None, |w| team::revert(w, &unparented, false, true)).err().unwrap();
+    assert!(matches!(&e, Error::Refused(m) if m.contains("parent")), "{e:?}");
+    assert!(svc.store().read(|c| query::task(c, &sub)).unwrap().parent_id.is_none());
+}
