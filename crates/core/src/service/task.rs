@@ -5,7 +5,7 @@ use rusqlite::OptionalExtension;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
-use super::{Change, W, fields, project, require_workspace, sortkey};
+use super::{Change, W, fields, label, project, require_workspace, sortkey};
 use crate::clock;
 use crate::error::{Error, Result, invalid};
 
@@ -27,6 +27,7 @@ pub const EDITABLE: &[&str] = &[
     "progress",
     "milestone",
     "parent_id",
+    "labels",
 ];
 
 #[derive(Debug, Deserialize)]
@@ -114,6 +115,10 @@ fn set_field(w: &W<'_>, row: &mut Map<String, Value>, statuses: &[(String, Strin
             }
             _ => return Err(invalid("parent_id must be text or null")),
         },
+        "labels" => {
+            let pid = row["project_id"].as_str().unwrap_or_default().to_string();
+            label::check_task_labels(w, &pid, v)?
+        }
         other => return Err(invalid(format!("{other} cannot be set here"))),
     };
     row.insert(k.to_string(), value);
@@ -202,6 +207,7 @@ pub fn create(w: &mut W<'_>, project_id: &str, input: &NewTask) -> Result<String
         "priority": "normal",
         "progress": 0,
         "milestone": false,
+        "labels": [],
     })
     .as_object()
     .cloned()
@@ -368,6 +374,10 @@ pub fn move_to_project(w: &mut W<'_>, id: &str, to_project: &str) -> Result<()> 
                 .map(|(s, _)| s.clone())
                 .ok_or_else(|| invalid("the target project has no statuses"))?;
             new.insert("status".into(), Value::String(mapped));
+        }
+        if old["labels"].as_array().is_some_and(|a| !a.is_empty()) {
+            let carried = label::carry_over(w, &old["labels"], to_project)?;
+            new.insert("labels".into(), carried);
         }
         if tid == id {
             // The moved task becomes a top-level task at the end of the list.

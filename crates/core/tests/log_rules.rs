@@ -10,6 +10,7 @@ mod common;
 use std::collections::{BTreeMap, BTreeSet};
 
 use crewline_core::service::fields::{self, BOOKKEEPING, CONTENT_TABLES};
+use crewline_core::service::label::{self, NewLabel};
 use crewline_core::service::project::{self, NewProject};
 use crewline_core::service::task::{self, NewTask};
 use crewline_core::service::{Actor, Service, Via, query};
@@ -184,6 +185,12 @@ fn every_write_is_logged_and_described_exactly() {
     ] {
         ck.run(name, |w| task::update(w, &t1, patch.as_object().unwrap()));
     }
+    let urgent = ck.run("create label", |w| label::create(w, &web, &NewLabel { name: "Urgent".into(), colour: None }));
+    let copy = ck.run("create second label", |w| label::create(w, &web, &NewLabel { name: "Copy".into(), colour: Some("#CBDDF0".into()) }));
+    ck.run("label a task", |w| task::update(w, &t1, json!({"labels": [urgent, copy]}).as_object().unwrap()));
+    ck.run("label a subtask", |w| task::update(w, &t2, json!({"labels": [copy]}).as_object().unwrap()));
+    ck.run("rename label", |w| label::update(w, &copy, json!({"name": "Copywriting", "colour": "#F1D4C2"}).as_object().unwrap()));
+    ck.run("delete label takes it off tasks", |w| label::delete(w, &urgent));
     ck.run("unparent", |w| task::update(w, &t2, json!({"parent_id": null}).as_object().unwrap()));
     ck.run("reparent", |w| task::update(w, &t2, json!({"parent_id": t1}).as_object().unwrap()));
     ck.run("delete with subtasks", |w| task::delete(w, &t1));

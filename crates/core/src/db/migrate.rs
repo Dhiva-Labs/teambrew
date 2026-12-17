@@ -19,11 +19,10 @@ pub struct Step {
 /// Every schema step, in order. A step is never edited after a build that
 /// ran it is out; a change is a new step. Never rebuild `activity_event`:
 /// steps may only ADD COLUMN (nullable) and CREATE INDEX on it.
-pub const STEPS: &[Step] = &[Step {
-    version: 1,
-    name: "core",
-    sql: include_str!("../../migrations/0001_core.sql"),
-}];
+pub const STEPS: &[Step] = &[
+    Step { version: 1, name: "core", sql: include_str!("../../migrations/0001_core.sql") },
+    Step { version: 2, name: "labels", sql: include_str!("../../migrations/0002_labels.sql") },
+];
 
 pub const LATEST: i64 = STEPS.len() as i64;
 

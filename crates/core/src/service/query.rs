@@ -148,7 +148,7 @@ pub fn project(c: &Connection, id_or_key: &str) -> Result<Project> {
 fn task_sql() -> String {
     "SELECT t.id, p.key || '-' || t.number, t.project_id, p.key, t.number, t.parent_id, t.title, t.description,
         t.status, t.priority, t.planned_start, t.planned_end, t.deadline, t.actual_start, t.completed_at,
-        t.estimate_hours, t.progress, t.milestone, '[]', t.sort_key, t.created_at, t.updated_at, t.deleted_at
+        t.estimate_hours, t.progress, t.milestone, t.labels, t.sort_key, t.created_at, t.updated_at, t.deleted_at
      FROM task t JOIN project p ON p.id = t.project_id"
         .to_string()
 }
@@ -218,13 +218,15 @@ pub fn task(c: &Connection, id_or_key: &str) -> Result<Task> {
 
 const EVENT_SQL: &str = "SELECT e.seq, e.id, e.at, e.project_id, e.actor_id, u.name, e.via, e.agent, e.entity_type,
     e.entity_id, CASE WHEN e.entity_type = 'task' THEN p.key || '-' || t.number END,
-    CASE WHEN e.entity_type = 'task' THEN t.title WHEN e.entity_type = 'project' THEN pp.name END,
+    CASE WHEN e.entity_type = 'task' THEN t.title WHEN e.entity_type = 'project' THEN pp.name
+         WHEN e.entity_type = 'label' THEN l.name END,
     e.action, e.changes, e.batch_id
   FROM activity_event e
   LEFT JOIN user u ON u.id = e.actor_id
   LEFT JOIN task t ON e.entity_type = 'task' AND t.id = e.entity_id
   LEFT JOIN project p ON p.id = t.project_id
-  LEFT JOIN project pp ON e.entity_type = 'project' AND pp.id = e.entity_id";
+  LEFT JOIN project pp ON e.entity_type = 'project' AND pp.id = e.entity_id
+  LEFT JOIN label l ON e.entity_type = 'label' AND l.id = e.entity_id";
 
 fn event_row(r: &Row<'_>) -> rusqlite::Result<Event> {
     let changes: String = r.get(13)?;
@@ -267,6 +269,27 @@ pub fn project_activity(c: &Connection, project_id: &str, before: Option<i64>, l
         "{EVENT_SQL} WHERE e.project_id = ?1 AND e.seq < ?2 ORDER BY e.seq DESC LIMIT ?3"
     ))?;
     let rows = stmt.query_map(rusqlite::params![project_id, before.unwrap_or(i64::MAX), limit.clamp(1, 500)], event_row)?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+#[derive(Debug, Serialize)]
+pub struct Label {
+    pub id: String,
+    pub project_id: String,
+    pub name: String,
+    pub colour: String,
+    pub deleted_at: Option<String>,
+}
+
+/// A project's labels, deleted ones included (old tasks and events still
+/// name them).
+pub fn labels(c: &Connection, project_id: &str) -> Result<Vec<Label>> {
+    let mut stmt = c.prepare(
+        "SELECT id, project_id, name, colour, deleted_at FROM label WHERE project_id = ?1 ORDER BY deleted_at IS NOT NULL, name",
+    )?;
+    let rows = stmt.query_map([project_id], |r| {
+        Ok(Label { id: r.get(0)?, project_id: r.get(1)?, name: r.get(2)?, colour: r.get(3)?, deleted_at: r.get(4)? })
+    })?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 

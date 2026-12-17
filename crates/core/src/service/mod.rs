@@ -4,6 +4,7 @@
 //! op receipt instead of applying it twice.
 
 pub mod fields;
+pub mod label;
 pub mod project;
 pub mod query;
 pub mod setup;

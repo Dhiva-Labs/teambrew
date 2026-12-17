@@ -92,7 +92,10 @@ pub const TASK: &[Col] = &[
     c("milestone", Bool),
     c("sort_key", Text),
     c("deleted_at", Text),
+    c("labels", Json),
 ];
+
+pub const LABEL: &[Col] = &[c("project_id", Text), c("name", Text), c("colour", Text), c("deleted_at", Text)];
 
 /// Which logged columns belong to which table, for the completeness test and
 /// the column check.
@@ -102,13 +105,14 @@ pub fn logged_columns(table: &str) -> Vec<Col> {
         "user" => USER.iter().chain(USER_ACCESS).copied().collect(),
         "project" => PROJECT.to_vec(),
         "task" => TASK.to_vec(),
+        "label" => LABEL.to_vec(),
         _ => Vec::new(),
     }
 }
 
 /// The content tables: every write to them goes through the service and is
 /// logged.
-pub const CONTENT_TABLES: &[&str] = &["workspace", "user", "project", "task"];
+pub const CONTENT_TABLES: &[&str] = &["workspace", "user", "project", "task", "label"];
 
 pub fn to_json(kind: Kind, v: ValueRef<'_>) -> Value {
     match (kind, v) {
