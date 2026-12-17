@@ -111,7 +111,9 @@ fn a_bad_signature_is_refused() {
     let other = r#"{"kind":"crewline-something","version":"1.4.2"}"#;
     assert!(refused(&signed(&pair, other)).contains("not a \"crewline-release\""));
     let http = payload("1.4.2").replace("https://", "http://");
-    assert!(refused(&signed(&pair, &http)).contains("not https"));
+    assert!(refused(&signed(&pair, &http)).contains("not under https://github.com/Dhiva-Labs/crewline/"));
+    let elsewhere = payload("1.4.2").replace("github.com/Dhiva-Labs", "evil.example/Dhiva-Labs");
+    assert!(refused(&signed(&pair, &elsewhere)).contains("not under"));
     let nover = r#"{"kind":"crewline-release","version":"latest"}"#;
     assert!(update::verify(&signed(&pair, nover), &dev_pub()).is_err());
 }

@@ -174,9 +174,8 @@ fn the_release_workflow_attests_and_never_holds_the_key() {
     assert!(wf.contains("CREWLINE_CHANNEL: release"));
     let code: Vec<&str> = wf.lines().filter(|l| !l.trim_start().starts_with('#')).collect();
     assert!(!code.iter().any(|l| l.contains("--key")), "signing happens offline");
-    for line in code.iter().filter(|l| l.contains("secrets.")) {
-        panic!("the release workflow reads a secret: {line}");
-    }
+    let secrets: Vec<&&str> = code.iter().filter(|l| l.contains("secrets.")).collect();
+    assert!(secrets.is_empty(), "the release workflow reads a secret: {secrets:?}");
 }
 
 #[test]

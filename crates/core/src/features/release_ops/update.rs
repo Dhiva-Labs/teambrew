@@ -44,6 +44,9 @@ use crate::error::{Error, Result};
 
 /// Where the signed file is: the latest release's asset.
 pub const UPDATE_URL: &str = "https://github.com/Dhiva-Labs/crewline/releases/latest/download/crewline-release.json";
+/// The only place a notice may link to: this project's releases. A forged
+/// file, even one signed with a leaked key, can't send people elsewhere.
+pub const NOTES_PREFIX: &str = "https://github.com/Dhiva-Labs/crewline/";
 /// What every signature on this file starts with.
 pub const CONTEXT: &[u8] = b"crewline release metadata v1\n";
 pub const KIND: &str = "crewline-release";
@@ -157,7 +160,7 @@ pub struct Release {
     pub version: String,
     #[serde(default)]
     pub published_at: Option<String>,
-    /// The release notes; https only.
+    /// The release notes, under [`NOTES_PREFIX`].
     #[serde(default)]
     pub notes_url: Option<String>,
     /// The release notes flag a security fix (plan, 9.7).
@@ -201,9 +204,9 @@ pub fn verify(bytes: &[u8], key: &[u8; 32]) -> Result<Release> {
     }
     let v: Version = p.release.version.parse()?;
     if let Some(u) = &p.release.notes_url
-        && !u.starts_with("https://")
+        && (!u.starts_with(NOTES_PREFIX) || u.chars().any(|c| c.is_whitespace() || c.is_control()))
     {
-        return Err(refused("the release notes address is not https"));
+        return Err(refused(format!("the release notes address is not under {NOTES_PREFIX}")));
     }
     Ok(Release { version: v.to_string(), ..p.release })
 }

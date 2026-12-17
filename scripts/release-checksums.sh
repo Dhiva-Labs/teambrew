@@ -46,8 +46,9 @@ if [ -n "$key" ]; then
   [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] \
     || { echo "release-checksums: --version must look like 1.2.3 or 1.2.3-rc.1" >&2; exit 1; }
   notes=${notes:-https://github.com/Dhiva-Labs/crewline/releases/tag/v$version}
-  [[ $notes =~ ^https://[A-Za-z0-9._~:/?#@!\$\&\'\(\)*+,\;=%-]+$ ]] \
-    || { echo "release-checksums: --notes-url must be a plain https address" >&2; exit 1; }
+  # The app shows links only under this project's GitHub releases.
+  [[ $notes =~ ^https://github\.com/Dhiva-Labs/crewline/[A-Za-z0-9._~:/?#@!\$\&\'\(\)*+,\;=%-]*$ ]] \
+    || { echo "release-checksums: --notes-url must be under https://github.com/Dhiva-Labs/crewline/" >&2; exit 1; }
   published=${published:-$(date -u +%Y-%m-%dT%H:%M:%SZ)}
   [[ $published =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+(Z|[+-][0-9:]+)$ ]] \
     || { echo "release-checksums: --published-at must be an ISO 8601 time" >&2; exit 1; }
