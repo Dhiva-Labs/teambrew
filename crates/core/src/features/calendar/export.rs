@@ -251,7 +251,7 @@ pub fn parse_csv(text: &str) -> Result<Parsed> {
     if headers.len() > 100 {
         return Err(invalid("The file has more than 100 columns"));
     }
-    all.retain(|r| r.iter().any(|c| !c.trim().is_empty()));
+    // Blank rows stay, so row numbers match the spreadsheet; import skips them.
     Ok(Parsed { headers, rows: all })
 }
 

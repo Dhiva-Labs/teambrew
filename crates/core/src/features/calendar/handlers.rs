@@ -293,13 +293,16 @@ pub async fn import_preview(State(app): State<Arc<App>>, Json(b): Json<ImportBod
         let mut ready = 0usize;
         if has_title {
             for (i, row) in parsed.rows.iter().enumerate() {
+                if row.iter().all(|c| c.trim().is_empty()) {
+                    continue;
+                }
                 match cal::resolve_row(c, &project, &mapping, row) {
                     Ok(_) => ready += 1,
                     Err(m) => problems.push(cal::Problem { row: i + 2, message: m }),
                 }
             }
         }
-        let total = parsed.rows.len();
+        let total = parsed.rows.iter().filter(|r| r.iter().any(|c| !c.trim().is_empty())).count();
         Ok(json!({
             "headers": parsed.headers,
             "sample": parsed.rows.iter().take(8).collect::<Vec<_>>(),

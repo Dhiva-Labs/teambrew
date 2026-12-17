@@ -218,6 +218,11 @@ pub fn resolve_row(
     for (i, field) in mapping.iter().enumerate() {
         let Some(field) = field.as_deref() else { continue };
         let raw = cells.get(i).map(|s| s.trim()).unwrap_or("");
+        // Crewline's own exports guard formulas with a leading apostrophe.
+        let raw = match raw.strip_prefix('\'') {
+            Some(rest) if rest.starts_with(['=', '+', '-', '@']) => rest,
+            _ => raw,
+        };
         if raw.is_empty() {
             continue;
         }
