@@ -64,3 +64,7 @@ CREATE TRIGGER task_fts_update AFTER UPDATE OF title, description ON task FOR EA
     DELETE FROM task_fts WHERE task_id = OLD.id;
     INSERT INTO task_fts (task_id, title, description) VALUES (NEW.id, NEW.title, NEW.description);
   END;
+-- Tasks are deleted softly, so this only matters for a row removed outright
+-- (an import or a repair): the index never keeps text for a task that is gone.
+CREATE TRIGGER task_fts_delete AFTER DELETE ON task FOR EACH ROW
+  BEGIN DELETE FROM task_fts WHERE task_id = OLD.id; END;

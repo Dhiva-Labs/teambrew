@@ -30,12 +30,19 @@ async fn serve(ws: Ws, kind: AppKind, public: Option<&str>) -> Server {
     let Ws { dir, lock, svc: _, owner: _ } = ws;
     let svc =
         Arc::new(Service::new(Arc::new(crewline_core::db::Store::open(&dir.path().join("crewline.db")).unwrap())));
+    // The tests run side by side on nine ports, so wait for one to free up.
     let mut listener = None;
-    for port in 47201..=47209u16 {
-        if let Ok(l) = tokio::net::TcpListener::bind(("127.0.0.1", port)).await {
-            listener = Some(l);
+    for _ in 0..200 {
+        for port in 47201..=47209u16 {
+            if let Ok(l) = tokio::net::TcpListener::bind(("127.0.0.1", port)).await {
+                listener = Some(l);
+                break;
+            }
+        }
+        if listener.is_some() {
             break;
         }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
     }
     let listener = listener.expect("a free port in 47201..47209");
     let port = listener.local_addr().unwrap().port();
@@ -447,4 +454,45 @@ async fn any_authenticated_http_call_notes_last_used() {
         post(&s, &h, json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": { "_meta": meta() } })).await;
     assert_eq!(r.status, 200, "{}", r.body);
     assert!(last(&mcp_id).is_some(), "tools/list over /mcp counts as a use");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn disabling_the_person_stops_the_next_http_call() {
+    let ws = workspace();
+    let tok = token(&ws, "Claude Code on the studio PC", "read_write", Channel::Http, None);
+    let uid = ws.owner.user_id.clone().unwrap();
+    let s = serve(ws, AppKind::Server, None).await;
+    let auth = bearer(&tok);
+    let h = [("Authorization", auth.as_str()), ("MCP-Protocol-Version", "2026-07-28"), ("Mcp-Method", "tools/list")];
+    let list = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": { "_meta": meta() } });
+    assert_eq!(post(&s, &h, list.clone()).await.status, 200);
+    // Disabled the way the server slice does it: a user_access event. The
+    // token row is untouched, and still the next call is refused.
+    s.svc
+        .command(&system(), None, |w| {
+            w.tx.execute("UPDATE user SET disabled = 1 WHERE id = ?1", [&uid])?;
+            w.event(
+                "user_access",
+                &uid,
+                None,
+                "updated",
+                &[crewline_core::service::Change { field: "disabled".into(), old: json!(false), new: json!(true) }],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    let r = post(&s, &h, list.clone()).await;
+    assert_eq!(r.status, 401);
+    assert!(r.body.contains("disabled"), "{}", r.body);
+    // And over the REST hook.
+    let p = axum::http::Request::builder()
+        .method("GET")
+        .uri("/api/projects")
+        .header("authorization", auth.as_str())
+        .body(())
+        .unwrap()
+        .into_parts()
+        .0;
+    let refused = crewline_core::features::ai::http::rest_actor(&s.app, &p).await.unwrap().unwrap_err();
+    assert_eq!(refused.status(), 401);
 }
