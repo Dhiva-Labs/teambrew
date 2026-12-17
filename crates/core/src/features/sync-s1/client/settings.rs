@@ -80,7 +80,7 @@ pub struct CopySettings {
     pub team_id: String,
     #[serde(default)]
     pub team_name: String,
-    /// The authority's host name or address, for "kept on <name>".
+    /// The authority's host name or address, for "kept on `<name>`".
     #[serde(default)]
     pub kept_on: String,
     #[serde(default)]

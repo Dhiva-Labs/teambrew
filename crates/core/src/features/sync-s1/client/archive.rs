@@ -310,7 +310,7 @@ pub fn write_lost_export(report: &LostReport, parent: &Path) -> Result<PathBuf> 
 }
 
 /// A one-line summary for the banner: "N changes this computer had seen are
-/// not on <team> now."
+/// not on `<team>` now."
 pub fn summary(report: &LostReport) -> Value {
     json!({ "events": report.events.len(), "rows": report.rows.len(), "fork_seq": report.fork_seq })
 }

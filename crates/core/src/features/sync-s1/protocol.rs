@@ -47,7 +47,7 @@ impl ProtocolRange {
 pub enum Outdated {
     /// "Update this app".
     Device,
-    /// "Ask <owner> to update Crewline on <host>".
+    /// "Ask `<owner>` to update Crewline on `<host>`".
     Authority,
 }
 
@@ -84,9 +84,9 @@ impl fmt::Display for Epoch {
 pub enum EpochOrder {
     Same,
     Higher,
-    /// "This address is answering with an older copy of <team>."
+    /// "This address is answering with an older copy of `<team>`."
     Lower,
-    /// "Two computers claim <team>; the owner picks one."
+    /// "Two computers claim `<team>`; the owner picks one."
     Fork,
 }
 

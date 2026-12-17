@@ -5,11 +5,11 @@
 //!
 //! ```text
 //! <data>/
-//!   sync/<instance_id>.json          this computer's settings for one team's copy
-//!   sync/<instance_id>.token         only with "Save on this computer without encryption"
-//!   replicas/<instance_id>.db        the confirmed copy, instance.mode = 'replica'
-//!   replicas/<instance_id>.db.building
-//!   replicas/archive/<instance_id>-e<counter>-<stamp>.db   archived by a reset; 30 days
+//!   sync/`<instance_id>`.json          this computer's settings for one team's copy
+//!   sync/`<instance_id>`.token         only with "Save on this computer without encryption"
+//!   replicas/`<instance_id>`.db        the confirmed copy, instance.mode = 'replica'
+//!   replicas/`<instance_id>`.db.building
+//!   replicas/archive/`<instance_id>`-e`<counter>`-`<stamp>`.db   archived by a reset; 30 days
 //! ```
 //!
 //! - [`engine`]: one team's copy: sign-in, snapshot, pull, resets, rebuilds,

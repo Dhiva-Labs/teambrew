@@ -16,6 +16,54 @@
 //! [`routes`] is not merged into `features::routes()` yet: the integration
 //! wave mounts it once the server's guard passes `/api/sync/v1/` through
 //! (SYNC.md, section 1). Tests mount it on their own router.
+//!
+//! # Hooks the integration wave wires
+//!
+//! Server slice:
+//! - `features::routes()` merges [`routes`]; its guard opens [`server_open`]
+//!   paths and hands every other `/api/sync/v1/` path to
+//!   `authority::auth::DeviceCaller` (device routes) or `CurrentActor`
+//!   (the device lists). Failed device-token checks count against its token
+//!   budget; `authority::auth::peer` reads its client-address extension.
+//! - Device sign-in: `authority::settings(&app).set_credentials(..)` with an
+//!   [`authority::Credentials`] that runs the password hash, two-factor, the
+//!   sign-in limiter and the hash cap, or accepts a signed-in session (the
+//!   request's headers are passed), and answers the person's id.
+//! - `disable-user` calls `authority::device::revoke_for_user(w, id,
+//!   "disabled")` in its command; `crewline admin list-devices` and
+//!   `revoke-device <id>` call `authority::device::list` and `revoke` (actor
+//!   `server-admin`, `via = cli`); Admin → Workspace calls
+//!   [`service::set_policy`] behind its role check.
+//! - Schema step 4's `instance.epoch_counter` and `epoch_nonce`:
+//!   `authority::epoch::current` reads them when present (epoch 0 before).
+//!
+//! L1 (LAN engine):
+//! - Its signed hello (`GET /api/instance?nonce=`) adds
+//!   `authority::hello_fields`' `sync_protocols` and `app_version`.
+//! - An HTTPS `client::transport::Transport` on its pinned client, whose
+//!   `hello()` answers only a hello `verify_hello` accepted against the
+//!   stored instance key, and whose `send_lines` streams the snapshot.
+//! - Step 10 replaces `migrations/0010_lan_placeholder.sql`.
+//!
+//! Team slice: the poke subscribes to its live Hub (`Msg::Change`,
+//! `Msg::Reload`) instead of reading the log's head every second.
+//!
+//! Desktop (`serve --desktop`, moves): `client::tidy` at start; one
+//! `client::engine::TeamWorker` per joined team with `run()` on its own
+//! thread, nudged by the poke; `set_notify` sends
+//! `engine::status_message` through `api::desktop::emit`;
+//! `client::view::start_view` serves the copy and its port and secret go to
+//! `copies.js` in a `sync.view` message; the Settings panel's
+//! `/api/sync/local/...` routes call `TeamWorker::sign_in`, `turn_off`,
+//! `status`, `export_lost` and `client::pending::export_pending`.
+//! `AppKind::Copy` (shared `api/actor.rs`) makes the copy's person the
+//! view's actor.
+//!
+//! AI slice: `crewline mcp --team <id>` forwards online after a hello and
+//! `GET /api/sync/v1/whoami` (its `check_http_token`), records each success
+//! with `client::bridge::record_token_check`, and offline answers through
+//! `client::bridge::call_offline`, or its own tool code on
+//! `OfflineCopy::service` with `bridge::CopyInfo` (`CrewlineMcp::copy`).
 
 pub mod authority;
 pub mod client;

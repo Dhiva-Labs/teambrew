@@ -70,7 +70,7 @@ pub struct TeamStatus {
     pub level: Option<protocol::Level>,
     pub state: CopyState,
     pub reachable: bool,
-    /// "Offline copy as of <time>".
+    /// "Offline copy as of `<time>`".
     pub as_of: Option<String>,
     pub message: Option<String>,
     pub why_not: Option<NoCopy>,

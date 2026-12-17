@@ -15,7 +15,7 @@
 //!   with [`CopyInfo`] for the stamp and the refusal).
 //!
 //! The checks, all here:
-//! - no copy: "Can't reach <team>"
+//! - no copy: "Can't reach `<team>`"
 //! - a copy another build made: "Open Crewline to rebuild the offline copy"
 //! - a token whose person differs from the copy's: refused
 //! - a token never checked online for this copy: refused until one contact

@@ -10,10 +10,10 @@
 //!   headers.
 //! - [`copy_guard`] runs before routing: every method other than GET and HEAD
 //!   answers 409 `read_only_copy` ("This is a read-only offline copy of
-//!   <team>."), so no write handler is ever reached. Every answer carries
+//!   `<team>`."), so no write handler is ever reached. Every answer carries
 //!   `crewline-offline-copy-as-of`.
 //! - `GET /api/sync/view/status` says it is a copy: team, level, reachable,
-//!   `as_of` ("Offline copy as of <time>"), state.
+//!   `as_of` ("Offline copy as of `<time>`"), state.
 //! - The courtesy lock: with `workspace.offline_max_days` set and the last
 //!   contact older than that, every `/api/` read but the status answers 423
 //!   `copy_locked`. It runs on a clock the person controls and is never

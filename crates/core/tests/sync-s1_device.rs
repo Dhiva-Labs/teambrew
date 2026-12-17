@@ -247,3 +247,29 @@ fn tidy_removes_half_built_copies() {
     assert!(!p.building().exists());
     assert!(p.replica().exists());
 }
+
+/// The keyring spike (S1): the real Secret Service store, run only by hand
+/// inside a private D-Bus session with a throwaway keyring, never against
+/// the person's own keyring:
+///
+/// ```text
+/// export RUSTUP_HOME=~/.rustup CARGO_HOME=~/.cargo
+/// HOME=$(mktemp -d) XDG_RUNTIME_DIR=$(mktemp -d) dbus-run-session -- sh -c \
+///   'printf spike | gnome-keyring-daemon --unlock --replace --components=secrets >/dev/null; sleep 2;
+///    CREWLINE_KEYRING_SPIKE=1 cargo test -p crewline-core --features keyring-secret-service \
+///      --test sync-s1_device -- --ignored keyring_spike'
+/// ```
+#[test]
+#[ignore = "needs a private Secret Service; see the doc comment"]
+fn keyring_spike_secret_service_round_trip() {
+    if std::env::var_os("CREWLINE_KEYRING_SPIKE").is_none() {
+        return;
+    }
+    let store = KeyringStore::platform().expect("this build has the Secret Service store");
+    keyring::probe(&store).expect("set, get and delete through the Secret Service");
+    let id = "0193f1c2-0000-7000-8000-00000000beef";
+    store.set(id, "crwd_spike").unwrap();
+    assert_eq!(store.get(id).unwrap().as_deref(), Some("crwd_spike"));
+    store.delete(id).unwrap();
+    assert_eq!(store.get(id).unwrap(), None);
+}

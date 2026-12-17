@@ -77,7 +77,7 @@ pub trait Transport: Send + Sync {
         Ok(Ok(200))
     }
 
-    /// The authority's host name or address, for "kept on <name>".
+    /// The authority's host name or address, for "kept on `<name>`".
     fn kept_on(&self) -> String;
 }
 

@@ -12,14 +12,17 @@
 //!     `sync/<instance_id>.token`, 0600, readable by anything running as this
 //!     OS user (the Settings screen says so).
 //!
-//! The keyring spike (S1, run 2026-12-18 on Ubuntu with GNOME): keyring-core
+//! The keyring spike (S1, 2026-12-18, Ubuntu with gnome-keyring): keyring-core
 //! 1.1.0 with zbus-secret-service-keyring-store 1.0.1 (feature
-//! rt-tokio-crypto-rust), and oo7 0.7.3, each stored, read back and deleted a
-//! token in a private Secret Service: gnome-keyring-daemon in its own
-//! `dbus-run-session`, with a throwaway HOME and runtime folder, so no real
-//! keyring was touched. oo7 needs Rust 1.95, above the workspace's 1.90, so
-//! it is not a dependency yet; it is the route to the Secret portal inside a
-//! strict snap, which this spike did not test (nor Windows or the MSIX).
+//! rt-tokio-crypto-rust) passes [`probe`] and a set, get and delete round trip
+//! against a private Secret Service: gnome-keyring-daemon unlocked with a
+//! throwaway password in its own `dbus-run-session`, with a throwaway HOME and
+//! runtime folder, so no real keyring is touched. The ignored test
+//! `keyring_spike_secret_service_round_trip` in `tests/sync-s1_device.rs`
+//! re-runs it. oo7 0.7.3 (the route to the Secret portal inside a strict
+//! snap) declares rust-version 1.95, above the workspace's 1.90, so it is
+//! not a dependency yet. Not tested: the snap's portal, KDE, Windows and the
+//! MSIX; the two no-keyring choices cover them until they are.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
