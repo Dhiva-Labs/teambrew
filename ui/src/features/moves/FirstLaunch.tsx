@@ -14,6 +14,36 @@ const I_COMPUTER = <><rect x="3" y="4" width="18" height="12" rx="2" /><path d="
 const I_NETWORK = <><path d="M4 10a11 11 0 0 1 16 0" /><path d="M7.5 13.5a6 6 0 0 1 9 0" /><circle cx="12" cy="17.5" r="1.6" /></>;
 const I_SERVER = <><rect x="4" y="3.5" width="16" height="7" rx="1.5" /><rect x="4" y="13.5" width="16" height="7" rx="1.5" /><path d="M8 7h.01M8 17h.01M12 7h4M12 17h4" /></>;
 
+const DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+
+/** This computer's working week, from its region's weekend (ISO 1 = Monday
+ * .. 7 = Sunday); Monday to Friday when the browser cannot say. */
+function regionWeek(): number[] {
+  try {
+    type WeekInfo = { weekend?: number[] };
+    const loc = new Intl.Locale(navigator.language) as Intl.Locale & { getWeekInfo?: () => WeekInfo; weekInfo?: WeekInfo };
+    const weekend = (loc.getWeekInfo?.() ?? loc.weekInfo)?.weekend;
+    if (Array.isArray(weekend) && weekend.length > 0 && weekend.length < 7) {
+      return [1, 2, 3, 4, 5, 6, 7].filter((d) => !weekend.includes(d));
+    }
+  } catch {
+    // An unknown locale keeps Monday to Friday.
+  }
+  return [1, 2, 3, 4, 5];
+}
+
+/** "Monday to Friday", "Sunday to Thursday", or a list when the days are apart. */
+function describeWeek(days: number[]): string {
+  const has = (d: number) => days.includes(((d + 6) % 7) + 1);
+  for (const start of days) {
+    if (has(start - 1) && days.length < 7) continue;
+    let n = 1;
+    while (n < days.length && has(start + n)) n += 1;
+    if (n === days.length) return n === 1 ? DAYS[start - 1] : `${DAYS[start - 1]} to ${DAYS[(start + n - 2) % 7]}`;
+  }
+  return days.map((d) => DAYS[d - 1]).join(', ');
+}
+
 function BigIcon({ d }: { d: React.ReactNode }) {
   return (
     <span className="place-icon" aria-hidden="true">
@@ -57,6 +87,7 @@ export function FirstLaunchPage() {
   const [opening, setOpening] = useState(false);
   const nameRef = useRef<HTMLInputElement>(null);
   const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+  const [week] = useState(regionWeek);
   const hasWorkspace = app?.state === 'ready';
 
   const submit = async (e: React.FormEvent) => {
@@ -68,6 +99,7 @@ export function FirstLaunchPage() {
         your_name: name,
         workspace_name: ws,
         timezone: tz,
+        working_days: week.join(','),
         sample,
       });
       navigate(r.sample_key ? `/p/${r.sample_key}` : '/', true);
@@ -127,7 +159,8 @@ export function FirstLaunchPage() {
                 <input required value={ws} onChange={(e) => setWs(e.target.value)} maxLength={80} placeholder="Northwind Studio" />
               </label>
               <p className="muted small">
-                Timezone: <span className="mono">{tz}</span>, from this computer. Working days: Monday to Friday.
+                Timezone: <span className="mono">{tz}</span>. Working days: {describeWeek(week)}. Both from this computer’s
+                settings.
               </p>
               <fieldset className="field start-choice">
                 <legend>Start with</legend>

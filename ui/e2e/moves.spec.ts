@@ -45,8 +45,8 @@ async function stop(d: Desktop | undefined) {
   await new Promise((r) => d.child.on('exit', r));
 }
 
-async function open(browser: Browser, d: Desktop): Promise<{ ctx: BrowserContext; page: Page }> {
-  const ctx = await browser.newContext({ baseURL: d.url, extraHTTPHeaders: { 'x-crewline-launch': d.secret }, acceptDownloads: true });
+async function open(browser: Browser, d: Desktop, locale?: string): Promise<{ ctx: BrowserContext; page: Page }> {
+  const ctx = await browser.newContext({ baseURL: d.url, extraHTTPHeaders: { 'x-crewline-launch': d.secret }, acceptDownloads: true, locale });
   return { ctx, page: await ctx.newPage() };
 }
 
@@ -90,6 +90,7 @@ test('first launch asks how you will use Crewline, and starts from the sample', 
   await page.getByRole('button', { name: /I’ll set up a server/ }).click();
   await expect(page.getByRole('status').filter({ hasText: 'Move to a server' })).toBeVisible();
   await expect(page.getByLabel('Your name')).toBeFocused();
+  await expect(page.getByRole('form', { name: 'Set up a workspace on this computer' })).toContainText('Working days: Monday to Friday');
 
   await page.getByLabel('Your name').fill('Asha Rao');
   await page.getByLabel('Workspace name').fill('Northwind Studio');
@@ -221,7 +222,7 @@ test('Move to a server: the conditions, missing emails, the file, and the lock',
   await expect(page.getByRole('alert')).toContainText('This workspace moved to https://plan.example.com. It is read-only on this computer.');
 });
 
-test('the file imports into a fresh server once, with its history marked imported', async () => {
+test('the file imports into a fresh server once, every event in its log marked imported', async () => {
   expect(bundlePath).not.toBe('');
   const server = mkdtempSync(join(tmpdir(), 'crewline-server-'));
   const out = execFileSync(BIN, ['import', bundlePath, '--data-dir', server], { encoding: 'utf8' });
@@ -292,8 +293,10 @@ test('opening a moved file shows the fork warning, and replaces after confirming
 
 test('a new computer opens the exported file from first launch', async ({ browser }) => {
   second = await startDesktop(BASE + 2);
-  const { ctx: c2, page: p } = await open(browser, second);
+  // A computer whose region works Sunday to Thursday.
+  const { ctx: c2, page: p } = await open(browser, second, 'ar-SA');
   await p.goto('/');
+  await expect(p.getByRole('form', { name: 'Set up a workspace on this computer' })).toContainText('Working days: Sunday to Thursday');
   await p.getByRole('button', { name: 'Open a backup or exported workspace' }).click();
   const dialog = p.getByRole('dialog', { name: 'Open a backup or exported workspace' });
   await expect(dialog).toContainText('No backups or exported files yet.');

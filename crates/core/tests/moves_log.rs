@@ -133,6 +133,7 @@ fn first_launch_with_the_sample_is_one_logged_batch() {
                 workspace_name: "Northwind Studio".into(),
                 timezone: Some("Europe/London".into()),
                 sample: true,
+                working_days: None,
             },
         )
     });
@@ -162,7 +163,13 @@ fn first_launch_with_the_sample_is_one_logged_batch() {
     let again = svc.command(&system, None, |w| {
         mv::start(
             w,
-            &mv::StartInput { your_name: "X".into(), workspace_name: "Y".into(), timezone: None, sample: false },
+            &mv::StartInput {
+                your_name: "X".into(),
+                workspace_name: "Y".into(),
+                timezone: None,
+                sample: false,
+                working_days: None,
+            },
         )
     });
     assert!(matches!(again, Err(Error::Conflict(_))));
@@ -306,4 +313,46 @@ fn the_lock_stops_every_write_and_is_logged() {
         other => panic!("{other:?}"),
     }
     assert_eq!(svc.store().read(moves::kept_on).unwrap(), "your team server");
+}
+
+/// First launch takes the working week from this computer's region: a week
+/// other than Monday to Friday is one `workspace updated` event in the same
+/// batch; Monday to Friday adds nothing; a bad list writes nothing.
+#[test]
+fn first_launch_keeps_the_regions_working_week() {
+    let start = |days: Option<&str>| mv::StartInput {
+        your_name: "Layla Haddad".into(),
+        workspace_name: "Dune Works".into(),
+        timezone: Some("Asia/Riyadh".into()),
+        sample: false,
+        working_days: days.map(str::to_string),
+    };
+    let system = Actor { user_id: None, via: Via::App, agent: None };
+
+    let (dir, _lock, svc) = empty_desktop();
+    let bad = svc.command(&system, None, |w| mv::start(w, &start(Some("7,8"))));
+    assert!(matches!(bad, Err(Error::Invalid(_))));
+    assert!(svc.store().read(query::workspace).unwrap().is_none(), "a refused start writes nothing");
+
+    let out = svc.command_outcome(&system, None, |w| mv::start(w, &start(Some("7, 1,2,3,4,4")))).unwrap();
+    let ws = svc.store().read(query::workspace).unwrap().unwrap();
+    assert_eq!(ws.working_days, "1,2,3,4,7");
+    let conn = Connection::open(dir.path().join("crewline.db")).unwrap();
+    let (n, batches, last): (i64, i64, String) = conn
+        .query_row(
+            "SELECT count(*), count(DISTINCT batch_id),
+                    (SELECT changes FROM activity_event WHERE entity_type = 'workspace' ORDER BY seq DESC LIMIT 1)
+               FROM activity_event WHERE entity_type = 'workspace'",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .unwrap();
+    assert_eq!((n, batches), (2, 1));
+    let last: Vec<Value> = serde_json::from_str(&last).unwrap();
+    assert_eq!(last, vec![json!({"field": "working_days", "old": "1,2,3,4,5", "new": "1,2,3,4,7"})]);
+    assert_eq!(out.events.len(), 4, "workspace created, owner created and access, workspace updated");
+
+    let (_d2, _l2, svc2) = empty_desktop();
+    let out = svc2.command_outcome(&system, None, |w| mv::start(w, &start(Some("1,2,3,4,5")))).unwrap();
+    assert_eq!(out.events.len(), 3, "Monday to Friday is the default: no extra event");
 }

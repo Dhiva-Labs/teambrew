@@ -142,6 +142,10 @@ pub struct StartInput {
     pub timezone: Option<String>,
     #[serde(default)]
     pub sample: bool,
+    /// ISO weekdays (1 = Monday .. 7 = Sunday), from this computer's region;
+    /// absent keeps Monday to Friday.
+    #[serde(default)]
+    pub working_days: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -161,8 +165,47 @@ pub fn start(w: &mut W<'_>, input: &StartInput) -> Result<Started> {
             timezone: input.timezone.clone(),
         },
     )?;
+    if let Some(days) = input.working_days.as_deref() {
+        set_working_days(w, days)?;
+    }
     let sample_key = if input.sample { Some(sample::create(w, chrono::Local::now().date_naive())?) } else { None };
     Ok(Started { setup, sample_key })
+}
+
+/// "1,2,3,4,5" from any list of ISO weekdays: each 1 to 7, once, in order.
+pub fn check_working_days(days: &str) -> Result<String> {
+    let mut list: Vec<u8> = Vec::new();
+    for d in days.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+        let n: u8 = d
+            .parse()
+            .ok()
+            .filter(|n| (1..=7).contains(n))
+            .ok_or_else(|| invalid("Working days are 1 (Monday) to 7 (Sunday)"))?;
+        if !list.contains(&n) {
+            list.push(n);
+        }
+    }
+    if list.is_empty() {
+        return Err(invalid("Choose at least one working day"));
+    }
+    list.sort_unstable();
+    Ok(list.iter().map(u8::to_string).collect::<Vec<_>>().join(","))
+}
+
+/// First launch's working days, when this computer's region has another
+/// week than Monday to Friday: a `workspace updated` event in the same batch.
+fn set_working_days(w: &mut W<'_>, days: &str) -> Result<()> {
+    let days = check_working_days(days)?;
+    let id = w.workspace_id.clone();
+    let old = fields::read(w.tx, "workspace", fields::WORKSPACE, &id)?.ok_or(Error::NotFound("workspace"))?;
+    let mut new = old.clone();
+    new.insert("working_days".into(), Value::String(days));
+    let changes = fields::diff(fields::WORKSPACE, &old, &new);
+    if !changes.is_empty() {
+        fields::apply(w.tx, "workspace", fields::WORKSPACE, &id, &changes, &w.at.clone())?;
+        w.event("workspace", &id, None, "updated", &changes)?;
+    }
+    Ok(())
 }
 
 /// Adds a person without sign-in (name, colour, optional email): a `user
