@@ -101,7 +101,8 @@ export function PeoplePage() {
                   {p.deleted_at && <span className="pill deleted-pill">Removed</span>}
                 </div>
                 <div className="muted small">
-                  {p.email ?? 'No email'} · {ROLE[p.role] ?? p.role} · {p.can_sign_in ? 'Can sign in' : 'No sign-in'}
+                  {p.email ?? 'No email'} · {ROLE[p.role] ?? p.role} ·{' '}
+                  {p.can_sign_in ? 'Can sign in' : p.role === 'owner' ? 'Opens this workspace on this computer' : 'No sign-in'}
                 </div>
               </div>
               <span className="small muted">

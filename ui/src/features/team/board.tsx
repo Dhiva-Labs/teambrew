@@ -88,6 +88,8 @@ export function BoardView({ project }: ProjectViewProps) {
   };
 
   const total = (tasks ?? []).length;
+  const now = new Date();
+  const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
   return (
     <div className="view board-view">
       <p className="muted small">
@@ -160,6 +162,9 @@ export function BoardView({ project }: ProjectViewProps) {
                         })}
                         {t.deadline && (
                           <span className="deadline small"><span aria-hidden="true" className="deadline-mark" />Due {shortDate(t.deadline)}</span>
+                        )}
+                        {t.deadline && t.deadline < today && s.category !== 'done' && (
+                          <span className="ap ap-late small">Overdue</span>
                         )}
                       </div>
                     )}

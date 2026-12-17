@@ -268,6 +268,32 @@ fn team_commands_are_logged_and_described_exactly() {
         ),
     );
     ck.run("revert adding a person", |w| crewline_core::features::team::revert(w, &person, true, true));
+    // Watchers and labels revert as sets; a comment and a restore revert too.
+    let watch = {
+        ck.run("watch t2", |w| board::set_watching(w, &t2, &me, true));
+        seq_of(&ck.conn, "SELECT id FROM activity_event ORDER BY seq DESC LIMIT 1")
+    };
+    let out = ck.run("revert the watch", |w| crewline_core::features::team::revert(w, &watch, false, false));
+    assert!(out.reverted, "revert the watch: {:?}", out.message);
+    let labelled = {
+        ck.run("label t2 again", |w| task::update(w, &t2, json!({"labels": []}).as_object().unwrap()));
+        seq_of(&ck.conn, "SELECT id FROM activity_event ORDER BY seq DESC LIMIT 1")
+    };
+    let out = ck.run("revert taking a label off", |w| crewline_core::features::team::revert(w, &labelled, false, false));
+    assert!(out.reverted, "revert taking a label off: {:?}", out.message);
+    let said = {
+        ck.run("comment again", |w| comments::add(w, &t2, "looks good"));
+        seq_of(&ck.conn, "SELECT id FROM activity_event ORDER BY seq DESC LIMIT 1")
+    };
+    let out = ck.run("revert a comment", |w| crewline_core::features::team::revert(w, &said, false, false));
+    assert!(out.reverted, "revert a comment: {:?}", out.message);
+    let back = {
+        ck.run("delete t2", |w| task::delete(w, &t2));
+        ck.run("restore t2", |w| task::restore(w, &t2));
+        seq_of(&ck.conn, "SELECT id FROM activity_event ORDER BY seq DESC LIMIT 1")
+    };
+    let out = ck.run("revert a restore", |w| crewline_core::features::team::revert(w, &back, false, false));
+    assert!(out.reverted, "revert a restore: {:?}", out.message);
     assert!(ck.commands >= 30);
     let _ = (Actor { user_id: None, via: Via::App, agent: None }, Value::Null);
 }
