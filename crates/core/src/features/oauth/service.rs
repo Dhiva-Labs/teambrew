@@ -38,8 +38,7 @@ fn ago(d: chrono::Duration) -> String {
 
 /// Is this person an active member (not disabled, not deleted)?
 pub fn is_active(w: &W<'_>, user_id: &str) -> Result<bool> {
-    Ok(w
-        .tx
+    Ok(w.tx
         .query_row("SELECT 1 FROM user WHERE id = ?1 AND deleted_at IS NULL AND disabled = 0", [user_id], |_| Ok(()))
         .optional()?
         .is_some())
@@ -138,7 +137,10 @@ pub fn take_request(w: &mut W<'_>, id_hash: &str, user_id: &str) -> Result<Optio
         // Someone else's page: leave it alone, and say nothing about it.
         return Ok(None);
     }
-    w.tx.execute("UPDATE oauth_request SET used_at = ?1 WHERE id = ?2 AND used_at IS NULL", rusqlite::params![w.at, id])?;
+    w.tx.execute(
+        "UPDATE oauth_request SET used_at = ?1 WHERE id = ?2 AND used_at IS NULL",
+        rusqlite::params![w.at, id],
+    )?;
     if used_at.is_some() || expires_at.as_str() <= w.at.as_str() {
         return Ok(None);
     }
@@ -199,7 +201,14 @@ pub struct CodeExchange {
     pub resource: Option<String>,
 }
 
-fn insert_tokens(w: &W<'_>, cfg: &OAuthConfig, grant_id: &str, hashes: &TokenHashes, access_scope: &str, grant_scope: &str) -> Result<()> {
+fn insert_tokens(
+    w: &W<'_>,
+    cfg: &OAuthConfig,
+    grant_id: &str,
+    hashes: &TokenHashes,
+    access_scope: &str,
+    grant_scope: &str,
+) -> Result<()> {
     for (kind, hash, scope, ttl) in [
         ("access", &hashes.access, access_scope, cfg.access_ttl),
         ("refresh", &hashes.refresh, grant_scope, cfg.refresh_ttl),
@@ -248,8 +257,19 @@ pub fn redeem_code(
             },
         )
         .optional()?;
-    let Some((code_id, user_id, client_id, client_name, redirect_uri, challenge, scope, resource, expires_at, used_at, grant_id)) =
-        row
+    let Some((
+        code_id,
+        user_id,
+        client_id,
+        client_name,
+        redirect_uri,
+        challenge,
+        scope,
+        resource,
+        expires_at,
+        used_at,
+        grant_id,
+    )) = row
     else {
         return Ok(refused("invalid_grant", "The authorization code is not valid."));
     };
@@ -369,7 +389,8 @@ pub fn refresh(
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?, r.get(8)?)),
         )
         .optional()?;
-    let Some((token_id, grant_id, expires_at, rotated_at, client_id, resource, revoked_at, user_id, grant_scope)) = row else {
+    let Some((token_id, grant_id, expires_at, rotated_at, client_id, resource, revoked_at, user_id, grant_scope)) = row
+    else {
         return Ok(refused("invalid_grant", "The refresh token is not valid."));
     };
     if revoked_at.is_some() {
@@ -444,7 +465,13 @@ fn revoke_row(w: &mut W<'_>, link: &dyn ApiTokenLink, grant_id: &str, reason: &s
 /// Revokes one grant. With `owner`, only that member's own grant (a
 /// member's own "Disconnect"); without, any (an admin). Revoking one
 /// member's grant leaves every other member's connection working.
-pub fn revoke_grant(w: &mut W<'_>, link: &dyn ApiTokenLink, grant_id: &str, owner: Option<&str>, reason: &str) -> Result<()> {
+pub fn revoke_grant(
+    w: &mut W<'_>,
+    link: &dyn ApiTokenLink,
+    grant_id: &str,
+    owner: Option<&str>,
+    reason: &str,
+) -> Result<()> {
     let who: Option<String> =
         w.tx.query_row("SELECT user_id FROM oauth_grant WHERE id = ?1", [grant_id], |r| r.get(0)).optional()?;
     match who {
@@ -462,7 +489,9 @@ pub fn revoke_grant(w: &mut W<'_>, link: &dyn ApiTokenLink, grant_id: &str, owne
 pub fn revoke_by_api_token(w: &mut W<'_>, link: &dyn ApiTokenLink, api_token_id: &str, reason: &str) -> Result<bool> {
     let id: Option<String> = w
         .tx
-        .query_row("SELECT id FROM oauth_grant WHERE api_token_id = ?1 AND revoked_at IS NULL", [api_token_id], |r| r.get(0))
+        .query_row("SELECT id FROM oauth_grant WHERE api_token_id = ?1 AND revoked_at IS NULL", [api_token_id], |r| {
+            r.get(0)
+        })
         .optional()?;
     match id {
         Some(g) => revoke_row(w, link, &g, reason),
@@ -502,10 +531,14 @@ pub fn revoke_all(w: &mut W<'_>, link: &dyn ApiTokenLink, reason: &str) -> Resul
 /// The revocation endpoint (RFC 7009): revokes the grant an access or
 /// refresh token belongs to, as its member. A token issued to another
 /// client, or an unknown one, changes nothing.
-pub fn revoke_by_token(w: &mut W<'_>, link: &dyn ApiTokenLink, token_hash: &str, client_id: Option<&str>) -> Result<bool> {
-    let row: Option<(String, String, String)> = w
-        .tx
-        .query_row(
+pub fn revoke_by_token(
+    w: &mut W<'_>,
+    link: &dyn ApiTokenLink,
+    token_hash: &str,
+    client_id: Option<&str>,
+) -> Result<bool> {
+    let row: Option<(String, String, String)> =
+        w.tx.query_row(
             "SELECT g.id, g.user_id, g.client_id FROM oauth_token t JOIN oauth_grant g ON g.id = t.grant_id
              WHERE t.token_hash = ?1",
             [token_hash],

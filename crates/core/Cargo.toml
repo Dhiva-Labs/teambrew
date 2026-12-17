@@ -39,6 +39,7 @@ webpki-roots.workspace = true
 [dev-dependencies]
 tempfile.workspace = true
 tower.workspace = true
+rcgen.workspace = true
 # The OAuth tests turn on the SSRF guard's test override (a single loopback
 # address and one extra trusted root); no other build has it.
 crewline-core = { path = ".", features = ["oauth-test-override"] }

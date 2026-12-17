@@ -102,8 +102,15 @@ mod tests {
 
     #[test]
     fn base64url_matches_rfc4648_vectors() {
-        let cases: &[(&str, &str)] =
-            &[("", ""), ("f", "Zg"), ("fo", "Zm8"), ("foo", "Zm9v"), ("foob", "Zm9vYg"), ("fooba", "Zm9vYmE"), ("foobar", "Zm9vYmFy")];
+        let cases: &[(&str, &str)] = &[
+            ("", ""),
+            ("f", "Zg"),
+            ("fo", "Zm8"),
+            ("foo", "Zm9v"),
+            ("foob", "Zm9vYg"),
+            ("fooba", "Zm9vYmE"),
+            ("foobar", "Zm9vYmFy"),
+        ];
         for (i, o) in cases {
             assert_eq!(base64url(i.as_bytes()), *o);
         }

@@ -51,7 +51,8 @@ impl ClientMetadata {
 }
 
 fn clean_name(s: &str) -> Option<String> {
-    let t: String = s.chars().filter(|c| !c.is_control()).collect::<String>().split_whitespace().collect::<Vec<_>>().join(" ");
+    let t: String =
+        s.chars().filter(|c| !c.is_control()).collect::<String>().split_whitespace().collect::<Vec<_>>().join(" ");
     if t.is_empty() {
         return None;
     }
@@ -60,7 +61,8 @@ fn clean_name(s: &str) -> Option<String> {
 
 /// Reads and checks a fetched document for the client id `url`.
 pub fn parse_document(url: &WebUrl, body: &[u8]) -> Result<ClientMetadata, String> {
-    let v: Value = serde_json::from_slice(body).map_err(|_| "the client's metadata document is not valid JSON".to_string())?;
+    let v: Value =
+        serde_json::from_slice(body).map_err(|_| "the client's metadata document is not valid JSON".to_string())?;
     let obj = v.as_object().ok_or("the client's metadata document is not a JSON object")?;
     match obj.get("client_id").and_then(Value::as_str) {
         Some(id) if id == url.as_str() => {}
@@ -87,10 +89,7 @@ pub fn parse_document(url: &WebUrl, body: &[u8]) -> Result<ClientMetadata, Strin
     };
     list_has("grant_types", "authorization_code")?;
     list_has("response_types", "code")?;
-    let uris = obj
-        .get("redirect_uris")
-        .and_then(Value::as_array)
-        .ok_or("the document has no redirect_uris list")?;
+    let uris = obj.get("redirect_uris").and_then(Value::as_array).ok_or("the document has no redirect_uris list")?;
     if uris.is_empty() {
         return Err("the document's redirect_uris list is empty".into());
     }

@@ -177,7 +177,10 @@ mod tests {
         assert_eq!(c.mcp_url, "https://plan.example.com/mcp");
         assert_eq!(c.resource_metadata_url(), "https://plan.example.com/.well-known/oauth-protected-resource/mcp");
         assert_eq!(OAuthConfig::new("HTTPS://Plan.Example.com:443").unwrap().issuer, "https://plan.example.com");
-        assert_eq!(OAuthConfig::new("https://plan.example.com:8443").unwrap().mcp_url, "https://plan.example.com:8443/mcp");
+        assert_eq!(
+            OAuthConfig::new("https://plan.example.com:8443").unwrap().mcp_url,
+            "https://plan.example.com:8443/mcp"
+        );
         for bad in [
             "http://plan.example.com",
             "https://192.168.1.20:47100",

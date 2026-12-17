@@ -98,7 +98,8 @@ impl OAuthEngine {
             .await
             .map_err(|e| format!("Crewline could not read the app's description at {host}: {e}."))?;
         let meta = Arc::new(
-            cimd::parse_document(url, &fetched.body).map_err(|e| format!("The app's description at {host} was refused: {e}."))?,
+            cimd::parse_document(url, &fetched.body)
+                .map_err(|e| format!("The app's description at {host} was refused: {e}."))?,
         );
         if let Some(ttl) = fetched.cache_for {
             let mut c = self.clients.lock().unwrap_or_else(|e| e.into_inner());
@@ -180,7 +181,12 @@ impl OAuthEngine {
     /// this address). A token is accepted only if it is a live OAuth access
     /// token of a live grant for exactly this resource, held by an active
     /// member. Run it on the read pool.
-    pub fn verify_access_token(&self, conn: &Connection, bearer: &str, resource: &str) -> Result<std::result::Result<AccessGrant, TokenRefusal>> {
+    pub fn verify_access_token(
+        &self,
+        conn: &Connection,
+        bearer: &str,
+        resource: &str,
+    ) -> Result<std::result::Result<AccessGrant, TokenRefusal>> {
         if !secrets::well_formed(bearer, ACCESS_PREFIX) {
             return Ok(Err(TokenRefusal::Unknown));
         }
@@ -188,7 +194,20 @@ impl OAuthEngine {
             return Ok(Err(TokenRefusal::WrongResource));
         }
         #[allow(clippy::type_complexity)]
-        let row: Option<(String, String, String, String, String, String, Option<String>, String, String, Option<String>, bool, Option<String>)> = conn
+        let row: Option<(
+            String,
+            String,
+            String,
+            String,
+            String,
+            String,
+            Option<String>,
+            String,
+            String,
+            Option<String>,
+            bool,
+            Option<String>,
+        )> = conn
             .query_row(
                 "SELECT g.id, g.user_id, u.name, g.name, t.scope, g.client_id, g.api_token_id, g.resource,
                         t.expires_at, g.revoked_at, u.disabled, u.deleted_at
@@ -213,8 +232,20 @@ impl OAuthEngine {
                 },
             )
             .optional()?;
-        let Some((grant_id, user_id, user_name, name, scope, client_id, api_token_id, bound, expires_at, revoked_at, disabled, deleted_at)) =
-            row
+        let Some((
+            grant_id,
+            user_id,
+            user_name,
+            name,
+            scope,
+            client_id,
+            api_token_id,
+            bound,
+            expires_at,
+            revoked_at,
+            disabled,
+            deleted_at,
+        )) = row
         else {
             return Ok(Err(TokenRefusal::Unknown));
         };

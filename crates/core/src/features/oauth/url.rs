@@ -329,7 +329,10 @@ mod tests {
         let u = WebUrl::parse("http://[::1]:80/cb").unwrap();
         assert_eq!(u.origin(), "http://[::1]");
         assert!(u.is_loopback_http());
-        assert_eq!(WebUrl::parse("HTTPS://Plan.Example.com:443/mcp").unwrap().normalized(), "https://plan.example.com/mcp");
+        assert_eq!(
+            WebUrl::parse("HTTPS://Plan.Example.com:443/mcp").unwrap().normalized(),
+            "https://plan.example.com/mcp"
+        );
     }
 
     #[test]
@@ -400,7 +403,11 @@ mod tests {
             assert!(!redirect_matches(&reg, &req), "{bad} should not match {}", reg.as_str());
         }
         let reg = check_redirect_uri("https://claude.ai/api/mcp/auth_callback").unwrap();
-        for bad in ["https://claude.ai/api/mcp/auth_callback/", "https://claude.ai:8443/api/mcp/auth_callback", "https://claude.ai/api/mcp/auth_callback?x"] {
+        for bad in [
+            "https://claude.ai/api/mcp/auth_callback/",
+            "https://claude.ai:8443/api/mcp/auth_callback",
+            "https://claude.ai/api/mcp/auth_callback?x",
+        ] {
             assert!(!redirect_matches(&reg, &check_redirect_uri(bad).unwrap()), "{bad}");
         }
         assert!(redirect_matches(&reg, &check_redirect_uri("https://claude.ai/api/mcp/auth_callback").unwrap()));

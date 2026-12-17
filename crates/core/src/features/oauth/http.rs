@@ -171,10 +171,9 @@ fn esc(s: &str) -> String {
 }
 
 fn is_form(headers: &HeaderMap) -> bool {
-    headers
-        .get(header::CONTENT_TYPE)
-        .and_then(|v| v.to_str().ok())
-        .is_some_and(|v| v.split(';').next().unwrap_or("").trim().eq_ignore_ascii_case("application/x-www-form-urlencoded"))
+    headers.get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).is_some_and(|v| {
+        v.split(';').next().unwrap_or("").trim().eq_ignore_ascii_case("application/x-www-form-urlencoded")
+    })
 }
 
 fn see_other(location: &str) -> Response {
@@ -220,7 +219,10 @@ fn page(status: StatusCode, title: &str, body: &str, form_to: Option<&str>) -> R
         Some(origin) => format!(
             "default-src 'none'; style-src 'unsafe-inline'; form-action 'self' {origin}; frame-ancestors 'none'; base-uri 'none'"
         ),
-        None => "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'".into(),
+        None => {
+            "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
+                .into()
+        }
     };
     let mut r = (status, html).into_response();
     let h = r.headers_mut();
@@ -290,10 +292,8 @@ async fn consent(State(e): State<Arc<OAuthEngine>>, headers: HeaderMap, RawQuery
 /// The page that hands a cross-site arrival over to /oauth/consent.
 fn hand_over(raw: &str) -> Response {
     let next = format!("/oauth/consent?{raw}");
-    let body = format!(
-        "<h1>Continuing to Crewline</h1><p><a href=\"{0}\">Continue</a> if nothing happens.</p>",
-        esc(&next)
-    );
+    let body =
+        format!("<h1>Continuing to Crewline</h1><p><a href=\"{0}\">Continue</a> if nothing happens.</p>", esc(&next));
     let mut r = page(StatusCode::OK, "Crewline", &body, None);
     if let Ok(v) = HeaderValue::from_str(&format!("0;url={next}")) {
         r.headers_mut().insert(header::REFRESH, v);
@@ -308,7 +308,9 @@ async fn show(e: Arc<OAuthEngine>, headers: HeaderMap, raw: String, first_hop: b
     }
     let p = match parse_params(&raw) {
         Ok(p) => p,
-        Err(m) => return error_page(StatusCode::BAD_REQUEST, &format!("The link that brought you here is malformed: {m}.")),
+        Err(m) => {
+            return error_page(StatusCode::BAD_REQUEST, &format!("The link that brought you here is malformed: {m}."));
+        }
     };
     let Some(client_id) = p.get("client_id") else {
         return error_page(StatusCode::BAD_REQUEST, "The app did not say who it is (no client_id).");
@@ -343,13 +345,20 @@ async fn show(e: Arc<OAuthEngine>, headers: HeaderMap, raw: String, first_hop: b
     if !meta.redirect_uris.iter().any(|r| redirect_matches(r, &redirect)) {
         return error_page(
             StatusCode::BAD_REQUEST,
-            &format!("The app asked to send you back to {}, which is not one of its own addresses.", redirect.host_text()),
+            &format!(
+                "The app asked to send you back to {}, which is not one of its own addresses.",
+                redirect.host_text()
+            ),
         );
     }
     if cfg.same_origin_redirects && !redirect.is_loopback_http() && redirect.origin() != meta.client_origin {
         return error_page(
             StatusCode::BAD_REQUEST,
-            &format!("The app at {} asked to send you back to another site ({}).", meta.client_host, redirect.host_text()),
+            &format!(
+                "The app at {} asked to send you back to another site ({}).",
+                meta.client_host,
+                redirect.host_text()
+            ),
         );
     }
     // From here on the redirect URI is the client's own: errors go back to it.
@@ -363,7 +372,9 @@ async fn show(e: Arc<OAuthEngine>, headers: HeaderMap, raw: String, first_hop: b
     }
     match p.get("code_challenge_method").map(String::as_str) {
         Some("S256") => {}
-        None => return back("invalid_request", "PKCE is required: send code_challenge with code_challenge_method=S256."),
+        None => {
+            return back("invalid_request", "PKCE is required: send code_challenge with code_challenge_method=S256.");
+        }
         Some(_) => return back("invalid_request", "Only the S256 code_challenge_method is supported."),
     }
     let challenge = match p.get("code_challenge") {
@@ -405,7 +416,16 @@ async fn show(e: Arc<OAuthEngine>, headers: HeaderMap, raw: String, first_hop: b
             return error_page(StatusCode::INTERNAL_SERVER_ERROR, "Crewline could not show the consent page.");
         }
     };
-    consent_page(&cfg.host().to_string(), workspace.as_deref(), &member, &meta.client_name, &meta.client_host, &redirect, level, &request_secret)
+    consent_page(
+        cfg.host(),
+        workspace.as_deref(),
+        &member,
+        &meta.client_name,
+        &meta.client_host,
+        &redirect,
+        level,
+        &request_secret,
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -436,9 +456,11 @@ fn consent_page(
         format!("<p>When you answer, your browser goes back to <b>{}</b>.</p>", esc(&redirect.host_text()))
     };
     let access = match level {
-        Level::ReadWrite => "<label><input type=\"checkbox\" name=\"write\" value=\"yes\" checked> Also let it make changes: \
+        Level::ReadWrite => {
+            "<label><input type=\"checkbox\" name=\"write\" value=\"yes\" checked> Also let it make changes: \
              create, edit and move tasks. Leave this off to let it read only.</label>"
-            .to_string(),
+                .to_string()
+        }
         Level::Read => "<p>It asks to read your plan only.</p>".to_string(),
     };
     let body = format!(
@@ -495,7 +517,12 @@ async fn decide(State(e): State<Arc<OAuthEngine>>, headers: HeaderMap, body: Byt
     };
     let member = match session_of(&e, &svc, &headers).await {
         Ok(Session::SignedIn(m)) => m,
-        Ok(_) => return error_page(StatusCode::UNAUTHORIZED, "You are no longer signed in. Sign in, then start again from the app."),
+        Ok(_) => {
+            return error_page(
+                StatusCode::UNAUTHORIZED,
+                "You are no longer signed in. Sign in, then start again from the app.",
+            );
+        }
         Err(err) => {
             eprintln!("crewline: oauth: session check failed: {err}");
             return error_page(StatusCode::INTERNAL_SERVER_ERROR, "Crewline could not check your sign-in.");
@@ -533,7 +560,13 @@ async fn decide(State(e): State<Arc<OAuthEngine>>, headers: HeaderMap, body: Byt
         }
     };
     if !allow {
-        return back_to_client(&req.redirect_uri, &cfg.issuer, req.state.as_deref(), "access_denied", "The member did not allow it.");
+        return back_to_client(
+            &req.redirect_uri,
+            &cfg.issuer,
+            req.state.as_deref(),
+            "access_denied",
+            "The member did not allow it.",
+        );
     }
     let mut params = vec![("code", code.as_str())];
     if let Some(s) = req.state.as_deref() {
@@ -579,12 +612,20 @@ async fn token(State(e): State<Arc<OAuthEngine>>, headers: HeaderMap, body: Byte
         Err(r) => return r,
     };
     let cfg = e.config().clone();
-    let need = |k: &str| p.get(k).cloned().ok_or_else(|| token_error(StatusCode::BAD_REQUEST, "invalid_request", &format!("{k} is required.")));
+    let need = |k: &str| {
+        p.get(k)
+            .cloned()
+            .ok_or_else(|| token_error(StatusCode::BAD_REQUEST, "invalid_request", &format!("{k} is required.")))
+    };
     let access = secrets::new_secret(ACCESS_PREFIX);
     let refresh = secrets::new_secret(REFRESH_PREFIX);
     let hashes = TokenHashes { access: secrets::hash(&access), refresh: secrets::hash(&refresh) };
     let Some(svc) = e.service() else {
-        return token_error(StatusCode::SERVICE_UNAVAILABLE, "temporarily_unavailable", "The server is being restored.");
+        return token_error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "temporarily_unavailable",
+            "The server is being restored.",
+        );
     };
     let link = e.link.clone();
     // The client's backend calls this; the member's consent is what the
@@ -601,7 +642,11 @@ async fn token(State(e): State<Arc<OAuthEngine>>, headers: HeaderMap, body: Byte
                 return token_error(StatusCode::BAD_REQUEST, "invalid_grant", "The authorization code is not valid.");
             }
             if !secrets::valid_verifier(&verifier) {
-                return token_error(StatusCode::BAD_REQUEST, "invalid_grant", "code_verifier must be 43 to 128 unreserved characters.");
+                return token_error(
+                    StatusCode::BAD_REQUEST,
+                    "invalid_grant",
+                    "code_verifier must be 43 to 128 unreserved characters.",
+                );
             }
             let x = CodeExchange {
                 code_hash: secrets::hash(&code),
@@ -610,7 +655,8 @@ async fn token(State(e): State<Arc<OAuthEngine>>, headers: HeaderMap, body: Byte
                 code_verifier: verifier,
                 resource: p.get("resource").cloned(),
             };
-            blocking(move || svc.command(&actor, None, |w| service::redeem_code(w, link.as_ref(), &cfg, &x, &hashes))).await
+            blocking(move || svc.command(&actor, None, |w| service::redeem_code(w, link.as_ref(), &cfg, &x, &hashes)))
+                .await
         }
         Some("refresh_token") => {
             let rt = match need("refresh_token") {
@@ -669,13 +715,21 @@ async fn revoke(State(e): State<Arc<OAuthEngine>>, headers: HeaderMap, body: Byt
         return token_json(StatusCode::OK, json!({}));
     }
     let Some(svc) = e.service() else {
-        return token_error(StatusCode::SERVICE_UNAVAILABLE, "temporarily_unavailable", "The server is being restored.");
+        return token_error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "temporarily_unavailable",
+            "The server is being restored.",
+        );
     };
     let link = e.link.clone();
     let client_id = p.get("client_id").cloned();
     let actor = Actor { user_id: None, via: Via::Api, agent: None };
     let hash = secrets::hash(&tok);
-    match blocking(move || svc.command(&actor, None, |w| service::revoke_by_token(w, link.as_ref(), &hash, client_id.as_deref()))).await {
+    match blocking(move || {
+        svc.command(&actor, None, |w| service::revoke_by_token(w, link.as_ref(), &hash, client_id.as_deref()))
+    })
+    .await
+    {
         Ok(_) => token_json(StatusCode::OK, json!({})),
         Err(err) => {
             eprintln!("crewline: oauth: revocation failed: {err}");

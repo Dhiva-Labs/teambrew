@@ -16,8 +16,11 @@
 //!
 //! The only way past the address check is the test override, which exists
 //! only in builds with the `oauth-test-override` feature (the core's own
-//! tests) and allows one exact loopback socket address.
+//! tests) and allows one exact loopback socket address. The same feature
+//! lets a test answer a name from a fixed list instead of DNS; those
+//! answers still go through the address check.
 
+use std::collections::HashMap;
 use std::fmt;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::sync::Arc;
@@ -178,6 +181,10 @@ pub struct FetchPolicy {
     tls: Arc<rustls::ClientConfig>,
     /// Test builds only: the one loopback socket address allowed.
     allow_exact: Option<SocketAddr>,
+    /// Test builds only: names answered from this list instead of DNS, so
+    /// a test can make a public-looking name resolve to any address. The
+    /// answers still go through the address check.
+    test_hosts: Option<Arc<HashMap<String, Vec<IpAddr>>>>,
 }
 
 impl fmt::Debug for FetchPolicy {
@@ -186,6 +193,7 @@ impl fmt::Debug for FetchPolicy {
             .field("max_bytes", &self.max_bytes)
             .field("timeout", &self.timeout)
             .field("test_override", &self.allow_exact)
+            .field("test_hosts", &self.test_hosts)
             .finish()
     }
 }
@@ -215,7 +223,13 @@ impl Default for FetchPolicy {
 impl FetchPolicy {
     /// Public addresses only, the web's roots, 5 KB, 5 seconds.
     pub fn strict() -> FetchPolicy {
-        FetchPolicy { max_bytes: MAX_DOCUMENT_BYTES, timeout: FETCH_TIMEOUT, tls: tls_config(None), allow_exact: None }
+        FetchPolicy {
+            max_bytes: MAX_DOCUMENT_BYTES,
+            timeout: FETCH_TIMEOUT,
+            tls: tls_config(None),
+            allow_exact: None,
+            test_hosts: None,
+        }
     }
 
     /// TESTS ONLY (the `oauth-test-override` feature, which only the core's
@@ -231,7 +245,21 @@ impl FetchPolicy {
             timeout: FETCH_TIMEOUT,
             tls: tls_config(Some(rustls::pki_types::CertificateDer::from(root_der))),
             allow_exact: Some(addr),
+            test_hosts: None,
         }
+    }
+
+    /// TESTS ONLY (the `oauth-test-override` feature). Answers `name` with
+    /// `ips` instead of asking DNS. It opens nothing by itself: the answers
+    /// pass the same address check as real ones, so a name mapped to a
+    /// private address is refused, and one mapped to 127.0.0.1 reaches only
+    /// the socket address [`FetchPolicy::with_test_override`] allowed.
+    #[cfg(feature = "oauth-test-override")]
+    pub fn with_test_host(mut self, name: &str, ips: &[IpAddr]) -> FetchPolicy {
+        let mut hosts = self.test_hosts.as_deref().cloned().unwrap_or_default();
+        hosts.insert(name.to_ascii_lowercase(), ips.to_vec());
+        self.test_hosts = Some(Arc::new(hosts));
+        self
     }
 
     fn allowed(&self, addr: SocketAddr) -> bool {
@@ -268,7 +296,13 @@ async fn fetch_inner(policy: &FetchPolicy, url: &WebUrl) -> Result<Fetched, Fetc
             if is_private_name(d) {
                 return Err(FetchError::PrivateName(d.clone()));
             }
-            tokio::net::lookup_host((d.as_str(), port)).await.map_err(|e| FetchError::Dns(e.kind().to_string()))?.collect()
+            match policy.test_hosts.as_ref().and_then(|h| h.get(d)) {
+                Some(ips) => ips.iter().map(|ip| SocketAddr::new(*ip, port)).collect(),
+                None => tokio::net::lookup_host((d.as_str(), port))
+                    .await
+                    .map_err(|e| FetchError::Dns(e.kind().to_string()))?
+                    .collect(),
+            }
         }
     };
     if resolved.is_empty() {
@@ -339,17 +373,14 @@ async fn fetch_inner(policy: &FetchPolicy, url: &WebUrl) -> Result<Fetched, Fetc
     if status != 200 {
         return Err(FetchError::Status(status));
     }
-    let ctype = resp
-        .headers()
-        .get(header::CONTENT_TYPE)
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or("")
-        .to_ascii_lowercase();
+    let ctype =
+        resp.headers().get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).unwrap_or("").to_ascii_lowercase();
     let media = ctype.split(';').next().unwrap_or("").trim().to_string();
     if !(media == "application/json" || (media.starts_with("application/") && media.ends_with("+json"))) {
         return Err(FetchError::ContentType(if media.is_empty() { "no content type".into() } else { media }));
     }
-    if let Some(len) = resp.headers().get(header::CONTENT_LENGTH).and_then(|v| v.to_str().ok()).and_then(|v| v.parse::<u64>().ok())
+    if let Some(len) =
+        resp.headers().get(header::CONTENT_LENGTH).and_then(|v| v.to_str().ok()).and_then(|v| v.parse::<u64>().ok())
         && len > policy.max_bytes as u64
     {
         return Err(FetchError::TooLarge);
@@ -450,7 +481,16 @@ mod tests {
 
     #[test]
     fn public_addresses_pass() {
-        for s in ["1.1.1.1", "8.8.8.8", "160.79.104.10", "172.32.0.1", "100.128.0.1", "2606:4700::1111", "2a00:1450:4009:81a::200e", "::ffff:1.1.1.1"] {
+        for s in [
+            "1.1.1.1",
+            "8.8.8.8",
+            "160.79.104.10",
+            "172.32.0.1",
+            "100.128.0.1",
+            "2606:4700::1111",
+            "2a00:1450:4009:81a::200e",
+            "::ffff:1.1.1.1",
+        ] {
             assert!(is_public_ip(ip(s)), "{s} is public");
         }
     }

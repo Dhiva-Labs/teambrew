@@ -71,7 +71,9 @@ pub struct LinkedGrant {
 /// The engine logs the grant and its revocation itself (entity type
 /// api_token, entity id the grant's id, with `api_token_id` among the
 /// changes), so an implementation must write its row without logging
-/// another event for the same change. The row it makes must never accept a
+/// another event for the same change. Give the row the grant's id as its
+/// own id (`grant.grant_id`): then the grant's events are that row's
+/// history, under the same entity id as every other api_token event. The row it makes must never accept a
 /// bearer token on its own (store an unusable token_hash, such as
 /// "oauth:" and the grant id): OAuth access tokens are checked by
 /// [`super::OAuthEngine::verify_access_token`], which knows their expiry
