@@ -84,4 +84,24 @@ function withTeamCsp(headers) {
   return out;
 }
 
-module.exports = { teamOpenRequest, teamOrigin, isTeamUrl, partitionFor, checkTeam, withTeamCsp, TEAM_CSP };
+/** Input types that count as the person acting on the page. */
+const GESTURES = new Set(['mouseDown', 'mouseUp', 'keyDown', 'rawKeyDown', 'char', 'touchStart', 'gestureTap']);
+
+/** A team page is remote content: it may open the system browser only
+ * right after the person clicked or typed, and once per gesture, so a
+ * script cannot open tab after tab on its own. */
+function gestureGate({ windowMs = 1500, now = Date.now } = {}) {
+  let last = 0;
+  return {
+    note(type) {
+      if (GESTURES.has(type)) last = now();
+    },
+    take() {
+      const ok = last > 0 && now() - last <= windowMs;
+      last = 0;
+      return ok;
+    },
+  };
+}
+
+module.exports = { teamOpenRequest, teamOrigin, isTeamUrl, partitionFor, checkTeam, withTeamCsp, TEAM_CSP, gestureGate };

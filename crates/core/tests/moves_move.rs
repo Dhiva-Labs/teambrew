@@ -132,6 +132,7 @@ fn export_locks_and_import_brings_everything_with_its_history() {
     assert_eq!(rep.workspace_name, "Northwind Studio");
     assert_eq!(rep.owner_name.as_deref(), Some("Asha Rao"));
     assert_eq!(rep.people_without_sign_in.len(), 3);
+    assert!(rep.source_moved, "a bundle carries the lock the move left on the desktop");
 
     let s = Connection::open(sd.path().join("crewline.db")).unwrap();
     let (mode, iid, lock): (String, String, Option<String>) = s
@@ -244,6 +245,7 @@ fn a_newer_or_hostile_file_is_refused_and_the_desktop_can_unlock() {
     let db = bundle_db(&r.path, scratch.path());
     Connection::open(&db).unwrap().execute_batch("UPDATE user SET role = 'owner'").unwrap();
     assert!(matches!(moves::import_desktop(&slock, &db), Err(Error::Refused(m)) if m.contains("owners")));
+    assert!(!sd.path().join("crewline.db").exists(), "a refused import never makes the target");
 
     // A person who can sign in: a desktop file never has one.
     let db = bundle_db(&r.path, scratch.path());
@@ -268,12 +270,7 @@ fn a_newer_or_hostile_file_is_refused_and_the_desktop_can_unlock() {
     let db = bundle_db(&r.path, scratch.path());
     Connection::open(&db).unwrap().execute_batch("UPDATE instance SET mode = 'server'").unwrap();
     assert!(matches!(moves::import_desktop(&slock, &db), Err(Error::Refused(m)) if m.contains("server workspace")));
-    assert!(
-        !sd.path().join("crewline.db").exists() || {
-            let c = Connection::open(sd.path().join("crewline.db")).unwrap();
-            c.query_row("SELECT count(*) FROM workspace", [], |r| r.get::<_, i64>(0)).unwrap() == 0
-        }
-    );
+    assert!(!sd.path().join("crewline.db").exists(), "no refused import leaves a file");
 
     // A desktop data folder is never an import target.
     let other = common::workspace();
@@ -334,7 +331,18 @@ fn a_desktop_database_file_and_a_staged_file_import_too() {
     let (_sd, slock) = server_dir();
     let rep = moves::import_desktop(&slock, &copy).unwrap();
     assert_eq!(rep.tasks, 12);
+    assert!(!rep.source_moved, "a bare database leaves the desktop unlocked, and the report says so");
     let _ = owner;
+
+    // The live file, still open with its -wal beside it, is refused: a copy
+    // of the main file alone would drop what the log still holds.
+    let (sd3, slock3) = server_dir();
+    assert!(PathBuf::from(format!("{}-wal", path.display())).exists());
+    match moves::import_desktop(&slock3, &path) {
+        Err(Error::Refused(m)) => assert!(m.contains("crewline.db-wal") && m.contains("Move to a server"), "{m}"),
+        other => panic!("{other:?}"),
+    }
+    assert!(!sd3.path().join("crewline.db").exists());
 
     // Staged while a server holds the folder, then taken by it.
     let (sd2, slock2) = server_dir();

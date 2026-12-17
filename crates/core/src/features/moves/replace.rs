@@ -225,7 +225,20 @@ pub async fn replace(app: &Arc<App>, input: ReplaceInput) -> Result<ReplaceRepor
         ));
     }
 
-    // Keep the current workspace as a backup archive first.
+    // Take the open workspace out of service, and wait for requests that
+    // still hold it, so the backup below sees every write this app made and
+    // no connection is open during the swap.
+    let old = std::mem::replace(&mut *app.mode.write().unwrap_or_else(|e| e.into_inner()), placeholder());
+    drop(svc);
+    if let Mode::Normal(s) = &old {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while Arc::strong_count(s) > 1 && Instant::now() < deadline {
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    }
+
+    // Keep the current workspace as a backup archive first, from the
+    // quiet file. If that fails, nothing has changed: serve it again.
     let dir = app.dir.clone();
     let kept_as = if has_workspace {
         let d = dir.clone();
@@ -234,23 +247,18 @@ pub async fn replace(app: &Arc<App>, input: ReplaceInput) -> Result<ReplaceRepor
             backup::backup(&d, Some(&d.join("backups").join(&name)))?;
             Ok(name)
         })
-        .await?;
-        Some(r)
+        .await;
+        match r {
+            Ok(name) => Some(name),
+            Err(e) => {
+                *app.mode.write().unwrap_or_else(|e| e.into_inner()) = old;
+                return Err(e);
+            }
+        }
     } else {
         None
     };
-
-    // Take the open workspace out of service, and wait for requests that
-    // still hold it, so no connection is open during the swap.
-    let old = std::mem::replace(&mut *app.mode.write().unwrap_or_else(|e| e.into_inner()), placeholder());
-    drop(svc);
-    if let Mode::Normal(s) = old {
-        let deadline = Instant::now() + Duration::from_secs(10);
-        while Arc::strong_count(&s) > 1 && Instant::now() < deadline {
-            tokio::time::sleep(Duration::from_millis(25)).await;
-        }
-        drop(s);
-    }
+    drop(old);
 
     let app2 = app.clone();
     let source = picked.as_ref().map(|p| p.path.clone());
@@ -296,12 +304,18 @@ pub async fn replace(app: &Arc<App>, input: ReplaceInput) -> Result<ReplaceRepor
     let mut unlocked_as_fork = false;
     if picked.as_ref().is_some_and(|p| p.moved) {
         let s = svc.clone();
-        run(move || {
+        let unlocked = run(move || {
             let owner = s.store().read(query::owner)?;
             let actor = Actor { user_id: owner.map(|o| o.id), via: Via::App, agent: None };
             s.command(&actor, None, super::service::unlock)
         })
-        .await?;
+        .await;
+        if let Err(e) = unlocked {
+            // The file is in place, still locked: serve it, so "Unlock and
+            // keep editing here" can be tried again.
+            *app.mode.write().unwrap_or_else(|e| e.into_inner()) = Mode::Normal(svc);
+            return Err(e);
+        }
         unlocked_as_fork = true;
     }
     *app.mode.write().unwrap_or_else(|e| e.into_inner()) = Mode::Normal(svc);

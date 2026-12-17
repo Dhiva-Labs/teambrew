@@ -158,6 +158,21 @@ test('Join a team keeps the team under Teams and opens it on its own address', a
   await p2.close();
 });
 
+test('a bad server address refuses the move before any email is saved', async () => {
+  type Needs = { id: string; name: string };
+  const before = (await (await page.request.get('/api/moves/status')).json()).people_without_email as Needs[];
+  const ravi = before.find((p) => p.name === 'Ravi Kumar')!;
+  const res = await page.request.post('/api/moves/export', {
+    headers: { Origin: desk.url },
+    data: { moved_to: 'http://plan.example.com', people: [{ id: ravi.id, email: 'ravi@northwind.example' }] },
+  });
+  expect(res.ok()).toBeFalsy();
+  expect((await res.json()).error).toContain('https://');
+  const after = await (await page.request.get('/api/moves/status')).json();
+  expect(after.locked).toBe(false);
+  expect((after.people_without_email as Needs[]).map((p) => p.name)).toContain('Ravi Kumar');
+});
+
 test('Move to a server: the conditions, missing emails, the file, and the lock', async () => {
   await page.goto('/settings');
   await page.getByRole('link', { name: 'Change…' }).click();

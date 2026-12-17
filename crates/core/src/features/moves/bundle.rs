@@ -242,6 +242,24 @@ fn is_sqlite(path: &Path) -> Result<bool> {
     Ok(n == 16 && &head[..15] == b"SQLite format 3")
 }
 
+/// A bare database file is read only when nothing else has it open: with a
+/// `-wal` or `-shm` beside it, changes may still sit in the log, and a copy
+/// of the main file alone would drop them without a word.
+fn refuse_open_database(file: &Path) -> Result<()> {
+    let name = file.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+    for suffix in ["-wal", "-shm"] {
+        let side = PathBuf::from(format!("{}{suffix}", file.display()));
+        if side.exists() {
+            return Err(Error::Refused(format!(
+                "{name} is still open in Crewline, or was not closed cleanly ({name}{suffix} is beside it), so \
+                 a copy would leave out its latest changes. Use \"Move to a server\" on that computer and import \
+                 the file it writes, or quit Crewline there first."
+            )));
+        }
+    }
+    Ok(())
+}
+
 /// Extracts `file` (a bundle, a backup archive or a desktop database) into
 /// a scratch folder under `dir` and runs the hostile-file checks of
 /// `restore::check_hostile`: integrity with trusted_schema off, the whole
@@ -260,6 +278,7 @@ pub fn check_file(dir: &Path, file: &Path, for_import: bool) -> Result<Checked> 
     let db = scratch.join("candidate.db");
     let result = (|| -> Result<Checked> {
         let written_at = if is_sqlite(file)? {
+            refuse_open_database(file)?;
             fs::copy(file, &db)?;
             crate::config::tighten_file(&db)?;
             None
@@ -298,11 +317,28 @@ pub fn check_import_file(dir: &Path, file: &Path) -> Result<Checked> {
     check_file(dir, file, true)
 }
 
+fn desktop_target() -> Error {
+    Error::Refused(
+        "This data folder holds a workspace kept on a desktop, not a server's. Import into a server's data folder."
+            .into(),
+    )
+}
+
 /// The server-mode file in the locked data folder, made fresh when there is
-/// none. A desktop file there is refused, and so is a newer one.
+/// none. A desktop file there is refused before anything touches it (no
+/// snapshot, no upgrade), and so is a newer one.
 pub fn open_server_target(lock: &DataLock) -> Result<Store> {
     let dir = lock.dir();
     let path = ops::db_path(dir);
+    if path.exists() {
+        // A read-only look; anything it cannot read is left to the full checks below.
+        let mode: Option<String> = db::connect_untrusted(&path)
+            .ok()
+            .and_then(|c| c.query_row("SELECT mode FROM instance ORDER BY id LIMIT 1", [], |r| r.get(0)).ok());
+        if mode.is_some_and(|m| m != "server") {
+            return Err(desktop_target());
+        }
+    }
     let mut conn = db::connect(&path)?;
     crate::config::tighten_file(&path)?;
     match migrate::plan(&conn)? {
@@ -322,10 +358,7 @@ pub fn open_server_target(lock: &DataLock) -> Result<Store> {
         )?;
     }
     upgrade::check_open_file(&conn, "server").map_err(|e| match e {
-        Error::Refused(_) => Error::Refused(
-            "This data folder holds a workspace kept on a desktop, not a server's. Import into a server's data folder."
-                .into(),
-        ),
+        Error::Refused(_) => desktop_target(),
         other => other,
     })?;
     drop(conn);

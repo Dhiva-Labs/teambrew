@@ -133,13 +133,19 @@ pub struct ImportReport {
     pub import_batch_id: String,
     /// The desktop file's instance id. The server keeps its own.
     pub source_instance_id: Option<String>,
+    /// The file was written by "Move to a server", so the desktop copy is
+    /// locked. A backup or a bare database leaves the desktop editable.
+    #[serde(default)]
+    pub source_moved: bool,
 }
 
 /// Imports a desktop workspace (an export bundle, a backup archive or a
-/// desktop database file) into the empty workspace in the locked data
+/// closed desktop database file) into the empty workspace in the locked data
 /// folder (contract, docs/dev/SLICES.md). The team server's setup Step 1
-/// calls this. The file is treated as hostile; the target is made a fresh
-/// server-mode file if there is none, and refused once it holds a workspace.
+/// calls this. The file is treated as hostile and checked in full before the
+/// target is touched; the target is made a fresh server-mode file if there
+/// is none (and removed again if the import then fails), and refused once it
+/// holds a workspace.
 pub fn import_desktop(lock: &DataLock, bundle: &Path) -> crate::Result<ImportReport> {
     import_desktop_as(lock, bundle, &Actor { user_id: None, via: Via::System, agent: None })
 }
@@ -147,12 +153,20 @@ pub fn import_desktop(lock: &DataLock, bundle: &Path) -> crate::Result<ImportRep
 /// The same import, logged as `actor` (the CLI uses the server admin).
 pub fn import_desktop_as(lock: &DataLock, bundle: &Path, actor: &Actor) -> crate::Result<ImportReport> {
     let checked = bundle::check_import_file(lock.dir(), bundle)?;
+    let target = crate::ops::db_path(lock.dir());
+    let existed = target.exists();
     let result = (|| {
+        service::import::check_source(&crate::db::connect_untrusted(&checked.db)?)?;
         let store = bundle::open_server_target(lock)?;
         let svc = crate::service::Service::new(Arc::new(store));
         service::import::import(&svc, actor, &checked)
     })();
     checked.discard();
+    if result.is_err() && !existed {
+        for suffix in ["", "-wal", "-shm"] {
+            let _ = std::fs::remove_file(format!("{}{suffix}", target.display()));
+        }
+    }
     result
 }
 

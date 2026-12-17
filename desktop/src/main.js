@@ -13,7 +13,7 @@ const readline = require('node:readline');
 const { spawn } = require('node:child_process');
 const { app, BrowserWindow, Menu, dialog, nativeTheme, session, shell } = require('electron');
 const { isAppOrigin, isExternalWebLink } = require('./origin');
-const { checkTeam, isTeamUrl, teamOpenRequest, withTeamCsp } = require('./teams');
+const { checkTeam, gestureGate, isTeamUrl, teamOpenRequest, withTeamCsp } = require('./teams');
 
 const HEADER = 'X-Crewline-Launch';
 
@@ -230,11 +230,19 @@ async function openTeamWindow(id) {
 
 function hardenContents(contents) {
   const team = () => teamOf(contents);
+  // Team pages are remote: they reach the system browser only on a click or key press.
+  const gesture = gestureGate();
+  contents.on('input-event', (_event, input) => gesture.note(input.type));
+  const openOutside = (url) => {
+    if (!isExternalWebLink(url)) return;
+    if (team() && !gesture.take()) return;
+    shell.openExternal(url);
+  };
   contents.on('will-navigate', (event, url) => {
     const t = team();
     if (t ? !isTeamUrl(url, t.origin) : !isAppOrigin(url, port)) {
       event.preventDefault();
-      if (isExternalWebLink(url)) shell.openExternal(url);
+      openOutside(url);
     }
   });
   contents.on('will-redirect', (event, url) => {
@@ -258,7 +266,7 @@ function hardenContents(contents) {
           },
         };
       }
-      if (isExternalWebLink(url)) shell.openExternal(url);
+      openOutside(url);
       return { action: 'deny' };
     }
     const teamId = teamOpenRequest(url, port);

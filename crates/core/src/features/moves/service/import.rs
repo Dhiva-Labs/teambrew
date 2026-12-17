@@ -62,7 +62,7 @@ fn copy_table(w: &W<'_>, src: &Connection, table: &str, extra: &[(&str, Sql)], o
 /// Rules a desktop file must keep, checked before anything is copied: one
 /// workspace, exactly one owner, known roles, and a log whose events use
 /// only the entity types, actions and channels this build knows.
-fn check_source(src: &Connection) -> Result<(String, String, String)> {
+pub(crate) fn check_source(src: &Connection) -> Result<(String, String, String)> {
     let refuse = |m: &str| Error::Refused(format!("This workspace file cannot be imported: {m}."));
     let ws: Vec<(String, String)> = {
         let mut s = src.prepare("SELECT id, name FROM workspace")?;
@@ -117,6 +117,7 @@ pub fn import(svc: &Service, actor: &Actor, checked: &Checked) -> Result<ImportR
     let src = db::connect_untrusted(&checked.db)?;
     let (ws_id, ws_name, owner_id) = check_source(&src)?;
     let source_instance = checked.info.instance_id.clone();
+    let source_moved = checked.lock.as_ref().is_some_and(|l| l.reason == crate::features::moves::LOCK_MOVED);
     svc.command(actor, None, move |w| {
         // Inside the write lock, so two imports can never both find it empty.
         let existing: i64 = w.tx.query_row(
@@ -174,6 +175,7 @@ pub fn import(svc: &Service, actor: &Actor, checked: &Checked) -> Result<ImportR
             people_without_sign_in,
             import_batch_id: w.batch_id.clone(),
             source_instance_id: source_instance,
+            source_moved,
         })
     })
 }

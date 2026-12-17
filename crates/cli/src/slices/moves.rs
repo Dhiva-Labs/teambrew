@@ -36,7 +36,8 @@ pub enum Cmd {
     /// Import a desktop workspace into this server's data folder. Only into
     /// a fresh server: refused once it has a workspace.
     Import {
-        /// The file from "Move to a server" (or a desktop backup or database).
+        /// The file from "Move to a server" (a desktop backup archive, or the
+        /// database of a desktop that is not running, works too).
         file: PathBuf,
         #[command(flatten)]
         dir: crate::DataDir,
@@ -77,6 +78,14 @@ pub fn run(cmd: Cmd) -> anyhow::Result<ExitCode> {
         }
         Cmd::Import { file, dir } => {
             let d = dir.resolve()?;
+            if dir.data_dir.is_none() && !ops::db_path(&d).exists() {
+                // The default folder is the desktop app's own: never make it a server's.
+                anyhow::bail!(
+                    "{} is the desktop app's data folder and holds no server workspace; \
+                     give the server's data folder with --data-dir",
+                    d.display()
+                );
+            }
             crewline_core::config::prepare_data_dir(&d)?;
             match DataLock::try_acquire(&d) {
                 Ok(lock) => {
@@ -89,6 +98,12 @@ pub fn run(cmd: Cmd) -> anyhow::Result<ExitCode> {
                         count(r.tasks, "task", "tasks"),
                         count(r.events, "event", "events"),
                     );
+                    if !r.source_moved {
+                        println!(
+                            "Note: this file was not written by \"Move to a server\", so the desktop copy is not \
+                             locked. Changes made there from now on do not reach this server."
+                        );
+                    }
                     if let Some(name) = r.owner_name {
                         println!("{name} is the owner. Open the setup link to set their email and password.");
                     }

@@ -1,7 +1,7 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert');
-const { teamOpenRequest, teamOrigin, isTeamUrl, partitionFor, checkTeam, withTeamCsp, TEAM_CSP } = require('../src/teams');
+const { teamOpenRequest, teamOrigin, isTeamUrl, partitionFor, checkTeam, withTeamCsp, TEAM_CSP, gestureGate } = require('../src/teams');
 
 const ID = '01a285a4-d7fa-7432-86f7-9fb1337f2e72';
 
@@ -73,4 +73,19 @@ test("the team CSP is added beside the server's own, never replacing it", () => 
   assert.deepEqual(withTeamCsp({})['Content-Security-Policy'], [TEAM_CSP]);
   assert.match(TEAM_CSP, /script-src 'self'/);
   assert.match(TEAM_CSP, /frame-ancestors 'none'/);
+});
+
+test('a team page opens the system browser only after a click, once per click', () => {
+  let t = 1000;
+  const g = gestureGate({ windowMs: 1500, now: () => t });
+  assert.equal(g.take(), false, 'no gesture yet');
+  g.note('mouseMove');
+  assert.equal(g.take(), false, 'moving the mouse is not a gesture');
+  g.note('mouseDown');
+  t += 200;
+  assert.equal(g.take(), true);
+  assert.equal(g.take(), false, 'one click opens one tab');
+  g.note('keyDown');
+  t += 5000;
+  assert.equal(g.take(), false, 'too long after the key press');
 });

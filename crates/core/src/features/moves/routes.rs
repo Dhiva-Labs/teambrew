@@ -13,7 +13,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::service::{self as moves_service, EmailFor, StartInput};
-use super::{bundle, replace, teams};
+use super::{address, bundle, replace, teams};
 use crate::api::handlers::{ApiError, ApiResult, blocking, command, service, to_json};
 use crate::api::{App, AppKind, CurrentActor};
 use crate::error::Error;
@@ -134,6 +134,10 @@ async fn export(
     Json(b): Json<ExportBody>,
 ) -> ApiResult {
     desktop_only(&app)?;
+    // A bad address refuses the move before anything is saved.
+    if let Some(m) = b.moved_to.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        address::parse(m)?;
+    }
     if b.people.iter().any(|p| !p.email.trim().is_empty()) {
         let people = b.people;
         command(&app, &actor, &headers, move |w| moves_service::set_emails(w, &people)).await?;
