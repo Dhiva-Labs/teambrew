@@ -1,0 +1,19 @@
+# Caddy in front of Crewline (plan, 9.2). The site address is the public
+# address from .env: Caddy fetches a publicly trusted certificate for a
+# public name (DNS must point here, ports 80 and 443 open), and uses its own
+# internal CA for localhost or an IP address.
+#
+# Caddy replaces any X-Forwarded-For a client sends with the client's real
+# address, and Crewline trusts that header only from Caddy's fixed address
+# on the compose network (CREWLINE_TRUSTED_PROXIES).
+{$CREWLINE_PUBLIC_URL} {
+	reverse_proxy crewline:8080 {
+		# Live updates and /mcp stream: pass each event on at once.
+		flush_interval -1
+	}
+	# No compression: sign-in replies stay uncompressed (BREACH), and the
+	# assets are small.
+	log {
+		output stderr
+	}
+}

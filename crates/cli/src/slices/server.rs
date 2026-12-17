@@ -440,7 +440,7 @@ pub fn is_server_restore(dir: &Path, file: Option<&Path>) -> bool {
 
 /// `crewline restore` on a team server (plan, 9.6). The server must be
 /// stopped: in compose, `docker compose stop crewline`, then `docker compose
-/// run --rm crewline crewline restore ...`, then start it again.
+/// run --rm crewline restore ...`, then start it again.
 pub fn restore(
     dir: &Path,
     file: Option<PathBuf>,
@@ -451,7 +451,7 @@ pub fn restore(
     let lock = DataLock::try_acquire(dir).map_err(|_| {
         anyhow::anyhow!(
             "the server is running with this data folder. Stop it first (compose: `docker compose stop crewline`, \
-             then `docker compose run --rm crewline crewline restore ...`)"
+             then `docker compose run --rm crewline restore ...`)"
         )
     })?;
     let source = match (file, pre_upgrade) {
