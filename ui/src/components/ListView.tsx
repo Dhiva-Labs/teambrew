@@ -1,9 +1,44 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { api, type Label, type Project, type Task } from '../api';
-import { againstPlan, shortDate } from '../format';
+import { PRIORITY_NAMES, againstPlan, shortDate } from '../format';
 import { linkProps, navigate } from '../router';
-import { useAct, useFetch } from '../store';
+import { useAct, useFetch, useStore } from '../store';
+import { usePeople } from '../features/team/people';
+import { AssigneeSelect } from '../features/team/taskblocks';
 import { LabelChip, SR, StatusChip } from './bits';
+
+/** The List's filters, kept in the URL so a filtered list can be shared
+ * and survives a reload: ?q=&status=&assignee=&label=&priority=&from=&to= */
+const FILTER_KEYS = ['q', 'status', 'assignee', 'label', 'priority', 'from', 'to'] as const;
+type Filters = Record<(typeof FILTER_KEYS)[number], string>;
+
+function readFilters(): Filters {
+  const q = new URLSearchParams(location.search);
+  return Object.fromEntries(FILTER_KEYS.map((k) => [k, q.get(k) ?? ''])) as Filters;
+}
+
+const EMPTY: Filters = { q: '', status: '', assignee: '', label: '', priority: '', from: '', to: '' };
+
+function matches(t: Task, f: Filters, me: string | undefined): boolean {
+  if (f.q) {
+    const q = f.q.toLowerCase();
+    if (!t.title.toLowerCase().includes(q) && !t.key.toLowerCase().includes(q)) return false;
+  }
+  if (f.status && t.status !== f.status) return false;
+  if (f.assignee) {
+    const want = f.assignee === 'me' ? me : f.assignee === 'none' ? null : f.assignee;
+    if ((t.assignee_id ?? null) !== (want ?? null)) return false;
+  }
+  if (f.label && !t.labels.includes(f.label)) return false;
+  if (f.priority && t.priority !== f.priority) return false;
+  if (f.from || f.to) {
+    const due = t.deadline ?? t.planned_end;
+    if (!due) return false;
+    if (f.from && due < f.from) return false;
+    if (f.to && due > f.to) return false;
+  }
+  return true;
+}
 
 /** Parents first, each followed by its subtasks (depth-first, list order). */
 function ordered(tasks: Task[]): { t: Task; depth: number }[] {
@@ -26,7 +61,21 @@ function ordered(tasks: Task[]): { t: Task; depth: number }[] {
 
 export function ListView({ project, newTaskSignal }: { project: Project; newTaskSignal: number }) {
   const [showDeleted, setShowDeleted] = useState(false);
-  const { data: tasks } = useFetch<Task[]>(`/api/projects/${project.id}/tasks${showDeleted ? '?deleted=1' : ''}`);
+  const { data: all } = useFetch<Task[]>(`/api/projects/${project.id}/tasks${showDeleted ? '?deleted=1' : ''}`);
+  const { app } = useStore();
+  const { live: people } = usePeople();
+  const [f, setF] = useState<Filters>(readFilters);
+  useEffect(() => setF(readFilters()), [project.id]);
+  useEffect(() => {
+    const q = new URLSearchParams();
+    for (const k of FILTER_KEYS) if (f[k]) q.set(k, f[k]);
+    const qs = q.toString();
+    const url = `${location.pathname}${qs ? `?${qs}` : ''}`;
+    if (url !== `${location.pathname}${location.search}`) history.replaceState(null, '', url);
+  }, [f]);
+  const filtering = FILTER_KEYS.some((k) => f[k]);
+  const tasks = useMemo(() => (all ? all.filter((t) => matches(t, f, app?.me?.id)) : null), [all, f, app?.me?.id]);
+  const setFilter = (k: keyof Filters, v: string) => setF((x) => ({ ...x, [k]: v }));
   const { data: labels } = useFetch<Label[]>(`/api/projects/${project.id}/labels`);
   const [title, setTitle] = useState('');
   const [selected, setSelected] = useState(0);
@@ -63,8 +112,8 @@ export function ListView({ project, newTaskSignal }: { project: Project; newTask
     if (t) setTitle('');
   };
 
-  const done = (tasks ?? []).filter((t) => !t.deleted_at && project.statuses.find((s) => s.id === t.status)?.category === 'done').length;
-  const live = (tasks ?? []).filter((t) => !t.deleted_at).length;
+  const done = (all ?? []).filter((t) => !t.deleted_at && project.statuses.find((s) => s.id === t.status)?.category === 'done').length;
+  const live = (all ?? []).filter((t) => !t.deleted_at).length;
 
   return (
     <div className="view">
@@ -74,12 +123,58 @@ export function ListView({ project, newTaskSignal }: { project: Project; newTask
           placeholder={`Add a task to ${project.key}, then press Enter  (shortcut: n)`} maxLength={500} />
         <button type="submit" className="btn primary">Add task</button>
       </form>
+      <div role="group" aria-label="Filter tasks" className="filters">
+        <label className="select">
+          <span>Search</span>
+          <input type="search" value={f.q} onChange={(e) => setFilter('q', e.target.value)} placeholder="Title or key" />
+        </label>
+        <label className="select">
+          <span>Status</span>
+          <select value={f.status} onChange={(e) => setFilter('status', e.target.value)}>
+            <option value="">Any status</option>
+            {project.statuses.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+          </select>
+        </label>
+        <label className="select">
+          <span>Assignee</span>
+          <select value={f.assignee} onChange={(e) => setFilter('assignee', e.target.value)}>
+            <option value="">Anyone</option>
+            <option value="me">Assigned to me</option>
+            <option value="none">Unassigned</option>
+            {people.filter((p) => p.id !== app?.me?.id).map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+          </select>
+        </label>
+        <label className="select">
+          <span>Label</span>
+          <select value={f.label} onChange={(e) => setFilter('label', e.target.value)}>
+            <option value="">Any label</option>
+            {(labels ?? []).filter((l) => !l.deleted_at).map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
+          </select>
+        </label>
+        <label className="select">
+          <span>Priority</span>
+          <select value={f.priority} onChange={(e) => setFilter('priority', e.target.value)}>
+            <option value="">Any priority</option>
+            {Object.entries(PRIORITY_NAMES).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+          </select>
+        </label>
+        <label className="select">
+          <span>Due from</span>
+          <input type="date" value={f.from} onChange={(e) => setFilter('from', e.target.value)} />
+        </label>
+        <label className="select">
+          <span>Due to</span>
+          <input type="date" value={f.to} onChange={(e) => setFilter('to', e.target.value)} />
+        </label>
+        {filtering && <button type="button" className="btn small" onClick={() => setF(EMPTY)}>Clear filters</button>}
+      </div>
       <div className="toolbar">
         <label className="check">
           <input type="checkbox" checked={showDeleted} onChange={(e) => setShowDeleted(e.target.checked)} />
           Show deleted
         </label>
         <span className="push muted small">
+          {filtering && all ? `Showing ${(tasks ?? []).filter((t) => !t.deleted_at).length} of ${all.filter((t) => !t.deleted_at).length} · ` : ''}
           {live} task{live === 1 ? '' : 's'} · {done} done
         </span>
       </div>
@@ -87,13 +182,14 @@ export function ListView({ project, newTaskSignal }: { project: Project; newTask
         <table className="tasks" aria-label={`${project.name} tasks, with planned dates, deadline, finish date and how each finish compares with its planned end`}>
           <thead>
             <tr>
-              <th scope="col" style={{ width: '8%' }}>Key</th>
-              <th scope="col" style={{ width: '30%' }}>Task</th>
-              <th scope="col" style={{ width: '16%' }}>Status</th>
-              <th scope="col" style={{ width: '9%' }}>Planned start</th>
-              <th scope="col" style={{ width: '9%' }}>Planned end</th>
-              <th scope="col" style={{ width: '9%' }}>Deadline</th>
-              <th scope="col" style={{ width: '9%' }}>
+              <th scope="col" style={{ width: '7%' }}>Key</th>
+              <th scope="col" style={{ width: '26%' }}>Task</th>
+              <th scope="col" style={{ width: '14%' }}>Status</th>
+              <th scope="col" style={{ width: '11%' }}>Assignee</th>
+              <th scope="col" style={{ width: '8%' }}>Planned start</th>
+              <th scope="col" style={{ width: '8%' }}>Planned end</th>
+              <th scope="col" style={{ width: '8%' }}>Deadline</th>
+              <th scope="col" style={{ width: '8%' }}>
                 <span className="th2">Finished<span>the result date</span></span>
               </th>
               <th scope="col" style={{ width: '10%' }}>
@@ -133,6 +229,9 @@ export function ListView({ project, newTaskSignal }: { project: Project; newTask
                       )}
                     </span>
                   </td>
+                  <td>
+                    <AssigneeSelect task={t} label={`Assignee of ${t.key}`} compact />
+                  </td>
                   <td className="mono date">{shortDate(t.planned_start) || <SR>None</SR>}</td>
                   <td className="mono date">{shortDate(t.planned_end) || <SR>None</SR>}</td>
                   <td className="mono date">
@@ -158,7 +257,11 @@ export function ListView({ project, newTaskSignal }: { project: Project; newTask
             })}
           </tbody>
         </table>
-        {tasks && rows.length === 0 && <p className="muted pad">No tasks yet. Add the first one above.</p>}
+        {tasks && rows.length === 0 && (
+          <p className="muted pad">
+            {filtering ? 'No tasks match these filters.' : 'No tasks yet. Add the first one above.'}
+          </p>
+        )}
       </div>
       <p className="note">
         <strong>Actual against plan.</strong> Finished is the result date, set when a task moves to a done status; you

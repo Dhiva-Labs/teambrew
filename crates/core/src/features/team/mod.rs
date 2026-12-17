@@ -29,7 +29,7 @@ pub fn routes() -> Router<Arc<App>> {
         .route("/api/notifications", get(h::list_notifications))
         .route("/api/notifications/count", get(h::notification_count))
         .route("/api/notifications/read", post(h::mark_read))
-        .route("/api/notifications/settings", get(h::get_settings).put(h::put_settings))
+        .route("/api/notifications/settings", get(h::get_settings).post(h::put_settings))
         .route("/api/events", get(h::audit))
         .route("/api/events/export", get(h::export))
         .route("/api/events/live", get(live::stream))
