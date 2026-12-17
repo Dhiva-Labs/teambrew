@@ -585,6 +585,23 @@ function Legend({ baseline }: { baseline: Baseline | null }) {
   );
 }
 
+/** A date that saves when it loses focus or Enter is pressed, never per keystroke. */
+function DateField({ label: text, value, onSave }: { label: string; value: string | null; onSave: (v: string | null) => void }) {
+  const [v, setV] = useState(value ?? '');
+  useEffect(() => setV(value ?? ''), [value]);
+  const commit = () => {
+    if (v === (value ?? '')) return;
+    if (v !== '' && !/^\d{4}-\d{2}-\d{2}$/.test(v)) return;
+    onSave(v || null);
+  };
+  return (
+    <label className="field"><span>{text}</span>
+      <input type="date" value={v} onChange={(e) => setV(e.target.value)} onBlur={commit}
+        onKeyDown={(e) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()} />
+    </label>
+  );
+}
+
 /** The side panel: a selected task's dates and links, or a selected link. */
 function Details({ task, dep, data, week, baseline, onSave, onToast, keyOf, onClose }: {
   task: Task | null;
@@ -660,12 +677,8 @@ function Details({ task, dep, data, week, baseline, onSave, onToast, keyOf, onCl
       <h2><a {...linkProps(`/t/${t.key}`)}>{t.title}</a></h2>
       <div className="row"><StatusChip status={t.status} statuses={data.project.statuses} />{t.milestone && <span className="milestone"><span className="diamond" />Milestone</span>}</div>
       <div className="grid sched-dates">
-        <label className="field"><span>Planned start</span>
-          <input type="date" value={t.planned_start ?? ''} onChange={(e) => onSave(t, { planned_start: e.target.value || null })} />
-        </label>
-        <label className="field"><span>Planned end</span>
-          <input type="date" value={t.planned_end ?? ''} onChange={(e) => onSave(t, { planned_end: e.target.value || null })} />
-        </label>
+        <DateField label="Planned start" value={t.planned_start} onSave={(v) => onSave(t, { planned_start: v })} />
+        <DateField label="Planned end" value={t.planned_end} onSave={(v) => onSave(t, { planned_end: v })} />
       </div>
       {sp && (
         <div className="row">

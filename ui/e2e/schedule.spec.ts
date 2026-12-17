@@ -178,6 +178,14 @@ test('stretch, keyboard shift, links by drag and the red flag', async ({ page, b
   // Remove the link from the panel.
   await panel.getByRole('button', { name: `Remove the link between ${a.key} and ${b.key}` }).click();
   await expect(page.locator('.sched-dep')).toHaveCount(0);
+
+  // The panel's date fields save once, on Enter, not per keystroke.
+  const saves: string[] = [];
+  page.on('request', (r) => { if (r.url().includes('/api/schedule/tasks/') && r.url().endsWith('/dates')) saves.push(r.url()); });
+  await panel.getByLabel('Planned end').fill('2027-03-12');
+  await panel.getByLabel('Planned end').press('Enter');
+  await expect(page.locator(`[data-task="${b.key}"]`)).toHaveAttribute('data-end', '2027-03-12');
+  expect(saves).toHaveLength(1);
 });
 
 test('shift with preview, baselines as ghost bars, slippage and finish against plan', async ({ page, browserName }) => {

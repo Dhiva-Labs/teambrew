@@ -326,6 +326,16 @@ fn a_shift_applies_exactly_its_preview_as_one_batch() {
     assert_eq!(dates(&ck.conn, &b), (Some("2026-12-24".into()), Some("2026-12-25".into())));
     assert_eq!(dates(&ck.conn, &x), (Some("2026-12-14".into()), Some("2026-12-14".into())));
     assert_eq!(dates(&ck.conn, &done), (Some("2026-12-01".into()), Some("2026-12-01".into())));
+    // A push into another project shows in both projects' Activity feeds, in the one batch.
+    let feeds: BTreeSet<String> = ck
+        .conn
+        .prepare("SELECT DISTINCT project_id FROM activity_event WHERE batch_id = ?1")
+        .unwrap()
+        .query_map([&out.batch.batch_id], |r| r.get(0))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect();
+    assert_eq!(feeds, [web.clone(), app.clone()].into_iter().collect());
 
     // A filtered shift: only tasks from 20 Dec on.
     let only_late = service::ShiftInput { days: 1, from: Some("2026-12-20".into()), ..Default::default() };
