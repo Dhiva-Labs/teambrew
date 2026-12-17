@@ -106,6 +106,9 @@ enum Cmd {
 
     #[command(flatten)]
     Ai(slices::ai::Cmd),
+
+    #[command(flatten)]
+    Lan(slices::lan::Cmd),
 }
 
 fn main() -> ExitCode {
@@ -231,5 +234,7 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
         Cmd::Calendar(c) => slices::calendar::run(c),
 
         Cmd::Ai(c) => slices::ai::run(c),
+
+        Cmd::Lan(c) => slices::lan::run(c),
     }
 }
