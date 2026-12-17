@@ -142,3 +142,36 @@ fn writes_from_another_process_notify_too() {
         .unwrap();
     assert_eq!(kinds(svc, &me), vec!["assigned"]);
 }
+
+#[test]
+fn a_kind_turned_off_adds_nothing_until_it_is_on_again() {
+    let ws = common::workspace();
+    let (svc, owner) = (&ws.svc, &ws.owner);
+    let me = owner.user_id.clone().unwrap();
+    let p = svc
+        .command(owner, None, |w| {
+            project::create(
+                w,
+                &NewProject { key: "OPS".into(), name: "Ops".into(), colour: None, description: None, status: None },
+            )
+        })
+        .unwrap();
+    svc.command(owner, None, |w| {
+        task::create(
+            w,
+            &p,
+            &NewTask {
+                title: "Sign the lease".into(),
+                rest: json!({"assignee_id": me, "deadline": "2026-12-15"}).as_object().unwrap().clone(),
+            },
+        )
+    })
+    .unwrap();
+    let today = chrono::NaiveDate::from_ymd_opt(2026, 12, 18).unwrap();
+    notify::set_enabled(svc.store(), &me, "overdue", false).unwrap();
+    assert_eq!(notify::reminders(svc.store(), today).unwrap(), 0);
+    assert!(kinds(svc, &me).is_empty());
+    notify::set_enabled(svc.store(), &me, "overdue", true).unwrap();
+    assert_eq!(notify::reminders(svc.store(), today).unwrap(), 1);
+    assert_eq!(kinds(svc, &me), vec!["overdue"]);
+}
