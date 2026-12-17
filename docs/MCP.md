@@ -244,7 +244,7 @@ for verified cells (`ui/src/features/ai/reach.ts`).
 |---|---|
 | `crewline mcp` over stdio, with a scripted MCP client | Verified: `crates/core/tests/ai_stdio.rs` (both revisions), and the real binary from Playwright (`ui/e2e/ai.spec.ts`). |
 | `/mcp` over HTTP, with a scripted client over real TCP | Verified: `crates/core/tests/ai_http.rs` (both revisions, sessions for the older one). |
-| Claude Code over stdio | **Not verified.** On 2026-12-18 `claude -p --strict-mcp-config --mcp-config ...` could not run here: the Claude Code login on this machine had expired. To check: make a stdio token, run the Claude Code command from the screen, ask Claude to list projects, then set the cell to `yes`. |
+| Claude Code over stdio | **Not verified.** On 2026-12-18 `claude -p --strict-mcp-config --mcp-config ...` could not run here: the Claude Code login on this machine had expired, and later that day `claude auth status` still said it was not signed in. To check: make a stdio token, run the Claude Code command from the screen, ask Claude to list projects, then set the cell to `yes`. |
 | Claude Code over HTTPS to a server | Not verified: needs a running team server (server slice). |
 | Claude Desktop (Linux beta, snap, Windows Store) | Not verified: no Claude Desktop here. |
 | claude.ai custom connectors | Not verified: needs a server on public HTTPS. |
@@ -253,22 +253,58 @@ for verified cells (`ui/src/features/ai/reach.ts`).
 ## Not in this slice, or waiting on another
 
 - **OAuth** for `/mcp` (M6).
-- **The `--team` bridge** (S1).
+- **The `--team` bridge** (S1), and `crewline mcp` following a desktop
+  host's share into `hosted/` (L1).
+- **The LAN listener's `/mcp`** (L1): its allowed hosts are its LAN names,
+  it refuses `stdio` tokens (already true of `/mcp`), and a token made
+  through it is always `http`.
 - **Live updates** of AI changes in an open app within a second: the team
   slice's live stream (`data_version` watcher).
-- **Revert**: `revert_batch` calls `features::team::revert`, a stub until
-  the team slice lands.
-- **Dependency pushes**: moves shift every selected task first, then call
-  `features::schedule::push_from` for each, and count what it moves; a stub
-  (moves nothing) until the schedule slice lands.
-- **Client address** behind a proxy: the server slice sets `ClientAddr`.
-- **Workspace lock**: `lock_message` reads the instance row's `lock` (or
-  `locked`, `read_only`) and `moved_to` columns if they exist, which is the
-  plan's shape; the moves slice may name them differently, so check it at
-  merge.
-- **Comments**: `add_comment` writes a plain comment row; at merge it should
-  call the team slice's comment service so mentions and notifications follow.
-- **Roles**: a token never does more than its person may. Here that is the
+
+What the merge has to connect, checked against the other branches on
+2026-12-18:
+
+- **Server guard, `/mcp`.** The server slice's guard asks for a session on
+  every route that is not open. `/mcp` checks its own bearer token, Host,
+  Origin and limits, so the guard must let it through: add
+  `|| path == "/mcp"` to `features::server::guard::open_route`. (Not
+  through `features::ai::is_open`: the desktop guard reads that too, and
+  the desktop listener keeps `/mcp` behind the launch secret.)
+- **Server guard, REST tokens.** A request with `Authorization: Bearer`
+  and no session goes to `features::ai::http::rest_actor` (from the guard,
+  or from `features::server::auth::actor_from_parts`); its answer is the
+  actor or the refusal to send.
+- **Client address.** The server guard puts its own `Client { ip }`
+  extension on each request (from the trusted proxy's header). Either set
+  `features::ai::http::ClientAddr(ip)` beside it, or make `client_addr` in
+  `http.rs` read `Client`.
+- **Public address.** At start, the server calls
+  `features::ai::set_public_url(&app, &cfg.public_url)`, which sets
+  `/mcp`'s allowed hosts and origins and the links in tool results.
+- **Disabling a person.** `features::server::service::set_disabled` has a
+  hook comment for it: call `features::ai::revoke_for_user(w, user_id,
+  "person disabled")` there, in the same command. Tokens of a disabled
+  person already fail on their next call, over stdio and HTTP, either way.
+- **"Revoke every API token and calendar link"** after a restore (D19):
+  `features::ai::revoke_all(w, reason)` in that command.
+- **Roles.** A token never does more than its person may. Here that is the
   token's own access and project limit, and a project membership of viewer
-  or commenter blocks writes; workspace roles and guests come with the server
-  slice's role check.
+  or commenter blocks writes (`may_edit` in `tools.rs`). On a server, swap
+  in `features::server::roles::{principal_for, visible_projects,
+  require_project}` there and in `project_in_scope`, so guests and roles
+  limit Claude as they limit the person.
+- **Workspace lock.** The moves slice stores it as `instance.lock` and
+  `instance.moved_to`, which `lock_message` already reads, and its
+  `check_write` in `W::event` refuses every MCP write with "This workspace
+  moved to <url>: reconnect Claude there". `lock_message` may switch to
+  `features::moves::lock_state` at merge; the answers stay the same.
+- **Revert.** `revert_batch` calls `features::team::revert`, a stub until
+  the team slice lands.
+- **Dependency pushes.** Moves shift every selected task first, then call
+  `features::schedule::push_from` for each, and count what it moves in the
+  confirm threshold; a stub (moves nothing) until the schedule slice lands.
+- **Comments.** `add_comment` writes a plain comment row; at merge it should
+  call the team slice's comment service so mentions and notifications
+  follow.
+- **REST prefixes.** A slice whose content routes should take tokens adds
+  its prefix to `TOKEN_ROUTES` in `http.rs`.
