@@ -1,6 +1,6 @@
 // Shared by the schedule slice's views: the API shapes it reads, calendar
 // dates as day numbers, the working week, and the one-step undo.
-import { api, type Person, type Project, type Task } from '../../api';
+import { ApiError, api, type Person, type Project, type Task } from '../../api';
 
 export type Dep = {
   id: string;
@@ -159,7 +159,16 @@ export function setDates(taskId: string, patch: { planned_start?: string | null;
 
 /** Undoes a whole batch in one step (the team slice's revert). */
 export async function undoBatch(eventId: string): Promise<void> {
-  const r = await api.post<{ reverted: boolean; conflicts: unknown[] }>(`/api/events/${eventId}/revert`, { batch: true, confirm: false });
+  let r: { reverted: boolean; conflicts: unknown[] } | null;
+  try {
+    r = await api.post<{ reverted: boolean; conflicts: unknown[] }>(`/api/events/${eventId}/revert`, { batch: true, confirm: false });
+  } catch (e) {
+    // No revert route (a build without the team slice) answers 404 or 405, as text.
+    if (e instanceof SyntaxError || (e instanceof ApiError && (e.status === 404 || e.status === 405))) {
+      throw new Error('this build has no Revert yet. Change the dates back by hand; History has the old ones.');
+    }
+    throw e;
+  }
   if (r && r.reverted === false && Array.isArray(r.conflicts) && r.conflicts.length > 0) {
     throw new Error('Someone changed these tasks since, so nothing was undone. Use History to revert them one by one.');
   }

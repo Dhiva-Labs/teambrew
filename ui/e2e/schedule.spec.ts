@@ -1,0 +1,335 @@
+import { expect, test, type Locator, type Page } from '@playwright/test';
+
+// The schedule slice: Timeline drags, stretches, links and pushes (M2's
+// "Done looks like"), shifts with preview, baselines and slippage, the
+// Calendar, Portfolio, Workload, holidays and the task page's links.
+// Each browser makes its own projects; the data folder is fresh per run.
+
+const B = (name: string) => ({ chromium: 'C', firefox: 'F', webkit: 'K' })[name] ?? 'X';
+let serial = 0;
+
+async function ensureSetup(page: Page) {
+  await page.goto('/');
+  const setup = page.getByRole('heading', { name: 'Welcome to Crewline' });
+  const shell = page.getByRole('navigation', { name: 'Workspace' });
+  await expect(setup.or(shell)).toBeVisible();
+  if (await setup.isVisible()) {
+    await page.getByLabel('Your name').fill('Asha Rao');
+    await page.getByLabel('Workspace name').fill('Northwind Studio');
+    await page.getByRole('button', { name: 'Create workspace' }).click();
+  }
+  await expect(shell).toBeVisible();
+}
+
+/** The API as the window uses it: writes carry the app's own Origin. */
+function api(page: Page) {
+  const origin = `http://127.0.0.1:${process.env.CREWLINE_E2E_PORT}`;
+  const ok = async (r: import('@playwright/test').APIResponse) => {
+    if (!r.ok()) throw new Error(`${r.status()} ${await r.text()}`);
+    return r.json();
+  };
+  return {
+    get: async (path: string) => ok(await page.request.get(path)),
+    post: async (path: string, data: unknown) => ok(await page.request.post(path, { data, headers: { Origin: origin } })),
+    patch: async (path: string, data: unknown) => ok(await page.request.patch(path, { data, headers: { Origin: origin } })),
+  };
+}
+
+type T = { id: string; key: string; planned_start: string | null; planned_end: string | null };
+
+async function project(page: Page, prefix: string, browser: string, auto = false) {
+  serial += 1;
+  const key = `${prefix}${B(browser)}${serial}`.slice(0, 6);
+  const a = api(page);
+  const p = await a.post('/api/projects', { key, name: `${prefix} project ${B(browser)}${serial}` });
+  if (auto) await a.patch(`/api/projects/${p.id}`, { auto_schedule: true });
+  await page.goto('/'); // the sidebar and store pick the project up
+  return { id: p.id as string, key };
+}
+
+async function task(page: Page, pid: string, title: string, rest: Record<string, unknown> = {}): Promise<T> {
+  return api(page).post(`/api/projects/${pid}/tasks`, { title, ...rest });
+}
+
+async function link(page: Page, pred: T, succ: T, lag = 0) {
+  return api(page).post('/api/schedule/dependencies', { predecessor_id: pred.id, successor_id: succ.id, lag_days: lag });
+}
+
+async function dates(page: Page, t: T): Promise<[string | null, string | null]> {
+  const x = await api(page).get(`/api/tasks/${t.id}`);
+  return [x.planned_start, x.planned_end];
+}
+
+async function openTimeline(page: Page, key: string) {
+  await page.goto(`/p/${key}/timeline`);
+  await expect(page.getByRole('group', { name: 'Zoom' })).toBeVisible();
+  await page.getByRole('group', { name: 'Zoom' }).getByRole('button', { name: 'Day' }).click();
+}
+
+/** Drags `el` by `days` whole days at the timeline's day width. */
+async function dragBy(page: Page, el: Locator, days: number, at: 'middle' | 'end' = 'middle') {
+  const dw = Number(await page.locator('.sched-grid').getAttribute('data-day-width'));
+  await el.scrollIntoViewIfNeeded();
+  const box = (await el.boundingBox())!;
+  const x = at === 'end' ? box.x + box.width - 3 : box.x + box.width / 2;
+  const y = box.y + box.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  for (let i = 1; i <= 4; i++) await page.mouse.move(x + (days * dw * i) / 4, y);
+  await page.mouse.up();
+}
+
+function ymd(d: Date): string {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+function thisMonday(): Date {
+  const d = new Date();
+  d.setHours(12, 0, 0, 0);
+  d.setDate(d.getDate() - ((d.getDay() + 6) % 7));
+  return d;
+}
+
+function plusDays(d: Date, n: number): Date {
+  const x = new Date(d);
+  x.setDate(x.getDate() + n);
+  return x;
+}
+
+test('dragging a predecessor two days later pushes its three successors in one batch', async ({ page, browserName }) => {
+  await ensureSetup(page);
+  const p = await project(page, 'TL', browserName, true);
+  // Mon 1 to Wed 3 Mar 2027, then three tasks after it, each on the next working day.
+  const a = await task(page, p.id, 'Content audit', { planned_start: '2027-03-01', planned_end: '2027-03-03' });
+  const b = await task(page, p.id, 'Sitemap', { planned_start: '2027-03-04', planned_end: '2027-03-05' });
+  const c = await task(page, p.id, 'Wireframes', { planned_start: '2027-03-08', planned_end: '2027-03-09' });
+  const d = await task(page, p.id, 'Copywriting', { planned_start: '2027-03-10', planned_end: '2027-03-11' });
+  await link(page, a, b);
+  await link(page, b, c);
+  await link(page, c, d);
+
+  await openTimeline(page, p.key);
+  await expect(page.locator('.sched-dep')).toHaveCount(3);
+  await expect(page.getByRole('checkbox', { name: 'Auto-schedule' })).toBeChecked();
+  const bar = page.locator(`[data-task="${a.key}"]`);
+  await dragBy(page, bar, 2);
+
+  await expect(page.getByRole('status').filter({ hasText: 'pushed later' })).toContainText(`${b.key}, ${c.key}, ${d.key}`);
+  await expect(page.getByRole('status').filter({ hasText: 'pushed later' }).getByRole('button', { name: 'Undo' })).toBeVisible();
+  expect(await dates(page, a)).toEqual(['2027-03-03', '2027-03-05']);
+  expect(await dates(page, b)).toEqual(['2027-03-08', '2027-03-09']);
+  expect(await dates(page, c)).toEqual(['2027-03-10', '2027-03-11']);
+  expect(await dates(page, d)).toEqual(['2027-03-12', '2027-03-15']);
+  await expect(page.locator(`[data-task="${d.key}"]`)).toHaveAttribute('data-start', '2027-03-12');
+
+  // The log shows one batch: four task updates.
+  const feed = await api(page).get(`/api/projects/${p.id}/activity`);
+  const moves = feed.filter((e: { action: string; entity_type: string }) => e.entity_type === 'task' && e.action === 'updated');
+  expect(moves).toHaveLength(4);
+  expect(new Set(moves.map((e: { batch_id: string }) => e.batch_id)).size).toBe(1);
+  // And the project's Activity feed shows it as one batch.
+  await page.getByRole('navigation', { name: 'Project views' }).getByRole('link', { name: 'Activity' }).click();
+  await expect(page.locator('.batch').first()).toContainText('One change, 4 events in one batch');
+});
+
+test('stretch, keyboard shift, links by drag and the red flag', async ({ page, browserName }) => {
+  await ensureSetup(page);
+  const p = await project(page, 'LK', browserName, false);
+  const a = await task(page, p.id, 'Build templates', { planned_start: '2027-03-01', planned_end: '2027-03-02' });
+  const b = await task(page, p.id, 'Content migration', { planned_start: '2027-03-03', planned_end: '2027-03-04' });
+  await openTimeline(page, p.key);
+
+  // Link by dragging from the dot after a's bar onto b's bar.
+  const dot = page.locator(`[data-link-from="${a.key}"]`);
+  await dot.scrollIntoViewIfNeeded();
+  const from = (await dot.boundingBox())!;
+  const to = (await page.locator(`[data-task="${b.key}"]`).boundingBox())!;
+  await page.mouse.move(from.x + 5, from.y + 5);
+  await page.mouse.down();
+  await page.mouse.move((from.x + to.x) / 2, (from.y + to.y + to.height / 2) / 2);
+  await page.mouse.move(to.x + to.width / 2, to.y + to.height / 2);
+  await page.mouse.up();
+  await expect(page.getByRole('status').filter({ hasText: `${b.key} now waits for ${a.key}` })).toBeVisible();
+  await expect(page.locator('.sched-dep')).toHaveCount(1);
+
+  // Stretch a's end by one day: auto-schedule is off, so b gets the red flag instead of moving.
+  await dragBy(page, page.locator(`[data-task="${a.key}"]`), 1, 'end');
+  await expect(page.locator(`[data-task="${a.key}"]`)).toHaveAttribute('data-end', '2027-03-03');
+  expect(await dates(page, b)).toEqual(['2027-03-03', '2027-03-04']);
+  await expect(page.locator(`[data-task="${b.key}"]`)).toHaveAttribute('aria-label', /starts too early/);
+  await expect(page.locator('.sched-dep.bad')).toHaveCount(1);
+
+  // Select b and push it from the panel.
+  await page.locator(`[data-task="${b.key}"]`).focus();
+  await page.keyboard.press('Enter');
+  const panel = page.getByRole('complementary', { name: 'Task details' });
+  await expect(panel).toContainText(`Starts before ${a.key} can finish`);
+  await panel.getByRole('button', { name: `Push the tasks after ${a.key}` }).click();
+  await expect(page.locator(`[data-task="${b.key}"]`)).toHaveAttribute('data-start', '2027-03-04');
+  await expect(page.locator('.sched-dep.bad')).toHaveCount(0);
+
+  // Keyboard: Right moves a bar a day; Shift+Right stretches its end.
+  await page.locator(`[data-task="${b.key}"]`).focus();
+  await page.keyboard.press('ArrowRight');
+  await expect(page.locator(`[data-task="${b.key}"]`)).toHaveAttribute('data-start', '2027-03-05');
+  await page.keyboard.press('Shift+ArrowRight');
+  await expect(page.locator(`[data-task="${b.key}"]`)).toHaveAttribute('data-end', '2027-03-07');
+
+  // Remove the link from the panel.
+  await panel.getByRole('button', { name: `Remove the link between ${a.key} and ${b.key}` }).click();
+  await expect(page.locator('.sched-dep')).toHaveCount(0);
+});
+
+test('shift with preview, baselines as ghost bars, slippage and finish against plan', async ({ page, browserName }) => {
+  await ensureSetup(page);
+  const p = await project(page, 'SH', browserName, true);
+  const me = (await api(page).get('/api/state')).me.id as string;
+  const a = await task(page, p.id, 'Audit', { planned_start: '2027-03-01', planned_end: '2027-03-02' });
+  const b = await task(page, p.id, 'Design', { planned_start: '2027-03-03', planned_end: '2027-03-05', assignee_id: me });
+  const c = await task(page, p.id, 'Launch', { planned_start: '2027-03-10', planned_end: '2027-03-10', milestone: true });
+  await link(page, b, c);
+  await openTimeline(page, p.key);
+
+  // A baseline first.
+  await page.getByRole('button', { name: 'Take baseline' }).click();
+  const bd = page.getByRole('dialog', { name: 'Take a baseline' });
+  await bd.getByLabel('Name').fill('Kickoff plan');
+  await bd.getByRole('button', { name: 'Save baseline' }).click();
+  await expect(bd).toBeHidden();
+  await expect(page.getByRole('combobox', { name: 'Baseline', exact: true })).toHaveValue(/.+/);
+
+  // Shift Asha's tasks from 3 Mar by 3 working days: b is picked, c is pushed by its link.
+  await page.getByRole('button', { name: 'Shift tasks' }).click();
+  const sd = page.getByRole('dialog', { name: `Shift tasks in ${p.key}` });
+  await sd.getByLabel('Working days').fill('3');
+  await sd.getByLabel('Only tasks starting on or after').fill('2027-03-03');
+  await sd.getByLabel('Assigned to').selectOption({ label: 'Asha Rao' });
+  await sd.getByRole('button', { name: 'Preview' }).click();
+  await expect(sd).toContainText('2 tasks will move');
+  await expect(sd).toContainText('1 picked task, 1 pushed by a dependency');
+  await expect(sd.locator('tbody tr')).toHaveCount(2);
+  await sd.getByRole('button', { name: 'Shift 2 tasks' }).click();
+  await expect(page.getByRole('status').filter({ hasText: '1 task shifted, 1 task pushed after them' })).toBeVisible();
+  expect(await dates(page, a)).toEqual(['2027-03-01', '2027-03-02']);
+  expect(await dates(page, b)).toEqual(['2027-03-08', '2027-03-10']);
+  expect(await dates(page, c)).toEqual(['2027-03-11', '2027-03-11']);
+  // The moved tasks show their baseline as ghost bars.
+  await expect(page.locator('[data-baseline]')).toHaveCount(2);
+
+  // a finishes two days late: the timeline says so.
+  await api(page).patch(`/api/tasks/${a.id}`, { status: 'done', completed_at: '2027-03-04' });
+  await page.reload();
+  await expect(page.locator(`[data-finish="${a.key}"]`)).toHaveText('Finished 2 days late');
+
+  // The slippage report on Reports.
+  await page.goto('/reports');
+  const slip = page.getByRole('region', { name: 'Slippage' });
+  await slip.getByLabel('Slippage project').selectOption(p.id);
+  await expect(slip.locator(`tr[data-task="${b.key}"]`)).toContainText('3 days late');
+  await expect(slip.locator(`tr[data-task="${a.key}"]`)).toContainText('Finished 2 days late');
+  await expect(slip.getByTestId('slip-summary')).toContainText('2 tasks behind the baseline');
+});
+
+test('calendar: week and month, drag to another day, deadlines, all projects', async ({ page, browserName }) => {
+  await ensureSetup(page);
+  const p = await project(page, 'CA', browserName, false);
+  const q = await project(page, 'CB', browserName, false);
+  const mon = thisMonday();
+  const t = await task(page, p.id, 'Store listing', { planned_start: ymd(plusDays(mon, 1)), planned_end: ymd(plusDays(mon, 1)), deadline: ymd(plusDays(mon, 4)) });
+  await task(page, q.id, 'Office keys', { planned_start: ymd(plusDays(mon, 2)), planned_end: ymd(plusDays(mon, 2)) });
+
+  await page.goto(`/p/${p.key}/calendar`);
+  await page.getByRole('group', { name: 'Calendar range' }).getByRole('button', { name: 'Week' }).click();
+  const seg = page.locator(`.cal-seg[data-task="${t.key}"]`);
+  await expect(seg).toBeVisible();
+  await expect(page.locator(`[data-deadline="${t.key}"]`)).toBeVisible();
+  await expect(page.locator('.cal-seg', { hasText: 'Office keys' })).toHaveCount(0);
+
+  // Drag Tuesday's task to Thursday.
+  const target = page.locator(`.cal-day[data-day="${ymd(plusDays(mon, 3))}"]`);
+  const sb = (await seg.boundingBox())!;
+  const tb = (await target.boundingBox())!;
+  await page.mouse.move(sb.x + sb.width / 2, sb.y + sb.height / 2);
+  await page.mouse.down();
+  await page.mouse.move((sb.x + tb.x) / 2 + tb.width / 4, sb.y + sb.height / 2);
+  await page.mouse.move(tb.x + tb.width / 2, sb.y + sb.height / 2);
+  await page.mouse.up();
+  await expect(page.getByRole('status').filter({ hasText: `${t.key} moved` })).toBeVisible();
+  expect(await dates(page, t)).toEqual([ymd(plusDays(mon, 3)), ymd(plusDays(mon, 3))]);
+
+  // Keyboard: Shift+Right stretches it a day.
+  await seg.focus();
+  await page.keyboard.press('Shift+ArrowRight');
+  await expect(seg).toHaveAttribute('data-end', ymd(plusDays(mon, 4)));
+
+  // All projects shows the other project's task too; month view still has both.
+  await page.getByRole('group', { name: 'Projects shown' }).getByRole('button', { name: 'All projects' }).click();
+  await expect(page.locator('.cal-seg', { hasText: 'Office keys' })).toBeVisible();
+  await page.getByRole('group', { name: 'Calendar range' }).getByRole('button', { name: 'Month' }).click();
+  await expect(page.locator('.cal-seg', { hasText: 'Office keys' })).toBeVisible();
+  await expect(seg).toBeVisible();
+});
+
+test('portfolio and workload', async ({ page, browserName }) => {
+  await ensureSetup(page);
+  const p = await project(page, 'PW', browserName, false);
+  const state = await api(page).get('/api/state');
+  const me = state.me.id as string;
+  const mon = thisMonday();
+  // 50 hours in this week's five working days: 10 over capacity.
+  await task(page, p.id, 'Visual design', { planned_start: ymd(mon), planned_end: ymd(plusDays(mon, 4)), estimate_hours: 50, assignee_id: me });
+  await task(page, p.id, 'Old step', { planned_start: '2026-01-05', planned_end: '2026-01-06' });
+  await task(page, p.id, 'Launch', { planned_start: '2028-06-01', planned_end: '2028-06-01', milestone: true });
+
+  await page.goto('/portfolio');
+  const row = page.locator(`tr[data-project="${p.key}"]`);
+  await expect(row).toContainText('At risk');
+  await expect(row).toContainText('Asha Rao');
+  await expect(row).toContainText('Launch');
+  await expect(row).toContainText('0 of 3 done');
+
+  await page.goto('/workload');
+  await expect(page.getByRole('heading', { name: 'Workload' })).toBeVisible();
+  const cell = page.locator(`tr[data-person="Asha Rao"] td[data-week="${ymd(mon)}"]`);
+  await expect(cell).toHaveClass(/over/);
+  await expect(cell).toContainText('over by');
+  await cell.locator('summary').click();
+  await expect(cell.getByRole('link', { name: /PW/ })).toBeVisible();
+  await expect(page.getByRole('status').filter({ hasText: 'Over-allocated' })).toContainText('Asha Rao');
+});
+
+test('holidays and working days in settings, and links on the task page', async ({ page, browserName }) => {
+  await ensureSetup(page);
+  await page.goto('/settings');
+  const panel = page.getByRole('region', { name: 'Holidays' });
+  const day = `2027-07-1${{ C: 1, F: 2, K: 3 }[B(browserName)] ?? 4}`;
+  await panel.getByLabel('Holiday date').fill(day);
+  await panel.getByLabel('Holiday name').fill('Founders day');
+  await panel.getByRole('button', { name: 'Add holiday' }).click();
+  await expect(panel.getByRole('list', { name: 'Holidays' })).toContainText('Founders day');
+  await panel.getByRole('button', { name: 'Remove Founders day' }).click();
+  await expect(panel.getByRole('list', { name: 'Holidays' })).not.toContainText('Founders day');
+
+  await panel.getByRole('checkbox', { name: 'Saturday' }).check();
+  await panel.getByRole('button', { name: 'Save working days' }).click();
+  await expect.poll(async () => (await api(page).get('/api/schedule/work-week')).working_days).toBe('1,2,3,4,5,6');
+  await panel.getByRole('checkbox', { name: 'Saturday' }).uncheck();
+  await panel.getByRole('button', { name: 'Save working days' }).click();
+  await expect.poll(async () => (await api(page).get('/api/schedule/work-week')).working_days).toBe('1,2,3,4,5');
+
+  // The task page's Dependencies block.
+  const p = await project(page, 'TP', browserName, false);
+  const a = await task(page, p.id, 'Write the brief');
+  const b = await task(page, p.id, 'Brief review');
+  await page.goto(`/t/${b.key}`);
+  const deps = page.getByRole('region', { name: 'Dependencies' });
+  await deps.getByRole('combobox', { name: 'Task', exact: true }).selectOption({ label: `${a.key} Write the brief` });
+  await deps.getByRole('button', { name: 'Add link' }).click();
+  await expect(deps.getByRole('link', { name: a.key })).toBeVisible();
+  // A loop is refused with a plain message.
+  await page.goto(`/t/${a.key}`);
+  await deps.getByRole('combobox', { name: 'Link', exact: true }).selectOption('waits');
+  await expect(deps.getByRole('combobox', { name: 'Task', exact: true }).locator('option', { hasText: b.key })).toHaveCount(0);
+  await deps.getByRole('button', { name: `Remove the link between ${a.key} and ${b.key}` }).click();
+  await expect(deps.getByText('No task waits for it.')).toBeVisible();
+});
