@@ -25,6 +25,8 @@ export type Me = {
   epoch: Epoch;
   workspace: string | null;
   server: { public_url: string; insecure_http: boolean };
+  /** When the workspace was restored: the backup's time, until an admin reviews it. */
+  restored_from?: string | null;
 };
 
 export type Session = {

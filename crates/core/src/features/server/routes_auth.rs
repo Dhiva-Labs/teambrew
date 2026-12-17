@@ -256,8 +256,14 @@ pub async fn signout_everywhere(State(app): State<Arc<App>>, Extension(me): Exte
 pub async fn me(State(app): State<Arc<App>>, Extension(me): Extension<Principal>) -> Res {
     let rt = runtime(&app)?;
     let uid = me.user_id.clone();
-    let (acct, setup, epoch, ws) = read(&app, move |c| {
-        Ok((store::account(c, &uid)?, store::setup_state(c)?, store::epoch(c)?, crate::service::query::workspace(c)?))
+    let (acct, setup, epoch, ws, restored) = read(&app, move |c| {
+        Ok((
+            store::account(c, &uid)?,
+            store::setup_state(c)?,
+            store::epoch(c)?,
+            crate::service::query::workspace(c)?,
+            store::setting(c, "restore_notice")?,
+        ))
     })
     .await?;
     let acct = acct.ok_or_else(|| fail(StatusCode::UNAUTHORIZED, "Sign in first."))?;
@@ -273,6 +279,9 @@ pub async fn me(State(app): State<Arc<App>>, Extension(me): Extension<Principal>
         "epoch": epoch,
         "workspace": ws.map(|w| w.name),
         "server": { "public_url": rt.cfg.public_url, "insecure_http": rt.cfg.insecure() },
+        // Everyone sees that changes after the backup are gone (plan, 9.6),
+        // until an admin has reviewed the restore.
+        "restored_from": restored.as_ref().and_then(|n| n.get("backup_time").cloned()),
     })))
 }
 
@@ -355,6 +364,15 @@ async fn check_own_password(app: &Arc<App>, rt: &Arc<Runtime>, me: &Principal, p
 /// It works only after a code from it is confirmed.
 pub async fn two_factor_setup(State(app): State<Arc<App>>, Extension(me): Extension<Principal>) -> Res {
     let rt = runtime(&app)?;
+    // A session alone never swaps the authenticator: turning it off first
+    // takes the password.
+    let uid = me.user_id.clone();
+    if read(&app, move |c| Ok(store::two_factor(c, &uid)?.secret.is_some())).await? {
+        return Err(fail(
+            StatusCode::CONFLICT,
+            "Two-factor sign-in is already on. To use a new authenticator, turn it off first (that takes your password).",
+        ));
+    }
     let secret = crypto::new_totp_secret();
     let sealed = secrets::seal(&rt.secrets(), &secret);
     let uid = me.user_id.clone();

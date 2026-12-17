@@ -403,3 +403,96 @@ async fn admins_change_members_but_only_the_owner_changes_admins() {
     assert_eq!(list.body.as_array().unwrap().len(), 3);
     assert!(list.body.to_string().find("password").is_none());
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_session_alone_never_swaps_the_authenticator() {
+    let s = server();
+    let owner = s.owner().await;
+    let setup = s.post("/api/auth/two-factor/setup", Some(&owner), json!({})).await;
+    let secret = setup.body["secret"].as_str().unwrap().to_string();
+    let r = s.post("/api/auth/two-factor/enable", Some(&owner), json!({ "code": totp_now(&secret) })).await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
+    let before: String = s.db().query_row("SELECT totp_secret FROM credential", [], |r| r.get(0)).unwrap();
+    // Someone holding only the session tries to enrol their own authenticator.
+    let again = s.post("/api/auth/two-factor/setup", Some(&owner), json!({})).await;
+    assert_eq!(again.status, StatusCode::CONFLICT, "{:?}", again.body);
+    let r = s.post("/api/auth/two-factor/enable", Some(&owner), json!({ "code": totp_now(&secret) })).await;
+    assert_eq!(r.status, StatusCode::CONFLICT, "{:?}", r.body);
+    // Turning it off takes the password.
+    let r = s.post("/api/auth/two-factor/disable", Some(&owner), json!({ "password": "not the password!!" })).await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN);
+    let after: String = s.db().query_row("SELECT totp_secret FROM credential", [], |r| r.get(0)).unwrap();
+    assert_eq!(before, after);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn admins_cannot_raise_anyone_to_admin_or_owner() {
+    let s = server();
+    let owner = s.owner().await;
+    let admin = s.join(&owner, "ada@example.com", "admin", json!([])).await;
+    let ben = s.join(&owner, "ben@example.com", "member", json!([])).await;
+    let ben_id = s.me(&ben).await["user"]["id"].as_str().unwrap().to_string();
+    // No admin invites from an admin, made or reissued.
+    let r = s.post("/api/admin/invites", Some(&admin), json!({ "role": "admin" })).await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN, "{:?}", r.body);
+    let r = s.post("/api/admin/invites", Some(&owner), json!({ "role": "admin", "email": "cy@example.com" })).await;
+    let invite_id = r.body["invite"]["id"].as_str().unwrap().to_string();
+    let r = s.post(&format!("/api/admin/invites/{invite_id}/reissue"), Some(&admin), json!({})).await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN, "{:?}", r.body);
+    let revoked: Option<String> =
+        s.db().query_row("SELECT revoked_at FROM invite WHERE id = ?1", [&invite_id], |r| r.get(0)).unwrap();
+    assert_eq!(revoked, None, "a refused reissue leaves the old link working");
+    // No invite ever makes an owner, and no PATCH does either.
+    let r = s.post("/api/admin/invites", Some(&owner), json!({ "role": "owner" })).await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST);
+    for (who, role) in [(&admin, "admin"), (&admin, "owner"), (&owner, "owner")] {
+        let r = s
+            .call(Method::PATCH, &format!("/api/admin/users/{ben_id}"), Some(who), Some(json!({ "role": role })))
+            .await;
+        assert!(r.status.is_client_error(), "{role}: {:?}", r.body);
+    }
+    let role: String = s.db().query_row("SELECT role FROM user WHERE id = ?1", [&ben_id], |r| r.get(0)).unwrap();
+    assert_eq!(role, "member");
+    let owners: i64 = s.db().query_row("SELECT count(*) FROM user WHERE role = 'owner'", [], |r| r.get(0)).unwrap();
+    assert_eq!(owners, 1);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_invite_never_claims_an_account_that_signs_in() {
+    let s = server();
+    let owner = s.owner().await;
+    let ws: String = s.db().query_row("SELECT id FROM workspace", [], |r| r.get(0)).unwrap();
+    for (id, disabled) in [("p-1", 0), ("p-2", 1)] {
+        s.db()
+            .execute(
+                "INSERT INTO user (id, workspace_id, name, colour, role, can_sign_in, disabled, created_at, updated_at)
+                 VALUES (?1, ?2, 'Priya', '#CFE0D8', 'member', 0, ?3, '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')",
+                rusqlite::params![id, ws, disabled],
+            )
+            .unwrap();
+    }
+    let owner_id = s.me(&owner).await["user"]["id"].as_str().unwrap().to_string();
+    let ben = s.join(&owner, "ben@example.com", "member", json!([])).await;
+    let ben_id = s.me(&ben).await["user"]["id"].as_str().unwrap().to_string();
+    // Refused when the invite is made: the owner, someone who signs in, a
+    // disabled person.
+    for claim in [&owner_id, &ben_id, &"p-2".to_string()] {
+        let r = s.post("/api/admin/invites", Some(&owner), json!({ "role": "member", "claims_user_id": claim })).await;
+        assert!(r.status.is_client_error(), "{claim}: {:?}", r.body);
+    }
+    // Two invites for the same person: the first makes the account, the
+    // second can't take it over.
+    let first = s.invite(&owner, json!({ "role": "member", "claims_user_id": "p-1" })).await;
+    let second = s.invite(&owner, json!({ "role": "member", "claims_user_id": "p-1" })).await;
+    let accept = |token: String, email: &str, pw: &str| {
+        json!({ "token": token, "name": "Priya", "email": email, "password": pw })
+    };
+    let r = s.post("/api/auth/invite/accept", None, accept(first, "priya@example.com", PASSWORD)).await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
+    let r = s
+        .post("/api/auth/invite/accept", None, accept(second, "mallory@example.com", "mallory's own password"))
+        .await;
+    assert!(r.status.is_client_error(), "{:?}", r.body);
+    assert_eq!(s.signin("priya@example.com", PASSWORD).await.status, StatusCode::OK);
+    assert_eq!(s.signin("mallory@example.com", "mallory's own password").await.status, StatusCode::UNAUTHORIZED);
+}

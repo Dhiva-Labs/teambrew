@@ -367,6 +367,9 @@ test('a restore reloads open windows, warns the admin, and "Sign everyone out no
   const after = await (await page.request.get('/api/server/status')).json();
   expect(after.epoch.counter).toBeGreaterThan(before.epoch.counter);
   await expect(page.getByText('This server was restored from a backup taken')).toBeVisible();
+  // A teammate's window says that later changes are gone.
+  await m.reload();
+  await expect(m.getByText('This workspace was restored from a backup taken')).toBeVisible();
 
   await page.getByRole('link', { name: 'Review' }).click();
   await expect(page.getByRole('heading', { name: 'This server was restored from a backup' })).toBeVisible();

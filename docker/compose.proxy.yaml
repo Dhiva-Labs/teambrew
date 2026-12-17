@@ -19,4 +19,6 @@ services:
       # you trust, with CREWLINE_ALLOW_INSECURE_HTTP=true; see the guide).
       - "${CREWLINE_LISTEN:-127.0.0.1}:${CREWLINE_PORT:-8080}:8080"
     environment:
-      CREWLINE_TRUSTED_PROXIES: ${CREWLINE_GATEWAY:-172.30.157.1}
+      # Set CREWLINE_GATEWAY= (empty) when nothing proxies in front, as on
+      # the plain-http LAN route: then no forwarded address is believed.
+      CREWLINE_TRUSTED_PROXIES: ${CREWLINE_GATEWAY-172.30.157.1}

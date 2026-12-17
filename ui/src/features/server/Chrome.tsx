@@ -93,6 +93,11 @@ export function ServerBanners() {
           <a className="btn small" {...linkProps('/admin#people')}>Review</a>
         </div>
       )}
+      {!me.is_admin && me.restored_from && (
+        <div className="banner warn" role="status">
+          This workspace was restored from a backup taken {when(me.restored_from)}. Changes made after that are lost.
+        </div>
+      )}
       {ov?.backups.banner && (
         <div className="banner error" role="alert">
           <span className="grow">

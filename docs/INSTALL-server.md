@@ -173,6 +173,8 @@ docker run --rm -v crewline_crewline_data:/data:ro -v ~/.config/restic:/cfg \
 ```
 
 or rclone (`rclone sync /var/lib/docker/volumes/crewline_crewline_data/_data/backups remote:crewline`).
+Litestream is an optional extra for a continuous copy (losing about a second
+on a crash); it is not tried with Crewline yet.
 
 **Restore** (the server must be stopped; every file is checked as hostile
 first, and the current database is kept as a snapshot):
@@ -207,7 +209,8 @@ internet. Without that:
 |---|---|---|
 | **Caddy's internal CA**: set `CREWLINE_PUBLIC_URL` to the box's name or IP, like `https://192.168.1.20` | HTTPS with no domain | Every device must trust Caddy's root certificate (`docker compose cp caddy:/data/caddy/pki/authorities/local/root.crt .`), or browsers warn. Setup reports "not publicly trusted". |
 | **A tunnel** (Cloudflare Tunnel, ngrok) to a public HTTPS name | Works like a public server | Traffic passes through the tunnel provider; the tunnel is the trusted proxy |
-| **Plain http on the LAN**: `CREWLINE_PUBLIC_URL=http://192.168.1.20:8080`, `CREWLINE_ALLOW_INSECURE_HTTP=true` and `CREWLINE_LISTEN=0.0.0.0`, with `compose.proxy.yaml` publishing the port on the LAN | Simplest | Passwords and cookies cross the LAN unencrypted, and cookies lose the Secure flag. Admins see a lasting warning. |
+| **A real domain with a DNS-challenge certificate** | Trusted HTTPS on the LAN with no open ports | Caddy needs a build with your DNS provider's plugin and an API key for it. Not tried yet (M4). |
+| **Plain http on the LAN**: `CREWLINE_PUBLIC_URL=http://192.168.1.20:8080`, `CREWLINE_ALLOW_INSECURE_HTTP=true`, `CREWLINE_LISTEN=0.0.0.0` and `CREWLINE_GATEWAY=` (empty: no proxy in front, so no forwarded address is believed), with `compose.proxy.yaml` publishing the port on the LAN | Simplest | Passwords and cookies cross the LAN unencrypted, and cookies lose the Secure flag. Admins see a lasting warning. |
 
 `http://127.0.0.1:<port>` or `http://localhost:<port>` is allowed without the
 override, for one person on that same machine (under WSL, or through an SSH
@@ -225,7 +228,26 @@ sudo -u crewline CREWLINE_PUBLIC_URL=https://plan.example.com crewline serve --d
 ```
 
 Put Caddy (`plan.example.com { reverse_proxy 127.0.0.1:8080 { flush_interval -1 } }`)
-or the nginx site above in front, and run it from a systemd unit. The Debian
+or the nginx site above in front, and run it from a systemd unit.
+
+Traefik (not tried yet) needs the same three things: the Host passed on,
+forwarded addresses it sets itself (Traefik drops a client's
+`X-Forwarded-For` unless you trust the client), and no buffering, which is
+its default for event streams:
+
+```yaml
+# dynamic configuration
+http:
+  routers:
+    crewline:
+      rule: Host(`plan.example.com`)
+      service: crewline
+      tls: { certResolver: letsencrypt }
+  services:
+    crewline:
+      loadBalancer:
+        servers: [{ url: "http://127.0.0.1:8080" }]
+``` The Debian
 package with its hardened unit and `crewline init` comes in M4.
 
 ## Settings

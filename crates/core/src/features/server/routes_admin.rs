@@ -363,6 +363,11 @@ pub async fn reissue_invite(
     if old.used_at.is_some() {
         return Err(fail(StatusCode::CONFLICT, "That invite was already used."));
     }
+    // Checked before the old link is withdrawn: an admin can't reissue an
+    // invite they couldn't make.
+    if WsRole::parse(&old.role).is_none_or(|r| r >= WsRole::Admin) && me.role < WsRole::Owner {
+        return Err(fail(StatusCode::FORBIDDEN, "Only the owner can invite an admin."));
+    }
     run(&app, Some(me.user_id.clone()), move |w| service::revoke_invite(w, &id)).await?;
     make_invite(
         &app,

@@ -206,7 +206,7 @@ pub fn enable_two_factor(w: &mut W<'_>, user_id: &str, step: i64, recovery_hashe
     let n = w.tx.execute(
         "UPDATE credential SET totp_secret = totp_pending, totp_pending = NULL, totp_enabled_at = ?2,
            totp_last_step = ?3, recovery_codes = ?4, updated_at = ?2
-         WHERE user_id = ?1 AND totp_pending IS NOT NULL",
+         WHERE user_id = ?1 AND totp_pending IS NOT NULL AND totp_enabled_at IS NULL",
         params![user_id, w.at, step, serde_json::to_string(recovery_hashes)?],
     )?;
     if n != 1 {
@@ -576,17 +576,7 @@ pub fn create_invite(w: &mut W<'_>, inv: &NewInvite) -> Result<String> {
         return Err(Error::Conflict("Someone here already signs in with that email.".into()));
     }
     if let Some(claim) = &inv.claims_user_id {
-        let row: Option<(i64, String)> =
-            w.tx.query_row("SELECT can_sign_in, role FROM user WHERE id = ?1 AND deleted_at IS NULL", [claim], |r| {
-                Ok((r.get(0)?, r.get(1)?))
-            })
-            .optional()?;
-        match row {
-            None => return Err(Error::NotFound("person")),
-            Some((1, _)) => return Err(Error::Conflict("That person already signs in.".into())),
-            Some((_, r)) if r == "owner" => return Err(Error::Refused("The owner can't be claimed by invite.".into())),
-            _ => {}
-        }
+        claimable(w, claim)?;
     }
     let id = clock::new_id();
     w.tx.execute(
@@ -619,6 +609,26 @@ pub fn create_invite(w: &mut W<'_>, inv: &NewInvite) -> Result<String> {
         ],
     )?;
     Ok(id)
+}
+
+/// May an invite claim this person's row? Only a person without sign-in,
+/// never the owner, and not someone disabled. Checked when the invite is
+/// made and again when it is accepted, so a second invite for the same row
+/// can never take over the account the first one made.
+fn claimable(w: &W<'_>, user_id: &str) -> Result<()> {
+    let row: Option<(bool, String, bool)> = w
+        .tx
+        .query_row("SELECT can_sign_in, role, disabled FROM user WHERE id = ?1 AND deleted_at IS NULL", [user_id], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+        })
+        .optional()?;
+    match row {
+        None => Err(Error::NotFound("person")),
+        Some((true, _, _)) => Err(Error::Conflict("That person already signs in.".into())),
+        Some((_, r, _)) if r == "owner" => Err(Error::Refused("The owner can't be claimed by invite.".into())),
+        Some((_, _, true)) => Err(Error::Refused("That person is disabled; re-enable them first.".into())),
+        _ => Ok(()),
+    }
 }
 
 pub fn revoke_invite(w: &mut W<'_>, id: &str) -> Result<()> {
@@ -676,6 +686,12 @@ pub fn accept_invite(w: &mut W<'_>, token_hash: &str, a: &Acceptance) -> Result<
     let role = WsRole::parse(&inv.role).filter(|r| *r != WsRole::Owner).ok_or_else(|| invalid("bad invite role"))?;
     let user_id = match &inv.claims_user_id {
         Some(id) => {
+            claimable(w, id).map_err(|e| match e {
+                Error::NotFound(_) => {
+                    Error::Refused("The person this invite was for is no longer here. Ask your admin for a new one.".into())
+                }
+                other => other,
+            })?;
             w.actor_id = Some(id.clone());
             update_user(w, id, &obj(json!({ "name": name, "email": email })))?;
             update_access(w, id, &obj(json!({ "role": role.as_str(), "can_sign_in": true, "disabled": false })))?;

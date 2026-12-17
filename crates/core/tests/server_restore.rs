@@ -102,9 +102,12 @@ async fn restores_raise_the_epoch_and_keep_or_end_sessions() {
     // The admin page warns, naming the backup time.
     let ov = s.get("/api/admin/overview", Some(&owner)).await;
     assert_eq!(ov.body["restore_notice"]["backup_time"], json!(b1.manifest.created_at));
+    // Everyone's window says so too (plan, 9.6), until an admin reviews it.
+    assert_eq!(s.me(&owner).await["restored_from"], json!(b1.manifest.created_at));
     let r = s.post("/api/admin/restore-notice/dismiss", Some(&owner), json!({})).await;
     assert_eq!(r.status, StatusCode::OK);
     assert!(s.get("/api/admin/overview", Some(&owner)).await.body["restore_notice"].is_null());
+    assert!(s.me(&owner).await["restored_from"].is_null());
     drop(s);
 
     // Restoring the older backup again still raises the epoch, above
