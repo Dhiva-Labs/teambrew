@@ -1,4 +1,5 @@
 import type { Change, LogEvent } from '../api';
+import { AiBadge } from '../features/ai';
 import { DATE_FIELDS, clock, dayHeading, fieldName, localDay, numberAsKey, showValue, visibleChanges, type Names } from '../format';
 import { linkProps } from '../router';
 
@@ -89,6 +90,7 @@ function EventItem({ e, names, showSubject }: { e: LogEvent; names: Names; showS
       </span>
       <div className="who">
         <span className="name">{e.actor_name ?? 'System'}</span>
+        {e.agent && <AiBadge agent={e.agent} />}
         <span className="via">via {VIA[e.via] ?? e.via}</span>
       </div>
       <div className="what">

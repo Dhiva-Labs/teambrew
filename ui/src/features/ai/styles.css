@@ -1,1 +1,95 @@
-/* The ai slice's styles (docs/dev/SLICES.md). Imported by its index.tsx. */
+/* The ai slice's styles (docs/dev/SLICES.md). Imported by its index.tsx.
+   Colours come from the shared variables; the AI badge and the "this
+   workspace" tint have their own pair for light and dark. */
+:root, [data-theme='light'] {
+  --ai-badge-bg: #e4e1f7;
+  --ai-badge-ink: #3b2f86;
+  --ai-here: #f3f5fc;
+}
+[data-theme='dark'] {
+  --ai-badge-bg: #332d5c;
+  --ai-badge-ink: #d4cdfa;
+  --ai-here: #232a3d;
+}
+
+.ai-badge {
+  display: inline-flex; align-items: center; font-size: 11px; font-weight: 600; line-height: 1.5;
+  padding: 0 7px; border-radius: 4px; background: var(--ai-badge-bg); color: var(--ai-badge-ink);
+  vertical-align: 1px; cursor: default;
+}
+.who .ai-badge { align-self: flex-start; }
+
+.ai-view { max-width: 1240px; }
+.ai-view .page-header p { margin: 4px 0 0; }
+.ai-head { display: flex; flex-direction: column; gap: 4px; }
+.ai-head p, .ai-view .panel p { margin: 0; }
+.row-wrap { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+.ink { color: var(--ink); font-weight: 600; }
+.ai-columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(460px, 100%), 1fr)); gap: 14px; align-items: start; }
+.ai-stack { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.ai-step { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.ai-step h3, .ai-new h3, .ai-once h3 { margin: 0; font-size: 14px; font-weight: 600; }
+.ai-points { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: var(--ink-2); }
+.ai-channel { font-size: 12px; padding: 2px 8px; border-radius: 4px; background: var(--chip); color: var(--ink); }
+
+/* Commands with a Copy button */
+.ai-copy {
+  display: flex; align-items: flex-start; gap: 10px; padding: 6px 6px 6px 14px; border-radius: 8px;
+  background: var(--bg); border: 1px solid var(--border); min-width: 0;
+}
+.ai-copy pre {
+  flex: 1; min-width: 0; margin: 0; padding: 8px 0; overflow-x: auto; font-family: 'IBM Plex Mono', ui-monospace, monospace;
+  font-size: 12.5px; line-height: 1.6; color: var(--ink);
+}
+.ai-copy pre.wrap { white-space: pre-wrap; overflow-wrap: anywhere; }
+.ai-copy pre:focus-visible { outline: 2px solid var(--action); outline-offset: 2px; border-radius: 4px; }
+.ai-copy .btn { flex: none; }
+
+/* Reach table */
+table.ai-reach { width: 100%; min-width: 900px; border-collapse: separate; border-spacing: 0; font-size: 13px; }
+table.ai-reach th, table.ai-reach td { text-align: left; vertical-align: top; padding: 12px 14px; border-top: 1px solid var(--border-soft); }
+table.ai-reach thead th { vertical-align: bottom; border-top: 0; border-bottom: 1px solid var(--border); font-size: 13px; font-weight: 600; color: var(--ink); width: 26%; }
+table.ai-reach thead th:first-child { width: 22%; color: var(--ink-2); font-size: 12px; }
+table.ai-reach tbody tr:first-child th, table.ai-reach tbody tr:first-child td { border-top: 0; }
+table.ai-reach tbody th { font-size: 14px; font-weight: 600; line-height: 1.4; }
+table.ai-reach .here { background: var(--ai-here); }
+table.ai-reach thead th.here { box-shadow: inset 0 3px 0 var(--action); }
+table.ai-reach thead th > span { display: block; }
+.ai-here {
+  display: inline-block !important; margin-bottom: 4px; font-size: 11px; font-weight: 600; padding: 1px 8px;
+  border-radius: 999px; background: var(--action); color: var(--action-ink);
+}
+table.ai-reach td .chip { margin-bottom: 6px; }
+.ai-note { display: block; line-height: 1.45; color: var(--ink-2); }
+.ai-reach-yes { background: var(--ok-bg); color: var(--ok-ink); font-weight: 600; }
+.ai-reach-notyet { background: var(--risk-bg); color: var(--risk-ink); font-weight: 600; }
+.ai-reach-no { background: var(--chip); color: var(--ink); font-weight: 600; }
+.ai-reach-notused { background: var(--panel); color: var(--ink-2); box-shadow: inset 0 0 0 1px var(--input-border); font-weight: 600; }
+
+/* Tokens */
+table.ai-table { width: 100%; min-width: 760px; border-collapse: separate; border-spacing: 0; font-size: 13px; }
+table.ai-table thead th {
+  text-align: left; padding: 10px 14px; font-size: 12px; font-weight: 600; color: var(--ink-2);
+  border-bottom: 1px solid var(--border); background: var(--bar);
+}
+table.ai-table td, table.ai-table tbody th { padding: 10px 14px; border-bottom: 1px solid var(--border-soft); vertical-align: middle; text-align: left; }
+table.ai-table tbody th { font-size: 14px; font-weight: 600; }
+table.ai-table tbody tr:last-child td, table.ai-table tbody tr:last-child th { border-bottom: 0; }
+.ai-last { display: flex; flex-direction: column; gap: 3px; align-items: flex-start; }
+.ai-stale { background: var(--risk-bg); color: var(--risk-ink); font-size: 11px; font-weight: 600; height: 20px; }
+td.ai-actions { text-align: right; }
+.ai-confirm { display: inline-flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px; }
+.ai-empty { margin: 0; padding: 14px; border: 1px dashed var(--input-border); border-radius: 8px; }
+.ai-revoked summary { cursor: pointer; font-size: 13px; color: var(--ink-2); min-height: 28px; }
+.ai-revoked ul { margin: 6px 0 0; padding-left: 18px; font-size: 13px; color: var(--ink-3); }
+.ai-new { display: flex; flex-direction: column; gap: 14px; padding-top: 16px; border-top: 1px solid var(--border-soft); }
+.ai-col { display: flex; flex-direction: column; gap: 14px; }
+.ai-radio > span { display: flex; flex-direction: column; color: var(--ink); }
+.ai-projects { display: flex; flex-direction: column; max-height: 180px; overflow-y: auto; }
+.ai-submit { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; }
+.ai-submit p { flex: 1 1 320px; }
+.ai-once {
+  display: flex; flex-direction: column; gap: 10px; padding: 14px 16px; border-radius: 8px;
+  background: var(--selected); border: 1px solid var(--border);
+}
+.ai-once p { margin: 0; }
