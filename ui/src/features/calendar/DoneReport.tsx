@@ -144,7 +144,7 @@ export function DoneReportBody() {
       <div className="cal-head">
         <h2 id="h-done">Done</h2>
         <span className="muted small cal-print-only">
-          {data && `${shortDate(data.from)} to ${shortDate(data.to)}`}
+          {data && `${data.workspace}, finished ${shortDate(data.from)} to ${shortDate(data.to)}. Printed ${shortDate(data.today)}.`}
         </span>
         <div className="push row cal-wrap no-print">
           <DownloadButton className="btn small" path={`/api/calendar/report.csv${qs(period)}`} disabled={!valid}>Download CSV</DownloadButton>

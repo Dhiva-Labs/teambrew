@@ -97,6 +97,8 @@ pub struct DoneReport {
     pub overdue: Vec<OpenRow>,
     pub due_soon: Vec<OpenRow>,
     pub soon_days: i64,
+    /// The workspace's name, for the printed report's heading.
+    pub workspace: String,
 }
 
 fn days(a: NaiveDate, b: NaiveDate) -> i64 {
@@ -195,6 +197,7 @@ pub fn done_report(c: &Connection, from: &str, to: &str, today: NaiveDate) -> Re
         overdue,
         due_soon,
         soon_days: SOON_DAYS,
+        workspace: crate::service::query::workspace(c)?.map(|w| w.name).unwrap_or_default(),
     })
 }
 

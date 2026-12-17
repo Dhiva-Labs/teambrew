@@ -116,7 +116,12 @@ People then connect from the same page, as in steps 5 to 7 of "Only me".
 - **Disconnect** removes Crewline's events, revokes Crewline's access at
   Google and forgets it. The calendar itself stays, because Crewline can't tell
   whether you put events of your own in it; delete it in Google Calendar if you
-  like.
+  like. Crewline remembers only that calendar's id: connecting the same Google
+  account again later fills the same calendar instead of making a second
+  "Crewline: <workspace>".
+- Disabling or removing a person, "Revoke every API token and calendar link",
+  and every move off the machine (Move to a server and the like) do what
+  Disconnect does, and end that person's (or everyone's) subscribe links.
 - If another copy of the workspace (a restored server, say) took the calendar
   over, this copy stops and says "Another copy of this workspace now updates
   this calendar". The fence line at the end of the calendar's description

@@ -159,6 +159,7 @@ test('the Done report: by project and person, print and CSV, and open work', asy
   await expect(page.getByRole('region', { name: 'Export and import' })).toBeHidden();
   await expect(report.getByRole('region', { name: 'Asha Rao' })).toBeVisible();
   await expect(report.getByRole('radio', { name: 'By person' })).toBeHidden();
+  await expect(report).toContainText('Northwind Studio, finished');
   await page.emulateMedia({ media: 'screen' });
 });
 

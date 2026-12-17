@@ -89,6 +89,7 @@ export type DoneReportData = {
   overdue: OpenRow[];
   due_soon: OpenRow[];
   soon_days: number;
+  workspace: string;
 };
 
 export type ImportPreview = {
