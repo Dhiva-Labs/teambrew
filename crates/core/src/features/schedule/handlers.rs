@@ -1,4 +1,12 @@
 //! The schedule slice's HTTP handlers, under /api/schedule/....
+//!
+//! For the server slice's role checks (docs/dev/SLICES.md, rule 5): the
+//! writing handlers take `CurrentActor`; the reads do not yet, and several
+//! answer with other projects' tasks. On a server these need filtering by
+//! membership as well: `portfolio` and `workload` (every project),
+//! `calendar` without `?project`, `preview_dates` and `shift_preview`
+//! (their moved lists follow links into other projects), and `task_links`
+//! and `timeline` (keys and titles of linked tasks in other projects).
 
 use std::sync::Arc;
 

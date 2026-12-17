@@ -253,7 +253,8 @@ export function CalendarView({ project }: ProjectViewProps) {
     }
     if (it.deadline || (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight')) return;
     e.preventDefault();
-    const sp = span(it.t);
+    // From where a press still saving put it, so quick presses add up.
+    const sp = pending.get(it.t.id) ?? span(it.t);
     if (!sp) return;
     const k = e.key === 'ArrowRight' ? 1 : -1;
     if (e.shiftKey) void save(it.t, 'end', sp[0], Math.max(sp[0], sp[1] + k));

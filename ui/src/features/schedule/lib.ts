@@ -144,6 +144,14 @@ export class WorkWeek {
     }
     return x;
   }
+  /** Working days from `a` to `b`, signed: positive when `b` is later (the engine's `diff`). */
+  diff(a: number, b: number): number {
+    if (a === b) return 0;
+    const [from, to, sign] = b > a ? [a, b, 1] : [b, a, -1];
+    let n = 0;
+    for (let x = from + 1; x <= to && x - from <= 40_000; x++) if (this.isWorking(x)) n += 1;
+    return sign * n;
+  }
 }
 
 /** "Finished N days late / early" against the planned end, in calendar days (as the List). */

@@ -37,6 +37,10 @@ const ZOOMS = { day: 36, week: 18, month: 6, quarter: 2 } as const;
 type Zoom = keyof typeof ZOOMS;
 const ZOOM_NAMES: Record<Zoom, string> = { day: 'Day', week: 'Week', month: 'Month', quarter: 'Quarter' };
 const LETTERS = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
+/** The longest range shown, in days: about three years. */
+const SPAN_CAP = 3 * 366;
+/** A bar narrower than this has no stretch handles: all of it moves the bar. */
+const GRIP_MIN = 28;
 
 type Drag = { kind: 'move' | 'start' | 'end'; id: string; x0: number; s: number; e: number; delta: number };
 type LinkDrag = { from: string; x: number; y: number; over: string | null };
@@ -159,7 +163,10 @@ export function TimelineView({ project }: ProjectViewProps) {
     );
   }, [dragKey, byId]);
 
-  // The days shown: every date in view, padded, from a Monday.
+  // The days shown: every date in view, padded, from a Monday. Past about
+  // three years, the three years holding the most dates (today breaks a
+  // tie), so one far-off date, such as a typo year, cannot push today and
+  // the current work off the grid. Tasks left out are named above it.
   const [lo, hi] = useMemo(() => {
     const ns: number[] = [today];
     for (const t of data?.tasks ?? []) {
@@ -172,14 +179,38 @@ export function TimelineView({ project }: ProjectViewProps) {
       if (b.planned_start) ns.push(dayNum(b.planned_start));
       if (b.planned_end) ns.push(dayNum(b.planned_end));
     }
-    let a = Math.min(...ns);
-    let z = Math.max(...ns);
-    if (z - a > 3 * 366) z = a + 3 * 366;
+    ns.sort((p, q) => p - q);
+    let a = ns[0];
+    let z = ns[ns.length - 1];
+    if (z - a > SPAN_CAP) {
+      let best = -1;
+      for (let i = 0, j = 0; i < ns.length; i++) {
+        while (j < ns.length && ns[j] - ns[i] <= SPAN_CAP) j++;
+        const score = (j - i) * 2 + (today >= ns[i] && today <= ns[i] + SPAN_CAP ? 1 : 0);
+        if (score > best) {
+          best = score;
+          a = ns[i];
+          z = ns[j - 1];
+        }
+      }
+    }
     a = mondayOf(a - 7);
     // Room after the last date: about a screen's worth at each zoom.
     z = z + (zoom === 'quarter' ? 150 : zoom === 'month' ? 56 : 28);
     return [a, z];
   }, [data, baseline, today, zoom]);
+  // Tasks whose saved dates fall wholly outside the range: not drawn.
+  const outside = useMemo(
+    () =>
+      rows
+        .map((r) => r.task)
+        .filter((t) => {
+          const sp = span(t);
+          return sp !== null && (sp[1] < lo || sp[0] > hi);
+        }),
+    [rows, lo, hi],
+  );
+  const isOutside = useMemo(() => new Set(outside.map((t) => t.id)), [outside]);
   const days = hi - lo + 1;
   const x = (n: number) => (n - lo) * dw;
   const width = days * dw;
@@ -412,6 +443,7 @@ export function TimelineView({ project }: ProjectViewProps) {
     const pi = rowOf.get(d.predecessor_id);
     const si = rowOf.get(d.successor_id);
     if (pi === undefined || si === undefined) return [];
+    if (isOutside.has(d.predecessor_id) || isOutside.has(d.successor_id)) return [];
     const ps = spanOf(rows[pi].task);
     const ss = spanOf(rows[si].task);
     if (!ps || !ss) return [];
@@ -477,6 +509,19 @@ export function TimelineView({ project }: ProjectViewProps) {
           <span className="sched-flag" aria-hidden="true">!</span>
           {plural(conflicts.length, 'task')} {conflicts.length === 1 ? 'starts' : 'start'} before the task {conflicts.length === 1 ? 'it waits' : 'they wait'} for can finish:{' '}
           {conflicts.map((d) => d.successor_key).join(', ')}. Select one to push it.
+        </p>
+      )}
+      {outside.length > 0 && (
+        <p className="muted small sched-outside" role="status">
+          {outside.length === 1 ? '1 task has' : `${outside.length} tasks have`} dates outside the three years shown:{' '}
+          {outside.map((t, i) => (
+            <span key={t.id}>
+              {i > 0 && ', '}
+              <button type="button" className="btn small" onClick={() => { setSelected(t.id); setSelectedDep(null); }}>{t.key}</button>{' '}
+              {label(span(t)![0], true)}
+            </span>
+          ))}
+          . Select one to change its dates.
         </p>
       )}
       <UndoToast msg={toast} onDone={() => setToast(null)} />
@@ -551,7 +596,7 @@ export function TimelineView({ project }: ProjectViewProps) {
                     const b = baseOf.get(t.id);
                     const bs = b ? span(b) : null;
                     const sp = spanOf(t);
-                    if (!bs) return null;
+                    if (!bs || bs[1] < lo || bs[0] > hi) return null;
                     if (sp && sp[0] === bs[0] && sp[1] === bs[1]) return null;
                     return <div key={`b-${t.id}`} className="sched-ghost" title={`Baseline: ${label(bs[0])} to ${label(bs[1])}`}
                       style={{ top: i * RH + RH - 9, left: x(bs[0]), width: Math.max((bs[1] - bs[0] + 1) * dw, 4) }} data-baseline={t.key} />;
@@ -565,6 +610,7 @@ export function TimelineView({ project }: ProjectViewProps) {
                     const note = finishNote(t);
                     const isLinkTarget = link?.over === t.id;
                     const isPushed = !!drag && drag.id !== t.id && !!live?.spans.has(t.id);
+                    if (isOutside.has(t.id)) return null;
                     if (!sp) {
                       return (
                         <button key={t.id} type="button" className="btn small sched-adddates" style={{ top: i * RH + 4, left: Math.max(0, x(today) - 40) }}
@@ -574,6 +620,9 @@ export function TimelineView({ project }: ProjectViewProps) {
                       );
                     }
                     const [s, e] = sp;
+                    // A short bar has no stretch handles, so pressing anywhere on it moves it.
+                    const bw = Math.max((e - s + 1) * dw - 2, 6);
+                    const grips = bw >= GRIP_MIN;
                     const name = `${t.key} ${t.title}, ${t.milestone ? `milestone, ${label(e)}` : `${label(s)} to ${label(e)}`}${isDone ? ', finished' : ''}${flags.length ? ', starts too early' : ''}`;
                     const common = {
                       tabIndex: 0,
@@ -597,7 +646,8 @@ export function TimelineView({ project }: ProjectViewProps) {
                         ) : (
                           <div {...common}
                             className={`sched-bar${isDone ? ' done' : ''}${flags.length ? ' bad' : ''}${selected === t.id ? ' on' : ''}${isLinkTarget ? ' target' : ''}${drag?.id === t.id ? ' dragging' : ''}${isPushed ? ' pushing' : ''}`}
-                            style={{ top: barY(i), left: x(s) + 1, width: Math.max((e - s + 1) * dw - 2, 6), background: project.colour }}
+                            style={{ top: barY(i), left: x(s) + 1, width: bw, background: project.colour }}
+                            title={grips ? undefined : 'Drag to move it. Zoom in to stretch it, or use Shift with Left or Right.'}
                             onPointerDown={(ev) => startDrag(ev, 'move', t)}>
                             {t.progress > 0 && t.progress < 100 && !isDone && <span className="sched-progress" style={{ width: `${t.progress}%` }} aria-hidden="true" />}
                             {(e - s + 1) * dw > 44 && (
@@ -605,12 +655,16 @@ export function TimelineView({ project }: ProjectViewProps) {
                                 {isDone ? '✓' : t.progress > 0 ? `${t.progress}%` : ''}
                               </span>
                             )}
-                            <span className="sched-grip left" aria-hidden="true" onPointerDown={(ev) => startDrag(ev, 'start', t)} />
-                            <span className="sched-grip right" aria-hidden="true" onPointerDown={(ev) => startDrag(ev, 'end', t)} />
+                            {grips && (
+                              <>
+                                <span className="sched-grip left" aria-hidden="true" onPointerDown={(ev) => startDrag(ev, 'start', t)} />
+                                <span className="sched-grip right" aria-hidden="true" onPointerDown={(ev) => startDrag(ev, 'end', t)} />
+                              </>
+                            )}
                           </div>
                         )}
                         <span className="sched-linkdot" aria-hidden="true" title={`Drag onto another task to make it wait for ${t.key}`}
-                          style={{ top: barY(i) + 7, left: x(e + 1) + (t.milestone ? -dw / 2 + 12 : 3) }}
+                          style={{ top: barY(i) + 7, left: t.milestone ? x(e + 1) - dw / 2 + 12 : x(s) + 1 + bw + 4 }}
                           onPointerDown={(ev) => startLink(ev, t)} data-link-from={t.key} />
                         {flags.length > 0 && (
                           <span className="sched-flag on-bar" style={{ top: barY(i) - 6, left: x(s) - 8 }}
@@ -724,7 +778,8 @@ function Details({ task, dep, data, week, baseline, onSave, onToast, keyOf, onCl
   const blocks = data.dependencies.filter((d) => d.predecessor_id === t.id);
   const b = baseline?.tasks.find((x) => x.task_id === t.id);
   const bs = b ? span(b) : null;
-  const drift = bs && sp ? sp[1] - bs[1] : null;
+  // In working days, as the slippage report and Portfolio count it.
+  const drift = bs && sp ? week.diff(bs[1], sp[1]) : null;
   const note = finishNote(t);
   const others = data.tasks.filter((o) => o.id !== t.id && !waits.some((d) => d.predecessor_id === o.id) && !blocks.some((d) => d.successor_id === o.id));
   const shiftBy = (k: number) => {
@@ -767,7 +822,7 @@ function Details({ task, dep, data, week, baseline, onSave, onToast, keyOf, onCl
       <dl className="facts small">
         <dt>Deadline</dt><dd>{t.deadline ? <span className="deadline"><span className="deadline-mark" />{label(t.deadline)}</span> : 'None'}</dd>
         <dt>Finished</dt><dd>{t.completed_at ? <>{label(t.completed_at)}{note && <span className={`ap ap-${note.tone}`}> · {note.text}</span>}</> : 'Not yet'}</dd>
-        {baseline && <><dt>Baseline</dt><dd>{bs ? `${label(bs[0])} to ${label(bs[1])}` : 'Not in this baseline'}{drift ? <span className={drift > 0 ? 'ap ap-late' : 'ap ap-early'}> · ends {plural(Math.abs(drift), 'day')} {drift > 0 ? 'later' : 'earlier'}</span> : null}</dd></>}
+        {baseline && <><dt>Baseline</dt><dd>{bs ? `${label(bs[0])} to ${label(bs[1])}` : 'Not in this baseline'}{drift ? <span className={drift > 0 ? 'ap ap-late' : 'ap ap-early'}> · ends {plural(Math.abs(drift), 'working day')} {drift > 0 ? 'later' : 'earlier'}</span> : null}</dd></>}
       </dl>
       {waits.filter((d) => d.conflict).map((d) => (
         <div key={d.id} className="sched-conflict">

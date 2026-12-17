@@ -369,3 +369,97 @@ fn a_drag_preview_shows_exactly_what_the_drop_writes() {
     fx.move_to(&a, "2027-03-04", "2027-03-08");
     assert!(fx.timeline().dependencies.iter().find(|d| d.id == ab.id).unwrap().conflict);
 }
+
+#[test]
+fn dates_past_9999_are_refused_in_previews_and_writes() {
+    let fx = Fx::new(true);
+    let a = fx.task("A", json!({"planned_start": "9999-12-28", "planned_end": "9999-12-30"}));
+    let web = fx.web.clone();
+    let input = service::ShiftInput { days: 5, ..Default::default() };
+    let preview = fx.ws.svc.store().read(|c| query::plan_shift(c, &web, &input));
+    assert!(matches!(preview, Err(Error::Invalid(m)) if m.contains("9999-12-31")));
+    let shifted = fx.ws.svc.command(&fx.ws.owner, None, |w| service::shift(w, &web, &input));
+    assert!(matches!(shifted, Err(Error::Invalid(_))));
+    assert_eq!(fx.dates(&a), ("9999-12-28".into(), "9999-12-30".into()));
+
+    // B starts on the last day there is (a Friday), on time after A.
+    // Stretching A to that Friday would push B into year 10000: refused,
+    // in the drag's preview and in the drop, and nothing changes.
+    let b = fx.task("B", json!({"planned_start": "9999-12-31", "planned_end": "9999-12-31"}));
+    assert!(fx.link(&a, &b, 0).unwrap().moved.is_empty());
+    let patch = obj(json!({"planned_end": "9999-12-31"}));
+    assert!(matches!(fx.ws.svc.store().read(|c| query::preview_dates(c, &a, &patch)), Err(Error::Invalid(_))));
+    let out = fx.ws.svc.command(&fx.ws.owner, None, |w| service::set_dates(w, &a, &patch));
+    assert!(matches!(out, Err(Error::Invalid(_))));
+    assert_eq!(fx.dates(&a), ("9999-12-28".into(), "9999-12-30".into()));
+    assert_eq!(fx.dates(&b), ("9999-12-31".into(), "9999-12-31".into()));
+
+    // Earlier than year 0 is refused the same way.
+    let z = fx.task("Z", json!({"planned_start": "0000-01-03", "planned_end": "0000-01-04"}));
+    let back = service::ShiftInput { days: -5, from: Some("0000-01-01".into()), ..Default::default() };
+    let out = fx.ws.svc.command(&fx.ws.owner, None, |w| service::shift(w, &web, &back));
+    assert!(matches!(out, Err(Error::Invalid(m)) if m.contains("0000-01-01")));
+    assert_eq!(fx.dates(&z), ("0000-01-03".into(), "0000-01-04".into()));
+}
+
+#[test]
+fn link_events_follow_the_successor_to_its_new_project() {
+    let fx = Fx::new(false);
+    let b = fx.task("B", json!({"planned_start": "2027-01-04", "planned_end": "2027-01-05"}));
+    let c = fx.task("C", json!({"planned_start": "2027-01-06", "planned_end": "2027-01-07"}));
+    let d = fx.task("D", json!({"planned_start": "2027-01-06", "planned_end": "2027-01-07"}));
+    let bc = fx.link(&b, &c, 0).unwrap().id;
+    let bd = fx.link(&b, &d, 0).unwrap().id;
+    let ops = fx
+        .ws
+        .svc
+        .command(&fx.ws.owner, None, |w| {
+            project::create(
+                w,
+                &NewProject {
+                    key: "OPS".into(),
+                    name: "Operations".into(),
+                    colour: None,
+                    description: None,
+                    status: None,
+                },
+            )
+        })
+        .unwrap();
+    for t in [&c, &d] {
+        fx.ws.svc.command(&fx.ws.owner, None, |w| task::move_to_project(w, t, &ops)).unwrap();
+    }
+    let read = |sql: &str, id: &str| -> Vec<String> {
+        fx.ws
+            .svc
+            .store()
+            .read(|conn| {
+                let mut st = conn.prepare(sql)?;
+                let rows = st.query_map([id], |r| r.get::<_, String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
+                Ok(rows)
+            })
+            .unwrap()
+    };
+    let feed = |id: &str, action: &str| -> Vec<String> {
+        read(
+            &format!(
+                "SELECT project_id FROM activity_event WHERE entity_type = 'dependency' AND entity_id = ?1 AND action = '{action}'"
+            ),
+            id,
+        )
+    };
+
+    // Changing the lag is logged in the successor's new project, and the
+    // link's own project_id catches up.
+    fx.ws
+        .svc
+        .command(&fx.ws.owner, None, |w| service::update_dependency(w, &bc, &obj(json!({"lag_days": 2}))))
+        .unwrap();
+    assert_eq!(feed(&bc, "updated"), vec![ops.clone()]);
+    assert_eq!(read("SELECT project_id FROM dependency WHERE id = ?1", &bc), vec![ops.clone()]);
+
+    // Removing a link whose successor moved is logged there too.
+    fx.ws.svc.command(&fx.ws.owner, None, |w| service::remove_dependency(w, &bd)).unwrap();
+    assert_eq!(feed(&bd, "deleted"), vec![ops.clone()]);
+    assert_eq!(read("SELECT project_id FROM dependency WHERE id = ?1", &bd), vec![ops.clone()]);
+}

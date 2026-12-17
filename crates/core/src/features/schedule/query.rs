@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use super::engine::{self, Move, PDep, PTask, Plan, WorkCal, parse};
-use super::service::{BatchRef, ShiftInput, ShiftOutcome, check_shift, only_dates};
+use super::service::{BatchRef, ShiftInput, ShiftOutcome, check_moves, check_shift, only_dates};
 use crate::error::{Error, Result, invalid};
 use crate::service::query as core;
 
@@ -252,7 +252,9 @@ pub fn preview_dates(c: &Connection, task_id: &str, patch: &Map<String, Value>) 
     }
     plan.set(&t.id, start.as_deref().and_then(parse), end.as_deref().and_then(parse));
     plan.push(&cal, std::slice::from_ref(&t.id), false);
-    Ok(DatesPreview { moved: plan.moves(), conflicts: plan.conflicts(&cal) })
+    let moved = plan.moves();
+    check_moves(&moved)?;
+    Ok(DatesPreview { moved, conflicts: plan.conflicts(&cal) })
 }
 
 /// A task in a shift's list, named.
@@ -321,8 +323,10 @@ pub fn plan_shift(c: &Connection, project_id: &str, input: &ShiftInput) -> Resul
     let (cal, mut plan) = load_plan(c)?;
     plan.shift(&cal, &picked, input.days);
     plan.push(&cal, &picked, false);
+    let moves = plan.moves();
+    check_moves(&moves)?;
     let mut moved = Vec::new();
-    for m in plan.moves() {
+    for m in moves {
         let (key, title) = key_and_title(c, &m.id)?;
         moved.push(MoveView {
             id: m.id,

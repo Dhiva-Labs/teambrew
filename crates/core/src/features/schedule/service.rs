@@ -42,6 +42,24 @@ fn batch_ref(w: &W<'_>) -> Result<BatchRef> {
     Ok(BatchRef { batch_id: w.batch_id.clone(), event_id, event_seq: first })
 }
 
+/// Refuses moves whose new dates are not plain YYYY-MM-DD dates: a shift
+/// or push past 9999-12-31 (or before year 0) would store a date that every
+/// other reader treats as invalid. Previews refuse the same way.
+pub(crate) fn check_moves(moves: &[Move]) -> Result<()> {
+    let bad = moves
+        .iter()
+        .flat_map(|m| [m.new_start.as_deref(), m.new_end.as_deref()])
+        .flatten()
+        .find(|s| !clock::is_date(s));
+    match bad {
+        Some(s) if s.starts_with('-') => {
+            Err(invalid("That would move a task before 0000-01-01, the first date a plan can hold"))
+        }
+        Some(_) => Err(invalid("That would move a task past 9999-12-31, the last date a plan can hold")),
+        None => Ok(()),
+    }
+}
+
 /// Writes one task's new planned dates, as one "updated" event.
 fn write_dates(w: &mut W<'_>, m: &Move) -> Result<()> {
     let old = fields::read(w.tx, "task", fields::TASK, &m.id)?.ok_or(Error::NotFound("task"))?;
@@ -63,6 +81,7 @@ fn write_dates(w: &mut W<'_>, m: &Move) -> Result<()> {
 }
 
 fn write_moves(w: &mut W<'_>, moves: &[Move]) -> Result<()> {
+    check_moves(moves)?;
     for m in moves {
         write_dates(w, m)?;
     }
@@ -371,6 +390,16 @@ fn load_dependency(w: &W<'_>, id: &str) -> Result<Map<String, Value>> {
     Ok(d)
 }
 
+/// The project a dependency's events go under: its successor's project as
+/// it is now. Moving a task to another project does not touch the stored
+/// `project_id`, so a change to the link also brings that column up to date.
+fn successor_project(w: &W<'_>, dep: &Map<String, Value>) -> Result<String> {
+    let succ = dep["successor_id"].as_str().unwrap_or_default();
+    let now: Option<String> =
+        w.tx.query_row("SELECT project_id FROM task WHERE id = ?1", [succ], |r| r.get(0)).optional()?;
+    Ok(now.unwrap_or_else(|| dep["project_id"].as_str().unwrap_or_default().to_string()))
+}
+
 /// Changes a dependency's lag; with auto-schedule on, a longer lag pushes.
 pub fn update_dependency(w: &mut W<'_>, id: &str, patch: &Map<String, Value>) -> Result<DependencyOutcome> {
     require_workspace(w)?;
@@ -384,10 +413,11 @@ pub fn update_dependency(w: &mut W<'_>, id: &str, patch: &Map<String, Value>) ->
             other => return Err(invalid(format!("{other} cannot be changed here"))),
         }
     }
-    let changes = fields::diff(fields::DEPENDENCY, &old, &new);
     let mut moves = Vec::new();
-    if !changes.is_empty() {
-        let project_id = old["project_id"].as_str().unwrap_or_default().to_string();
+    if !fields::diff(fields::DEPENDENCY, &old, &new).is_empty() {
+        let project_id = successor_project(w, &old)?;
+        new.insert("project_id".into(), Value::String(project_id.clone()));
+        let changes = fields::diff(fields::DEPENDENCY, &old, &new);
         fields::apply(w.tx, "dependency", fields::DEPENDENCY, id, &changes, &w.at)?;
         w.event("dependency", id, Some(&project_id), "updated", &changes)?;
         let pred = old["predecessor_id"].as_str().unwrap_or_default().to_string();
@@ -403,8 +433,11 @@ pub fn update_dependency(w: &mut W<'_>, id: &str, patch: &Map<String, Value>) ->
 pub fn remove_dependency(w: &mut W<'_>, id: &str) -> Result<()> {
     require_workspace(w)?;
     let old = load_dependency(w, id)?;
-    let changes = vec![Change { field: "deleted_at".into(), old: Value::Null, new: Value::String(w.at.clone()) }];
-    let project_id = old["project_id"].as_str().unwrap_or_default().to_string();
+    let project_id = successor_project(w, &old)?;
+    let mut new = old.clone();
+    new.insert("deleted_at".into(), Value::String(w.at.clone()));
+    new.insert("project_id".into(), Value::String(project_id.clone()));
+    let changes = fields::diff(fields::DEPENDENCY, &old, &new);
     fields::apply(w.tx, "dependency", fields::DEPENDENCY, id, &changes, &w.at)?;
     w.event("dependency", id, Some(&project_id), "deleted", &changes)?;
     Ok(())

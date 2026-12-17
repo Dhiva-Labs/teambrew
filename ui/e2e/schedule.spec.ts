@@ -240,6 +240,10 @@ test('shift with preview, baselines as ghost bars, slippage and finish against p
   expect(await dates(page, c)).toEqual(['2027-03-11', '2027-03-11']);
   // The moved tasks show their baseline as ghost bars.
   await expect(page.locator('[data-baseline]')).toHaveCount(2);
+  // The details panel counts drift in working days, as the slippage report does:
+  // Fri 5 Mar to Wed 10 Mar is 3 working days.
+  await page.locator(`[data-task="${b.key}"]`).focus();
+  await expect(page.getByRole('complementary', { name: 'Task details' })).toContainText('ends 3 working days later');
 
   // a finishes two days late: the timeline says so.
   await api(page).patch(`/api/tasks/${a.id}`, { status: 'done', completed_at: '2027-03-04' });
@@ -263,6 +267,48 @@ test('shift with preview, baselines as ghost bars, slippage and finish against p
   await expect(slip.locator(`tr[data-task="${b.key}"]`)).toContainText('3 days late');
   await expect(slip.locator(`tr[data-task="${a.key}"]`)).toContainText('Finished 2 days late');
   await expect(slip.getByTestId('slip-summary')).toContainText('2 tasks behind the baseline');
+});
+
+test('at Month and Quarter zoom, dragging the middle of a short bar moves it', async ({ page, browserName }) => {
+  await ensureSetup(page);
+  const p = await project(page, 'SB', browserName, false);
+  const two = await task(page, p.id, 'Two days', { planned_start: '2027-01-12', planned_end: '2027-01-13' });
+  const five = await task(page, p.id, 'Five days', { planned_start: '2027-01-04', planned_end: '2027-01-08' });
+  const one = await task(page, p.id, 'One day', { planned_start: '2027-01-20', planned_end: '2027-01-20' });
+  await page.goto(`/p/${p.key}/timeline`);
+  const zoom = page.getByRole('group', { name: 'Zoom' });
+
+  // Month: a 2-day bar is 10px wide; pressing its middle moves both dates.
+  await zoom.getByRole('button', { name: 'Month' }).click();
+  await expect(page.locator('.sched-grid')).toHaveAttribute('data-day-width', '6');
+  await dragBy(page, page.locator(`[data-task="${two.key}"]`), 7);
+  await expect.poll(() => dates(page, two)).toEqual(['2027-01-19', '2027-01-20']);
+
+  // Quarter: 5-day and 1-day bars are a few pixels wide; they move too.
+  await zoom.getByRole('button', { name: 'Quarter' }).click();
+  await expect(page.locator('.sched-grid')).toHaveAttribute('data-day-width', '2');
+  await dragBy(page, page.locator(`[data-task="${five.key}"]`), 7);
+  await expect.poll(() => dates(page, five)).toEqual(['2027-01-11', '2027-01-15']);
+  await dragBy(page, page.locator(`[data-task="${one.key}"]`), 7);
+  await expect.poll(() => dates(page, one)).toEqual(['2027-01-27', '2027-01-27']);
+});
+
+test('one far-off date does not push today and current work off the timeline', async ({ page, browserName }) => {
+  await ensureSetup(page);
+  const p = await project(page, 'OD', browserName, false);
+  const mon = thisMonday();
+  const now = await task(page, p.id, 'Current work', { planned_start: ymd(mon), planned_end: ymd(plusDays(mon, 2)) });
+  const old = await task(page, p.id, 'Typo year', { planned_start: '2016-01-04', planned_end: '2016-01-05' });
+  await openTimeline(page, p.key);
+  await expect(page.locator('.sched-today')).toHaveCount(1);
+  const first = (await page.locator('.sched-grid').getAttribute('data-first-day'))!;
+  expect(first >= ymd(plusDays(mon, -400))).toBe(true);
+  await expect(page.locator(`[data-task="${now.key}"]`)).toBeVisible();
+  // The task left out is named, and selecting it opens its dates.
+  const outside = page.locator('.sched-outside');
+  await expect(outside).toContainText(old.key);
+  await outside.getByRole('button', { name: old.key }).click();
+  await expect(page.getByRole('complementary', { name: 'Task details' }).getByLabel('Planned start')).toHaveValue('2016-01-04');
 });
 
 test('a shift refuses a stale preview and shows the new one', async ({ page, browserName }) => {
@@ -376,6 +422,23 @@ test('calendar: a held drag shows the tasks it will push, and the drop pushes th
   await expect(page.locator('.cal-seg.pushing')).toHaveCount(0);
 });
 
+test('calendar: two quick arrow presses move a task two days', async ({ page, browserName }) => {
+  await ensureSetup(page);
+  const p = await project(page, 'CK', browserName, false);
+  const mon = thisMonday();
+  const t = await task(page, p.id, 'Quick keys', { planned_start: ymd(plusDays(mon, 1)), planned_end: ymd(plusDays(mon, 2)) });
+  await page.goto(`/p/${p.key}/calendar`);
+  await page.getByRole('group', { name: 'Calendar range' }).getByRole('button', { name: 'Week' }).click();
+  const seg = page.locator(`.cal-seg[data-task="${t.key}"]`);
+  await expect(seg).toBeVisible();
+  await seg.focus();
+  // The second press starts from where the first one put it, not from the last fetch.
+  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('ArrowRight');
+  await expect.poll(() => dates(page, t)).toEqual([ymd(plusDays(mon, 3)), ymd(plusDays(mon, 4))]);
+  await expect(seg).toHaveAttribute('data-start', ymd(plusDays(mon, 3)));
+});
+
 test('portfolio and workload', async ({ page, browserName }) => {
   await ensureSetup(page);
   const p = await project(page, 'PW', browserName, false);
@@ -413,8 +476,18 @@ test('holidays and working days in settings, and links on the task page', async 
   await panel.getByLabel('Holiday name').fill('Founders day');
   await panel.getByRole('button', { name: 'Add holiday' }).click();
   await expect(panel.getByRole('list', { name: 'Holidays' })).toContainText('Founders day');
-  await panel.getByRole('button', { name: 'Remove Founders day' }).click();
-  await expect(panel.getByRole('list', { name: 'Holidays' })).not.toContainText('Founders day');
+  // Rename it and move it a week later, in place.
+  const later = `2027-07-2${{ C: 1, F: 2, K: 3 }[B(browserName)] ?? 4}`;
+  await panel.getByRole('button', { name: 'Edit Founders day' }).click();
+  await panel.getByLabel('New date for Founders day').fill(later);
+  await panel.getByLabel('New name for Founders day').fill('Founders Day');
+  await panel.getByRole('button', { name: 'Save Founders day' }).click();
+  await expect(panel.getByRole('list', { name: 'Holidays' })).toContainText('Founders Day');
+  await expect
+    .poll(async () => (await api(page).get('/api/schedule/work-week')).holidays.filter((h: { name: string }) => h.name === 'Founders Day').map((h: { date: string }) => h.date))
+    .toEqual([later]);
+  await panel.getByRole('button', { name: 'Remove Founders Day' }).click();
+  await expect(panel.getByRole('list', { name: 'Holidays' })).not.toContainText('Founders');
 
   await panel.getByRole('checkbox', { name: 'Saturday' }).check();
   await panel.getByRole('button', { name: 'Save working days' }).click();
@@ -438,4 +511,15 @@ test('holidays and working days in settings, and links on the task page', async 
   await expect(deps.getByRole('combobox', { name: 'Task', exact: true }).locator('option', { hasText: b.key })).toHaveCount(0);
   await deps.getByRole('button', { name: `Remove the link between ${a.key} and ${b.key}` }).click();
   await expect(deps.getByText('No task waits for it.')).toBeVisible();
+
+  // A task in another project can be picked too: choose its project first.
+  const q = await project(page, 'TQ', browserName, false);
+  const x = await task(page, q.id, 'Sign the contract');
+  await page.goto(`/t/${b.key}`);
+  await deps.getByRole('combobox', { name: 'Project', exact: true }).selectOption(q.id);
+  await deps.getByRole('combobox', { name: 'Task', exact: true }).selectOption({ label: `${x.key} Sign the contract` });
+  await deps.getByRole('button', { name: 'Add link' }).click();
+  await expect(deps.getByRole('link', { name: x.key })).toBeVisible();
+  const links = await api(page).get(`/api/schedule/tasks/${b.id}/dependencies`);
+  expect(links.predecessors.map((d: { predecessor_id: string }) => d.predecessor_id)).toEqual([x.id]);
 });

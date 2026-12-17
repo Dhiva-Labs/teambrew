@@ -7,6 +7,7 @@
   border-radius: 50%; background: var(--deadline); color: #fff; font-size: 11px; font-weight: 700; flex: none;
 }
 .sched-flagline { margin: 0; display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--late); }
+.sched-outside { margin: 0; line-height: 2; }
 .sched-bad-text { color: var(--deadline); }
 .sched-toast {
   display: flex; align-items: center; gap: 10px; padding: 8px 12px; border-radius: 8px;
@@ -220,4 +221,5 @@
 .sched-holidays form.add-task { flex-direction: row; }
 .sched-holiday-list { border: 1px solid var(--border-soft); border-radius: 8px; }
 .sched-holiday-list li { padding: 8px 12px; }
+.sched-holidays form.sched-holiday-edit { flex: 1; flex-direction: row; align-items: center; }
 .sched-slippage .toolbar { margin: 0; }

@@ -12,8 +12,12 @@ type Links = { predecessors: Dep[]; successors: Dep[] };
 
 export function Dependencies({ task, project }: TaskSlotProps) {
   const act = useAct();
+  const { projects } = useStore();
   const { data } = useFetch<Links>(`/api/schedule/tasks/${task.id}/dependencies`);
   const { data: all } = useFetch<Task[]>(`/api/projects/${project.id}/tasks`);
+  // The task to link may be in another project: pick that project first.
+  const [pid, setPid] = useState(project.id);
+  const { data: elsewhere } = useFetch<Task[]>(pid === project.id ? null : `/api/projects/${pid}/tasks`);
   const [other, setOther] = useState('');
   const [rel, setRel] = useState<'waits' | 'blocks'>('waits');
   const [lag, setLag] = useState('0');
@@ -21,8 +25,8 @@ export function Dependencies({ task, project }: TaskSlotProps) {
   const preds = data?.predecessors ?? [];
   const succs = data?.successors ?? [];
   const linked = new Set([...preds.map((d) => d.predecessor_id), ...succs.map((d) => d.successor_id)]);
-  const options = (all ?? []).filter((t) => t.id !== task.id && !linked.has(t.id));
-  const keyOf = (id: string) => (all ?? []).find((t) => t.id === id)?.key ?? 'a task';
+  const options = ((pid === project.id ? all : elsewhere) ?? []).filter((t) => t.id !== task.id && !linked.has(t.id));
+  const keyOf = (id: string) => [...(all ?? []), ...(elsewhere ?? [])].find((t) => t.id === id)?.key ?? 'a task';
   const row = (d: Dep, side: 'pred' | 'succ') => {
     const k = side === 'pred' ? d.predecessor_key : d.successor_key;
     const title = side === 'pred' ? d.predecessor_title : d.successor_title;
@@ -80,6 +84,12 @@ export function Dependencies({ task, project }: TaskSlotProps) {
           <select value={rel} onChange={(e) => setRel(e.target.value as 'waits' | 'blocks')}>
             <option value="waits">This task waits for</option>
             <option value="blocks">This task blocks</option>
+          </select>
+        </label>
+        <label className="field"><span>Project</span>
+          <select value={pid} onChange={(e) => { setPid(e.target.value); setOther(''); }}>
+            {!projects.some((p) => p.id === project.id) && <option value={project.id}>{project.key} {project.name}</option>}
+            {projects.filter((p) => !p.deleted_at).map((p) => <option key={p.id} value={p.id}>{p.key} {p.name}</option>)}
           </select>
         </label>
         <label className="field"><span>Task</span>
@@ -236,13 +246,7 @@ export function Holidays() {
       </form>
       <p className="muted small">Shifts and dependency pushes count working days, skipping the other days of the week and these holidays. The Timeline and Calendar shade them, and Workload leaves them out of each week's capacity.</p>
       <ul className="plain-list sched-holiday-list" aria-label="Holidays">
-        {(data?.holidays ?? []).map((h) => (
-          <li key={h.id}>
-            <span className="mono date">{label(h.date, true)}</span>
-            <span className="grow">{h.name}</span>
-            <button type="button" className="btn small" aria-label={`Remove ${h.name}`} onClick={() => act(() => api.del(`/api/schedule/holidays/${h.id}`))}>Remove</button>
-          </li>
-        ))}
+        {(data?.holidays ?? []).map((h) => <HolidayRow key={h.id} h={h} />)}
         {data && data.holidays.length === 0 && <li className="muted small">No holidays yet.</li>}
       </ul>
       <form className="add-task sched-addholiday" onSubmit={async (e) => {
@@ -260,5 +264,44 @@ export function Holidays() {
         <button type="submit" className="btn">Add holiday</button>
       </form>
     </div>
+  );
+}
+
+/** One holiday: its date and name, edited in place, or removed. */
+function HolidayRow({ h }: { h: Holiday }) {
+  const act = useAct();
+  const [editing, setEditing] = useState(false);
+  const [date, setDate] = useState(h.date);
+  const [name, setName] = useState(h.name);
+  if (!editing) {
+    return (
+      <li>
+        <span className="mono date">{label(h.date, true)}</span>
+        <span className="grow">{h.name}</span>
+        <button type="button" className="btn small" aria-label={`Edit ${h.name}`}
+          onClick={() => { setDate(h.date); setName(h.name); setEditing(true); }}>Edit</button>
+        <button type="button" className="btn small" aria-label={`Remove ${h.name}`} onClick={() => act(() => api.del(`/api/schedule/holidays/${h.id}`))}>Remove</button>
+      </li>
+    );
+  }
+  return (
+    <li>
+      <form className="sched-holiday-edit" onSubmit={async (e) => {
+        e.preventDefault();
+        const patch: { date?: string; name?: string } = {};
+        if (date !== h.date) patch.date = date;
+        if (name.trim() !== h.name) patch.name = name;
+        if (!patch.date && !patch.name) {
+          setEditing(false);
+          return;
+        }
+        if (await act(() => api.patch(`/api/schedule/holidays/${h.id}`, patch))) setEditing(false);
+      }}>
+        <input type="date" required aria-label={`New date for ${h.name}`} value={date} onChange={(e) => setDate(e.target.value)} style={{ flex: '0 0 170px' }} />
+        <input required maxLength={80} aria-label={`New name for ${h.name}`} value={name} onChange={(e) => setName(e.target.value)} className="grow" />
+        <button type="submit" className="btn small" aria-label={`Save ${h.name}`}>Save</button>
+        <button type="button" className="btn small" onClick={() => setEditing(false)}>Cancel</button>
+      </form>
+    </li>
   );
 }
