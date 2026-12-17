@@ -260,9 +260,8 @@ fn bring_back(w: &mut W<'_>, e: &Ev, whole_batch: bool) -> Result<()> {
             if l["deleted_at"].is_null() {
                 return Ok(());
             }
-            let clash: Option<String> = w
-                .tx
-                .query_row(
+            let clash: Option<String> =
+                w.tx.query_row(
                     "SELECT id FROM label WHERE project_id = ?1 AND deleted_at IS NULL AND lower(name) = lower(?2)",
                     [pid, name],
                     |r| r.get(0),
@@ -283,7 +282,8 @@ fn check_task_row(w: &W<'_>, id: &str, row: &Map<String, Value>, moving: &HashSe
         if parent == id {
             return Err(invalid("A task cannot be its own parent"));
         }
-        let p = fields::read(w.tx, "task", fields::TASK, parent)?.ok_or_else(|| invalid("The old parent task is gone"))?;
+        let p =
+            fields::read(w.tx, "task", fields::TASK, parent)?.ok_or_else(|| invalid("The old parent task is gone"))?;
         if p["project_id"].as_str() != Some(pid) && !moving.contains(parent) {
             return Err(Error::Refused("The old parent task is now in another project".into()));
         }
@@ -332,9 +332,8 @@ fn update_back(w: &mut W<'_>, e: &Ev) -> Result<()> {
                 let pid = row["project_id"].as_str().unwrap_or_default().to_string();
                 let mut kept = Vec::new();
                 for l in out {
-                    let ok: Option<i64> = w
-                        .tx
-                        .query_row(
+                    let ok: Option<i64> =
+                        w.tx.query_row(
                             "SELECT 1 FROM label WHERE id = ?1 AND project_id = ?2 AND deleted_at IS NULL",
                             [&l, &pid],
                             |r| r.get(0),
@@ -359,10 +358,9 @@ fn update_back(w: &mut W<'_>, e: &Ev) -> Result<()> {
         && new["key"] != row["key"]
         && let Some(k) = new["key"].as_str()
     {
-        let taken: Option<String> = w
-            .tx
-            .query_row("SELECT id FROM project WHERE key = ?1 AND id <> ?2", [k, &e.entity_id], |r| r.get(0))
-            .optional()?;
+        let taken: Option<String> =
+            w.tx.query_row("SELECT id FROM project WHERE key = ?1 AND id <> ?2", [k, &e.entity_id], |r| r.get(0))
+                .optional()?;
         if taken.is_some() {
             return Err(Error::Conflict(format!("The key {k} is now used by another project")));
         }
@@ -397,9 +395,8 @@ fn move_back(w: &mut W<'_>, e: &Ev, moving: &HashSet<String>) -> Result<()> {
         return Err(Error::Refused("The project it came from is deleted; restore it first".into()));
     }
     // The old key comes back unless another task holds that number now.
-    let taken: Option<String> = w
-        .tx
-        .query_row(
+    let taken: Option<String> =
+        w.tx.query_row(
             "SELECT id FROM task WHERE project_id = ?1 AND number = ?2 AND id <> ?3",
             rusqlite::params![to, new["number"].as_i64().unwrap_or(0), e.entity_id],
             |r| r.get(0),
@@ -426,11 +423,9 @@ fn move_back(w: &mut W<'_>, e: &Ev, moving: &HashSet<String>) -> Result<()> {
     for l in ids(&new["labels"]) {
         let ok: Option<i64> = w
             .tx
-            .query_row(
-                "SELECT 1 FROM label WHERE id = ?1 AND project_id = ?2 AND deleted_at IS NULL",
-                [&l, &to],
-                |r| r.get(0),
-            )
+            .query_row("SELECT 1 FROM label WHERE id = ?1 AND project_id = ?2 AND deleted_at IS NULL", [&l, &to], |r| {
+                r.get(0)
+            })
             .optional()?;
         if ok.is_some() {
             kept.push(Value::String(l));
@@ -458,9 +453,7 @@ pub fn revert(w: &mut W<'_>, reference: &str, batch: bool, confirm: bool) -> Res
     let mut evs = match (&target.batch_id, batch, kind(&target)) {
         (Some(b), true, _) => batch_events(w, b)?,
         // A move is reverted whole: the task and the subtasks that went with it.
-        (Some(b), false, Kind::Move) => {
-            batch_events(w, b)?.into_iter().filter(|e| kind(e) == Kind::Move).collect()
-        }
+        (Some(b), false, Kind::Move) => batch_events(w, b)?.into_iter().filter(|e| kind(e) == Kind::Move).collect(),
         _ => vec![target.clone()],
     };
     let mut skipped = 0;
@@ -475,8 +468,7 @@ pub fn revert(w: &mut W<'_>, reference: &str, batch: bool, confirm: bool) -> Res
     });
     if evs.is_empty() {
         return Err(Error::Refused(
-            "Sign-in and access changes are logged but can't be reverted, and nor can setting up the workspace."
-                .into(),
+            "Sign-in and access changes are logged but can't be reverted, and nor can setting up the workspace.".into(),
         ));
     }
     // A move is two events with the same changes: revert it once per task.

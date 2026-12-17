@@ -11,8 +11,7 @@ use crate::error::{Error, Result, invalid};
 use crate::service::{Change, W, fields, require_workspace};
 
 /// Colours offered for a person (the setup's, then a few more).
-pub const COLOURS: &[&str] =
-    &["#E8D9C4", "#CFE0D8", "#DCD3EC", "#F1D4C2", "#CBDDF0", "#FBE3CF", "#D7EBDD", "#E4E1F7"];
+pub const COLOURS: &[&str] = &["#E8D9C4", "#CFE0D8", "#DCD3EC", "#F1D4C2", "#CBDDF0", "#FBE3CF", "#D7EBDD", "#E4E1F7"];
 
 #[derive(Debug, Deserialize)]
 pub struct NewPerson {
@@ -62,9 +61,8 @@ fn clean_email(w: &W<'_>, v: &Value, except: Option<&str>) -> Result<Value> {
     if !ok {
         return Err(invalid("That email address does not look right"));
     }
-    let other: Option<String> = w
-        .tx
-        .query_row(
+    let other: Option<String> =
+        w.tx.query_row(
             "SELECT id FROM user WHERE lower(email) = lower(?1) AND deleted_at IS NULL AND id IS NOT ?2",
             rusqlite::params![s, except],
             |r| r.get(0),

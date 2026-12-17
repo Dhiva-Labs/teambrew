@@ -40,10 +40,8 @@ fn check_body(w: &W<'_>, body: &str) -> Result<(String, Value)> {
     }
     let ids = mentions(t);
     for id in &ids {
-        let ok: Option<i64> = w
-            .tx
-            .query_row("SELECT 1 FROM user WHERE id = ?1 AND deleted_at IS NULL", [id], |r| r.get(0))
-            .optional()?;
+        let ok: Option<i64> =
+            w.tx.query_row("SELECT 1 FROM user WHERE id = ?1 AND deleted_at IS NULL", [id], |r| r.get(0)).optional()?;
         if ok.is_none() {
             return Err(invalid("A mentioned person is not in this workspace"));
         }

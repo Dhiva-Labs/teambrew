@@ -308,7 +308,6 @@ pub async fn revert_event(
     headers: HeaderMap,
     Json(b): Json<RevertBody>,
 ) -> ApiResult {
-    let out =
-        command(&app, &actor, &headers, move |w| super::revert(w, &event_id, b.batch, b.confirm)).await?;
+    let out = command(&app, &actor, &headers, move |w| super::revert(w, &event_id, b.batch, b.confirm)).await?;
     to_json(out)
 }

@@ -127,9 +127,8 @@ fn notify_event(tx: &Transaction<'_>, e: &Ev) -> Result<usize> {
             }
         }
         "comment" => {
-            let task_id: Option<String> = tx
-                .query_row("SELECT task_id FROM comment WHERE id = ?1", [&e.entity_id], |r| r.get(0))
-                .optional()?;
+            let task_id: Option<String> =
+                tx.query_row("SELECT task_id FROM comment WHERE id = ?1", [&e.entity_id], |r| r.get(0)).optional()?;
             let Some(task_id) = task_id else { return Ok(0) };
             let (old, new) = match e.change("mentions") {
                 Some((o, n)) => (ids(o), ids(n)),
@@ -173,7 +172,9 @@ fn set_cursor(tx: &Transaction<'_>, seq: i64, id: Option<&str>) -> Result<()> {
 pub fn process(store: &Store) -> Result<usize> {
     store.write(|tx| {
         let cursor: Option<(i64, Option<String>)> = tx
-            .query_row("SELECT seq, event_id FROM team_cursor WHERE name = 'notify'", [], |r| Ok((r.get(0)?, r.get(1)?)))
+            .query_row("SELECT seq, event_id FROM team_cursor WHERE name = 'notify'", [], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
             .optional()?;
         let Some((seq, id)) = cursor else {
             let (h, hid) = head(tx)?;

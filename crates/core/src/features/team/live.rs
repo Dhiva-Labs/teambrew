@@ -99,8 +99,7 @@ pub fn epoch(c: &Connection) -> String {
 }
 
 fn head(c: &Connection) -> Result<(i64, String)> {
-    Ok(c
-        .query_row("SELECT seq, id FROM activity_event ORDER BY seq DESC LIMIT 1", [], |r| Ok((r.get(0)?, r.get(1)?)))
+    Ok(c.query_row("SELECT seq, id FROM activity_event ORDER BY seq DESC LIMIT 1", [], |r| Ok((r.get(0)?, r.get(1)?)))
         .optional()?
         .unwrap_or((0, String::new())))
 }
@@ -157,7 +156,8 @@ fn step(app: &App, state: &mut Option<Pump>, tx: &broadcast::Sender<Msg>, remind
         conn.pragma_update(None, "query_only", "ON")?;
         let (seq, id) = head(&conn)?;
         let ep = epoch(&conn);
-        *state = Some(Pump { store: Arc::downgrade(&store), conn, data_version: -1, cursor: seq, cursor_id: id, epoch: ep });
+        *state =
+            Some(Pump { store: Arc::downgrade(&store), conn, data_version: -1, cursor: seq, cursor_id: id, epoch: ep });
     }
     let p = state.as_mut().expect("pump state");
     let dv: i64 = p.conn.query_row("PRAGMA data_version", [], |r| r.get(0))?;

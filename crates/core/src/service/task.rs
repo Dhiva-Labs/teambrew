@@ -46,9 +46,8 @@ fn check_person(w: &W<'_>, uid: &str, project_id: &str) -> Result<()> {
     match role.as_deref() {
         None => Err(invalid("that person is not in this workspace")),
         Some("guest") => {
-            let member: Option<i64> = w
-                .tx
-                .query_row(
+            let member: Option<i64> =
+                w.tx.query_row(
                     "SELECT 1 FROM membership WHERE user_id = ?1 AND project_id = ?2 AND deleted_at IS NULL",
                     [uid, project_id],
                     |r| r.get(0),
