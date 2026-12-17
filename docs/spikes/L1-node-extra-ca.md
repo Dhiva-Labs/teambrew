@@ -27,6 +27,19 @@ writes `ca.pem`), then
 NODE_EXTRA_CA_CERTS=team.pem node -e "require('https').get('https://192.168.0.126:47220/', r => console.log(r.statusCode))"
 ```
 
+**Re-run on the final code** (rustls 0.23.37), Node 22.22.1 on a second
+Linux machine at 192.168.0.133: no extra CA `SELF_SIGNED_CERT_IN_CHAIN`;
+CA A to host A 200; CA A to host B `SELF_SIGNED_CERT_IN_CHAIN`; the two-CA
+bundle 200 and 200; a constrained CA's leaf for 127.0.0.1, and one for
+192.168.0.133 + example.com, both refused with "permitted subtree
+violation". Same results as Node 24.
+
+Seen while re-running: Node 19+ keeps HTTPS connections alive by default,
+and the LAN listener never closes an idle keep-alive connection, so a
+one-shot `node -e "https.get(...)"` waits until the server goes away
+unless it exits itself. Harmless for Claude Code, but the listener needs an
+idle timeout (wave 2).
+
 ## For the docs (11.4)
 
 - One file can hold every team's CA; Node accepts the concatenation.

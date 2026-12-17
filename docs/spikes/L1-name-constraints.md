@@ -51,6 +51,12 @@ X509v3 Name Constraints: critical
 | 192.168.0.126 + example.com (one leaf) | NameConstraintViolation | - | refused, "permitted subtree violation" | refused (60) |
 | **Control:** 127.0.0.1, example.com, 8.8.8.8 from an unconstrained CA | accepted | - | 200 | - |
 
+Re-run on the final pins (rustls 0.23.37) on a second Linux machine with
+OpenSSL 3.5.5 and Node 22.22.1: `openssl verify` OK for the good leaf and
+"verification failed" for `bad-dns.pem` and `bad-loopback.pem`; Node
+refused the 127.0.0.1 leaf and the 192.168.0.133 + example.com leaf with
+"permitted subtree violation".
+
 The rustls column is `crates/core/tests/lan_tls.rs`
 (`name_constraints_refuse_public_names_and_the_control_passes`,
 `a_ca_without_a_local_name_signs_no_dns_name`). The rest used

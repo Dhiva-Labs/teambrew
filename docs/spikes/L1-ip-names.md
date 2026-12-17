@@ -4,8 +4,12 @@
 in rustls server certificates and clients? Fallback: require
 `<hostname>.local` plus a hosts-file entry.
 
-**Result: passes. Fallback not needed.** Run on 2026-12-18 with rustls
-0.23.49 (ring provider), rustls-webpki 0.103.17, rcgen 0.14.10.
+**Result: passes. Fallback not needed.** First run on 2026-12-18 with rustls
+0.23.49 (ring provider), rustls-webpki 0.103.17, rcgen 0.14.10; re-run the
+same day on the final pins (rustls 0.23.37, to match the server and oauth
+branches) on a second Linux machine, at its LAN address 192.168.0.133:
+pinned hello verified, another team's host refused with `UnknownIssuer`,
+curl and Node by IP with the exported CA both 200.
 
 ## What ran
 
