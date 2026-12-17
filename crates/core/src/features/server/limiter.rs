@@ -1,0 +1,89 @@
+//! The built-in sign-in limiter (plan, section 10): failed sign-ins per
+//! account and per client address, and failed link checks (setup, invite
+//! and reset tokens) per address. Kept in memory; every decision is a pure
+//! function of the time passed in, so tests never sleep.
+
+use std::collections::{HashMap, VecDeque};
+
+/// The window failures count in, in seconds.
+pub const WINDOW: i64 = 15 * 60;
+/// Failed sign-ins for one account before it waits.
+pub const PER_ACCOUNT: usize = 10;
+/// Failed sign-ins from one address before it waits.
+pub const PER_ADDRESS: usize = 30;
+/// Failed link checks from one address before it waits.
+pub const LINKS_PER_ADDRESS: usize = 20;
+
+#[derive(Default)]
+pub struct Limiter {
+    failures: HashMap<String, VecDeque<i64>>,
+}
+
+impl Limiter {
+    fn trim(q: &mut VecDeque<i64>, now: i64) {
+        while q.front().is_some_and(|t| *t <= now - WINDOW) {
+            q.pop_front();
+        }
+    }
+
+    /// Seconds to wait before `key` may try again, or None.
+    pub fn wait(&mut self, key: &str, limit: usize, now: i64) -> Option<i64> {
+        let q = self.failures.get_mut(key)?;
+        Self::trim(q, now);
+        if q.len() >= limit { q.front().map(|first| (first + WINDOW - now).max(1)) } else { None }
+    }
+
+    pub fn fail(&mut self, key: &str, now: i64) {
+        let q = self.failures.entry(key.to_string()).or_default();
+        Self::trim(q, now);
+        q.push_back(now);
+        // Keep memory bounded under a flood of distinct keys.
+        if self.failures.len() > 100_000 {
+            self.failures.retain(|_, q| q.back().is_some_and(|t| *t > now - WINDOW));
+        }
+    }
+
+    pub fn clear(&mut self, key: &str) {
+        self.failures.remove(key);
+    }
+}
+
+pub fn account_key(email: &str) -> String {
+    format!("acct:{}", email.trim().to_ascii_lowercase())
+}
+
+pub fn address_key(ip: Option<std::net::IpAddr>) -> String {
+    format!("ip:{}", ip.map(|i| i.to_string()).unwrap_or_else(|| "unknown".into()))
+}
+
+pub fn links_key(ip: Option<std::net::IpAddr>) -> String {
+    format!("link:{}", ip.map(|i| i.to_string()).unwrap_or_else(|| "unknown".into()))
+}
+
+/// "Too many attempts" in words.
+pub fn wait_message(secs: i64) -> String {
+    let mins = (secs + 59) / 60;
+    format!("Too many attempts. Try again in {mins} minute{}.", if mins == 1 { "" } else { "s" })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn waits_after_the_limit_and_forgets_after_the_window() {
+        let mut l = Limiter::default();
+        let t0 = 1_000_000;
+        for i in 0..PER_ACCOUNT {
+            assert_eq!(l.wait("a", PER_ACCOUNT, t0 + i as i64), None);
+            l.fail("a", t0 + i as i64);
+        }
+        let w = l.wait("a", PER_ACCOUNT, t0 + 20).unwrap();
+        assert!(w > 0 && w <= WINDOW);
+        assert_eq!(l.wait("b", PER_ACCOUNT, t0 + 20), None);
+        assert_eq!(l.wait("a", PER_ACCOUNT, t0 + WINDOW + 10), None);
+        l.clear("a");
+        assert_eq!(l.wait("a", PER_ACCOUNT, t0 + 21), None);
+        assert_eq!(wait_message(61), "Too many attempts. Try again in 2 minutes.");
+    }
+}

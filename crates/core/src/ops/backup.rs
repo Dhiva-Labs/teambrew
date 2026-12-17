@@ -16,6 +16,9 @@ use crate::error::{Error, Result};
 pub const KEEP_BACKUPS: usize = 14;
 pub const MANIFEST: &str = "manifest.json";
 pub const ARCHIVE_DB: &str = "crewline.db";
+/// A team server's secrets file (plan, 9.6): it joins the archive when the
+/// data folder has one.
+pub const ARCHIVE_SECRETS: &str = "secrets.json";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Manifest {
@@ -82,6 +85,16 @@ pub fn backup(dir: &Path, out: Option<&Path>) -> Result<BackupReport> {
         h.set_mtime(chrono::Utc::now().timestamp().max(0) as u64);
         h.set_cksum();
         tar.append_data(&mut h, ARCHIVE_DB, &mut dbf)?;
+        let secrets = dir.join(ARCHIVE_SECRETS);
+        if secrets.exists() {
+            let body = fs::read(&secrets)?;
+            let mut h = tar::Header::new_gnu();
+            h.set_size(body.len() as u64);
+            h.set_mode(0o600);
+            h.set_mtime(chrono::Utc::now().timestamp().max(0) as u64);
+            h.set_cksum();
+            tar.append_data(&mut h, ARCHIVE_SECRETS, body.as_slice())?;
+        }
         let f = tar.into_inner()?;
         f.sync_all()?;
     }
@@ -121,6 +134,8 @@ pub fn extract(archive: &Path, dest: &Path) -> Result<Manifest> {
                 f.sync_all()?;
                 got_db = true;
             }
+            // Read by the server's restore, never written here.
+            ARCHIVE_SECRETS => {}
             other => return Err(Error::Refused(format!("unexpected entry in the archive: {other}"))),
         }
     }

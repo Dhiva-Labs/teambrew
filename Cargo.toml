@@ -28,6 +28,21 @@ thiserror = "=2.0.21"
 tokio = { version = "=1.54.2", features = ["rt-multi-thread", "macros", "net", "io-util", "signal", "sync", "time"] }
 uuid = { version = "=1.29.3", features = ["v7"] }
 
+# Server slice: accounts, sign-in, email, safe markdown, TLS checks.
+argon2 = "=0.5.3"
+base64 = "=0.22.1"
+chacha20poly1305 = "=0.10.1"
+hmac = "=0.12.1"
+lettre = { version = "=0.11.24", default-features = false, features = ["smtp-transport", "builder", "hostname", "rustls-tls"] }
+pulldown-cmark = { version = "=0.13.0", default-features = false, features = ["html"] }
+rand = "=0.8.5"
+rustls = { version = "=0.23.37", default-features = false, features = ["ring", "std", "tls12", "logging"] }
+sha1 = "=0.10.6"
+sha2 = "=0.10.9"
+tower = { version = "=0.5.3", features = ["util"] }
+url = "2"
+webpki-roots = "=1.0.6"
+
 [profile.release]
 opt-level = 3
 lto = "thin"

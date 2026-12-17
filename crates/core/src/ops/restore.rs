@@ -53,6 +53,12 @@ impl Prepared {
         s
     }
 
+    /// The checked copy that will replace the workspace (in a scratch
+    /// folder until commit).
+    pub fn candidate(&self) -> &Path {
+        &self.candidate
+    }
+
     pub fn discard(self) {
         let _ = fs::remove_dir_all(&self.scratch);
     }
@@ -86,6 +92,12 @@ pub fn check_hostile(path: &Path, want_mode: &str) -> Result<FileInfo> {
 /// Finds, extracts and checks the candidate. Nothing in the workspace
 /// changes.
 pub fn prepare(dir: &Path, source: Source) -> Result<Prepared> {
+    prepare_mode(dir, source, "desktop")
+}
+
+/// [`prepare`] for a workspace of the given mode (a team server restores
+/// only server files).
+pub fn prepare_mode(dir: &Path, source: Source, want_mode: &str) -> Result<Prepared> {
     let (path, snapshot): (PathBuf, Option<Snapshot>) = match source {
         Source::File(p) => (p, None),
         Source::PreUpgrade => {
@@ -120,7 +132,7 @@ pub fn prepare(dir: &Path, source: Source) -> Result<Prepared> {
         } else {
             backup::extract(&path, &candidate)?.created_at
         };
-        let info = check_hostile(&candidate, "desktop")?;
+        let info = check_hostile(&candidate, want_mode)?;
         let current_path = db_path(dir);
         let (current, events_lost) = if current_path.exists() {
             let c = db::connect(&current_path)?;

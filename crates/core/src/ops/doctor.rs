@@ -125,6 +125,7 @@ pub fn run(dir: &Path) -> Vec<Check> {
                     }
                     out.push(match info.mode.as_deref() {
                         Some("desktop") => check("mode", Level::Ok, "desktop"),
+                        Some("server") => check("mode", Level::Ok, "server (a team server)"),
                         Some(m) => check("mode", Level::Fail, format!("{m}; the desktop app opens only desktop files")),
                         None => check("mode", Level::Fail, "no instance record"),
                     });
@@ -150,5 +151,7 @@ pub fn run(dir: &Path) -> Vec<Check> {
     } else {
         out.push(check("running", Level::Ok, "not running"));
     }
+    // A team server's own checks (the server slice).
+    out.extend(crate::features::server::checks::doctor(dir));
     out
 }

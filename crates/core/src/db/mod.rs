@@ -125,6 +125,21 @@ impl Store {
         f(back.1.as_ref().expect("connection present"))
     }
 
+    /// Server-mode files commit with `synchronous = FULL` (plan, M1): seq is
+    /// never reused after a power cut. Set outside any transaction.
+    pub fn set_synchronous_full(&self) -> Result<()> {
+        lock(&self.writer).pragma_update(None, "synchronous", "FULL")?;
+        for r in lock(&self.readers).iter() {
+            r.pragma_update(None, "synchronous", "FULL")?;
+        }
+        Ok(())
+    }
+
+    /// The writer's `synchronous` setting (0 off, 1 normal, 2 full).
+    pub fn synchronous(&self) -> Result<i64> {
+        Ok(lock(&self.writer).query_row("PRAGMA synchronous", [], |r| r.get(0))?)
+    }
+
     /// Checkpoints the WAL into the main file and truncates it, before the
     /// file is copied or swapped (plan, section 4, "File swaps").
     pub fn checkpoint_truncate(&self) -> Result<()> {

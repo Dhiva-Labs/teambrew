@@ -1,0 +1,208 @@
+//! `crewline serve` without `--desktop`: a team server (plan, 9.2 to 9.4).
+//!
+//! - It refuses to start without a public address, and plain http except on
+//!   loopback or with `CREWLINE_ALLOW_INSECURE_HTTP`.
+//! - It refuses a data folder on a network drive.
+//! - With no owner yet it is in setup mode: it writes a one-time setup token
+//!   to `<data>/setup-token` and logs the setup link, unless an unattended
+//!   owner is given (`CREWLINE_OWNER_EMAIL` and a password file).
+//! - It runs the backup scheduler, and stops on SIGTERM or Ctrl-C.
+
+use std::net::SocketAddr;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+
+use axum::Router;
+use axum::middleware;
+use tokio::net::TcpListener;
+
+use super::config::ServerConfig;
+use super::{Runtime, crypto, guard, open, secrets, service, store};
+use crate::api::{self, App, AppKind, Mode};
+use crate::config::{self, Storage};
+use crate::error::{Error, Result};
+use crate::ops::{self, DataLock, RunInfo, upgrade};
+use crate::service::{Actor, Service, Via};
+
+pub const SETUP_TOKEN_FILE: &str = "setup-token";
+
+pub struct Options {
+    pub data_dir: PathBuf,
+    pub config: ServerConfig,
+    pub allow_network_fs: bool,
+    /// Unattended owner creation (plan, 9.3 step 8).
+    pub owner_email: Option<String>,
+    pub owner_name: Option<String>,
+    pub owner_password_file: Option<PathBuf>,
+}
+
+/// Every route behind the server guard.
+pub fn router(app: Arc<App>) -> Router {
+    api::routes()
+        .layer(middleware::from_fn_with_state(app.clone(), guard::check))
+        .with_state(app)
+        .method_not_allowed_fallback(|| async { (axum::http::StatusCode::METHOD_NOT_ALLOWED, "Method not allowed") })
+        .layer(axum::extract::DefaultBodyLimit::max(1 << 20))
+}
+
+/// Opens the data folder as a team server and builds the app, without
+/// listening: `run` serves it, and the tests call its router directly.
+pub fn open_app(dir: &Path, cfg: ServerConfig, allow_network_fs: bool) -> Result<Arc<App>> {
+    config::prepare_data_dir(dir)?;
+    let storage = Storage::inspect(dir);
+    storage.refuse_network(dir, allow_network_fs)?;
+    let lock = Arc::new(DataLock::try_acquire(dir)?);
+    let store = open::open_server(&lock)?;
+    let svc = Arc::new(Service::new(Arc::new(store)));
+    if let Err(e) = svc.prune_receipts() {
+        eprintln!("crewline: could not prune op receipts: {e}");
+    }
+    let secrets = secrets::load_or_create(dir)?;
+    let port = cfg.bind.port();
+    let public_url = cfg.public_url.clone();
+    let app = Arc::new(App::new(Mode::Normal(svc.clone()), port, String::new(), lock, storage).with_kind(AppKind::Server));
+    app.slices.server.install(Runtime::new(cfg, secrets));
+    finish_restore(&svc, dir)?;
+    svc.store().write(|tx| store::set_setting(tx, "public_url", &serde_json::json!(public_url)))?;
+    Ok(app)
+}
+
+/// After `crewline restore --sign-out-everyone`: ends every session, logged.
+fn finish_restore(svc: &Service, dir: &Path) -> Result<()> {
+    if let Some(p) = open::take_pending(dir) {
+        eprintln!("crewline: restored from a backup taken at {}; the epoch is now {}", p.backup_time, p.epoch);
+        if p.sign_out_everyone {
+            let system = Actor { user_id: None, via: Via::Cli, agent: None };
+            let n = svc.command(&system, None, service::sign_out_everyone)?;
+            eprintln!("crewline: signed everyone out ({n} sessions)");
+        }
+    }
+    Ok(())
+}
+
+/// The setup token, made once and kept in `<data>/setup-token` until the
+/// owner exists (so a restart keeps the printed link working).
+pub fn setup_token(dir: &Path, fresh: bool) -> Result<String> {
+    let p = dir.join(SETUP_TOKEN_FILE);
+    if !fresh
+        && let Ok(t) = std::fs::read_to_string(&p)
+        && crypto::token_shape_ok(t.trim())
+    {
+        return Ok(t.trim().to_string());
+    }
+    let t = crypto::new_token();
+    let tmp = dir.join(format!("{SETUP_TOKEN_FILE}.tmp"));
+    std::fs::write(&tmp, &t)?;
+    config::tighten_file(&tmp)?;
+    std::fs::rename(&tmp, &p)?;
+    Ok(t)
+}
+
+pub fn read_setup_token(dir: &Path) -> Option<String> {
+    std::fs::read_to_string(dir.join(SETUP_TOKEN_FILE)).ok().map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
+}
+
+pub fn remove_setup_token(dir: &Path) {
+    let _ = std::fs::remove_file(dir.join(SETUP_TOKEN_FILE));
+}
+
+pub fn setup_link(cfg: &ServerConfig, token: &str) -> String {
+    cfg.link(&format!("/setup-server#token={token}"))
+}
+
+/// A password from a file (a Docker secret): the first line, as is.
+pub fn read_password_file(path: &Path) -> Result<String> {
+    let s = std::fs::read_to_string(path)
+        .map_err(|e| Error::Refused(format!("could not read the password file {}: {e}", path.display())))?;
+    Ok(s.lines().next().unwrap_or("").to_string())
+}
+
+/// Creates the owner without the setup page (unattended installs and
+/// `crewline admin create-owner`). Ignored once an owner exists.
+pub fn create_owner_unattended(svc: &Service, dir: &Path, email: &str, name: Option<&str>, password: &str) -> Result<bool> {
+    if svc.store().read(store::owner_ready)? {
+        return Ok(false);
+    }
+    let hash = crypto::hash_password(password)?;
+    let name = name
+        .map(str::to_string)
+        .filter(|n| !n.trim().is_empty())
+        .unwrap_or_else(|| email.split('@').next().unwrap_or("Owner").to_string());
+    let input = service::OwnerInput {
+        name,
+        email: email.to_string(),
+        password_hash: hash,
+        timezone: None,
+        session: None,
+    };
+    let system = Actor { user_id: None, via: Via::Cli, agent: None };
+    svc.command(&system, None, |w| service::create_owner(w, &input).map(|o| o.user_id))?;
+    remove_setup_token(dir);
+    Ok(true)
+}
+
+pub async fn run(opts: Options) -> Result<()> {
+    let dir = opts.data_dir.clone();
+    let cfg = opts.config.clone();
+    let d2 = dir.clone();
+    let c2 = cfg.clone();
+    let app = tokio::task::spawn_blocking(move || open_app(&d2, c2, opts.allow_network_fs))
+        .await
+        .map_err(|e| Error::Refused(e.to_string()))??;
+    let svc = app.service().ok_or_else(|| Error::Refused("the workspace is not open".into()))?;
+
+    // Unattended owner creation, then setup mode if there is still no owner.
+    if let (Some(email), Some(pwfile)) = (&opts.owner_email, &opts.owner_password_file) {
+        let pw = read_password_file(pwfile)?;
+        if create_owner_unattended(&svc, &dir, email, opts.owner_name.as_deref(), &pw)? {
+            eprintln!("crewline: created the owner {email} from CREWLINE_OWNER_EMAIL; sign in at {}/signin", cfg.public_url);
+        }
+    }
+    let state = svc.store().read(store::setup_state)?;
+    if !state.owner_ready {
+        let token = setup_token(&dir, false)?;
+        eprintln!("crewline: this server is not set up yet. Open the setup link to create the owner:");
+        eprintln!("crewline:   {}", setup_link(&cfg, &token));
+        eprintln!("crewline: (it is also in {}; `crewline setup-link` prints a new one)", dir.join(SETUP_TOKEN_FILE).display());
+    } else if state.completed_at.is_none() {
+        eprintln!("crewline: the owner exists; sign in at {}/signin to finish setup", cfg.public_url);
+    }
+    if cfg.insecure() {
+        eprintln!("crewline: WARNING: plain http on {}: passwords and cookies cross the network unencrypted", cfg.public_url);
+    }
+
+    let listener = TcpListener::bind(cfg.bind)
+        .await
+        .map_err(|e| Error::Refused(format!("could not listen on {}: {e}", cfg.bind)))?;
+    let port = listener.local_addr()?.port();
+    ops::write_run_info(
+        &dir,
+        &RunInfo { pid: std::process::id(), port, started_at: crate::clock::now(), version: upgrade::VERSION.into() },
+    )?;
+    eprintln!("crewline: team server {} listening on {} for {}", upgrade::VERSION, cfg.bind, cfg.public_url);
+
+    tokio::spawn(super::backups::scheduler(app.clone()));
+
+    let exit_dir = dir.clone();
+    let shutdown = async move {
+        let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).ok();
+        tokio::select! {
+            _ = tokio::signal::ctrl_c() => {},
+            _ = async { if let Some(t) = term.as_mut() { t.recv().await; } else { std::future::pending::<()>().await } } => {},
+        }
+        eprintln!("crewline: stopping");
+        let d = exit_dir.clone();
+        // Open live streams would hold a graceful shutdown forever.
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_secs(3)).await;
+            ops::remove_run_info(&d);
+            std::process::exit(0);
+        });
+    };
+    axum::serve(listener, router(app).into_make_service_with_connect_info::<SocketAddr>())
+        .with_graceful_shutdown(shutdown)
+        .await?;
+    ops::remove_run_info(&opts.data_dir);
+    Ok(())
+}
