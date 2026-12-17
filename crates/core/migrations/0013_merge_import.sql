@@ -57,7 +57,8 @@ CREATE TABLE import_person (
   first_import_batch_id TEXT NOT NULL,
   created_at            TEXT NOT NULL,
   decided_by            TEXT,
-  decided_at            TEXT
+  decided_at            TEXT,
+  decided_batch_id      TEXT               -- the confirm's batch: not a local edit to the rows it moved
 );
 CREATE UNIQUE INDEX import_person_source ON import_person(source_instance_id, source_user_id);
 CREATE INDEX import_person_match ON import_person(match_user_id, status);

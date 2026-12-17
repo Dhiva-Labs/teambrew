@@ -273,6 +273,9 @@ pub fn export_projects(src: &Connection, req: &ExportRequest, out: &Path) -> Res
             crate::config::tighten_file(&dbfile)?;
             migrate::apply(&mut b, schema)?;
             let t = b.transaction()?;
+            // Rows go in by creation time, so a task may come before the
+            // newer task it was later moved under: check references at commit.
+            t.pragma_update(None, "defer_foreign_keys", "ON")?;
             t.execute(
                 "INSERT INTO instance (mode, instance_id, created_at, created_by_version) VALUES (?1, ?2, ?3, ?4)",
                 params![BUNDLE_MODE, instance_id, manifest.created_at, VERSION],

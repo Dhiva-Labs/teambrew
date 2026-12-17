@@ -184,6 +184,11 @@ pub fn task_history(c: &Connection, task_id: &str) -> Result<Vec<HistoryEntry>> 
 }
 
 /// A project's Activity feed, newest first, with provenance.
-pub fn project_activity(c: &Connection, project_id: &str, before: Option<i64>, limit: i64) -> Result<Vec<HistoryEntry>> {
+pub fn project_activity(
+    c: &Connection,
+    project_id: &str,
+    before: Option<i64>,
+    limit: i64,
+) -> Result<Vec<HistoryEntry>> {
     attach(c, query::project_activity(c, project_id, before, limit)?)
 }

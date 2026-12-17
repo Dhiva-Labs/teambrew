@@ -216,7 +216,13 @@ pub fn open(path: &Path, scratch_parent: &Path) -> Result<Bundle> {
         Ok(b)
     })();
     let _ = fs::remove_dir_all(&scratch);
-    result
+    // Whatever went wrong reading a hostile file is a refusal, never an
+    // internal error.
+    result.map_err(|e| match e {
+        Error::Refused(m) if m.starts_with("The bundle was refused") => Error::Refused(m),
+        Error::Refused(m) => refuse(m),
+        other => refuse(format!("it could not be read ({other})")),
+    })
 }
 
 /// Reads the manifest and writes the database to `dest`. Only the two
@@ -300,6 +306,14 @@ fn read(c: &Connection, manifest: Manifest) -> Result<Bundle> {
     if workspaces != 1 {
         return Err(refuse("it needs exactly one workspace"));
     }
+    // Count before reading anything into memory.
+    let mut rows = 0i64;
+    for t in ["user", "project", "label", "task", "dependency", "comment", "baseline", "holiday"] {
+        rows += c.query_row(&format!("SELECT count(*) FROM {t}"), [], |r| r.get::<_, i64>(0))?;
+    }
+    if rows as usize > MAX_ROWS {
+        return Err(refuse(format!("it holds more than {MAX_ROWS} rows")));
+    }
     let order = "ORDER BY created_at, id";
     // People: public fields only. role, can_sign_in and disabled are never read.
     let people = select_rows(c, "user", fields::USER, order, [])?;
@@ -310,17 +324,6 @@ fn read(c: &Connection, manifest: Manifest) -> Result<Bundle> {
     let comments = select_rows(c, "comment", fields::COMMENT, order, [])?;
     let baselines = select_rows(c, "baseline", fields::BASELINE, order, [])?;
     let holidays = select_rows(c, "holiday", fields::HOLIDAY, order, [])?;
-    let rows = people.len()
-        + projects.len()
-        + labels.len()
-        + tasks.len()
-        + dependencies.len()
-        + comments.len()
-        + baselines.len()
-        + holidays.len();
-    if rows > MAX_ROWS {
-        return Err(refuse(format!("it holds more than {MAX_ROWS} rows")));
-    }
 
     let total: i64 = c.query_row("SELECT count(*) FROM activity_event", [], |r| r.get(0))?;
     if total as usize > MAX_EVENTS {
@@ -399,14 +402,14 @@ fn ok_time(s: &str) -> bool {
 }
 
 fn ok_sort_key(s: &str) -> bool {
-    (1..=200).contains(&s.len()) && s.chars().all(|c| SORT_DIGITS.contains(c)) && !s.ends_with('0')
+    (1..=1024).contains(&s.len()) && s.chars().all(|c| SORT_DIGITS.contains(c)) && !s.ends_with('0')
 }
 
 /// A plausible email: one @ with text on both sides, no spaces.
 pub fn ok_email(s: &str) -> bool {
     s.len() <= 254
         && !s.chars().any(|c| c.is_whitespace() || c.is_control())
-        && s.split_once('@').is_some_and(|(a, b)| !a.is_empty() && b.contains('.') && !b.contains('@'))
+        && s.split_once('@').is_some_and(|(a, b)| !a.is_empty() && !b.is_empty() && !b.contains('@'))
 }
 
 fn opt<'a>(m: &'a Map<String, Value>, k: &str) -> Option<&'a Value> {
@@ -453,6 +456,16 @@ impl Bundle {
         if !ok_id(&self.source_instance_id) {
             return Err(refuse("its source has a malformed id"));
         }
+        // Copies are never a source (plan, section 10): only a desktop or a
+        // server (a desktop host's file is server mode) exports projects.
+        if !matches!(self.manifest.source.mode.as_str(), "desktop" | "server") {
+            return Err(refuse(format!("projects cannot come from a {} file", self.manifest.source.mode)));
+        }
+        if !ok_name(&self.source_workspace_name, 200)
+            || self.manifest.exported_by.as_deref().is_some_and(|n| !ok_name(n, 200))
+        {
+            return Err(refuse("its source workspace name or exporter is malformed"));
+        }
         for t in ["user", "project", "label", "task", "dependency", "comment", "baseline", "holiday"] {
             for r in self.rows(t) {
                 if !ok_id(&r.id) || !ok_time(&r.created_at) {
@@ -466,7 +479,7 @@ impl Bundle {
         let people: HashSet<&str> = self.people.iter().map(|p| p.id.as_str()).collect();
         for p in &self.people {
             let f = &p.fields;
-            let ok = req_text(f, "name").is_some_and(|s| ok_name(s, 80))
+            let ok = req_text(f, "name").is_some_and(|s| ok_name(s, 200))
                 && req_text(f, "colour").is_some_and(ok_colour)
                 && opt_text(f, "timezone", |s| {
                     s.len() <= 64 && s.chars().all(|c| c.is_ascii_alphanumeric() || "/_+-".contains(c))
@@ -481,9 +494,8 @@ impl Bundle {
             Some(Value::String(s)) => people.contains(s.as_str()),
             Some(_) => false,
         };
-        let person_list = |v: Option<&Value>| {
-            id_list(v).is_some_and(|l| l.len() <= 100 && l.iter().all(|id| people.contains(id)))
-        };
+        let person_list =
+            |v: Option<&Value>| id_list(v).is_some_and(|l| l.len() <= 100 && l.iter().all(|id| people.contains(id)));
 
         // Projects.
         let mut statuses: HashMap<&str, HashSet<&str>> = HashMap::new();
@@ -527,7 +539,8 @@ impl Bundle {
         for l in &self.labels {
             let f = &l.fields;
             let pid = req_text(f, "project_id").filter(|p| statuses.contains_key(p));
-            let ok = req_text(f, "name").is_some_and(|s| ok_name(s.trim(), 40)) && req_text(f, "colour").is_some_and(ok_colour);
+            let ok = req_text(f, "name").is_some_and(|s| ok_name(s.trim(), 40))
+                && req_text(f, "colour").is_some_and(ok_colour);
             match pid {
                 Some(pid) if ok => {
                     label_project.insert(l.id.as_str(), pid);
@@ -567,7 +580,11 @@ impl Bundle {
             let ok = parent_ok
                 && req_text(f, "title").is_some_and(|s| ok_text(s, 500, true))
                 && req_text(f, "description").is_some_and(|s| ok_text(s, 50_000, false))
-                && req_text(f, "status").is_some_and(|s| statuses[pid].contains(s))
+                // A live task's status is one of its project's; a deleted
+                // one may keep a status the project has since dropped.
+                && req_text(f, "status").is_some_and(|s| {
+                    statuses[pid].contains(s) || (opt(f, "deleted_at").is_some() && ok_name(s, 40))
+                })
                 && req_text(f, "priority").is_some_and(|s| task::PRIORITIES.contains(&s))
                 && ["planned_start", "planned_end", "deadline", "actual_start", "completed_at"].into_iter().all(date)
                 && match opt(f, "estimate_hours") {
@@ -586,7 +603,7 @@ impl Bundle {
         }
         for p in &self.projects {
             let max = numbers.get(p.id.as_str()).and_then(|n| n.iter().max().copied()).unwrap_or(0);
-            if p.next_task_number.is_none_or(|n| n <= max) {
+            if p.next_task_number.is_none_or(|n| n <= max || n > 1_000_000_000) {
                 return Err(refuse("a project's task counter is behind its tasks"));
             }
         }
@@ -655,7 +672,9 @@ impl Bundle {
         }
         for h in &self.holidays {
             let f = &h.fields;
-            if !(req_text(f, "date").is_some_and(crate::clock::is_date) && req_text(f, "name").is_some_and(|s| ok_name(s, 120))) {
+            if !(req_text(f, "date").is_some_and(crate::clock::is_date)
+                && req_text(f, "name").is_some_and(|s| ok_name(s, 120)))
+            {
                 return Err(refuse("a holiday is malformed"));
             }
         }
@@ -667,7 +686,8 @@ impl Bundle {
         let latest = chrono::Utc::now() + chrono::Duration::days(1);
         let mut seen = HashSet::new();
         for e in &self.events {
-            let at_ok = chrono::DateTime::parse_from_rfc3339(&e.at).is_ok_and(|t| t.with_timezone(&chrono::Utc) <= latest);
+            let at_ok =
+                chrono::DateTime::parse_from_rfc3339(&e.at).is_ok_and(|t| t.with_timezone(&chrono::Utc) <= latest);
             let ok = ok_id(&e.origin_id)
                 && seen.insert(e.origin_id.as_str())
                 && e.at.len() <= 40
@@ -684,7 +704,10 @@ impl Bundle {
                     Some(a) => a == crate::service::SERVER_ADMIN || people.contains(a),
                 };
             if !ok {
-                return Err(refuse(format!("event {} is malformed or names something outside the bundle", e.origin_id)));
+                return Err(refuse(format!(
+                    "event {} is malformed or names something outside the bundle",
+                    e.origin_id
+                )));
             }
             let table = e.entity_type.as_str();
             let cols = fields::logged_columns(table);

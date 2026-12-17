@@ -261,7 +261,10 @@ fn plan(c: &Connection, b: &Bundle, choices: &ImportChoices) -> Result<Planned> 
             }
             None if !taken.contains(&pp.original_key) => pp.original_key.clone(),
             None => free_key(&pp.original_key, &taken).ok_or_else(|| {
-                Error::Conflict(format!("Choose a key for {}: {} and the keys near it are taken", pp.name, pp.original_key))
+                Error::Conflict(format!(
+                    "Choose a key for {}: {} and the keys near it are taken",
+                    pp.name, pp.original_key
+                ))
             })?,
         };
         taken.insert(key.clone());
@@ -282,7 +285,14 @@ fn plan(c: &Connection, b: &Bundle, choices: &ImportChoices) -> Result<Planned> 
                 "SELECT id, status, placeholder_id, match_user_id FROM import_person
                  WHERE source_instance_id = ?1 AND source_user_id = ?2",
                 [source, p.id.as_str()],
-                |r| Ok(Known { mapping_id: r.get(0)?, status: r.get(1)?, placeholder_id: r.get(2)?, match_user_id: r.get(3)? }),
+                |r| {
+                    Ok(Known {
+                        mapping_id: r.get(0)?,
+                        status: r.get(1)?,
+                        placeholder_id: r.get(2)?,
+                        match_user_id: r.get(3)?,
+                    })
+                },
             )
             .optional()?;
         let given_email = choices.emails.get(&p.id).map(|e| e.trim().to_string()).filter(|e| !e.is_empty());
@@ -293,11 +303,15 @@ fn plan(c: &Connection, b: &Bundle, choices: &ImportChoices) -> Result<Planned> 
         }
         let email = given_email.clone().or_else(|| p.text("email").map(str::to_string));
         let deleted = !p.fields.get("deleted_at").is_none_or(Value::is_null);
+        // Only someone who can answer is matched: a member who signs in, or
+        // the owner (on a desktop the owner has no sign-in; the launch secret
+        // stands for them). Placeholders from earlier imports never match.
         let matched = match (&known, deleted, &email) {
             (None, false, Some(e)) => c
                 .query_row(
                     "SELECT id, name FROM user
                      WHERE lower(email) = lower(?1) AND deleted_at IS NULL AND disabled = 0
+                       AND (can_sign_in = 1 OR role = 'owner')
                        AND id NOT IN (SELECT placeholder_id FROM import_person WHERE placeholder_id IS NOT NULL)
                      ORDER BY created_at LIMIT 1",
                     [e],
@@ -515,8 +529,7 @@ pub fn import(w: &mut W<'_>, b: &Bundle, choices: &ImportChoices) -> Result<Impo
     }
 
     // 4. Rows, parents first.
-    let mut last_project: Option<String> =
-        w.tx.query_row("SELECT max(sort_key) FROM project", [], |row| row.get(0))?;
+    let mut last_project: Option<String> = w.tx.query_row("SELECT max(sort_key) FROM project", [], |row| row.get(0))?;
     for (p, pp) in b.projects.iter().zip(&planned.projects) {
         let mut f = maps.row("project", &p.fields);
         if !pp.repeat {
@@ -530,12 +543,15 @@ pub fn import(w: &mut W<'_>, b: &Bundle, choices: &ImportChoices) -> Result<Impo
     for l in b.labels.iter().filter(|l| !planned.labels.contains_key(&l.id)) {
         upsert(w, "label", fields::LABEL, l, maps.row("label", &l.fields), &[], &mut r)?;
     }
+    // Parents before subtasks. The bundle has no cycles (bundle::validate).
+    let parent: HashMap<&str, &str> =
+        b.tasks.iter().filter_map(|t| Some((t.id.as_str(), t.text("parent_id")?))).collect();
     let depth = |t: &Row| {
         let mut n = 0;
-        let mut cur = t.text("parent_id");
+        let mut cur = parent.get(t.id.as_str()).copied();
         while let Some(p) = cur {
             n += 1;
-            cur = b.tasks.iter().find(|x| x.id == p).and_then(|x| x.text("parent_id"));
+            cur = parent.get(p).copied();
         }
         n
     };
@@ -555,12 +571,12 @@ pub fn import(w: &mut W<'_>, b: &Bundle, choices: &ImportChoices) -> Result<Impo
     }
 
     // 5. Each project's task counter stays ahead of its tasks (bookkeeping,
-    // not logged).
+    // not logged). Written only when it must move.
     for p in &b.projects {
         w.tx.execute(
-            "UPDATE project SET next_task_number = max(next_task_number, ?2,
-               (SELECT coalesce(max(number), 0) + 1 FROM task WHERE project_id = ?1))
-             WHERE id = ?1",
+            "UPDATE project SET next_task_number = max(?2, (SELECT coalesce(max(number), 0) + 1 FROM task WHERE project_id = ?1))
+             WHERE id = ?1
+               AND next_task_number < max(?2, (SELECT coalesce(max(number), 0) + 1 FROM task WHERE project_id = ?1))",
             params![p.id, p.next_task_number.unwrap_or(1)],
         )?;
     }
@@ -807,7 +823,8 @@ fn insert_row_with(
     described: Option<&[Col]>,
     next_task_number: Option<i64>,
 ) -> Result<()> {
-    let row: Map<String, Value> = row.iter().filter(|(_, v)| !v.is_null()).map(|(k, v)| (k.clone(), v.clone())).collect();
+    let row: Map<String, Value> =
+        row.iter().filter(|(_, v)| !v.is_null()).map(|(k, v)| (k.clone(), v.clone())).collect();
     let mut book = vec![("id", id.to_string().into()), ("created_at", created_at.to_string().into())];
     if table != "workspace" {
         book.push(("workspace_id", w.workspace_id.clone().into()));
@@ -822,14 +839,16 @@ fn insert_row_with(
     Ok(())
 }
 
-/// The fields changed here, on this row, by anything but an import or an
-/// undo of one, after `after_seq`.
+/// The fields changed here, on this row, after `after_seq`, by anything but
+/// an import, an undo of one, or a member confirming an import's match
+/// (which only swaps the placeholder for them).
 fn changed_here(c: &Connection, entity_type: &str, id: &str, after_seq: i64) -> Result<HashSet<String>> {
     let mut stmt = c.prepare(
         "SELECT changes FROM activity_event
          WHERE entity_type = ?1 AND entity_id = ?2 AND seq > ?3 AND import_batch_id IS NULL
            AND (batch_id IS NULL OR (batch_id NOT IN (SELECT id FROM import_batch)
-                AND batch_id NOT IN (SELECT undo_batch_id FROM import_batch WHERE undo_batch_id IS NOT NULL)))",
+                AND batch_id NOT IN (SELECT undo_batch_id FROM import_batch WHERE undo_batch_id IS NOT NULL)
+                AND batch_id NOT IN (SELECT decided_batch_id FROM import_person WHERE decided_batch_id IS NOT NULL)))",
     )?;
     let mut out = HashSet::new();
     for changes in stmt.query_map(params![entity_type, id, after_seq], |r| r.get::<_, String>(0))? {
@@ -883,10 +902,9 @@ fn upsert(
         if table == "task" {
             let pid = incoming["project_id"].as_str().unwrap_or_default().to_string();
             let n = incoming["number"].as_i64().unwrap_or(0);
-            let used = w
-                .tx
-                .query_row("SELECT 1 FROM task WHERE project_id = ?1 AND number = ?2", params![pid, n], |_| Ok(()))
-                .optional()?;
+            let used =
+                w.tx.query_row("SELECT 1 FROM task WHERE project_id = ?1 AND number = ?2", params![pid, n], |_| Ok(()))
+                    .optional()?;
             if used.is_some() {
                 incoming.insert("number".into(), Value::from(next_number(w, &pid)?));
             }
@@ -964,10 +982,9 @@ enum Undo {
 /// change made here since the import stops it and is returned.
 pub fn undo_import(w: &mut W<'_>, import_batch_id: &str, confirm: bool) -> Result<UndoOutcome> {
     require_workspace(w)?;
-    let found: Option<Option<String>> = w
-        .tx
-        .query_row("SELECT undone_at FROM import_batch WHERE id = ?1", [import_batch_id], |r| r.get(0))
-        .optional()?;
+    let found: Option<Option<String>> =
+        w.tx.query_row("SELECT undone_at FROM import_batch WHERE id = ?1", [import_batch_id], |r| r.get(0))
+            .optional()?;
     match found {
         None => return Err(Error::NotFound("import")),
         Some(Some(_)) => return Err(Error::Refused("That import was already undone.".into())),
@@ -997,9 +1014,8 @@ pub fn undo_import(w: &mut W<'_>, import_batch_id: &str, confirm: bool) -> Resul
     for (t, id, changes) in &written {
         let cols = columns(t);
         let now = fields::read(w.tx, t, cols, id)?.ok_or(Error::NotFound("row"))?;
-        let created = w
-            .tx
-            .query_row(
+        let created =
+            w.tx.query_row(
                 "SELECT 1 FROM activity_event WHERE entity_type = ?1 AND entity_id = ?2 AND seq < ?3 LIMIT 1",
                 params![t, id, first],
                 |_| Ok(()),
@@ -1062,10 +1078,12 @@ pub fn undo_import(w: &mut W<'_>, import_batch_id: &str, confirm: bool) -> Resul
         return Ok(out);
     }
 
-    let rank = |t: &str| ["dependency", "comment", "baseline", "task", "label", "project", "holiday", "user"]
-        .iter()
-        .position(|x| *x == t)
-        .unwrap_or(99);
+    let rank = |t: &str| {
+        ["dependency", "comment", "baseline", "task", "label", "project", "holiday", "user"]
+            .iter()
+            .position(|x| *x == t)
+            .unwrap_or(99)
+    };
     plans.sort_by_key(|p| rank(&p.0));
     for (t, id, now, plan) in plans {
         let cols = columns(&t);
@@ -1164,9 +1182,11 @@ pub fn people_of_import(c: &Connection, import_batch_id: &str) -> Result<Vec<Imp
     let mut out = Vec::new();
     for p in report.people {
         let now: Option<(String, Option<String>, Option<String>)> = c
-            .query_row("SELECT status, placeholder_id, match_user_id FROM import_person WHERE id = ?1", [&p.mapping_id], |r| {
-                Ok((r.get(0)?, r.get(1)?, r.get(2)?))
-            })
+            .query_row(
+                "SELECT status, placeholder_id, match_user_id FROM import_person WHERE id = ?1",
+                [&p.mapping_id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
             .optional()?;
         let Some((status, placeholder, matched)) = now else { continue };
         let user_id = match (status.as_str(), &matched) {
@@ -1185,7 +1205,8 @@ pub fn people_of_import(c: &Connection, import_batch_id: &str) -> Result<Vec<Imp
 /// placeholder as a person without sign-in. Only that member may answer.
 pub fn confirm_person(w: &mut W<'_>, mapping_id: &str, accept: bool) -> Result<ImportedPerson> {
     require_workspace(w)?;
-    let found: Option<(String, String, Option<String>, Option<String>, String)> = w
+    type Mapping = (String, String, Option<String>, Option<String>, String);
+    let found: Option<Mapping> = w
         .tx
         .query_row(
             "SELECT source_user_id, source_name, placeholder_id, match_user_id, status FROM import_person WHERE id = ?1",
@@ -1203,6 +1224,11 @@ pub fn confirm_person(w: &mut W<'_>, mapping_id: &str, accept: bool) -> Result<I
     if w.actor_id.as_deref() != Some(member.as_str()) {
         return Err(Error::Refused("Only the person this match names can confirm it.".into()));
     }
+    let placeholder_gone: Option<String> =
+        w.tx.query_row("SELECT deleted_at FROM user WHERE id = ?1", [&placeholder], |r| r.get(0)).optional()?.flatten();
+    if placeholder_gone.is_some() {
+        return Err(Error::Refused("The import that named this person was undone.".into()));
+    }
     let new_status = if accept { "confirmed" } else { "declined" };
     if accept {
         reassign(w, &placeholder, &member)?;
@@ -1215,8 +1241,8 @@ pub fn confirm_person(w: &mut W<'_>, mapping_id: &str, accept: bool) -> Result<I
         }
     }
     w.tx.execute(
-        "UPDATE import_person SET status = ?2, decided_by = ?3, decided_at = ?4 WHERE id = ?1",
-        params![mapping_id, new_status, w.actor_id, w.at],
+        "UPDATE import_person SET status = ?2, decided_by = ?3, decided_at = ?4, decided_batch_id = ?5 WHERE id = ?1",
+        params![mapping_id, new_status, w.actor_id, w.at, w.batch_id],
     )?;
     Ok(ImportedPerson {
         source_user_id,
@@ -1234,7 +1260,9 @@ fn reassign(w: &mut W<'_>, from: &str, to: &str) -> Result<()> {
         match v {
             Value::String(s) if s == from => Value::String(to.to_string()),
             Value::Array(a) => dedupe(Value::Array(
-                a.iter().map(|x| if x.as_str() == Some(from) { Value::String(to.to_string()) } else { x.clone() }).collect(),
+                a.iter()
+                    .map(|x| if x.as_str() == Some(from) { Value::String(to.to_string()) } else { x.clone() })
+                    .collect(),
             )),
             other => other.clone(),
         }
@@ -1291,9 +1319,8 @@ pub fn revert_imported_event(
     event_id: &str,
     confirm: bool,
 ) -> Result<crate::features::team::RevertOutcome> {
-    let found: Option<(Option<String>, Option<String>)> = w
-        .tx
-        .query_row("SELECT origin_event_id, import_batch_id FROM activity_event WHERE id = ?1", [event_id], |r| {
+    let found: Option<(Option<String>, Option<String>)> =
+        w.tx.query_row("SELECT origin_event_id, import_batch_id FROM activity_event WHERE id = ?1", [event_id], |r| {
             Ok((r.get(0)?, r.get(1)?))
         })
         .optional()?;
@@ -1302,7 +1329,9 @@ pub fn revert_imported_event(
         return Err(invalid("That event was not imported."));
     };
     let undone: Option<String> =
-        w.tx.query_row("SELECT undone_at FROM import_batch WHERE id = ?1", [&batch], |r| r.get(0)).optional()?.flatten();
+        w.tx.query_row("SELECT undone_at FROM import_batch WHERE id = ?1", [&batch], |r| r.get(0))
+            .optional()?
+            .flatten();
     if undone.is_some() {
         return Err(Error::Refused("That import was undone.".into()));
     }
