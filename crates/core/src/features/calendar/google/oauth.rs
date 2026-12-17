@@ -1,0 +1,377 @@
+//! The connect flow (section 8, section 10):
+//! 1. The window asks to connect: Crewline makes a 256-bit single-use state
+//!    (kept only as a hash) and a PKCE verifier, and answers Google's page
+//!    address, with `access_type=offline` and `prompt=consent`, for the
+//!    system browser (never an Electron window).
+//! 2. Google sends the browser back: on a desktop to a one-time listener on
+//!    127.0.0.1 (a random port; it answers only a GET on its exact path with
+//!    the expected state, 404 to anything else, and closes on success or
+//!    after 10 minutes); on a server to /api/calendar/google/callback.
+//! 3. Crewline exchanges the code with the verifier, checks the granted
+//!    scopes (without calendar.app.created it keeps nothing and says why)
+//!    and the admin's domain, and holds the token in memory.
+//! 4. The window that started asks "Connect <address>?"; only then is the
+//!    link saved, its token encrypted.
+
+use std::net::{Ipv4Addr, SocketAddr};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use axum::Router;
+use axum::extract::{Query, State};
+use axum::http::{StatusCode, header};
+use axum::response::{IntoResponse, Response};
+use axum::routing::get;
+use serde::{Deserialize, Serialize};
+
+use super::http::{Google, enc, id_claims};
+use super::{GoogleState, SCOPE_CALENDAR, SCOPES};
+use crate::api::{App, AppKind};
+use crate::error::{Error, Result};
+use crate::features::calendar::util;
+
+/// How long a flow and its listener live.
+pub const FLOW_LIFETIME: Duration = Duration::from_secs(600);
+pub const LISTENER_PATH: &str = "/oauth/google";
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum FlowStatus {
+    /// Waiting for Google's reply.
+    Waiting,
+    /// Google answered; the window asks "Connect <email>?".
+    Confirm {
+        email: String,
+    },
+    Failed {
+        message: String,
+    },
+}
+
+pub struct Flow {
+    pub user_id: String,
+    pub state_hash: String,
+    pub verifier: String,
+    pub redirect_uri: String,
+    pub selection: String,
+    pub projects: Vec<String>,
+    pub started: Instant,
+    pub status: FlowStatus,
+    /// The refresh token, in memory only until the person confirms.
+    pub refresh_token: Option<String>,
+    pub access: Option<(String, u64)>,
+    pub stop: Option<tokio::sync::oneshot::Sender<()>>,
+}
+
+impl Flow {
+    fn expired(&self) -> bool {
+        self.started.elapsed() > FLOW_LIFETIME
+    }
+}
+
+#[derive(Debug, Serialize)]
+pub struct Started {
+    pub flow_id: String,
+    pub auth_url: String,
+}
+
+/// Starts connecting `user_id`'s Google Calendar.
+pub async fn start(app: &Arc<App>, user_id: &str, selection: &str, projects: Vec<String>) -> Result<Started> {
+    let svc = app.service().ok_or_else(|| Error::Refused("Crewline is in recovery; restore first.".into()))?;
+    crate::features::calendar::service::check_selection(selection, &projects)?;
+    let dir = super::data_dir(svc.store());
+    let (client, (policy, _domain)) = svc.store().read(|c| Ok((super::client(c, &dir)?, super::policy(c)?)))?;
+    let client = client.ok_or_else(|| Error::Refused("Set up the Google client first".into()))?;
+    check_policy(app.kind, &policy, selection)?;
+    let st = &app.slices.calendar.google;
+    let state = util::new_secret()?;
+    let verifier = util::new_secret()?;
+    let challenge = util::b64url(&util::sha256(verifier.as_bytes()));
+    let flow_id = util::new_secret()?;
+    let (redirect_uri, stop) = match (app.kind, client.kind.as_str()) {
+        (AppKind::Desktop, "desktop") => {
+            let port = st.timing().listener_port.unwrap_or(0);
+            let listener = tokio::net::TcpListener::bind(SocketAddr::from((Ipv4Addr::LOCALHOST, port))).await?;
+            let port = listener.local_addr()?.port();
+            let (tx, rx) = tokio::sync::oneshot::channel();
+            let app2 = app.clone();
+            tokio::spawn(listen(app2, listener, rx));
+            (format!("http://127.0.0.1:{port}{LISTENER_PATH}"), Some(tx))
+        }
+        (AppKind::Server, "web") => {
+            (client.web_redirect().ok_or_else(|| Error::Refused("The server's address is missing".into()))?, None)
+        }
+        (AppKind::Desktop, _) => {
+            return Err(Error::Refused(
+                "This Google client is a Web application client. On this computer, set up a Desktop app client (Only me).".into(),
+            ));
+        }
+        (AppKind::Server, _) => {
+            return Err(Error::Refused(
+                "This Google client is a Desktop app client. A server needs a Web application client (My team).".into(),
+            ));
+        }
+    };
+    let ep = st.endpoints();
+    let auth_url = format!(
+        "{}?response_type=code&client_id={}&redirect_uri={}&scope={}&state={}&code_challenge={}&code_challenge_method=S256&access_type=offline&prompt=consent",
+        ep.auth,
+        enc(&client.client_id),
+        enc(&redirect_uri),
+        enc(SCOPES),
+        enc(&state),
+        enc(&challenge),
+    );
+    let mut flows = st.flows.lock().unwrap_or_else(|e| e.into_inner());
+    // One flow per person; drop expired ones.
+    flows.retain(|_, f| {
+        let keep = f.user_id != user_id && !f.expired();
+        if !keep && let Some(s) = f.stop.take() {
+            let _ = s.send(());
+        }
+        keep
+    });
+    flows.insert(
+        flow_id.clone(),
+        Flow {
+            user_id: user_id.to_string(),
+            state_hash: util::sha256_hex(&state),
+            verifier,
+            redirect_uri,
+            selection: selection.to_string(),
+            projects,
+            started: Instant::now(),
+            status: FlowStatus::Waiting,
+            refresh_token: None,
+            access: None,
+            stop,
+        },
+    );
+    Ok(Started { flow_id, auth_url })
+}
+
+/// Who may connect what, by the admin's policy. On just this computer there
+/// is no policy, and the owner chooses (section 8).
+pub fn check_policy(kind: AppKind, policy: &str, selection: &str) -> Result<()> {
+    if kind == AppKind::Desktop {
+        return Ok(());
+    }
+    match (policy, selection) {
+        ("off", _) => Err(Error::Refused("Your workspace's admin has turned Google Calendar off".into())),
+        ("my_tasks", "projects") => {
+            Err(Error::Refused("Your workspace's admin allows only My tasks in Google Calendar".into()))
+        }
+        _ => Ok(()),
+    }
+}
+
+/// A flow's status, for the window that started it.
+pub fn status(st: &GoogleState, flow_id: &str, user_id: &str) -> Result<FlowStatus> {
+    let flows = st.flows.lock().unwrap_or_else(|e| e.into_inner());
+    match flows.get(flow_id) {
+        Some(f) if f.user_id == user_id && f.expired() => {
+            Ok(FlowStatus::Failed { message: "Connecting took too long. Try again.".into() })
+        }
+        Some(f) if f.user_id == user_id => Ok(f.status.clone()),
+        _ => Err(Error::NotFound("connection attempt")),
+    }
+}
+
+pub fn cancel(st: &GoogleState, flow_id: &str, user_id: &str) {
+    let mut flows = st.flows.lock().unwrap_or_else(|e| e.into_inner());
+    if flows.get(flow_id).is_some_and(|f| f.user_id == user_id)
+        && let Some(mut f) = flows.remove(flow_id)
+        && let Some(s) = f.stop.take()
+    {
+        let _ = s.send(());
+    }
+}
+
+/// A confirmed flow, taken out to be saved.
+pub struct Confirmed {
+    pub selection: String,
+    pub projects: Vec<String>,
+    pub email: String,
+    pub refresh_token: String,
+    pub access: Option<(String, u64)>,
+}
+
+/// Takes a confirmed flow out.
+pub fn take_confirmed(st: &GoogleState, flow_id: &str, user_id: &str) -> Result<Confirmed> {
+    let mut flows = st.flows.lock().unwrap_or_else(|e| e.into_inner());
+    let ok = matches!(flows.get(flow_id), Some(f) if f.user_id == user_id && !f.expired() && matches!(f.status, FlowStatus::Confirm { .. }));
+    if !ok {
+        return Err(Error::Refused("There is nothing to confirm; connect again.".into()));
+    }
+    let f = flows.remove(flow_id).expect("checked above");
+    let FlowStatus::Confirm { email } = f.status else { unreachable!() };
+    let token = f.refresh_token.ok_or_else(|| Error::Refused("Google sent no refresh token; connect again.".into()))?;
+    Ok(Confirmed { selection: f.selection, projects: f.projects, email, refresh_token: token, access: f.access })
+}
+
+#[derive(Debug, Deserialize)]
+pub struct Reply {
+    pub state: Option<String>,
+    pub code: Option<String>,
+    pub error: Option<String>,
+}
+
+/// Which flow a reply belongs to, by its state's hash. None when no flow
+/// waits for it (then the listener answers 404 and stays open).
+fn flow_for(st: &GoogleState, state: &str) -> Option<String> {
+    let h = util::sha256_hex(state);
+    let flows = st.flows.lock().unwrap_or_else(|e| e.into_inner());
+    flows
+        .iter()
+        .find(|(_, f)| {
+            use subtle::ConstantTimeEq;
+            bool::from(f.state_hash.as_bytes().ct_eq(h.as_bytes()))
+                && matches!(f.status, FlowStatus::Waiting)
+                && !f.expired()
+        })
+        .map(|(id, _)| id.clone())
+}
+
+fn set_status(st: &GoogleState, flow_id: &str, status: FlowStatus, tokens: Option<(String, String, u64)>) {
+    let mut flows = st.flows.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(f) = flows.get_mut(flow_id) {
+        f.status = status;
+        // The state is single-use: a second reply with it finds nothing.
+        f.state_hash = String::new();
+        if let Some((refresh, access, exp)) = tokens {
+            f.refresh_token = Some(refresh);
+            f.access = Some((access, exp));
+        }
+        if let Some(s) = f.stop.take() {
+            let _ = s.send(());
+        }
+    }
+}
+
+/// Handles Google's reply for a flow: exchange, scope and domain checks.
+/// Answers the message for the browser tab.
+pub async fn handle_reply(app: &Arc<App>, flow_id: &str, reply: Reply) -> String {
+    let st = &app.slices.calendar.google;
+    let (verifier, redirect_uri) = {
+        let flows = st.flows.lock().unwrap_or_else(|e| e.into_inner());
+        match flows.get(flow_id) {
+            Some(f) => (f.verifier.clone(), f.redirect_uri.clone()),
+            None => return "This connection attempt has ended. Start again in Crewline.".into(),
+        }
+    };
+    if let Some(e) = reply.error {
+        let message = if e == "access_denied" {
+            "You cancelled on Google's page, so nothing was connected.".to_string()
+        } else {
+            format!("Google did not connect ({e}).")
+        };
+        set_status(st, flow_id, FlowStatus::Failed { message: message.clone() }, None);
+        return message;
+    }
+    let Some(code) = reply.code else {
+        set_status(st, flow_id, FlowStatus::Failed { message: "Google sent no code.".into() }, None);
+        return "Google sent no code. Start again in Crewline.".into();
+    };
+    let Some(svc) = app.service() else { return "Crewline is in recovery.".into() };
+    let app2 = app.clone();
+    let result = tokio::task::spawn_blocking(move || -> std::result::Result<(String, String, String, u64), String> {
+        let st = &app2.slices.calendar.google;
+        let dir = super::data_dir(svc.store());
+        let (client, (_policy, domain)) = svc
+            .store()
+            .read(|c| Ok((super::client(c, &dir)?, super::policy(c)?)))
+            .map_err(|e| e.to_string())?;
+        let client = client.ok_or("The Google client was removed.")?;
+        let g = Google::new(st.endpoints(), st.timing());
+        let t = g.exchange(&client, &code, &verifier, &redirect_uri).map_err(|e| e.to_string())?;
+        let granted: Vec<&str> = t.scope.split_whitespace().collect();
+        if !granted.contains(&SCOPE_CALENDAR) {
+            let _ = g.revoke(t.refresh_token.as_deref().unwrap_or(&t.access_token));
+            return Err("Google Calendar access was not allowed on Google's page, so Crewline kept nothing. Connect again and leave the box for Crewline's own calendars ticked.".into());
+        }
+        let Some(refresh) = t.refresh_token.clone() else {
+            let _ = g.revoke(&t.access_token);
+            return Err("Google sent no refresh token, so Crewline kept nothing. Connect again.".into());
+        };
+        let claims = t.id_token.as_deref().and_then(id_claims).unwrap_or_default();
+        let email = claims["email"].as_str().unwrap_or("").to_string();
+        if email.is_empty() {
+            let _ = g.revoke(&refresh);
+            return Err("Google did not say which account this is, so Crewline kept nothing.".into());
+        }
+        if !super::domain_ok(domain.as_deref(), &email, claims["hd"].as_str()) {
+            let _ = g.revoke(&refresh);
+            return Err(format!(
+                "Your workspace allows only Google accounts at {}; {email} is not one, so Crewline kept nothing.",
+                domain.unwrap_or_default()
+            ));
+        }
+        Ok((email, refresh, t.access_token, t.expires_in))
+    })
+    .await
+    .unwrap_or_else(|e| Err(format!("worker failed: {e}")));
+    match result {
+        Ok((email, refresh, access, exp)) => {
+            set_status(st, flow_id, FlowStatus::Confirm { email: email.clone() }, Some((refresh, access, exp)));
+            format!("Google answered for {email}. Go back to Crewline and confirm to finish. You can close this tab.")
+        }
+        Err(message) => {
+            set_status(st, flow_id, FlowStatus::Failed { message: message.clone() }, None);
+            message
+        }
+    }
+}
+
+/// The page shown in the browser tab after Google's reply.
+pub fn reply_page(message: &str) -> Response {
+    let esc = crate::features::server::markdown::to_safe_html(message);
+    let body = format!(
+        "<!doctype html><meta charset=utf-8><title>Crewline</title>\
+         <body style=\"font:15px system-ui,sans-serif;max-width:560px;margin:60px auto;padding:0 20px;color:#1c1b19;background:#f6f4ef\">\
+         <h1 style=\"font-size:20px\">Crewline and Google Calendar</h1>{esc}</body>"
+    );
+    (
+        StatusCode::OK,
+        [
+            (header::CONTENT_TYPE, "text/html; charset=utf-8"),
+            (header::CONTENT_SECURITY_POLICY, "default-src 'none'; style-src 'unsafe-inline'"),
+            (header::CACHE_CONTROL, "no-store"),
+            (header::REFERRER_POLICY, "no-referrer"),
+        ],
+        body,
+    )
+        .into_response()
+}
+
+/// The one-time listener: one exact path, the expected state, nothing else.
+async fn listen(app: Arc<App>, listener: tokio::net::TcpListener, stop: tokio::sync::oneshot::Receiver<()>) {
+    let router = Router::new()
+        .route(LISTENER_PATH, get(loopback_reply))
+        .fallback(|| async { (StatusCode::NOT_FOUND, "Not found") })
+        .with_state(app);
+    let _ = axum::serve(listener, router)
+        .with_graceful_shutdown(async move {
+            tokio::select! {
+                _ = stop => {},
+                _ = tokio::time::sleep(FLOW_LIFETIME) => {},
+            }
+        })
+        .await;
+}
+
+async fn loopback_reply(State(app): State<Arc<App>>, Query(r): Query<Reply>) -> Response {
+    let Some(flow_id) = r.state.as_deref().and_then(|s| flow_for(&app.slices.calendar.google, s)) else {
+        return (StatusCode::NOT_FOUND, "Not found").into_response();
+    };
+    let msg = handle_reply(&app, &flow_id, r).await;
+    reply_page(&msg)
+}
+
+/// The server's callback route (`GET /api/calendar/google/callback`).
+pub async fn callback(app: &Arc<App>, r: Reply) -> Response {
+    let Some(flow_id) = r.state.as_deref().and_then(|s| flow_for(&app.slices.calendar.google, s)) else {
+        return reply_page("This link has expired or was already used. Start again in Crewline.");
+    };
+    let msg = handle_reply(app, &flow_id, r).await;
+    reply_page(&msg)
+}

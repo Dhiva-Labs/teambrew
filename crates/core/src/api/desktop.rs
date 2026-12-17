@@ -102,6 +102,7 @@ pub async fn run(opts: Options) -> Result<()> {
     )?;
 
     let app = Arc::new(App::new(mode, port, secret, lock.clone(), storage));
+    crate::features::calendar::start(&app);
     let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
 
     // Keep reading stdin; when it closes, the window is gone.

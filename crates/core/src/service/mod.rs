@@ -81,6 +81,7 @@ pub const ENTITY_TYPES: &[&str] = &[
     "device",
     "two_factor",
     "user_access",
+    "google_link",
 ];
 pub const ACTIONS: &[&str] = &[
     "created",

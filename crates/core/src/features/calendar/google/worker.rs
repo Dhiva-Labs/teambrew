@@ -1,0 +1,59 @@
+//! Runs the pusher while the app runs: at launch (catching up on what
+//! changed while it was closed), a few seconds after each change made
+//! through this program, on "Check now" or a new link, and on a poll for
+//! changes made by other processes (the CLI, `crewline mcp`). Only the
+//! authority runs it: never an offline copy or `crewline mcp` (D13, D23).
+
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
+
+use crate::api::App;
+
+pub fn start(app: &Arc<App>) {
+    let st = &app.slices.calendar.google;
+    if st.worker_started.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    if tokio::runtime::Handle::try_current().is_err() {
+        st.worker_started.store(false, Ordering::SeqCst);
+        return;
+    }
+    let app = app.clone();
+    tokio::spawn(run(app));
+}
+
+async fn push(app: &Arc<App>, first: bool) {
+    let Some(svc) = app.service() else { return };
+    let app2 = app.clone();
+    let _ = tokio::task::spawn_blocking(move || {
+        let st = &app2.slices.calendar.google;
+        if first && let Err(e) = super::push::recheck_fences(&svc, st, app2.kind) {
+            eprintln!("crewline: google calendar: {e}");
+        }
+        if let Err(e) = super::push::push_due(&svc, st, app2.kind) {
+            eprintln!("crewline: google calendar: {e}");
+        }
+    })
+    .await;
+}
+
+async fn run(app: Arc<App>) {
+    let mut live = app.live.subscribe();
+    push(&app, true).await;
+    loop {
+        let timing = app.slices.calendar.google.timing();
+        tokio::select! {
+            r = live.recv() => {
+                if matches!(r, Err(tokio::sync::broadcast::error::RecvError::Closed)) {
+                    return;
+                }
+                // Gather changes for a few seconds, then push them together.
+                tokio::time::sleep(timing.gather).await;
+                while live.try_recv().is_ok() {}
+            }
+            _ = app.slices.calendar.google.kick.notified() => {}
+            _ = tokio::time::sleep(timing.poll) => {}
+        }
+        push(&app, false).await;
+    }
+}
