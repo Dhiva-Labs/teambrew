@@ -40,7 +40,11 @@ function TextField({ label, value, onSave, multiline, mono, type = 'text', min, 
 
 export function TaskPage({ taskKey }: { taskKey: string }) {
   const { projects } = useStore();
-  const { data: task, error } = useFetch<Task>(`/api/tasks/${encodeURIComponent(taskKey)}`);
+  // Fetch by key first, then by id: a move gives the task a new key.
+  const [tracked, setTracked] = useState<{ key: string; id: string } | null>(null);
+  const path = tracked?.key === taskKey ? `/api/tasks/${tracked.id}` : `/api/tasks/${encodeURIComponent(taskKey)}`;
+  const { data: fetched, error } = useFetch<Task>(path);
+  const task = fetched && (fetched.key === taskKey || fetched.id === tracked?.id) ? fetched : null;
   const project = projects.find((p) => p.id === task?.project_id) ?? null;
   const { data: all } = useFetch<Task[]>(project ? `/api/projects/${project.id}/tasks` : null);
   const { data: labels } = useFetch<Label[]>(project ? `/api/projects/${project.id}/labels` : null);
@@ -50,10 +54,16 @@ export function TaskPage({ taskKey }: { taskKey: string }) {
   const [sub, setSub] = useState('');
   const [moveTo, setMoveTo] = useState('');
 
-  // After a move the key changes: follow the task to its new key.
   useEffect(() => {
-    if (task && task.key !== taskKey) navigate(`/t/${task.key}`, true);
-  }, [task, taskKey]);
+    if (!task) return;
+    if (task.key === taskKey) {
+      if (tracked?.id !== task.id || tracked.key !== taskKey) setTracked({ key: taskKey, id: task.id });
+    } else if (task.id === tracked?.id) {
+      // After a move the key changes: follow the task to its new key.
+      setTracked({ key: task.key, id: task.id });
+      navigate(`/t/${task.key}`, true);
+    }
+  }, [task, taskKey, tracked]);
 
   useEffect(() => {
     const on = (e: KeyboardEvent) => {

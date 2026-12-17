@@ -27,6 +27,8 @@ async function newProject(page: Page, name: string, key: string) {
   await expect(page.getByRole('heading', { level: 1, name })).toBeVisible();
 }
 
+const tabs = (page: Page) => page.getByRole('navigation', { name: 'Project views' });
+
 async function addTask(page: Page, title: string) {
   await page.getByLabel('New task title').fill(title);
   await page.getByLabel('New task title').press('Enter');
@@ -43,14 +45,14 @@ test('projects, tasks and every change in History', async ({ page, browserName }
   // Open the task and change it.
   await page.getByRole('link', { name: 'Content audit', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'History' })).toBeVisible();
-  const title = page.getByLabel('Title');
+  const title = page.getByLabel('Title', { exact: true });
   await title.fill('Content audit, every page');
   await title.press('Enter');
-  await page.getByLabel('Planned start').fill('2026-12-07');
-  await page.getByLabel('Planned start').blur();
-  await page.getByLabel('Planned end').fill('2026-12-11');
-  await page.getByLabel('Planned end').blur();
-  await page.getByLabel('Status').selectOption('done');
+  await page.getByLabel('Planned start', { exact: true }).fill('2026-12-07');
+  await page.getByLabel('Planned start', { exact: true }).blur();
+  await page.getByLabel('Planned end', { exact: true }).fill('2026-12-11');
+  await page.getByLabel('Planned end', { exact: true }).blur();
+  await page.getByRole('combobox', { name: /^Status/ }).selectOption('done');
 
   // History shows each change with old and new values.
   const history = page.getByLabel(/^History of /);
@@ -67,11 +69,11 @@ test('projects, tasks and every change in History', async ({ page, browserName }
 
   // Labels: add one in project settings, then put it on the task.
   await page.getByRole('link', { name: `Website relaunch ${b}` }).first().click();
-  await page.getByRole('link', { name: 'Settings', exact: true }).first().click();
+  await tabs(page).getByRole('link', { name: 'Settings', exact: true }).click();
   await page.getByLabel('New label name').fill('Copy');
   await page.getByRole('button', { name: 'Add label' }).click();
   await expect(page.locator('.label-list')).toContainText('Copy');
-  await page.getByRole('link', { name: 'List', exact: true }).click();
+  await tabs(page).getByRole('link', { name: 'List', exact: true }).click();
   await page.getByRole('link', { name: 'Content audit, every page' }).click();
   await page.getByRole('button', { name: 'Copy' }).click();
   await expect(page.getByLabel(/^History of /).locator('.change', { hasText: 'Labels' }).first()).toContainText('Copy');
@@ -92,12 +94,12 @@ test('projects, tasks and every change in History', async ({ page, browserName }
   await page.getByRole('link', { name: 'Project activity' }).click();
   await expect(page.locator('.event[data-action="moved"]')).toHaveCount(1);
   await page.getByRole('link', { name: `Website relaunch ${b}` }).first().click();
-  await page.getByRole('link', { name: 'Activity', exact: true }).click();
+  await tabs(page).getByRole('link', { name: 'Activity', exact: true }).click();
   await expect(page.locator('.event[data-action="left_project"]')).toHaveCount(1);
   await expect(page.locator('.event[data-action="created"]').first()).toBeVisible();
 
   // Delete and restore are logged too.
-  await page.getByRole('link', { name: 'List', exact: true }).click();
+  await tabs(page).getByRole('link', { name: 'List', exact: true }).click();
   await page.getByRole('link', { name: 'List every page' }).click();
   await page.getByRole('button', { name: 'Delete task' }).click();
   await expect(page.getByRole('button', { name: 'Restore task' })).toBeVisible();

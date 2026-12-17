@@ -65,6 +65,13 @@ export function useFetch<T>(path: string | null): { data: T | null; error: strin
   const [data, setData] = useState<T | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const [shownPath, setShownPath] = useState<string | null>(path);
+  if (shownPath !== path) {
+    // A different resource: never show the previous one's data.
+    setShownPath(path);
+    setData(null);
+    setError(null);
+  }
   useEffect(() => {
     if (!path) return;
     let live = true;

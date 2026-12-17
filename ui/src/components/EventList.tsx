@@ -1,5 +1,5 @@
 import type { Change, LogEvent } from '../api';
-import { DATE_FIELDS, clock, dayHeading, fieldName, localDay, showValue, visibleChanges, type Names } from '../format';
+import { DATE_FIELDS, clock, dayHeading, fieldName, localDay, numberAsKey, showValue, visibleChanges, type Names } from '../format';
 import { linkProps } from '../router';
 
 const VIA: Record<string, string> = { app: 'app', web: 'web', api: 'API', mcp: 'MCP', cli: 'command line', system: 'system' };
@@ -11,8 +11,13 @@ function Value({ v, mono, strong }: { v: string | null; mono: boolean; strong: b
 
 function ChangeRow({ c, e, names }: { c: Change; e: LogEvent; names: Names }) {
   const field = e.entity_type === 'project' && c.field === 'status' ? 'status_project' : c.field;
-  const old = showValue(field, c.old, names, e.project_id);
-  const neu = showValue(field, c.new, names, e.project_id);
+  let old = showValue(field, c.old, names, e.project_id);
+  let neu = showValue(field, c.new, names, e.project_id);
+  if (c.field === 'number') {
+    const moved = e.changes.find((x) => x.field === 'project_id');
+    old = numberAsKey(c.old, moved ? moved.old : e.project_id, names);
+    neu = numberAsKey(c.new, moved ? moved.new : e.project_id, names);
+  }
   const mono = DATE_FIELDS.has(c.field);
   if (e.action === 'created') {
     return (

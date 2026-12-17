@@ -145,7 +145,27 @@ export function showValue(field: string, v: unknown, names: Names, projectId: st
   }
 }
 
-/** Changes worth showing: hide the position on a create, and bookkeeping. */
+const EMPTY_ON_CREATE = (c: Change) =>
+  c.new === '' ||
+  c.new === null ||
+  c.new === false ||
+  (c.field === 'progress' && c.new === 0) ||
+  (Array.isArray(c.new) && c.new.length === 0);
+
+/** Changes worth showing. The log keeps every field; a created event shows
+ * only the fields that say something (the key and project are in its
+ * headline), and positions are not shown on creates and moves. */
 export function visibleChanges(action: string, changes: Change[]): Change[] {
-  return changes.filter((c) => !(c.field === 'sort_key' && (action === 'created' || action === 'moved' || action === 'left_project')));
+  return changes.filter((c) => {
+    if (c.field === 'sort_key' && (action === 'created' || action === 'moved' || action === 'left_project')) return false;
+    if (action === 'created' && (c.field === 'project_id' || c.field === 'number' || EMPTY_ON_CREATE(c))) return false;
+    return true;
+  });
+}
+
+/** A task number as its key, using the project it had on that side of the change. */
+export function numberAsKey(n: unknown, projectId: unknown, names: Names): string | null {
+  if (n === null || n === undefined) return null;
+  const p = typeof projectId === 'string' ? names.projects.get(projectId) : undefined;
+  return p ? `${p.key}-${n}` : String(n);
 }

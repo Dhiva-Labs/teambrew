@@ -8,3 +8,5 @@ node_modules/
 /scratch/
 /spikes/*/target
 /spikes/*/Cargo.lock
+/ui/test-results/
+/ui/playwright-report/

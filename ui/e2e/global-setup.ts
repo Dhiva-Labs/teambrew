@@ -1,13 +1,14 @@
 import { spawn } from 'node:child_process';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { createInterface } from 'node:readline';
 
 // Starts `crewline serve --desktop` the way the desktop window does: the
 // secret goes in on stdin, and closing stdin stops it.
 export default async function globalSetup() {
-  const bin = process.env.CREWLINE_BIN ?? resolve(__dirname, '../../target/debug/crewline');
+  const bin = process.env.CREWLINE_BIN ?? resolve(dirname(fileURLToPath(import.meta.url)), '../../target/debug/crewline');
   const dataDir = process.env.CREWLINE_E2E_DATA ?? mkdtempSync(join(tmpdir(), 'crewline-e2e-'));
   const child = spawn(bin, ['serve', '--desktop', '--data-dir', dataDir, '--port', process.env.CREWLINE_E2E_PORT!], {
     stdio: ['pipe', 'pipe', 'inherit'],
