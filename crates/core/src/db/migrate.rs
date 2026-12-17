@@ -31,6 +31,15 @@ pub const STEPS: &[Step] = &[
     Step { version: 7, name: "schedule", sql: include_str!("../../migrations/0007_schedule.sql") },
     Step { version: 8, name: "calendar", sql: include_str!("../../migrations/0008_calendar.sql") },
     Step { version: 9, name: "ai", sql: include_str!("../../migrations/0009_ai.sql") },
+    // Steps 10 to 13 are placeholders on the sync-s2 branch (L1, S1, OAuth and
+    // the merge import), so the runner stays contiguous; the integration wave
+    // replaces them with each slice's real step.
+    Step { version: 10, name: "lan", sql: include_str!("../../migrations/0010_lan_placeholder.sql") },
+    Step { version: 11, name: "sync", sql: include_str!("../../migrations/0011_sync_placeholder.sql") },
+    Step { version: 12, name: "oauth", sql: include_str!("../../migrations/0012_oauth_placeholder.sql") },
+    Step { version: 13, name: "merge_import", sql: include_str!("../../migrations/0013_merge_import_placeholder.sql") },
+    // Step 14: offline edits (S2; docs/dev/SYNC.md, section 4.2).
+    Step { version: 14, name: "sync_s2", sql: include_str!("../../migrations/0014_sync_s2.sql") },
 ];
 
 pub const LATEST: i64 = STEPS.len() as i64;

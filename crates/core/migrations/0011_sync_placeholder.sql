@@ -1,0 +1,1 @@
+-- Crewline schema step 11: a placeholder for S1 (offline copies, read-only) on the sync-s2 branch, so the runner stays contiguous; the integration wave replaces this file with S1's real 0011.

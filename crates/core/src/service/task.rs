@@ -206,6 +206,18 @@ fn follow_status(old_cat: Option<&str>, new_cat: Option<&str>, row: &mut Map<Str
 }
 
 fn next_number(w: &W<'_>, project_id: &str) -> Result<i64> {
+    if w.copy == super::CopyMode::Working {
+        // An offline copy never assigns keys (S2; docs/dev/SYNC.md, 12.8):
+        // a negative placeholder, one below the project's lowest, keeps
+        // number NOT NULL and unique, and project.next_task_number stays the
+        // authority's. A rebuild replaying in order gives the same numbers.
+        let low: i64 = w.tx.query_row(
+            "SELECT coalesce(min(number), 0) FROM task WHERE project_id = ?1 AND number < 0",
+            [project_id],
+            |r| r.get(0),
+        )?;
+        return Ok(low - 1);
+    }
     let n: i64 = w.tx.query_row(
         "UPDATE project SET next_task_number = next_task_number + 1 WHERE id = ?1 RETURNING next_task_number - 1",
         [project_id],
@@ -230,7 +242,23 @@ fn last_sibling_key(w: &W<'_>, project_id: &str, parent: &Value) -> Result<Optio
 }
 
 pub fn create(w: &mut W<'_>, project_id: &str, input: &NewTask) -> Result<String> {
+    create_with_id(w, project_id, input, None)
+}
+
+/// [`create`], with the id chosen by the caller: an offline copy picks a
+/// task's id when it is made, so references by id never need rewriting
+/// (S2; docs/dev/SYNC.md, 12.1). The id must be a UUID not used by any task.
+pub fn create_with_id(w: &mut W<'_>, project_id: &str, input: &NewTask, id: Option<&str>) -> Result<String> {
     require_workspace(w)?;
+    if let Some(id) = id {
+        if uuid::Uuid::parse_str(id).is_err() || id.len() != 36 {
+            return Err(invalid("a task id is a UUID"));
+        }
+        let used: Option<i64> = w.tx.query_row("SELECT 1 FROM task WHERE id = ?1", [id], |r| r.get(0)).optional()?;
+        if used.is_some() {
+            return Err(Error::Conflict("a task with that id exists already".into()));
+        }
+    }
     let proj = project::load(w, project_id)?;
     if !proj["deleted_at"].is_null() {
         return Err(Error::Refused("Restore the project before adding tasks".into()));
@@ -265,7 +293,7 @@ pub fn create(w: &mut W<'_>, project_id: &str, input: &NewTask) -> Result<String
     row.insert("sort_key".into(), Value::String(sortkey::between(last.as_deref(), None)));
     let row: Map<String, Value> = row.into_iter().filter(|(_, v)| !v.is_null()).collect();
 
-    let id = clock::new_id();
+    let id = id.map(str::to_string).unwrap_or_else(clock::new_id);
     fields::insert(
         w.tx,
         "task",

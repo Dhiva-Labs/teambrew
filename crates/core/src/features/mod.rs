@@ -8,6 +8,9 @@ pub mod moves;
 pub mod schedule;
 pub mod server;
 pub mod team;
+// Offline edits (S2; docs/dev/SYNC.md). Its routes are not merged below
+// until the integration wave (see features/sync_s2/mod.rs).
+pub mod sync_s2;
 
 use std::sync::Arc;
 
@@ -27,6 +30,7 @@ pub struct SliceState {
     pub schedule: schedule::State,
     pub calendar: calendar::State,
     pub ai: ai::State,
+    pub sync_s2: sync_s2::State,
 }
 
 /// Every slice's routes. Each slice uses full paths, so two slices must
@@ -57,6 +61,7 @@ pub fn not_content_tables() -> Vec<&'static str> {
     [fields::NOT_CONTENT, server::NOT_CONTENT, moves::NOT_CONTENT, team::NOT_CONTENT, schedule::NOT_CONTENT]
         .into_iter()
         .chain([calendar::NOT_CONTENT, ai::NOT_CONTENT])
+        .chain([sync_s2::NOT_CONTENT])
         .flatten()
         .copied()
         .collect()

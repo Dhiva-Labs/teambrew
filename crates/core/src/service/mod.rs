@@ -102,6 +102,27 @@ pub struct Change {
     pub new: Value,
 }
 
+/// Which file a `Service` writes: the workspace's own (an authority or a
+/// desktop) or an offline copy's working copy (S2; docs/dev/SYNC.md, 12.4).
+/// In a working copy, `task::create` gives a negative placeholder number
+/// instead of a key (12.8), and every event lands as pending.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CopyMode {
+    #[default]
+    Off,
+    Working,
+}
+
+/// What a command from an offline copy carries besides its effect (S2;
+/// docs/dev/SYNC.md, 12.6): its client_op_id, the device it came from, and
+/// when it was made there. The last two are written on every event.
+#[derive(Clone, Debug, Default)]
+pub struct SyncMeta {
+    pub client_op_id: Option<String>,
+    pub origin_device_id: Option<String>,
+    pub client_at: Option<String>,
+}
+
 /// The state of one command while its transaction is open.
 pub struct W<'a> {
     pub tx: &'a Transaction<'a>,
@@ -115,6 +136,12 @@ pub struct W<'a> {
     pub workspace_id: String,
     /// The seq of each event written so far.
     pub events: Vec<i64>,
+    /// S2: the device a pushed command came from, and when it was made
+    /// there. Written on every event; None for everything else.
+    pub origin_device_id: Option<String>,
+    pub client_at: Option<String>,
+    /// S2: Working when this command runs on an offline copy's working copy.
+    pub copy: CopyMode,
 }
 
 impl W<'_> {
@@ -142,8 +169,9 @@ impl W<'_> {
         }
         self.tx.execute(
             "INSERT INTO activity_event
-               (id, workspace_id, project_id, at, actor_id, via, agent, entity_type, entity_id, action, changes, batch_id, client_op_id)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+               (id, workspace_id, project_id, at, actor_id, via, agent, entity_type, entity_id, action, changes, batch_id, client_op_id,
+                origin_device_id, client_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
             rusqlite::params![
                 clock::new_id(),
                 self.workspace_id,
@@ -158,6 +186,8 @@ impl W<'_> {
                 serde_json::to_string(changes)?,
                 self.batch_id,
                 self.client_op_id,
+                self.origin_device_id,
+                self.client_at,
             ],
         )?;
         let seq = self.tx.last_insert_rowid();
@@ -176,11 +206,22 @@ pub struct Outcome<T> {
 
 pub struct Service {
     store: Arc<Store>,
+    copy: CopyMode,
 }
 
 impl Service {
     pub fn new(store: Arc<Store>) -> Service {
-        Service { store }
+        Service { store, copy: CopyMode::Off }
+    }
+
+    /// A service on an offline copy's working copy (S2; docs/dev/SYNC.md,
+    /// 12.4). Only `features::sync_s2::client::working` makes one.
+    pub fn new_working(store: Arc<Store>) -> Service {
+        Service { store, copy: CopyMode::Working }
+    }
+
+    pub fn copy_mode(&self) -> CopyMode {
+        self.copy
     }
 
     pub fn store(&self) -> &Store {
@@ -240,6 +281,9 @@ impl Service {
                 client_op_id: client_op_id.map(str::to_string),
                 workspace_id: workspace_id.unwrap_or_default(),
                 events: Vec::new(),
+                origin_device_id: None,
+                client_at: None,
+                copy: self.copy,
             };
             let value = f(&mut w)?;
             if let Some(op) = client_op_id {
@@ -252,11 +296,46 @@ impl Service {
         })
     }
 
-    /// Drops op receipts older than 30 days (plan, section 4).
+    /// Drops op receipts older than 30 days (plan, section 4). Receipts of
+    /// an offline copy's client (S2) live as long as their device, and are
+    /// deleted only when it is revoked (docs/dev/SYNC.md, 12.6).
     pub fn prune_receipts(&self) -> Result<usize> {
         let cutoff =
             (chrono::Utc::now() - chrono::Duration::days(30)).to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
-        self.store.write(|tx| Ok(tx.execute("DELETE FROM op_receipt WHERE created_at < ?1", [cutoff])?))
+        self.store.write(|tx| {
+            Ok(tx.execute("DELETE FROM op_receipt WHERE created_at < ?1 AND client_id IS NULL", [cutoff])?)
+        })
+    }
+
+    /// Runs one command from an offline copy (S2; docs/dev/SYNC.md, 12.6)
+    /// in one write transaction. Unlike [`Service::command_outcome`] it
+    /// looks up and writes no op receipt itself: the sync slice's push does
+    /// both inside `f`, so the effect, its receipt and the client's
+    /// last_device_seq commit together. Every event carries the client_op_id,
+    /// origin_device_id and client_at of `meta`.
+    pub fn sync_command<T, F>(&self, actor: &Actor, meta: &SyncMeta, f: F) -> Result<T>
+    where
+        F: FnOnce(&mut W<'_>) -> Result<T>,
+    {
+        self.store.write(|tx| {
+            let workspace_id: Option<String> =
+                tx.query_row("SELECT id FROM workspace LIMIT 1", [], |r| r.get(0)).optional()?;
+            let mut w = W {
+                tx,
+                at: clock::now(),
+                batch_id: clock::new_id(),
+                actor_id: actor.user_id.clone(),
+                via: actor.via,
+                agent: actor.agent.clone(),
+                client_op_id: meta.client_op_id.clone(),
+                workspace_id: workspace_id.unwrap_or_default(),
+                events: Vec::new(),
+                origin_device_id: meta.origin_device_id.clone(),
+                client_at: meta.client_at.clone(),
+                copy: self.copy,
+            };
+            f(&mut w)
+        })
     }
 }
 
