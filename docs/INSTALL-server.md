@@ -6,7 +6,10 @@ invites the rest. It is the same `crewline` program as the desktop app,
 started as `crewline serve` without `--desktop`.
 
 This is a first draft (milestone M1). It was tried on one machine with Docker
-on `localhost`; the "fresh VM in under 15 minutes" check is still to do.
+on `localhost`: compose with Caddy and its internal CA, and
+`compose.proxy.yaml` behind the nginx site below, through setup, sign-in,
+live updates, a backup and a restore. The "fresh VM in under 15 minutes"
+check is still to do.
 
 > **Before you start**
 > - A domain or subdomain you control, with an A (or AAAA) record pointing at
@@ -204,7 +207,7 @@ internet. Without that:
 |---|---|---|
 | **Caddy's internal CA**: set `CREWLINE_PUBLIC_URL` to the box's name or IP, like `https://192.168.1.20` | HTTPS with no domain | Every device must trust Caddy's root certificate (`docker compose cp caddy:/data/caddy/pki/authorities/local/root.crt .`), or browsers warn. Setup reports "not publicly trusted". |
 | **A tunnel** (Cloudflare Tunnel, ngrok) to a public HTTPS name | Works like a public server | Traffic passes through the tunnel provider; the tunnel is the trusted proxy |
-| **Plain http on the LAN**: `CREWLINE_PUBLIC_URL=http://192.168.1.20:8080` and `CREWLINE_ALLOW_INSECURE_HTTP=true`, with `compose.proxy.yaml` publishing the port on the LAN | Simplest | Passwords and cookies cross the LAN unencrypted, and cookies lose the Secure flag. Admins see a lasting warning. |
+| **Plain http on the LAN**: `CREWLINE_PUBLIC_URL=http://192.168.1.20:8080`, `CREWLINE_ALLOW_INSECURE_HTTP=true` and `CREWLINE_LISTEN=0.0.0.0`, with `compose.proxy.yaml` publishing the port on the LAN | Simplest | Passwords and cookies cross the LAN unencrypted, and cookies lose the Secure flag. Admins see a lasting warning. |
 
 `http://127.0.0.1:<port>` or `http://localhost:<port>` is allowed without the
 override, for one person on that same machine (under WSL, or through an SSH

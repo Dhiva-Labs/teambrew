@@ -354,7 +354,10 @@ pub fn create_owner(w: &mut W<'_>, input: &OwnerInput) -> Result<OwnerCreated> {
         insert_user_with_id(w, &user_id, &name, &email, WsRole::Owner, tz)?;
     }
     set_password(w, &user_id, &input.password_hash)?;
-    w.tx.execute("UPDATE instance SET setup_step = max(setup_step, 2)", [])?;
+    // An imported workspace brought its name, timezone and working days, so
+    // its setup skips Step 2 (plan, 9.3).
+    let next_step = if existing.is_some() { 3 } else { 2 };
+    w.tx.execute("UPDATE instance SET setup_step = max(setup_step, ?1)", [next_step])?;
     let session_id = match &input.session {
         Some(s) => Some(sign_in(w, &user_id, s)?),
         None => None,

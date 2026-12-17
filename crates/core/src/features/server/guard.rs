@@ -158,6 +158,9 @@ async fn guarded(
     let open = open_route(method, path);
     if !api && !open {
         // The UI's files: the page itself holds no data.
+        // Hook (ai, calendar): `/mcp` and `/feed/...` also arrive here
+        // without a session. Their handlers check their own tokens and call
+        // `roles::require_*`; `CurrentActor` answers 401 on them.
         return next.run(req).await;
     }
 
@@ -189,6 +192,9 @@ async fn guarded(
     }
 
     // A session, checked against the database now.
+    // Hook (ai, M3): an `Authorization: Bearer` API token on /api/... is
+    // resolved to a `Principal` here (the ai slice's lookup, http channel
+    // only), then goes through the same `roles::authorize` below.
     let Some(token) = token else {
         return refuse(StatusCode::UNAUTHORIZED, "Sign in first.");
     };

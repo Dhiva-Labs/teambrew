@@ -15,6 +15,8 @@ services:
     profiles: ["builtin-caddy"]
   crewline:
     ports:
-      - "127.0.0.1:${CREWLINE_PORT:-8080}:8080"
+      # CREWLINE_LISTEN=0.0.0.0 publishes it on the LAN (plain http on a LAN
+      # you trust, with CREWLINE_ALLOW_INSECURE_HTTP=true; see the guide).
+      - "${CREWLINE_LISTEN:-127.0.0.1}:${CREWLINE_PORT:-8080}:8080"
     environment:
       CREWLINE_TRUSTED_PROXIES: ${CREWLINE_GATEWAY:-172.30.157.1}

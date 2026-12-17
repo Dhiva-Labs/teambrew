@@ -56,6 +56,7 @@ function StepOwner({ token, onDone }: { token: string; onDone: () => void }) {
   const [file, setFile] = useState<File | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [imported, setImported] = useState<string | null>(null);
   const create = async (e: React.FormEvent) => {
     e.preventDefault();
     if (pw !== pw2) {
@@ -79,8 +80,18 @@ function StepOwner({ token, onDone }: { token: string; onDone: () => void }) {
     setBusy(true);
     setError(null);
     try {
-      await raw('POST', '/api/server/setup/import', file, { 'X-Setup-Token': token });
-      onDone();
+      // The hook for the moves slice's import: the workspace comes in, and
+      // the server stays in setup mode until the owner has a password.
+      const r = await raw<{ report: { people: number; projects: number; tasks: number } }>(
+        'POST', '/api/server/setup/import', file, { 'X-Setup-Token': token },
+      );
+      const n = r.report;
+      setImported(
+        `Imported ${n.projects} project${n.projects === 1 ? '' : 's'}, ${n.tasks} task${n.tasks === 1 ? '' : 's'} and ` +
+          `${n.people} ${n.people === 1 ? 'person' : 'people'}. Now set the owner's email and password: the desktop owner's row becomes yours.`,
+      );
+      setMode('create');
+      setBusy(false);
     } catch (err) {
       setError(errorText(err));
       setBusy(false);
@@ -88,16 +99,17 @@ function StepOwner({ token, onDone }: { token: string; onDone: () => void }) {
   };
   return (
     <Card step={1} title="Who owns this server?" intro="There is one owner. After this, people join by invite only.">
-      <div role="radiogroup" aria-label="How to start" className="seg">
+      {!imported && <div role="radiogroup" aria-label="How to start" className="seg">
         <button type="button" role="radio" aria-checked={mode === 'create'} className={mode === 'create' ? 'on' : ''} onClick={() => setMode('create')}>
           Create the owner
         </button>
         <button type="button" role="radio" aria-checked={mode === 'import'} className={mode === 'import' ? 'on' : ''} onClick={() => setMode('import')}>
           Import a desktop workspace
         </button>
-      </div>
+      </div>}
       {mode === 'create' ? (
         <form onSubmit={create} className="srv-form" aria-label="Create the owner">
+          {imported && <p className="srv-note ok" role="status">{imported}</p>}
           <label className="field">
             <span>Your name</span>
             <input autoFocus required value={name} onChange={(e) => setName(e.target.value)} maxLength={80} autoComplete="name" />

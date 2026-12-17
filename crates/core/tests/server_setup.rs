@@ -236,3 +236,47 @@ fn an_older_desktop_file_is_refused_before_any_upgrade() {
     let snaps = std::fs::read_dir(dir.path().join("snapshots")).unwrap().count();
     assert_eq!(snaps, 0, "no upgrade snapshot was taken");
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_owner_claims_an_imported_workspace_and_skips_step_two() {
+    use crewline_core::service::setup::{SetupInput, setup};
+    use crewline_core::service::{Actor, Via};
+    let s = server();
+    // What the moves slice's import leaves (contract, docs/dev/SLICES.md):
+    // the desktop's workspace, and its owner row without a sign-in.
+    let svc = s.app.service().unwrap();
+    let system = Actor { user_id: None, via: Via::Cli, agent: None };
+    let made = svc
+        .command(&system, None, |w| {
+            setup(
+                w,
+                &SetupInput {
+                    your_name: "Dana Desk".into(),
+                    workspace_name: "Imported Co".into(),
+                    timezone: Some("Europe/Paris".into()),
+                },
+            )
+        })
+        .unwrap();
+    // Still in setup mode: the owner has no password yet.
+    assert_eq!(s.get("/api/server/status", None).await.body["setup"]["required"], json!(true));
+    let r = s
+        .post(
+            "/api/server/setup/owner",
+            None,
+            json!({ "token": s.setup_token(), "name": "Dana Desk", "email": "dana@example.com", "password": PASSWORD }),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
+    // The desktop owner's row became the server owner: one owner, the same id.
+    assert_eq!(r.body["user_id"], json!(made.owner_id));
+    let cookie = r.cookie().unwrap();
+    let st = s.get("/api/server/setup", Some(&cookie)).await;
+    assert_eq!(st.body["setup"]["step"], json!(3), "{:?}", st.body);
+    assert_eq!(st.body["workspace"]["name"], json!("Imported Co"));
+    let c = s.db();
+    let owners: i64 = c.query_row("SELECT count(*) FROM user WHERE role = 'owner'", [], |r| r.get(0)).unwrap();
+    let sign_in: bool =
+        c.query_row("SELECT can_sign_in FROM user WHERE id = ?1", [&made.owner_id], |r| r.get(0)).unwrap();
+    assert_eq!((owners, sign_in), (1, true));
+}
