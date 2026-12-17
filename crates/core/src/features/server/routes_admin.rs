@@ -40,7 +40,9 @@ pub async fn overview(State(app): State<Arc<App>>, Extension(me): Extension<Prin
     .await?;
     let no_2fa: Vec<&str> = users
         .iter()
-        .filter(|u| u.account.can_sign_in && !u.account.disabled && matches!(u.account.role.as_str(), "owner" | "admin"))
+        .filter(|u| {
+            u.account.can_sign_in && !u.account.disabled && matches!(u.account.role.as_str(), "owner" | "admin")
+        })
         .filter(|u| !u.account.two_factor)
         .map(|u| u.account.name.as_str())
         .collect();
@@ -100,7 +102,8 @@ pub async fn set_role(
 ) -> Res {
     runtime(&app)?;
     may_manage(&app, &me, &id).await?;
-    let role = WsRole::parse(&b.role).ok_or_else(|| fail(StatusCode::BAD_REQUEST, "The role is admin, member or guest."))?;
+    let role =
+        WsRole::parse(&b.role).ok_or_else(|| fail(StatusCode::BAD_REQUEST, "The role is admin, member or guest."))?;
     if role >= WsRole::Admin && me.role < WsRole::Owner {
         return Err(fail(StatusCode::FORBIDDEN, "Only the owner can make someone an admin."));
     }
@@ -142,17 +145,22 @@ pub async fn set_project_role(
         .await?
         .filter(|a| !a.deleted)
         .ok_or_else(|| fail(StatusCode::NOT_FOUND, "That person was not found."))?;
-    if WsRole::parse(&acct.role).unwrap_or(WsRole::Guest) >= WsRole::Admin && me.role < WsRole::Owner && acct.id != me.user_id {
+    if WsRole::parse(&acct.role).unwrap_or(WsRole::Guest) >= WsRole::Admin
+        && me.role < WsRole::Owner
+        && acct.id != me.user_id
+    {
         return Err(fail(StatusCode::FORBIDDEN, "Only the owner can change an admin."));
     }
-    let role = match b.role.as_deref() {
-        None | Some("") => None,
-        Some(r) => Some(
-            ProjectRole::parse(r)
-                .ok_or_else(|| fail(StatusCode::BAD_REQUEST, "The project role is lead, editor, commenter or viewer."))?,
-        ),
-    };
-    let pid = crate::api::handlers::project_id(&app, project_id).await.map_err(axum::response::IntoResponse::into_response)?;
+    let role =
+        match b.role.as_deref() {
+            None | Some("") => None,
+            Some(r) => Some(ProjectRole::parse(r).ok_or_else(|| {
+                fail(StatusCode::BAD_REQUEST, "The project role is lead, editor, commenter or viewer.")
+            })?),
+        };
+    let pid = crate::api::handlers::project_id(&app, project_id)
+        .await
+        .map_err(axum::response::IntoResponse::into_response)?;
     run(&app, Some(me.user_id), move |w| service::set_membership(w, &pid, &id, role)).await?;
     Ok(ok(json!({ "ok": true })))
 }
@@ -202,7 +210,11 @@ pub async fn sessions(State(app): State<Arc<App>>, Extension(me): Extension<Prin
 }
 
 /// DELETE /api/admin/sessions/{id}
-pub async fn end_session(State(app): State<Arc<App>>, Extension(me): Extension<Principal>, Path(id): Path<String>) -> Res {
+pub async fn end_session(
+    State(app): State<Arc<App>>,
+    Extension(me): Extension<Principal>,
+    Path(id): Path<String>,
+) -> Res {
     runtime(&app)?;
     let found = run(&app, Some(me.user_id), move |w| service::end_session(w, &id)).await?;
     if !found {
@@ -289,12 +301,14 @@ async fn make_invite(app: &Arc<App>, rt: &Arc<Runtime>, me: &Principal, b: Invit
     if b.send_email
         && let Some(to) = to
     {
-        let (smtp, ws) = read(app, |c| Ok((store::setting(c, mail::SETTING)?, crate::service::query::workspace(c)?))).await?;
+        let (smtp, ws) =
+            read(app, |c| Ok((store::setting(c, mail::SETTING)?, crate::service::query::workspace(c)?))).await?;
         match smtp.and_then(|v| serde_json::from_value::<SmtpSettings>(v).ok()) {
             None => email_error = Some("Email is not configured; copy the link and send it yourself.".to_string()),
             Some(s) => {
                 let pw = rt.secrets().smtp_password;
-                let (subject, body) = mail::invite_text(&ws.map(|w| w.name).unwrap_or_default(), &me.name, &link, &expires[..10]);
+                let (subject, body) =
+                    mail::invite_text(&ws.map(|w| w.name).unwrap_or_default(), &me.name, &link, &expires[..10]);
                 match tokio::task::spawn_blocking(move || mail::send(&s, pw.as_deref(), &to, &subject, &body)).await {
                     Ok(Ok(())) => {
                         emailed = true;
@@ -314,13 +328,21 @@ async fn make_invite(app: &Arc<App>, rt: &Arc<Runtime>, me: &Principal, b: Invit
 
 /// POST /api/admin/invites: a single-use link for about 7 days, sent by
 /// email when asked and email is set up.
-pub async fn create_invite(State(app): State<Arc<App>>, Extension(me): Extension<Principal>, Json(b): Json<InviteBody>) -> Res {
+pub async fn create_invite(
+    State(app): State<Arc<App>>,
+    Extension(me): Extension<Principal>,
+    Json(b): Json<InviteBody>,
+) -> Res {
     let rt = runtime(&app)?;
     make_invite(&app, &rt, &me, b).await
 }
 
 /// POST /api/admin/invites/{id}/revoke
-pub async fn revoke_invite(State(app): State<Arc<App>>, Extension(me): Extension<Principal>, Path(id): Path<String>) -> Res {
+pub async fn revoke_invite(
+    State(app): State<Arc<App>>,
+    Extension(me): Extension<Principal>,
+    Path(id): Path<String>,
+) -> Res {
     runtime(&app)?;
     run(&app, Some(me.user_id), move |w| service::revoke_invite(w, &id)).await?;
     Ok(ok(json!({ "ok": true })))
@@ -328,10 +350,16 @@ pub async fn revoke_invite(State(app): State<Arc<App>>, Extension(me): Extension
 
 /// POST /api/admin/invites/{id}/reissue: withdraws the old link and makes
 /// a new one with the same settings.
-pub async fn reissue_invite(State(app): State<Arc<App>>, Extension(me): Extension<Principal>, Path(id): Path<String>) -> Res {
+pub async fn reissue_invite(
+    State(app): State<Arc<App>>,
+    Extension(me): Extension<Principal>,
+    Path(id): Path<String>,
+) -> Res {
     let rt = runtime(&app)?;
     let i2 = id.clone();
-    let old = read(&app, move |c| store::invite(c, &i2)).await?.ok_or_else(|| fail(StatusCode::NOT_FOUND, "That invite was not found."))?;
+    let old = read(&app, move |c| store::invite(c, &i2))
+        .await?
+        .ok_or_else(|| fail(StatusCode::NOT_FOUND, "That invite was not found."))?;
     if old.used_at.is_some() {
         return Err(fail(StatusCode::CONFLICT, "That invite was already used."));
     }
@@ -386,7 +414,12 @@ pub struct SmtpBody {
 
 /// Saves the email settings (the password to the secrets file), logged
 /// without the password.
-pub async fn save_smtp(app: &Arc<App>, rt: &Arc<Runtime>, me: &Principal, b: SmtpBody) -> Result<(), axum::response::Response> {
+pub async fn save_smtp(
+    app: &Arc<App>,
+    rt: &Arc<Runtime>,
+    me: &Principal,
+    b: SmtpBody,
+) -> Result<(), axum::response::Response> {
     let old: Option<SmtpSettings> =
         read(app, |c| store::setting(c, mail::SETTING)).await?.and_then(|v| serde_json::from_value(v).ok());
     let new = if b.clear {
@@ -414,7 +447,8 @@ pub async fn save_smtp(app: &Arc<App>, rt: &Arc<Runtime>, me: &Principal, b: Smt
         })
         .collect();
     let had_pw = rt.secrets().smtp_password.is_some_and(|p| !p.is_empty());
-    let new_pw: Option<Option<String>> = if b.clear { Some(None) } else { b.password.clone().map(|p| Some(p).filter(|p| !p.is_empty())) };
+    let new_pw: Option<Option<String>> =
+        if b.clear { Some(None) } else { b.password.clone().map(|p| Some(p).filter(|p| !p.is_empty())) };
     if let Some(p) = &new_pw {
         let was = if had_pw { json!("set") } else { Value::Null };
         let now = if p.is_some() { json!(if had_pw { "changed" } else { "set" }) } else { Value::Null };
@@ -443,7 +477,11 @@ pub async fn save_smtp(app: &Arc<App>, rt: &Arc<Runtime>, me: &Principal, b: Smt
 }
 
 /// PUT /api/admin/email
-pub async fn save_email(State(app): State<Arc<App>>, Extension(me): Extension<Principal>, Json(b): Json<SmtpBody>) -> Res {
+pub async fn save_email(
+    State(app): State<Arc<App>>,
+    Extension(me): Extension<Principal>,
+    Json(b): Json<SmtpBody>,
+) -> Res {
     let rt = runtime(&app)?;
     save_smtp(&app, &rt, &me, b).await?;
     Ok(ok(json!({ "ok": true })))
@@ -497,7 +535,13 @@ pub async fn dismiss_restore_notice(State(app): State<Arc<App>>, Extension(me): 
         let had = store::setting(w.tx, "restore_notice")?;
         store::delete_setting(w.tx, "restore_notice")?;
         if let Some(h) = had {
-            w.event("credential", "restore_notice", None, "deleted", &[Change { field: "notice".into(), old: h, new: Value::Null }])?;
+            w.event(
+                "credential",
+                "restore_notice",
+                None,
+                "deleted",
+                &[Change { field: "notice".into(), old: h, new: Value::Null }],
+            )?;
         }
         Ok(())
     })

@@ -45,7 +45,8 @@ pub fn is_server(dir: &Path, file: Option<&Path>) -> bool {
     match file {
         Some(f) => {
             let mut head = [0u8; 16];
-            let is_sqlite = std::fs::File::open(f).and_then(|mut h| h.read(&mut head)).is_ok() && &head[..15] == b"SQLite format 3";
+            let is_sqlite =
+                std::fs::File::open(f).and_then(|mut h| h.read(&mut head)).is_ok() && &head[..15] == b"SQLite format 3";
             let mode = if is_sqlite { mode_of_db(f) } else { manifest_mode(f) };
             mode.as_deref() == Some("server")
         }
@@ -125,7 +126,13 @@ pub fn plan(dir: &Path, source: Source, epoch_above: Option<i64>) -> Result<Plan
         Some(a) => archived_secrets(&a)?,
         None => None,
     };
-    Ok(Planned { epoch: next_epoch(backup_epoch, current_epoch, epoch_above), prepared, backup_epoch, current_epoch, secrets })
+    Ok(Planned {
+        epoch: next_epoch(backup_epoch, current_epoch, epoch_above),
+        prepared,
+        backup_epoch,
+        current_epoch,
+        secrets,
+    })
 }
 
 pub struct Report {

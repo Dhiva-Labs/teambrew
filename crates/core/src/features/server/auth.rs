@@ -57,7 +57,11 @@ pub fn set_cookie(cfg: &ServerConfig, token: &str, max_age_secs: i64) -> String 
 }
 
 pub fn clear_cookie(cfg: &ServerConfig) -> String {
-    format!("{}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0{}", cookie_name(cfg), if cfg.https { "; Secure" } else { "" })
+    format!(
+        "{}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0{}",
+        cookie_name(cfg),
+        if cfg.https { "; Secure" } else { "" }
+    )
 }
 
 /// The session token from the Cookie header, if any.
@@ -123,10 +127,7 @@ pub fn lookup(c: &Connection, token: &str, now: DateTime<Utc>) -> Result<Found> 
     }
     let Some(role) = WsRole::parse(&acct.role) else { return Ok(Found::None) };
     Ok(match s.stage.as_str() {
-        "full" => Found::Full(
-            Principal { user_id: acct.id, name: acct.name, role, session_id: Some(s.id.clone()) },
-            s,
-        ),
+        "full" => Found::Full(Principal { user_id: acct.id, name: acct.name, role, session_id: Some(s.id.clone()) }, s),
         "two_factor" => Found::TwoFactor(s),
         _ => Found::None,
     })

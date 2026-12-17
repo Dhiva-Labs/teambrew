@@ -17,7 +17,9 @@ use chrono::{Duration, Utc};
 use clap::{Args, Subcommand};
 use crewline_core::db::Store;
 use crewline_core::features::server::config::{Input, ServerConfig};
-use crewline_core::features::server::{auth, crypto, open, restore as srestore, serve as sserve, service, setup_link, store};
+use crewline_core::features::server::{
+    auth, crypto, open, restore as srestore, serve as sserve, service, setup_link, store,
+};
 use crewline_core::ops::{self, DataLock};
 use crewline_core::service::{Actor, SERVER_ADMIN, Service, Via};
 
@@ -228,7 +230,9 @@ fn public_url(svc: &Service, given: Option<String>) -> anyhow::Result<ServerConf
             .store()
             .read(|c| store::setting(c, "public_url"))?
             .and_then(|v| v.as_str().map(str::to_string))
-            .ok_or_else(|| anyhow::anyhow!("pass --public-url (or set CREWLINE_PUBLIC_URL): the server has not run yet"))?,
+            .ok_or_else(|| {
+                anyhow::anyhow!("pass --public-url (or set CREWLINE_PUBLIC_URL): the server has not run yet")
+            })?,
     };
     Ok(ServerConfig::from_input(&Input {
         public_url: Some(&url),
@@ -274,13 +278,18 @@ pub fn run(cmd: Cmd) -> anyhow::Result<ExitCode> {
                 if state.completed_at.is_some() {
                     println!("Setup is finished: this server has an owner. Sign in at {}/signin", cfg.public_url);
                 } else {
-                    println!("The owner exists. Sign in at {}/signin to finish setup (step {} of 4).", cfg.public_url, state.step);
+                    println!(
+                        "The owner exists. Sign in at {}/signin to finish setup (step {} of 4).",
+                        cfg.public_url, state.step
+                    );
                 }
                 println!("Lost the owner's password? Run: crewline admin reset-password <email>");
                 return Ok(ExitCode::SUCCESS);
             }
             let token = sserve::setup_token(&d, true)?;
-            println!("Open this link to set up the server (it works once; the part after # never reaches a proxy's logs):");
+            println!(
+                "Open this link to set up the server (it works once; the part after # never reaches a proxy's logs):"
+            );
             println!();
             println!("  {}", sserve::setup_link(&cfg, &token));
             println!();
@@ -336,7 +345,10 @@ fn admin(cmd: AdminCmd) -> anyhow::Result<ExitCode> {
             o.svc.command(&shell_admin(), None, move |w| {
                 service::create_reset_link(w, &acct.id, &h, clear_two_factor, &e2, Some(SERVER_ADMIN))
             })?;
-            println!("A one-time reset link for {email}{}:", if clear_two_factor { " (it also clears two-factor sign-in)" } else { "" });
+            println!(
+                "A one-time reset link for {email}{}:",
+                if clear_two_factor { " (it also clears two-factor sign-in)" } else { "" }
+            );
             println!();
             println!("  {}", cfg.link(&format!("/signin#reset={token}")));
             println!();
@@ -366,7 +378,7 @@ fn admin(cmd: AdminCmd) -> anyhow::Result<ExitCode> {
                 println!("{}", serde_json::to_string_pretty(&users)?);
             } else {
                 let mut out = std::io::stdout().lock();
-                writeln!(out, "{:<28} {:<32} {:<7} {:<9} {:<4} {}", "NAME", "EMAIL", "ROLE", "STATE", "2FA", "SESSIONS")?;
+                writeln!(out, "{:<28} {:<32} {:<7} {:<9} {:<4} SESSIONS", "NAME", "EMAIL", "ROLE", "STATE", "2FA")?;
                 for u in users {
                     let a = &u.account;
                     let state = if a.disabled {
@@ -406,8 +418,10 @@ fn set_disabled(dir: &DataDirArg, email: &str, disabled: bool) -> anyhow::Result
         .svc
         .store()
         .read(move |c| {
-            c.query_row("SELECT id FROM user WHERE lower(email) = lower(?1) AND deleted_at IS NULL", [&e], |r| r.get::<_, String>(0))
-                .map_err(Into::into)
+            c.query_row("SELECT id FROM user WHERE lower(email) = lower(?1) AND deleted_at IS NULL", [&e], |r| {
+                r.get::<_, String>(0)
+            })
+            .map_err(Into::into)
         })
         .map_err(|_| anyhow::anyhow!("nobody here has the email {email}"))?;
     let n = o.svc.command(&shell_admin(), None, move |w| service::set_disabled(w, &acct, disabled))?;
@@ -427,7 +441,13 @@ pub fn is_server_restore(dir: &Path, file: Option<&Path>) -> bool {
 /// `crewline restore` on a team server (plan, 9.6). The server must be
 /// stopped: in compose, `docker compose stop crewline`, then `docker compose
 /// run --rm crewline crewline restore ...`, then start it again.
-pub fn restore(dir: &Path, file: Option<PathBuf>, pre_upgrade: bool, yes: bool, a: RestoreArgs) -> anyhow::Result<ExitCode> {
+pub fn restore(
+    dir: &Path,
+    file: Option<PathBuf>,
+    pre_upgrade: bool,
+    yes: bool,
+    a: RestoreArgs,
+) -> anyhow::Result<ExitCode> {
     let lock = DataLock::try_acquire(dir).map_err(|_| {
         anyhow::anyhow!(
             "the server is running with this data folder. Stop it first (compose: `docker compose stop crewline`, \

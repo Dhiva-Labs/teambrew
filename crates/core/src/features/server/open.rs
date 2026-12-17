@@ -98,8 +98,8 @@ pub const PENDING_FILE: &str = "restore-pending.json";
 fn apply_pending_epoch(dir: &Path, conn: &rusqlite::Connection) -> Result<()> {
     let p = dir.join(PENDING_FILE);
     let Ok(bytes) = std::fs::read(&p) else { return Ok(()) };
-    let pending: PendingRestore = serde_json::from_slice(&bytes)
-        .map_err(|e| Error::Refused(format!("{} is not readable: {e}", p.display())))?;
+    let pending: PendingRestore =
+        serde_json::from_slice(&bytes).map_err(|e| Error::Refused(format!("{} is not readable: {e}", p.display())))?;
     let cur = store::epoch(conn)?;
     // Never lower: a second start after a crash applies the same values.
     if pending.epoch.counter >= cur.counter {

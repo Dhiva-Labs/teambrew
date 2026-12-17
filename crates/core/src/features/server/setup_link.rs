@@ -29,7 +29,9 @@ impl Certificate {
     pub fn describe(&self) -> &'static str {
         match self {
             Certificate::PubliclyTrusted => "publicly trusted",
-            Certificate::CaddyInternal => "from Caddy's internal CA (not publicly trusted: each device must trust Caddy's root)",
+            Certificate::CaddyInternal => {
+                "from Caddy's internal CA (not publicly trusted: each device must trust Caddy's root)"
+            }
             Certificate::NotPubliclyTrusted => "not publicly trusted (browsers will warn)",
             Certificate::PlainHttp => "none: plain http",
         }
@@ -87,7 +89,9 @@ fn request(u: &url::Url) -> String {
         Some(p) => format!("{}:{p}", u.host_str().unwrap_or("")),
         None => u.host_str().unwrap_or("").to_string(),
     };
-    format!("GET /healthz HTTP/1.1\r\nHost: {authority}\r\nConnection: close\r\nUser-Agent: crewline-setup-link\r\n\r\n")
+    format!(
+        "GET /healthz HTTP/1.1\r\nHost: {authority}\r\nConnection: close\r\nUser-Agent: crewline-setup-link\r\n\r\n"
+    )
 }
 
 fn status_ok(buf: &[u8]) -> Result<(), String> {
@@ -101,7 +105,8 @@ fn status_ok(buf: &[u8]) -> Result<(), String> {
 }
 
 fn http_get(addr: SocketAddr, u: &url::Url) -> Result<(), String> {
-    let mut s = TcpStream::connect_timeout(&addr, Duration::from_secs(5)).map_err(|e| format!("could not connect to {addr}: {e}"))?;
+    let mut s = TcpStream::connect_timeout(&addr, Duration::from_secs(5))
+        .map_err(|e| format!("could not connect to {addr}: {e}"))?;
     s.set_read_timeout(Some(Duration::from_secs(5))).ok();
     s.write_all(request(u).as_bytes()).map_err(|e| e.to_string())?;
     let mut buf = Vec::new();

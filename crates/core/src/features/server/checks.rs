@@ -57,7 +57,10 @@ pub fn proxy_item(seen: Option<&Seen>, https: bool) -> Item {
         Some(s) => item(
             "Proxy headers",
             "ok",
-            format!("No proxy in front; clients connect directly ({}).", s.client.map(|p| p.to_string()).unwrap_or_default()),
+            format!(
+                "No proxy in front; clients connect directly ({}).",
+                s.client.map(|p| p.to_string()).unwrap_or_default()
+            ),
         ),
     }
 }
@@ -94,12 +97,16 @@ pub fn setup_checks(rt: &Runtime, dir: &Path, request_host: &str) -> Vec<Item> {
     out.push(if cfg.https {
         let r = setup_link::check(&cfg.public_url);
         match r.reached {
-            Ok(setup_link::Certificate::PubliclyTrusted) => item("HTTPS", "ok", "HTTPS is on, with a publicly trusted certificate."),
+            Ok(setup_link::Certificate::PubliclyTrusted) => {
+                item("HTTPS", "ok", "HTTPS is on, with a publicly trusted certificate.")
+            }
             Ok(kind) => item("HTTPS", "warn", format!("HTTPS is on; the certificate is {}.", kind.describe())),
             Err(e) => item(
                 "HTTPS",
                 "warn",
-                format!("HTTPS is on, but this server could not reach its own address to look at the certificate ({e})."),
+                format!(
+                    "HTTPS is on, but this server could not reach its own address to look at the certificate ({e})."
+                ),
             ),
         }
     } else if cfg.insecure() {
@@ -156,7 +163,13 @@ pub fn doctor(dir: &Path) -> Vec<Check> {
             let client = v["client"].as_str().unwrap_or("unknown");
             let peer = v["peer"].as_str().unwrap_or("unknown");
             let (lvl, detail) = if fwd && via {
-                ("ok", format!("the last client was {client}, forwarded by the trusted proxy {peer} (at {})", v["at"].as_str().unwrap_or("")))
+                (
+                    "ok",
+                    format!(
+                        "the last client was {client}, forwarded by the trusted proxy {peer} (at {})",
+                        v["at"].as_str().unwrap_or("")
+                    ),
+                )
             } else if fwd {
                 ("warn", format!("a proxy at {peer} sends X-Forwarded-For but is not trusted; clients show as {peer}"))
             } else {
@@ -196,7 +209,9 @@ pub fn doctor(dir: &Path) -> Vec<Check> {
                 detail: format!("{} ({mode:o})", super::secrets::path(dir).display()),
             }
         }
-        Err(_) => Check { name: "secrets file", level: Level::Warn, detail: "none yet; the server makes it at start".into() },
+        Err(_) => {
+            Check { name: "secrets file", level: Level::Warn, detail: "none yet; the server makes it at start".into() }
+        }
     });
     out
 }

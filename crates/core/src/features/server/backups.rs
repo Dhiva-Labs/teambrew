@@ -72,9 +72,11 @@ pub fn run_once(app: &App) -> crate::Result<backup::BackupReport> {
         let _ = svc.store().write(|tx| {
             match &res {
                 Ok(_) => store::delete_setting(tx, "backup_error")?,
-                Err(e) => {
-                    store::set_setting(tx, "backup_error", &json!({ "at": crate::clock::now(), "error": e.to_string() }))?
-                }
+                Err(e) => store::set_setting(
+                    tx,
+                    "backup_error",
+                    &json!({ "at": crate::clock::now(), "error": e.to_string() }),
+                )?,
             }
             Ok(())
         });

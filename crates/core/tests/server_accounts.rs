@@ -1,0 +1,382 @@
+//! Accounts on a team server (plan, sections 8 and 10): sign-in and the
+//! limiter, sessions stored only as hashes, two-factor with recovery codes,
+//! invites, reset links, disabling, and the guard's Host, Origin and CSRF
+//! checks.
+
+mod server_util;
+
+use axum::http::{Method, StatusCode};
+use serde_json::json;
+use server_util::*;
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn sign_in_sessions_and_sign_out() {
+    let s = server();
+    let owner = s.owner().await;
+    let r = s.signin("asha@example.com", "wrong password here").await;
+    assert_eq!(r.status, StatusCode::UNAUTHORIZED);
+    assert_eq!(r.error(), "That email and password don't match.");
+    let r = s.signin("nobody@example.com", PASSWORD).await;
+    assert_eq!(r.error(), "That email and password don't match.");
+    let r = s.signin("ASHA@example.com", PASSWORD).await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
+    assert_eq!(r.body["two_factor_required"], json!(false));
+    let set = r.headers.get("set-cookie").unwrap().to_str().unwrap().to_string();
+    assert!(set.contains("HttpOnly") && set.contains("SameSite=Strict") && set.contains("Path=/"), "{set}");
+    let laptop = r.cookie().unwrap();
+    // Two devices, two sessions; the database holds only hashes.
+    let mine = s.get("/api/auth/sessions", Some(&laptop)).await;
+    assert_eq!(mine.body.as_array().unwrap().len(), 2);
+    let raw: Vec<String> = {
+        let c = s.db();
+        let mut st = c.prepare("SELECT token_hash FROM session").unwrap();
+        st.query_map([], |r| r.get(0)).unwrap().map(Result::unwrap).collect()
+    };
+    for t in [&owner, &laptop] {
+        assert!(!raw.contains(t));
+        assert!(raw.contains(&crewline_core::features::server::crypto::sha256_hex(t)));
+    }
+    // /api/state names the signed-in person.
+    let st = s.get("/api/state", Some(&laptop)).await;
+    assert_eq!(st.body["me"]["name"], json!("Asha Rao"));
+    let r = s.post("/api/auth/signout", Some(&laptop), json!({})).await;
+    assert_eq!(r.status, StatusCode::OK);
+    assert_eq!(s.get("/api/state", Some(&laptop)).await.status, StatusCode::UNAUTHORIZED);
+    assert_eq!(s.get("/api/state", Some(&owner)).await.status, StatusCode::OK);
+    assert_eq!(s.get("/api/state", None).await.status, StatusCode::UNAUTHORIZED);
+    // Sign out everywhere.
+    let r = s.post("/api/auth/signout-everywhere", Some(&owner), json!({})).await;
+    assert_eq!(r.status, StatusCode::OK);
+    assert_eq!(s.get("/api/state", Some(&owner)).await.status, StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_limiter_stops_guessing() {
+    let s = server();
+    s.owner().await;
+    let mut last = StatusCode::OK;
+    for _ in 0..12 {
+        last = s.signin("asha@example.com", "not the password!").await.status;
+    }
+    assert_eq!(last, StatusCode::TOO_MANY_REQUESTS);
+    // Even the right password waits now.
+    let r = s.signin("asha@example.com", PASSWORD).await;
+    assert_eq!(r.status, StatusCode::TOO_MANY_REQUESTS);
+    assert!(r.error().starts_with("Too many attempts"), "{}", r.error());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn two_factor_with_recovery_codes() {
+    let s = server();
+    let owner = s.owner().await;
+    assert_eq!(s.me(&owner).await["two_factor_prompt"], json!(true));
+    let setup = s.post("/api/auth/two-factor/setup", Some(&owner), json!({})).await;
+    assert_eq!(setup.status, StatusCode::OK);
+    let secret = setup.body["secret"].as_str().unwrap().to_string();
+    assert!(setup.body["uri"].as_str().unwrap().starts_with("otpauth://totp/"));
+    let r = s.post("/api/auth/two-factor/enable", Some(&owner), json!({ "code": "000000" })).await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST);
+    let r = s.post("/api/auth/two-factor/enable", Some(&owner), json!({ "code": totp_now(&secret) })).await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
+    let codes: Vec<String> =
+        r.body["recovery_codes"].as_array().unwrap().iter().map(|c| c.as_str().unwrap().into()).collect();
+    assert_eq!(codes.len(), 10);
+    assert_eq!(s.me(&owner).await["two_factor_prompt"], json!(false));
+    // The secret is stored encrypted, never as given.
+    let stored: String = s.db().query_row("SELECT totp_secret FROM credential", [], |r| r.get(0)).unwrap();
+    assert!(stored.starts_with("v1:") && !stored.contains(&secret));
+
+    // Sign in: the password gives a session waiting for the code.
+    let r = s.signin("asha@example.com", PASSWORD).await;
+    assert_eq!(r.body["two_factor_required"], json!(true));
+    let pending = r.cookie().unwrap();
+    assert_eq!(s.get("/api/state", Some(&pending)).await.status, StatusCode::UNAUTHORIZED);
+    let r = s.post("/api/auth/two-factor", Some(&pending), json!({ "code": "123456" })).await;
+    assert_eq!(r.status, StatusCode::UNAUTHORIZED);
+    // The code just used to enable is spent; wait-free check with a recovery code.
+    let r = s.post("/api/auth/two-factor", Some(&pending), json!({ "code": codes[0].to_uppercase() })).await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
+    assert_eq!(s.get("/api/state", Some(&pending)).await.status, StatusCode::OK);
+    // A recovery code works once.
+    let again = s.signin("asha@example.com", PASSWORD).await.cookie().unwrap();
+    let r = s.post("/api/auth/two-factor", Some(&again), json!({ "code": codes[0] })).await;
+    assert_eq!(r.status, StatusCode::UNAUTHORIZED);
+    let r = s.post("/api/auth/two-factor", Some(&again), json!({ "code": codes[1] })).await;
+    assert_eq!(r.status, StatusCode::OK);
+    // Turning it off needs the password.
+    let r = s.post("/api/auth/two-factor/disable", Some(&owner), json!({ "password": "wrong wrong wrong" })).await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN);
+    let r = s.post("/api/auth/two-factor/disable", Some(&owner), json!({ "password": PASSWORD })).await;
+    assert_eq!(r.status, StatusCode::OK);
+    assert_eq!(s.signin("asha@example.com", PASSWORD).await.body["two_factor_required"], json!(false));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_invite_works_once_and_not_after_it_expires_or_is_revoked() {
+    let s = server();
+    let owner = s.owner().await;
+    let token = s.invite(&owner, json!({ "role": "member", "email": "ben@example.com" })).await;
+    let r = s.post("/api/auth/invite/check", None, json!({ "token": token })).await;
+    assert_eq!(r.status, StatusCode::OK);
+    assert_eq!(r.body["role"], json!("member"));
+    assert_eq!(r.body["email"], json!("ben@example.com"));
+    let accept = json!({ "token": token, "name": "Ben", "email": "ben@example.com", "password": PASSWORD });
+    let r = s.post("/api/auth/invite/accept", None, accept.clone()).await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
+    let ben = r.cookie().unwrap();
+    assert_eq!(s.me(&ben).await["user"]["role"], json!("member"));
+    // Used: refused, and nobody new was made.
+    let r = s
+        .post(
+            "/api/auth/invite/accept",
+            None,
+            json!({ "token": token, "name": "Eve", "email": "eve@example.com", "password": PASSWORD }),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::CONFLICT);
+    assert!(r.error().contains("already used"), "{}", r.error());
+    assert_eq!(s.post("/api/auth/invite/check", None, json!({ "token": token })).await.status, StatusCode::GONE);
+
+    // Expired.
+    let t2 = s.invite(&owner, json!({ "role": "member" })).await;
+    s.db().execute("UPDATE invite SET expires_at = '2000-01-01T00:00:00.000Z' WHERE used_at IS NULL", []).unwrap();
+    let r = s
+        .post(
+            "/api/auth/invite/accept",
+            None,
+            json!({ "token": t2, "name": "Cy", "email": "cy@example.com", "password": PASSWORD }),
+        )
+        .await;
+    assert!(r.error().contains("expired"), "{}", r.error());
+
+    // Revoked.
+    let r = s.post("/api/admin/invites", Some(&owner), json!({ "role": "guest" })).await;
+    let id = r.body["invite"]["id"].as_str().unwrap().to_string();
+    let t3 = r.body["link"].as_str().unwrap().split("#invite=").nth(1).unwrap().to_string();
+    assert_eq!(
+        s.post(&format!("/api/admin/invites/{id}/revoke"), Some(&owner), json!({})).await.status,
+        StatusCode::OK
+    );
+    let r = s
+        .post(
+            "/api/auth/invite/accept",
+            None,
+            json!({ "token": t3, "name": "Di", "email": "di@example.com", "password": PASSWORD }),
+        )
+        .await;
+    assert!(r.error().contains("withdrawn"), "{}", r.error());
+    // A wrong token is just not found.
+    let r = s.post("/api/auth/invite/check", None, json!({ "token": "x".repeat(43) })).await;
+    assert_eq!(r.status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_invite_can_claim_a_person_without_sign_in() {
+    let s = server();
+    let owner = s.owner().await;
+    // A person without sign-in, as the team slice or an import makes them.
+    let ws: String = s.db().query_row("SELECT id FROM workspace", [], |r| r.get(0)).unwrap();
+    s.db()
+        .execute(
+            "INSERT INTO user (id, workspace_id, name, colour, role, can_sign_in, created_at, updated_at)
+             VALUES ('p-1', ?1, 'Priya', '#CFE0D8', 'member', 0, '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')",
+            [ws],
+        )
+        .unwrap();
+    let token = s.invite(&owner, json!({ "role": "member", "claims_user_id": "p-1" })).await;
+    let r = s.post("/api/auth/invite/check", None, json!({ "token": token })).await;
+    assert_eq!(r.body["claims"], json!("Priya"));
+    let r = s
+        .post(
+            "/api/auth/invite/accept",
+            None,
+            json!({ "token": token, "name": "Priya N", "email": "priya@example.com", "password": PASSWORD }),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
+    assert_eq!(r.body["user_id"], json!("p-1"));
+    let (n, can): (i64, i64) = s
+        .db()
+        .query_row("SELECT count(*), max(can_sign_in) FROM user WHERE name LIKE 'Priya%'", [], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })
+        .unwrap();
+    assert_eq!((n, can), (1, 1));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_reset_link_works_once() {
+    let s = server();
+    let owner = s.owner().await;
+    let ben = s.join(&owner, "ben@example.com", "member", json!([])).await;
+    let ben_id = s.me(&ben).await["user"]["id"].as_str().unwrap().to_string();
+    let r = s.post(&format!("/api/admin/users/{ben_id}/reset-link"), Some(&owner), json!({})).await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
+    let token = r.body["link"].as_str().unwrap().split("#reset=").nth(1).unwrap().to_string();
+    let r = s.post("/api/auth/reset/check", None, json!({ "token": token })).await;
+    assert_eq!(r.body["email"], json!("ben@example.com"));
+    let r = s.post("/api/auth/reset/accept", None, json!({ "token": token, "password": "a brand new password" })).await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
+    // Old sessions ended; the old password is gone; the new one works.
+    assert_eq!(s.get("/api/state", Some(&ben)).await.status, StatusCode::UNAUTHORIZED);
+    assert_eq!(s.signin("ben@example.com", PASSWORD).await.status, StatusCode::UNAUTHORIZED);
+    assert_eq!(s.signin("ben@example.com", "a brand new password").await.status, StatusCode::OK);
+    let r = s.post("/api/auth/reset/accept", None, json!({ "token": token, "password": "yet another password" })).await;
+    assert_eq!(r.status, StatusCode::CONFLICT);
+    assert!(r.error().contains("already used"));
+    // Nobody makes a reset link for the owner from the web.
+    let owner_id = s.me(&owner).await["user"]["id"].as_str().unwrap().to_string();
+    let admin = s.join(&owner, "ada@example.com", "admin", json!([])).await;
+    let r = s.post(&format!("/api/admin/users/{owner_id}/reset-link"), Some(&admin), json!({})).await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_disabled_member_is_out_at_once_and_back_when_enabled() {
+    let s = server();
+    let owner = s.owner().await;
+    let ben = s.join(&owner, "ben@example.com", "member", json!([])).await;
+    let id = s.me(&ben).await["user"]["id"].as_str().unwrap().to_string();
+    assert_eq!(s.get("/api/projects", Some(&ben)).await.status, StatusCode::OK);
+    let r = s.post(&format!("/api/admin/users/{id}/disable"), Some(&owner), json!({})).await;
+    assert_eq!(r.status, StatusCode::OK);
+    assert_eq!(r.body["sessions_ended"], json!(1));
+    assert_eq!(s.get("/api/projects", Some(&ben)).await.status, StatusCode::UNAUTHORIZED);
+    let r = s.signin("ben@example.com", PASSWORD).await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN);
+    assert!(r.error().contains("disabled"));
+    let r = s.post(&format!("/api/admin/users/{id}/enable"), Some(&owner), json!({})).await;
+    assert_eq!(r.status, StatusCode::OK);
+    let r = s.signin("ben@example.com", PASSWORD).await;
+    assert_eq!(r.status, StatusCode::OK);
+    assert_eq!(s.get("/api/projects", Some(&r.cookie().unwrap())).await.status, StatusCode::OK);
+    // A disable from the shell (another process) takes effect at once too:
+    // sessions are checked against the database on every request.
+    let fresh = s.signin("ben@example.com", PASSWORD).await.cookie().unwrap();
+    s.db().execute("UPDATE user SET disabled = 1 WHERE id = ?1", [&id]).unwrap();
+    assert_eq!(s.get("/api/projects", Some(&fresh)).await.status, StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_guard_checks_host_origin_and_the_desktop_secret() {
+    let s = server();
+    let owner = s.owner().await;
+    let o = |cookie: Option<&str>| Opts { cookie: cookie.map(str::to_string), ..Default::default() };
+    // DNS rebinding: another Host is refused.
+    let r = s
+        .send(Method::GET, "/api/state", None, &Opts { host: Some("evil.example:47101".into()), ..o(Some(&owner)) })
+        .await;
+    assert_eq!(r.status, StatusCode::MISDIRECTED_REQUEST);
+    // CSRF: a write with the cookie and no Origin, or another Origin.
+    let body = Some(json!({ "name": "X", "key": "XX" }));
+    let r = s.send(Method::POST, "/api/projects", body.clone(), &Opts { origin: Some(None), ..o(Some(&owner)) }).await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN);
+    assert_eq!(r.error(), "Missing Origin.");
+    let r = s
+        .send(
+            Method::POST,
+            "/api/projects",
+            body.clone(),
+            &Opts { origin: Some(Some("https://evil.example".into())), ..o(Some(&owner)) },
+        )
+        .await;
+    assert_eq!(r.error(), "Wrong Origin.");
+    let r = s
+        .send(
+            Method::POST,
+            "/api/projects",
+            body.clone(),
+            &Opts { headers: vec![("sec-fetch-site".into(), "cross-site".into())], ..o(Some(&owner)) },
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN);
+    // The desktop's launch secret is never accepted here.
+    let r = s
+        .send(
+            Method::GET,
+            "/api/state",
+            None,
+            &Opts { headers: vec![("x-crewline-launch".into(), "0".repeat(64))], ..o(Some(&owner)) },
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST);
+    // Security headers on every answer.
+    let r = s.get("/api/state", Some(&owner)).await;
+    for h in ["content-security-policy", "x-frame-options", "x-content-type-options", "referrer-policy"] {
+        assert!(r.headers.contains_key(h), "{h}");
+    }
+    assert_eq!(r.headers.get("cache-control").unwrap(), "no-store");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn forwarded_addresses_count_only_from_trusted_proxies() {
+    use crewline_core::features::server::config::{Input, ServerConfig};
+    let cfg = ServerConfig::from_input(&Input {
+        public_url: Some("https://plan.example.com"),
+        bind: None,
+        trusted_proxies: Some("172.30.157.10"),
+        allow_insecure_http: false,
+        backup_hour: None,
+    })
+    .unwrap();
+    let s = server_with(cfg);
+    let token = s.setup_token();
+    let via = |peer: &str, xff: &str| Opts {
+        peer: Some(format!("{peer}:4000").parse().unwrap()),
+        headers: vec![("x-forwarded-for".into(), xff.into())],
+        ..Default::default()
+    };
+    let body = json!({ "token": token, "name": "Asha", "email": "asha@example.com", "password": PASSWORD });
+    let r = s.send(Method::POST, "/api/server/setup/owner", Some(body), &via("172.30.157.10", "198.51.100.7")).await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
+    let set = r.headers.get("set-cookie").unwrap().to_str().unwrap();
+    assert!(set.starts_with("__Host-crewline=") && set.contains("Secure"), "{set}");
+    assert_eq!(r.headers.get("strict-transport-security").unwrap(), "max-age=31536000");
+    let ip: String = s.db().query_row("SELECT ip FROM session", [], |r| r.get(0)).unwrap();
+    assert_eq!(ip, "198.51.100.7");
+    // From anyone else, the header is ignored.
+    let r = s
+        .send(
+            Method::POST,
+            "/api/auth/signin",
+            Some(json!({ "email": "asha@example.com", "password": PASSWORD })),
+            &via("203.0.113.5", "1.2.3.4"),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK);
+    let ips: Vec<String> = {
+        let c = s.db();
+        let mut st = c.prepare("SELECT ip FROM session ORDER BY created_at").unwrap();
+        st.query_map([], |r| r.get(0)).unwrap().map(Result::unwrap).collect()
+    };
+    assert_eq!(ips[1], "203.0.113.5");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn admins_change_members_but_only_the_owner_changes_admins() {
+    let s = server();
+    let owner = s.owner().await;
+    let admin = s.join(&owner, "ada@example.com", "admin", json!([])).await;
+    let ben = s.join(&owner, "ben@example.com", "member", json!([])).await;
+    let ben_id = s.me(&ben).await["user"]["id"].as_str().unwrap().to_string();
+    let admin_id = s.me(&admin).await["user"]["id"].as_str().unwrap().to_string();
+    let r = s
+        .call(Method::PATCH, &format!("/api/admin/users/{ben_id}"), Some(&admin), Some(json!({ "role": "guest" })))
+        .await;
+    assert_eq!(r.status, StatusCode::OK);
+    let r = s
+        .call(Method::PATCH, &format!("/api/admin/users/{ben_id}"), Some(&admin), Some(json!({ "role": "admin" })))
+        .await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN);
+    let r = s.post(&format!("/api/admin/users/{admin_id}/disable"), Some(&admin), json!({})).await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN);
+    let r = s
+        .call(Method::PATCH, &format!("/api/admin/users/{admin_id}"), Some(&owner), Some(json!({ "role": "member" })))
+        .await;
+    assert_eq!(r.status, StatusCode::OK);
+    // Members don't reach the admin pages at all.
+    assert_eq!(s.get("/api/admin/users", Some(&ben)).await.status, StatusCode::FORBIDDEN);
+    let list = s.get("/api/admin/users", Some(&owner)).await;
+    assert_eq!(list.body.as_array().unwrap().len(), 3);
+    assert!(list.body.to_string().find("password").is_none());
+}

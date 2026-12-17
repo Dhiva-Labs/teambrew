@@ -71,23 +71,18 @@ pub struct SetupState {
 pub fn setup_state(c: &Connection) -> Result<SetupState> {
     let (step, completed_at): (i64, Option<String>) =
         c.query_row("SELECT setup_step, setup_completed_at FROM instance LIMIT 1", [], |r| Ok((r.get(0)?, r.get(1)?)))?;
-    Ok(SetupState {
-        owner_ready: owner_ready(c)?,
-        step: if completed_at.is_some() { 5 } else { step },
-        completed_at,
-    })
+    Ok(SetupState { owner_ready: owner_ready(c)?, step: if completed_at.is_some() { 5 } else { step }, completed_at })
 }
 
 pub fn owner_ready(c: &Connection) -> Result<bool> {
-    Ok(c
-        .query_row(
-            "SELECT 1 FROM user u JOIN credential k ON k.user_id = u.id
+    Ok(c.query_row(
+        "SELECT 1 FROM user u JOIN credential k ON k.user_id = u.id
              WHERE u.role = 'owner' AND u.deleted_at IS NULL AND k.password_hash IS NOT NULL LIMIT 1",
-            [],
-            |_| Ok(()),
-        )
-        .optional()?
-        .is_some())
+        [],
+        |_| Ok(()),
+    )
+    .optional()?
+    .is_some())
 }
 
 // --- People ---
@@ -132,26 +127,24 @@ pub fn account(c: &Connection, id: &str) -> Result<Option<Account>> {
 
 /// The person who signs in with `email` (compared without case).
 pub fn account_by_email(c: &Connection, email: &str) -> Result<Option<Account>> {
-    Ok(c
-        .query_row(
-            &format!("{ACCOUNT_SQL} WHERE lower(u.email) = lower(?1) AND u.can_sign_in = 1 AND u.deleted_at IS NULL"),
-            [email.trim()],
-            account_row,
-        )
-        .optional()?)
+    Ok(c.query_row(
+        &format!("{ACCOUNT_SQL} WHERE lower(u.email) = lower(?1) AND u.can_sign_in = 1 AND u.deleted_at IS NULL"),
+        [email.trim()],
+        account_row,
+    )
+    .optional()?)
 }
 
 /// Is `email` taken by someone who signs in (other than `except`)?
 pub fn email_taken(c: &Connection, email: &str, except: Option<&str>) -> Result<bool> {
-    Ok(c
-        .query_row(
-            "SELECT 1 FROM user WHERE lower(email) = lower(?1) AND can_sign_in = 1 AND deleted_at IS NULL
+    Ok(c.query_row(
+        "SELECT 1 FROM user WHERE lower(email) = lower(?1) AND can_sign_in = 1 AND deleted_at IS NULL
                AND id IS NOT ?2 LIMIT 1",
-            rusqlite::params![email.trim(), except],
-            |_| Ok(()),
-        )
-        .optional()?
-        .is_some())
+        rusqlite::params![email.trim(), except],
+        |_| Ok(()),
+    )
+    .optional()?
+    .is_some())
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -200,13 +193,12 @@ pub fn memberships(c: &Connection, user_id: &str) -> Result<Vec<Member>> {
 
 /// The membership row of a person in a project, deleted or not.
 pub fn membership_row(c: &Connection, project_id: &str, user_id: &str) -> Result<Option<(String, String, bool)>> {
-    Ok(c
-        .query_row(
-            "SELECT id, role, deleted_at IS NOT NULL FROM membership WHERE project_id = ?1 AND user_id = ?2",
-            [project_id, user_id],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-        )
-        .optional()?)
+    Ok(c.query_row(
+        "SELECT id, role, deleted_at IS NOT NULL FROM membership WHERE project_id = ?1 AND user_id = ?2",
+        [project_id, user_id],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+    )
+    .optional()?)
 }
 
 /// Owners and admins who are not disabled.
@@ -233,7 +225,8 @@ pub struct SessionRow {
     pub expires_at: String,
 }
 
-const SESSION_SQL: &str = "SELECT s.id, s.user_id, u.name, s.stage, s.device, s.ip, s.created_at, s.last_seen_at, s.expires_at
+const SESSION_SQL: &str =
+    "SELECT s.id, s.user_id, u.name, s.stage, s.device, s.ip, s.created_at, s.last_seen_at, s.expires_at
   FROM session s JOIN user u ON u.id = s.user_id";
 
 fn session_row(r: &Row<'_>) -> rusqlite::Result<SessionRow> {
@@ -289,7 +282,8 @@ pub struct InviteRow {
     pub revoked_at: Option<String>,
 }
 
-const INVITE_SQL: &str = "SELECT i.id, i.role, i.projects, i.claims_user_id, cu.name, i.email, i.name, i.created_by, cb.name,
+const INVITE_SQL: &str =
+    "SELECT i.id, i.role, i.projects, i.claims_user_id, cu.name, i.email, i.name, i.created_by, cb.name,
     i.created_at, i.expires_at, i.emailed_at, i.used_at, i.used_by, i.revoked_at
   FROM invite i LEFT JOIN user cu ON cu.id = i.claims_user_id LEFT JOIN user cb ON cb.id = i.created_by";
 
@@ -367,8 +361,10 @@ pub struct TwoFactor {
     pub recovery: Vec<String>,
 }
 
+type TwoFactorRow = (Option<String>, Option<String>, Option<i64>, String);
+
 pub fn two_factor(c: &Connection, user_id: &str) -> Result<TwoFactor> {
-    let row: Option<(Option<String>, Option<String>, Option<i64>, String)> = c
+    let row: Option<TwoFactorRow> = c
         .query_row(
             "SELECT CASE WHEN totp_enabled_at IS NOT NULL THEN totp_secret END, totp_pending, totp_last_step, recovery_codes
              FROM credential WHERE user_id = ?1",

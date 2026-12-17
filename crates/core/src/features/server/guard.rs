@@ -84,7 +84,14 @@ pub async fn check(State(app): State<Arc<App>>, req: Request<Body>, next: Next) 
     res
 }
 
-async fn guarded(app: Arc<App>, rt: Arc<Runtime>, mut req: Request<Body>, next: Next, path: &str, method: &Method) -> Response {
+async fn guarded(
+    app: Arc<App>,
+    rt: Arc<Runtime>,
+    mut req: Request<Body>,
+    next: Next,
+    path: &str,
+    method: &Method,
+) -> Response {
     let cfg = &rt.cfg;
     if path == "/healthz" {
         return next.run(req).await;
@@ -95,7 +102,10 @@ async fn guarded(app: Arc<App>, rt: Arc<Runtime>, mut req: Request<Body>, next: 
         return refuse(StatusCode::MISDIRECTED_REQUEST, &format!("This server answers only at {}.", cfg.public_url));
     }
     if headers.contains_key(crate::api::guard::SECRET_HEADER) {
-        return refuse(StatusCode::BAD_REQUEST, "This is a team server; the desktop window's secret is not accepted here.");
+        return refuse(
+            StatusCode::BAD_REQUEST,
+            "This is a team server; the desktop window's secret is not accepted here.",
+        );
     }
 
     // Who is calling: the peer, or the client a trusted proxy names.
@@ -169,6 +179,10 @@ async fn guarded(app: Arc<App>, rt: Arc<Runtime>, mut req: Request<Body>, next: 
             Ok(false) => {}
             Err(_) => return refuse(StatusCode::SERVICE_UNAVAILABLE, "The workspace could not be read."),
         }
+    }
+    // Step 1's routes close for good once an owner exists.
+    if rt.owner_ready_cached() && matches!(path, "/api/server/setup/owner" | "/api/server/setup/import") {
+        return refuse(StatusCode::FORBIDDEN, "This server already has an owner; setup's first step is closed.");
     }
     if open {
         return next.run(req).await;
@@ -246,7 +260,14 @@ async fn guarded(app: Arc<App>, rt: Arc<Runtime>, mut req: Request<Body>, next: 
 /// Answers the core's whole-workspace reads as a team server should: the
 /// signed-in person as `me`, the server's address as where it is kept, and
 /// a guest's project list cut to their projects.
-async fn shape_response(app: &Arc<App>, rt: &Runtime, who: &Principal, method: &Method, path: &str, res: Response) -> Response {
+async fn shape_response(
+    app: &Arc<App>,
+    rt: &Runtime,
+    who: &Principal,
+    method: &Method,
+    path: &str,
+    res: Response,
+) -> Response {
     let state = *method == Method::GET && path == "/api/state";
     let projects = *method == Method::GET && path == "/api/projects" && who.role == WsRole::Guest;
     if !(state || projects) || !res.status().is_success() {
@@ -278,9 +299,7 @@ async fn shape_response(app: &Arc<App>, rt: &Runtime, who: &Principal, method: &
             v["data_dir"] = json!("");
         }
     }
-    if projects
-        && let (Some(ids), Some(arr)) = (visible, v.as_array_mut())
-    {
+    if projects && let (Some(ids), Some(arr)) = (visible, v.as_array_mut()) {
         arr.retain(|p| p.get("id").and_then(Value::as_str).is_some_and(|id| ids.iter().any(|i| i == id)));
     }
     let mut res = (parts.status, Json(v)).into_response();

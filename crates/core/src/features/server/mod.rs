@@ -86,10 +86,7 @@ pub fn routes() -> Router<Arc<App>> {
         .route("/api/server/status", get(s::status))
         .route("/api/server/setup", get(s::setup_state))
         .route("/api/server/setup/owner", post(s::create_owner))
-        .route(
-            "/api/server/setup/import",
-            post(s::import_workspace).layer(DefaultBodyLimit::max(s::IMPORT_LIMIT)),
-        )
+        .route("/api/server/setup/import", post(s::import_workspace).layer(DefaultBodyLimit::max(s::IMPORT_LIMIT)))
         .route("/api/server/setup/workspace", post(s::workspace))
         .route("/api/server/setup/email", post(s::email))
         .route("/api/server/setup/checks", get(s::checks))

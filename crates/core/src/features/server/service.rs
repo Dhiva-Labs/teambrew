@@ -217,7 +217,10 @@ pub fn enable_two_factor(w: &mut W<'_>, user_id: &str, step: i64, recovery_hashe
         user_id,
         None,
         "created",
-        &[ch("enabled", json!(false), json!(true)), ch("recovery_codes_left", Value::Null, json!(recovery_hashes.len()))],
+        &[
+            ch("enabled", json!(false), json!(true)),
+            ch("recovery_codes_left", Value::Null, json!(recovery_hashes.len())),
+        ],
     )?;
     Ok(())
 }
@@ -242,10 +245,9 @@ pub fn set_recovery_codes(w: &mut W<'_>, user_id: &str, recovery_hashes: &[Strin
 
 /// Clears the authenticator and recovery codes; the person re-enrols.
 pub fn clear_two_factor(w: &mut W<'_>, user_id: &str) -> Result<bool> {
-    let on: Option<Option<String>> = w
-        .tx
-        .query_row("SELECT totp_enabled_at FROM credential WHERE user_id = ?1", [user_id], |r| r.get(0))
-        .optional()?;
+    let on: Option<Option<String>> =
+        w.tx.query_row("SELECT totp_enabled_at FROM credential WHERE user_id = ?1", [user_id], |r| r.get(0))
+            .optional()?;
     let was_on = matches!(on, Some(Some(_)));
     w.tx.execute(
         "UPDATE credential SET totp_secret = NULL, totp_pending = NULL, totp_enabled_at = NULL, totp_last_step = NULL,
@@ -318,9 +320,8 @@ pub fn create_owner(w: &mut W<'_>, input: &OwnerInput) -> Result<OwnerCreated> {
     if let Some(tz) = tz {
         check_timezone(tz)?;
     }
-    let existing: Option<String> = w
-        .tx
-        .query_row(
+    let existing: Option<String> =
+        w.tx.query_row(
             "SELECT id FROM user WHERE role = 'owner' AND deleted_at IS NULL ORDER BY created_at LIMIT 1",
             [],
             |r| r.get(0),
@@ -432,10 +433,7 @@ pub fn set_setup_step(w: &mut W<'_>, step: i64) -> Result<()> {
 }
 
 pub fn finish_setup(w: &mut W<'_>) -> Result<()> {
-    w.tx.execute(
-        "UPDATE instance SET setup_step = 5, setup_completed_at = coalesce(setup_completed_at, ?1)",
-        [&w.at],
-    )?;
+    w.tx.execute("UPDATE instance SET setup_step = 5, setup_completed_at = coalesce(setup_completed_at, ?1)", [&w.at])?;
     Ok(())
 }
 
@@ -446,11 +444,10 @@ pub fn set_role(w: &mut W<'_>, user_id: &str, role: WsRole) -> Result<()> {
     if role == WsRole::Owner {
         return Err(Error::Refused("There is one owner; that role can't be given here.".into()));
     }
-    let cur: String = w
-        .tx
-        .query_row("SELECT role FROM user WHERE id = ?1 AND deleted_at IS NULL", [user_id], |r| r.get(0))
-        .optional()?
-        .ok_or(Error::NotFound("person"))?;
+    let cur: String =
+        w.tx.query_row("SELECT role FROM user WHERE id = ?1 AND deleted_at IS NULL", [user_id], |r| r.get(0))
+            .optional()?
+            .ok_or(Error::NotFound("person"))?;
     if cur == "owner" {
         return Err(Error::Refused("The owner's role can't be changed.".into()));
     }
@@ -460,11 +457,10 @@ pub fn set_role(w: &mut W<'_>, user_id: &str, role: WsRole) -> Result<()> {
 
 /// Disables or re-enables a person. Disabling ends their sessions at once.
 pub fn set_disabled(w: &mut W<'_>, user_id: &str, disabled: bool) -> Result<usize> {
-    let cur: String = w
-        .tx
-        .query_row("SELECT role FROM user WHERE id = ?1 AND deleted_at IS NULL", [user_id], |r| r.get(0))
-        .optional()?
-        .ok_or(Error::NotFound("person"))?;
+    let cur: String =
+        w.tx.query_row("SELECT role FROM user WHERE id = ?1 AND deleted_at IS NULL", [user_id], |r| r.get(0))
+            .optional()?
+            .ok_or(Error::NotFound("person"))?;
     if cur == "owner" && disabled {
         return Err(Error::Refused("The owner can't be disabled.".into()));
     }
@@ -479,10 +475,9 @@ pub fn set_disabled(w: &mut W<'_>, user_id: &str, disabled: bool) -> Result<usiz
 
 /// Sets a person's role in one project, or removes them (None).
 pub fn set_membership(w: &mut W<'_>, project_id: &str, user_id: &str, role: Option<ProjectRole>) -> Result<()> {
-    let exists: Option<i64> = w
-        .tx
-        .query_row("SELECT 1 FROM project WHERE id = ?1 AND deleted_at IS NULL", [project_id], |r| r.get(0))
-        .optional()?;
+    let exists: Option<i64> =
+        w.tx.query_row("SELECT 1 FROM project WHERE id = ?1 AND deleted_at IS NULL", [project_id], |r| r.get(0))
+            .optional()?;
     if exists.is_none() {
         return Err(Error::NotFound("project"));
     }
@@ -507,7 +502,8 @@ pub fn set_membership(w: &mut W<'_>, project_id: &str, user_id: &str, role: Opti
             Ok(())
         }
         (Some((id, _, _)), r) => {
-            let old = fields::read(w.tx, "membership", fields::MEMBERSHIP, &id)?.ok_or(Error::NotFound("membership"))?;
+            let old =
+                fields::read(w.tx, "membership", fields::MEMBERSHIP, &id)?.ok_or(Error::NotFound("membership"))?;
             let mut new = old.clone();
             match r {
                 Some(r) => {
@@ -556,10 +552,9 @@ pub fn create_invite(w: &mut W<'_>, inv: &NewInvite) -> Result<String> {
         if ProjectRole::parse(&g.role).is_none() {
             return Err(invalid(format!("{:?} is not a project role", g.role)));
         }
-        let ok: Option<i64> = w
-            .tx
-            .query_row("SELECT 1 FROM project WHERE id = ?1 AND deleted_at IS NULL", [&g.project_id], |r| r.get(0))
-            .optional()?;
+        let ok: Option<i64> =
+            w.tx.query_row("SELECT 1 FROM project WHERE id = ?1 AND deleted_at IS NULL", [&g.project_id], |r| r.get(0))
+                .optional()?;
         if ok.is_none() {
             return Err(Error::NotFound("project"));
         }
@@ -578,9 +573,8 @@ pub fn create_invite(w: &mut W<'_>, inv: &NewInvite) -> Result<String> {
         return Err(Error::Conflict("Someone here already signs in with that email.".into()));
     }
     if let Some(claim) = &inv.claims_user_id {
-        let row: Option<(i64, String)> = w
-            .tx
-            .query_row("SELECT can_sign_in, role FROM user WHERE id = ?1 AND deleted_at IS NULL", [claim], |r| {
+        let row: Option<(i64, String)> =
+            w.tx.query_row("SELECT can_sign_in, role FROM user WHERE id = ?1 AND deleted_at IS NULL", [claim], |r| {
                 Ok((r.get(0)?, r.get(1)?))
             })
             .optional()?;
@@ -723,10 +717,9 @@ pub fn create_reset_link(
     expires_at: &str,
     created_by: Option<&str>,
 ) -> Result<String> {
-    let ok: Option<i64> = w
-        .tx
-        .query_row("SELECT can_sign_in FROM user WHERE id = ?1 AND deleted_at IS NULL", [user_id], |r| r.get(0))
-        .optional()?;
+    let ok: Option<i64> =
+        w.tx.query_row("SELECT can_sign_in FROM user WHERE id = ?1 AND deleted_at IS NULL", [user_id], |r| r.get(0))
+            .optional()?;
     match ok {
         None => return Err(Error::NotFound("person")),
         Some(0) => return Err(Error::Refused("That person doesn't sign in; send them an invite instead.".into())),

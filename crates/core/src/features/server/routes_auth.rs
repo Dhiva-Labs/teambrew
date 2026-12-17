@@ -180,7 +180,8 @@ pub struct Code {
 /// for a sign-in waiting for it.
 pub async fn two_factor(State(app): State<Arc<App>>, headers: HeaderMap, Json(b): Json<Code>) -> Res {
     let rt = runtime(&app)?;
-    let token = auth::cookie_token(&rt.cfg, &headers).ok_or_else(|| fail(StatusCode::UNAUTHORIZED, "Sign in first."))?;
+    let token =
+        auth::cookie_token(&rt.cfg, &headers).ok_or_else(|| fail(StatusCode::UNAUTHORIZED, "Sign in first."))?;
     let now = Utc::now();
     let tok = token.clone();
     let found = read(&app, move |c| auth::lookup(c, &tok, now)).await?;
@@ -208,7 +209,10 @@ pub async fn two_factor(State(app): State<Arc<App>>, headers: HeaderMap, Json(b)
     }
     if step.is_none() && left.is_none() {
         rt.limiter().fail(&key, now.timestamp());
-        return Err(fail(StatusCode::UNAUTHORIZED, "That code didn't work. Check the time on your phone, or use a recovery code."));
+        return Err(fail(
+            StatusCode::UNAUTHORIZED,
+            "That code didn't work. Check the time on your phone, or use a recovery code.",
+        ));
     }
     rt.limiter().clear(&key);
     let (sid, uid) = (sess.id.clone(), sess.user_id.clone());
@@ -216,10 +220,7 @@ pub async fn two_factor(State(app): State<Arc<App>>, headers: HeaderMap, Json(b)
     let used_recovery = left.as_ref().map(Vec::len);
     run(&app, Some(sess.user_id.clone()), move |w| service::complete_two_factor(w, &sid, &uid, step, left, &exp))
         .await?;
-    Ok(with_cookie(
-        ok(json!({ "ok": true, "recovery_codes_left": used_recovery })),
-        &session_cookie(&rt, &token, true),
-    ))
+    Ok(with_cookie(ok(json!({ "ok": true, "recovery_codes_left": used_recovery })), &session_cookie(&rt, &token, true)))
 }
 
 /// POST /api/auth/signout: ends this device's session.
@@ -249,12 +250,7 @@ pub async fn me(State(app): State<Arc<App>>, Extension(me): Extension<Principal>
     let rt = runtime(&app)?;
     let uid = me.user_id.clone();
     let (acct, setup, epoch, ws) = read(&app, move |c| {
-        Ok((
-            store::account(c, &uid)?,
-            store::setup_state(c)?,
-            store::epoch(c)?,
-            crate::service::query::workspace(c)?,
-        ))
+        Ok((store::account(c, &uid)?, store::setup_state(c)?, store::epoch(c)?, crate::service::query::workspace(c)?))
     })
     .await?;
     let acct = acct.ok_or_else(|| fail(StatusCode::UNAUTHORIZED, "Sign in first."))?;
@@ -291,7 +287,11 @@ pub async fn my_sessions(State(app): State<Arc<App>>, Extension(me): Extension<P
 }
 
 /// DELETE /api/auth/sessions/{id}: signs out one of my devices.
-pub async fn end_my_session(State(app): State<Arc<App>>, Extension(me): Extension<Principal>, Path(id): Path<String>) -> Res {
+pub async fn end_my_session(
+    State(app): State<Arc<App>>,
+    Extension(me): Extension<Principal>,
+    Path(id): Path<String>,
+) -> Res {
     runtime(&app)?;
     let uid = me.user_id.clone();
     let id2 = id.clone();
@@ -364,14 +364,19 @@ pub async fn two_factor_setup(State(app): State<Arc<App>>, Extension(me): Extens
 
 /// POST /api/auth/two-factor/enable: confirms a code from the new secret,
 /// and answers the recovery codes, shown once.
-pub async fn two_factor_enable(State(app): State<Arc<App>>, Extension(me): Extension<Principal>, Json(b): Json<Code>) -> Res {
+pub async fn two_factor_enable(
+    State(app): State<Arc<App>>,
+    Extension(me): Extension<Principal>,
+    Json(b): Json<Code>,
+) -> Res {
     let rt = runtime(&app)?;
     let uid = me.user_id.clone();
     let tf = read(&app, move |c| store::two_factor(c, &uid)).await?;
     let pending = tf.pending.ok_or_else(|| fail(StatusCode::CONFLICT, "Start setting up two-factor sign-in first."))?;
     let secret = secrets::open(&rt.secrets(), &pending).map_err(api_err)?;
-    let step = crypto::totp_check(&secret, &b.code, Utc::now().timestamp(), None)
-        .ok_or_else(|| fail(StatusCode::BAD_REQUEST, "That code didn't work. Check the time on your phone and try the next one."))?;
+    let step = crypto::totp_check(&secret, &b.code, Utc::now().timestamp(), None).ok_or_else(|| {
+        fail(StatusCode::BAD_REQUEST, "That code didn't work. Check the time on your phone and try the next one.")
+    })?;
     let codes = crypto::new_recovery_codes();
     let hashes: Vec<String> = codes.iter().map(|c| crypto::recovery_hash(c)).collect();
     let uid = me.user_id.clone();
@@ -439,7 +444,11 @@ pub async fn invite_check(State(app): State<Arc<App>>, client: Option<Extension<
     let ip = ip_of(&client);
     let h = token_hash(&rt, ip, &b.token)?;
     let (inv, ws, projects) = read(&app, move |c| {
-        Ok((store::invite_by_hash(c, &h)?, crate::service::query::workspace(c)?, crate::service::query::projects(c, false)?))
+        Ok((
+            store::invite_by_hash(c, &h)?,
+            crate::service::query::workspace(c)?,
+            crate::service::query::projects(c, false)?,
+        ))
     })
     .await?;
     let Some(inv) = inv else {

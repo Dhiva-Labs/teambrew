@@ -23,9 +23,11 @@ impl Net {
         let addr: IpAddr = a.parse().map_err(|_| Error::Invalid(format!("{s:?} is not an IP address or range")))?;
         let max = if addr.is_ipv4() { 32 } else { 128 };
         let prefix = match p {
-            Some(p) => p.parse::<u8>().ok().filter(|n| *n <= max).ok_or_else(|| {
-                Error::Invalid(format!("{s:?}: the prefix length must be 0 to {max}"))
-            })?,
+            Some(p) => p
+                .parse::<u8>()
+                .ok()
+                .filter(|n| *n <= max)
+                .ok_or_else(|| Error::Invalid(format!("{s:?}: the prefix length must be 0 to {max}")))?,
             None => max,
         };
         Ok(Net { addr, prefix })
@@ -96,7 +98,8 @@ pub fn parse_public_url(raw: Option<&str>, allow_insecure_http: bool) -> Result<
                 .into(),
         )
     })?;
-    let u = url::Url::parse(raw).map_err(|e| Error::Refused(format!("The public address {raw:?} is not a URL: {e}")))?;
+    let u =
+        url::Url::parse(raw).map_err(|e| Error::Refused(format!("The public address {raw:?} is not a URL: {e}")))?;
     let https = match u.scheme() {
         "https" => true,
         "http" => false,
@@ -127,9 +130,9 @@ impl ServerConfig {
     pub fn from_input(i: &Input<'_>) -> Result<ServerConfig> {
         let (public_url, https, authority, host) = parse_public_url(i.public_url, i.allow_insecure_http)?;
         let bind_raw = i.bind.map(str::trim).filter(|s| !s.is_empty()).unwrap_or("127.0.0.1:8080");
-        let bind: SocketAddr = bind_raw
-            .parse()
-            .map_err(|_| Error::Refused(format!("The bind address {bind_raw:?} is not host:port, like 0.0.0.0:8080")))?;
+        let bind: SocketAddr = bind_raw.parse().map_err(|_| {
+            Error::Refused(format!("The bind address {bind_raw:?} is not host:port, like 0.0.0.0:8080"))
+        })?;
         let trusted_proxies = i
             .trusted_proxies
             .unwrap_or("")
@@ -239,7 +242,10 @@ mod tests {
         assert_eq!(client_ip(&c, Some(stranger), Some("1.2.3.4")), (Some(stranger), false));
         assert_eq!(client_ip(&c, Some(proxy), Some("1.2.3.4")), (Some("1.2.3.4".parse().unwrap()), true));
         // A client-supplied first entry is never believed past an untrusted hop.
-        assert_eq!(client_ip(&c, Some(proxy), Some("6.6.6.6, 1.2.3.4, 10.1.1.1")), (Some("1.2.3.4".parse().unwrap()), true));
+        assert_eq!(
+            client_ip(&c, Some(proxy), Some("6.6.6.6, 1.2.3.4, 10.1.1.1")),
+            (Some("1.2.3.4".parse().unwrap()), true)
+        );
         assert_eq!(client_ip(&c, Some(proxy), None), (Some(proxy), false));
         let mapped: IpAddr = "::ffff:172.30.157.10".parse().unwrap();
         assert!(c.is_trusted(mapped));

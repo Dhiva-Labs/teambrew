@@ -31,12 +31,7 @@ pub const IMPORT_LIMIT: usize = 512 << 20;
 pub async fn status(State(app): State<Arc<App>>) -> Res {
     let rt = runtime(&app)?;
     let (setup, epoch, info, ws) = read(&app, |c| {
-        Ok((
-            store::setup_state(c)?,
-            store::epoch(c)?,
-            ops::file_info(c)?,
-            crate::service::query::workspace(c)?,
-        ))
+        Ok((store::setup_state(c)?, store::epoch(c)?, ops::file_info(c)?, crate::service::query::workspace(c)?))
     })
     .await?;
     Ok(ok(json!({
@@ -87,7 +82,8 @@ pub async fn create_owner(
     let (token, s) = new_session(&headers, ip, true);
     let dir = app.dir.clone();
     let given = b.token.clone();
-    let input = service::OwnerInput { name: b.name, email: b.email, password_hash: pw, timezone: b.timezone, session: Some(s) };
+    let input =
+        service::OwnerInput { name: b.name, email: b.email, password_hash: pw, timezone: b.timezone, session: Some(s) };
     let made = run(&app, None, move |w| {
         // Checked again inside the write transaction: the token and "no
         // owner yet" are decided together, once.
@@ -178,7 +174,11 @@ pub struct Workspace {
 }
 
 /// POST /api/server/setup/workspace: Step 2.
-pub async fn workspace(State(app): State<Arc<App>>, Extension(me): Extension<Principal>, Json(b): Json<Workspace>) -> Res {
+pub async fn workspace(
+    State(app): State<Arc<App>>,
+    Extension(me): Extension<Principal>,
+    Json(b): Json<Workspace>,
+) -> Res {
     runtime(&app)?;
     open_setup(&app, &me).await?;
     run(&app, Some(me.user_id.clone()), move |w| {

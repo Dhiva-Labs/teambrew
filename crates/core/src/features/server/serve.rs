@@ -61,7 +61,8 @@ pub fn open_app(dir: &Path, cfg: ServerConfig, allow_network_fs: bool) -> Result
     let secrets = secrets::load_or_create(dir)?;
     let port = cfg.bind.port();
     let public_url = cfg.public_url.clone();
-    let app = Arc::new(App::new(Mode::Normal(svc.clone()), port, String::new(), lock, storage).with_kind(AppKind::Server));
+    let app =
+        Arc::new(App::new(Mode::Normal(svc.clone()), port, String::new(), lock, storage).with_kind(AppKind::Server));
     app.slices.server.install(Runtime::new(cfg, secrets));
     finish_restore(&svc, dir)?;
     svc.store().write(|tx| store::set_setting(tx, "public_url", &serde_json::json!(public_url)))?;
@@ -120,7 +121,13 @@ pub fn read_password_file(path: &Path) -> Result<String> {
 
 /// Creates the owner without the setup page (unattended installs and
 /// `crewline admin create-owner`). Ignored once an owner exists.
-pub fn create_owner_unattended(svc: &Service, dir: &Path, email: &str, name: Option<&str>, password: &str) -> Result<bool> {
+pub fn create_owner_unattended(
+    svc: &Service,
+    dir: &Path,
+    email: &str,
+    name: Option<&str>,
+    password: &str,
+) -> Result<bool> {
     if svc.store().read(store::owner_ready)? {
         return Ok(false);
     }
@@ -129,13 +136,8 @@ pub fn create_owner_unattended(svc: &Service, dir: &Path, email: &str, name: Opt
         .map(str::to_string)
         .filter(|n| !n.trim().is_empty())
         .unwrap_or_else(|| email.split('@').next().unwrap_or("Owner").to_string());
-    let input = service::OwnerInput {
-        name,
-        email: email.to_string(),
-        password_hash: hash,
-        timezone: None,
-        session: None,
-    };
+    let input =
+        service::OwnerInput { name, email: email.to_string(), password_hash: hash, timezone: None, session: None };
     let system = Actor { user_id: None, via: Via::Cli, agent: None };
     svc.command(&system, None, |w| service::create_owner(w, &input).map(|o| o.user_id))?;
     remove_setup_token(dir);
@@ -156,7 +158,10 @@ pub async fn run(opts: Options) -> Result<()> {
     if let (Some(email), Some(pwfile)) = (&opts.owner_email, &opts.owner_password_file) {
         let pw = read_password_file(pwfile)?;
         if create_owner_unattended(&svc, &dir, email, opts.owner_name.as_deref(), &pw)? {
-            eprintln!("crewline: created the owner {email} from CREWLINE_OWNER_EMAIL; sign in at {}/signin", cfg.public_url);
+            eprintln!(
+                "crewline: created the owner {email} from CREWLINE_OWNER_EMAIL; sign in at {}/signin",
+                cfg.public_url
+            );
         }
     }
     let state = svc.store().read(store::setup_state)?;
@@ -164,12 +169,18 @@ pub async fn run(opts: Options) -> Result<()> {
         let token = setup_token(&dir, false)?;
         eprintln!("crewline: this server is not set up yet. Open the setup link to create the owner:");
         eprintln!("crewline:   {}", setup_link(&cfg, &token));
-        eprintln!("crewline: (it is also in {}; `crewline setup-link` prints a new one)", dir.join(SETUP_TOKEN_FILE).display());
+        eprintln!(
+            "crewline: (it is also in {}; `crewline setup-link` prints a new one)",
+            dir.join(SETUP_TOKEN_FILE).display()
+        );
     } else if state.completed_at.is_none() {
         eprintln!("crewline: the owner exists; sign in at {}/signin to finish setup", cfg.public_url);
     }
     if cfg.insecure() {
-        eprintln!("crewline: WARNING: plain http on {}: passwords and cookies cross the network unencrypted", cfg.public_url);
+        eprintln!(
+            "crewline: WARNING: plain http on {}: passwords and cookies cross the network unencrypted",
+            cfg.public_url
+        );
     }
 
     let listener = TcpListener::bind(cfg.bind)

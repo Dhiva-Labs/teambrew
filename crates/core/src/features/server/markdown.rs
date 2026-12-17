@@ -15,7 +15,8 @@ use pulldown_cmark::{CowStr, Event, Options, Parser, Tag, TagEnd, html};
 /// Is this link target allowed? Checked on the target with whitespace and
 /// control characters removed, as browsers read it.
 pub fn safe_href(dest: &str) -> bool {
-    let norm: String = dest.chars().filter(|c| !c.is_ascii_whitespace() && !c.is_control()).collect::<String>().to_ascii_lowercase();
+    let norm: String =
+        dest.chars().filter(|c| !c.is_ascii_whitespace() && !c.is_control()).collect::<String>().to_ascii_lowercase();
     norm.starts_with("https://")
         || norm.starts_with("http://")
         || norm.starts_with("mailto:")
@@ -64,7 +65,7 @@ pub fn to_safe_html(src: &str) -> String {
             ok.then(|| Event::Html(CowStr::from(open_link(&dest_url, &title))))
         }
         Event::End(TagEnd::Link) | Event::End(TagEnd::Image) => {
-            kept.pop().unwrap_or(false).then(|| Event::Html(CowStr::Borrowed("</a>")))
+            kept.pop().unwrap_or(false).then_some(Event::Html(CowStr::Borrowed("</a>")))
         }
         // Footnotes and metadata are off; anything else renders as usual.
         other => Some(other),

@@ -234,8 +234,12 @@ pub fn authorize(
         }
         (Some("admin"), _, _) => require_workspace(who, WsRole::Admin),
         (Some("server"), _, _) => {
-            // Setup steps check the owner themselves; the rest is admin.
-            if seg.get(3) == Some(&"setup") { Ok(()) } else { require_workspace(who, WsRole::Admin) }
+            // Only the owner runs setup; the rest is admin.
+            if seg.get(3) == Some(&"setup") {
+                require_workspace(who, WsRole::Owner)
+            } else {
+                require_workspace(who, WsRole::Admin)
+            }
         }
         (Some("projects"), None, _) => {
             if write {
@@ -265,8 +269,12 @@ pub fn authorize(
                 ProjectRole::Editor
             };
             require_project(c, who, &pid, need)?;
-            if write && sub == Some("move") {
-                let to = body_project.ok_or_else(|| Denied("Say which project to move the task to.".into()))?;
+            // A move needs editor on the destination too. Without one the
+            // handler refuses the body itself.
+            if write
+                && sub == Some("move")
+                && let Some(to) = body_project
+            {
                 let to = project_of(c, to)?;
                 require_project(c, who, &to, ProjectRole::Editor)?;
             }
