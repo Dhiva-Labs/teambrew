@@ -213,7 +213,7 @@ test('CSV and JSON export, and CSV import with a preview', async ({ page, reques
   await expect(page.getByRole('link', { name: 'Order chairs', exact: true })).toBeVisible();
   await expect(page.getByRole('link', { name: 'Pack the kitchen', exact: true })).toBeVisible();
   await page.getByRole('link', { name: 'Order chairs', exact: true }).click();
-  await expect(page.getByText('Six of them')).toBeVisible();
+  await expect(page.getByRole('textbox', { name: 'Description' })).toHaveValue('Six of them');
 });
 
 // ---- Google Calendar against a fake Google, on a second Crewline ----
