@@ -245,7 +245,7 @@ function StepChecks({ onDone }: { onDone: () => void }) {
     }
   };
   return (
-    <Card step={4} title="Checks" intro="What this server sees of itself. `crewline doctor` runs the same checks from a shell.">
+    <Card step={4} title="Checks" intro={<>What this server sees of itself. <code>crewline doctor</code> runs the same checks from a shell.</>}>
       {!data && !error && <p className="muted">Checking…</p>}
       {data && (
         <>

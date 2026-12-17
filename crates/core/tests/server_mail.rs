@@ -15,7 +15,10 @@ use server_util::*;
 
 /// A minimal SMTP server that accepts every message and keeps its DATA.
 fn sink() -> (u16, Arc<Mutex<Vec<String>>>) {
-    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    // A port from the server slice's test range (docs/dev/SLICES.md).
+    let l = (47105..=47109)
+        .find_map(|p| TcpListener::bind(("127.0.0.1", p)).ok())
+        .expect("a free port in 47105 to 47109 for the SMTP sink");
     let port = l.local_addr().unwrap().port();
     let got = Arc::new(Mutex::new(Vec::new()));
     let g = got.clone();
