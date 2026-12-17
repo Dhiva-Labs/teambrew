@@ -119,11 +119,24 @@ fn access_version_follows_role_membership_disable() {
             let id = id2.clone();
             let p = web.clone();
             a.run(move |w| {
-                let old = crewline_core::service::fields::read(w.tx, "membership", crewline_core::service::fields::MEMBERSHIP, &id)?.unwrap();
+                let old = crewline_core::service::fields::read(
+                    w.tx,
+                    "membership",
+                    crewline_core::service::fields::MEMBERSHIP,
+                    &id,
+                )?
+                .unwrap();
                 let mut new = old.clone();
                 new.insert("role".into(), json!("viewer"));
                 let ch = crewline_core::service::fields::diff(crewline_core::service::fields::MEMBERSHIP, &old, &new);
-                crewline_core::service::fields::apply(w.tx, "membership", crewline_core::service::fields::MEMBERSHIP, &id, &ch, &w.at)?;
+                crewline_core::service::fields::apply(
+                    w.tx,
+                    "membership",
+                    crewline_core::service::fields::MEMBERSHIP,
+                    &id,
+                    &ch,
+                    &w.at,
+                )?;
                 w.event("membership", &id, Some(&p), "updated", &ch)?;
                 Ok(())
             })
@@ -136,11 +149,24 @@ fn access_version_follows_role_membership_disable() {
             let id = mid.clone();
             let p = web.clone();
             a.run(move |w| {
-                let old = crewline_core::service::fields::read(w.tx, "membership", crewline_core::service::fields::MEMBERSHIP, &id)?.unwrap();
+                let old = crewline_core::service::fields::read(
+                    w.tx,
+                    "membership",
+                    crewline_core::service::fields::MEMBERSHIP,
+                    &id,
+                )?
+                .unwrap();
                 let mut new: Map<_, _> = old.clone();
                 new.insert("deleted_at".into(), json!(w.at.clone()));
                 let ch = crewline_core::service::fields::diff(crewline_core::service::fields::MEMBERSHIP, &old, &new);
-                crewline_core::service::fields::apply(w.tx, "membership", crewline_core::service::fields::MEMBERSHIP, &id, &ch, &w.at)?;
+                crewline_core::service::fields::apply(
+                    w.tx,
+                    "membership",
+                    crewline_core::service::fields::MEMBERSHIP,
+                    &id,
+                    &ch,
+                    &w.at,
+                )?;
                 w.event("membership", &id, Some(&p), "updated", &ch)?;
                 Ok(())
             })
@@ -152,9 +178,8 @@ fn access_version_follows_role_membership_disable() {
     step("disabled", &|| a.set_disabled(&ravi, true), true);
     // The bump itself never rewrites updated_at beyond the command's own.
     let after = updated();
-    let at: String = a.read(|c| {
-        Ok(c.query_row("SELECT at FROM activity_event ORDER BY seq DESC LIMIT 1", [], |r| r.get(0))?)
-    });
+    let at: String =
+        a.read(|c| Ok(c.query_row("SELECT at FROM activity_event ORDER BY seq DESC LIMIT 1", [], |r| r.get(0))?));
     assert!(after == at && after >= before, "updated_at {after} is the command's {at}");
 }
 

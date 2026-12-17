@@ -67,7 +67,9 @@ fn bridge_reads_copy_offline_with_stamp_and_refuses_writes() {
     };
     assert_eq!(v["results"].as_array().unwrap().len(), 1);
 
-    for tool in ["create_task", "update_task", "add_comment", "delete_task", "move_tasks", "revert_batch", "anything_new"] {
+    for tool in
+        ["create_task", "update_task", "add_comment", "delete_task", "move_tasks", "revert_batch", "anything_new"]
+    {
         let ans = bridge::call_offline(dir, &id, Some(API_TOKEN), tool, &args(json!({ "title": "x" })));
         assert_eq!(
             ans,

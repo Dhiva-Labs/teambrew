@@ -170,10 +170,8 @@ impl TeamWorker {
         secrets: Arc<dyn SecretStore>,
     ) -> Result<TeamWorker> {
         let paths = Paths::new(dir, instance_id)?;
-        let mut settings = CopySettings::load(&paths)?.unwrap_or_else(|| CopySettings {
-            instance_id: instance_id.to_string(),
-            ..Default::default()
-        });
+        let mut settings = CopySettings::load(&paths)?
+            .unwrap_or_else(|| CopySettings { instance_id: instance_id.to_string(), ..Default::default() });
         if settings.kept_on.is_empty() {
             settings.kept_on = transport.kept_on();
         }
@@ -430,7 +428,9 @@ impl TeamWorker {
                 let reason: Option<NoCopy> =
                     r.body.extra.get("reason").and_then(|v| serde_json::from_value(v.clone()).ok());
                 let words = match reason {
-                    Some(NoCopy::Guest) => format!("You're now a guest in {team}, so this computer's copy was deleted."),
+                    Some(NoCopy::Guest) => {
+                        format!("You're now a guest in {team}, so this computer's copy was deleted.")
+                    }
                     Some(NoCopy::Policy) => format!("Offline copies are turned off for {team}."),
                     _ => r.body.error.clone(),
                 };
@@ -485,9 +485,8 @@ impl TeamWorker {
         // snapshot line has `type` instead.
         let mut refusal: Option<ErrorBody> = None;
         let mut first = true;
-        let status = self.transport.send_lines(
-            Request::get("/api/sync/v1/snapshot", Some(token), protocol),
-            &mut |line| {
+        let status =
+            self.transport.send_lines(Request::get("/api/sync/v1/snapshot", Some(token), protocol), &mut |line| {
                 if std::mem::take(&mut first)
                     && let Ok(b) = serde_json::from_slice::<ErrorBody>(line)
                 {
@@ -495,8 +494,7 @@ impl TeamWorker {
                     return Ok(());
                 }
                 builder.line(line)
-            },
-        )?;
+            })?;
         match status {
             Ok(200) if refusal.is_none() => {}
             Ok(s) => {
@@ -547,7 +545,11 @@ impl TeamWorker {
         };
         let mut after = protocol::At { seq: cursor.seq, event_id: cursor.event_id.clone() };
         loop {
-            let req = PullRequest { cursor: cursor.clone(), after: after.clone(), access_version: puller.meta.access_version };
+            let req = PullRequest {
+                cursor: cursor.clone(),
+                after: after.clone(),
+                access_version: puller.meta.access_version,
+            };
             let res = self.transport.send(Request::post(
                 "/api/sync/v1/pull",
                 Some(token),
@@ -658,7 +660,10 @@ impl TeamWorker {
     pub fn wipe(&mut self, message: &str) {
         let _ = self.secrets.delete(&self.settings.instance_id);
         if let Some(app) = &self.view {
-            set_mode(app, Mode::Recovery(Recovery { reason: "removed", file_schema: 0, program_schema: 0, offers: Vec::new() }));
+            set_mode(
+                app,
+                Mode::Recovery(Recovery { reason: "removed", file_schema: 0, program_schema: 0, offers: Vec::new() }),
+            );
         }
         let _ = remove_db(&self.paths.replica());
         let _ = remove_db(&self.paths.building());

@@ -40,7 +40,7 @@ use serde_json::{Value, json};
 use super::error::{SyncError, SyncResult};
 use super::protocol::{self, Hello, ProtocolRange, PullRequest, SignInRequest};
 use crate::api::App;
-use crate::api::actor::CurrentActor;
+use crate::api::actor::{AppKind, CurrentActor};
 use crate::service::{Actor, Service, Via};
 
 /// Checks a device sign-in's credentials against the authority's accounts
@@ -48,8 +48,13 @@ use crate::service::{Actor, Service, Via};
 /// limiter and the hash cap; SYNC.md, 6.6). Answers the person's user id.
 /// A server may also accept a signed-in session here.
 pub trait Credentials: Send + Sync {
-    fn check(&self, c: &Connection, form: &SignInRequest, headers: &HeaderMap, peer: Option<IpAddr>)
-    -> SyncResult<String>;
+    fn check(
+        &self,
+        c: &Connection,
+        form: &SignInRequest,
+        headers: &HeaderMap,
+        peer: Option<IpAddr>,
+    ) -> SyncResult<String>;
 }
 
 /// The authority's sync settings and hooks, on `app.slices.sync_s1.authority`.
@@ -128,13 +133,16 @@ pub fn routes() -> Router<Arc<App>> {
         .route("/api/sync/v1/devices/{id}/revoke", post(revoke_device))
 }
 
+/// The authority's service. Only an authority answers `/api/sync/v1/`
+/// (SYNC.md, 6.5): on any other kind of App these routes are not found.
 pub(crate) fn service(app: &App) -> SyncResult<Arc<Service>> {
+    if app.kind != AppKind::Server {
+        return Err(SyncError::new(axum::http::StatusCode::NOT_FOUND, "not_found", "Not found."));
+    }
     app.service().ok_or_else(|| SyncError::unavailable("The host is updating."))
 }
 
-pub(crate) async fn blocking<T: Send + 'static>(
-    f: impl FnOnce() -> SyncResult<T> + Send + 'static,
-) -> SyncResult<T> {
+pub(crate) async fn blocking<T: Send + 'static>(f: impl FnOnce() -> SyncResult<T> + Send + 'static) -> SyncResult<T> {
     tokio::task::spawn_blocking(f)
         .await
         .map_err(|e| SyncError::from(crate::Error::Refused(format!("worker failed: {e}"))))?
@@ -147,7 +155,9 @@ pub(crate) fn request_protocol(app: &App, headers: &HeaderMap) -> SyncResult<u32
         .get(protocol::PROTOCOL_HEADER)
         .and_then(|v| v.to_str().ok())
         .and_then(|s| s.trim().parse::<u32>().ok())
-        .ok_or_else(|| SyncError::invalid("Send the Crewline-Sync-Protocol header.").with("field", json!("protocol")))?;
+        .ok_or_else(|| {
+            SyncError::invalid("Send the Crewline-Sync-Protocol header.").with("field", json!("protocol"))
+        })?;
     if !served.contains(p) {
         return Err(SyncError::update_needed(served, crate::ops::upgrade::VERSION));
     }
@@ -223,12 +233,12 @@ async fn list_devices(
     let me = actor.user_id.clone().ok_or_else(SyncError::unauthorized)?;
     let all = q.scope.as_deref() == Some("all");
     let list = blocking(move || {
-        Ok(svc.store().read(|c| {
+        svc.store().read(|c| {
             if all && !is_admin(c, &me)? {
                 return Ok(Err(SyncError::forbidden("Only owners and admins see every device.")));
             }
             Ok(Ok(device::list(c, if all { None } else { Some(&me) })?))
-        })??)
+        })?
     })
     .await?;
     Ok(Json(json!({ "devices": list })).into_response())

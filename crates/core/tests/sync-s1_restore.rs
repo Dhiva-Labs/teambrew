@@ -71,7 +71,9 @@ fn restore_archives_rebuilds_and_offers_lost_export() {
         let titles: Vec<String> = report
             .events
             .iter()
-            .flat_map(|e| e.changes.as_array().unwrap().iter().filter(|c| c["field"] == "title").map(|c| c["new"].to_string()))
+            .flat_map(|e| {
+                e.changes.as_array().unwrap().iter().filter(|c| c["field"] == "title").map(|c| c["new"].to_string())
+            })
             .collect();
         assert_eq!(titles.len(), 2, "{titles:?}");
         assert!(titles.iter().any(|t| t.contains("Renamed after the backup")));

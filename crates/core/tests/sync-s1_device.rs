@@ -38,9 +38,11 @@ fn only_token_hash_is_stored_and_events_never_hold_it() {
     assert_eq!(row["offline_level"], json!("read_edit"));
     assert_eq!(row["name"], json!("Test laptop"));
     let log: String = a.read(|c| {
-        Ok(c.query_row("SELECT group_concat(changes, ' ') FROM activity_event WHERE entity_type = 'device'", [], |r| {
-            r.get(0)
-        })?)
+        Ok(c.query_row(
+            "SELECT group_concat(changes, ' ') FROM activity_event WHERE entity_type = 'device'",
+            [],
+            |r| r.get(0),
+        )?)
     });
     assert!(!log.contains(&token) && !log.contains(&device::sha256_hex(&token)), "{log}");
     assert!(log.contains("offline_level"));

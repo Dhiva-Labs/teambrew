@@ -121,9 +121,11 @@ fn a_user_event_with_only_private_changes_is_dropped() {
     d.sign_in("ravi@new.example.test", Choice::ReadOnly).unwrap();
     // The authority has ravi's email event; the copy has only the public ones.
     let all: i64 = a.read(move |c| {
-        Ok(c.query_row("SELECT count(*) FROM activity_event WHERE entity_type = 'user' AND entity_id = ?1", [&ravi], |r| {
-            r.get(0)
-        })?)
+        Ok(c.query_row(
+            "SELECT count(*) FROM activity_event WHERE entity_type = 'user' AND entity_id = ?1",
+            [&ravi],
+            |r| r.get(0),
+        )?)
     });
     let sent = d.copy_count("SELECT count(*) FROM activity_event WHERE entity_type = 'user'");
     assert!(all >= 3);
@@ -194,7 +196,7 @@ fn pages_end_on_seq_boundaries_with_at_most_page_size_rows() {
     let (c, m) = d.copy();
     let title: String = c.query_row("SELECT title FROM task WHERE id = ?1", [&ids[0]], |r| r.get(0)).unwrap();
     assert_eq!(title, "Task 0 again");
-    assert_eq!(m.cursor_seq, a.read(|c| epoch::head(c)).seq);
+    assert_eq!(m.cursor_seq, a.read(epoch::head).seq);
 }
 
 #[test]

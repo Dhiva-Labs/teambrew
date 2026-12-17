@@ -225,14 +225,16 @@ pub fn check(svc: &Service, token: Option<&str>, protocol: u32, peer: Option<IpA
     let token = token.filter(|t| token_shape_ok(t)).ok_or_else(SyncError::unauthorized)?;
     let hash = sha256_hex(token);
     let now = chrono::Utc::now();
-    let (row, current, allowed, access_version, instance_id, team) = svc.store().read(|c| {
-        let row = c.query_row(&format!("{DEVICE_SQL} WHERE token_hash = ?1"), [&hash], device_row).optional()?;
-        let Some(row) = row else { return Ok(None) };
-        let allowed = level::copy_level(c, &row.user_id)?;
-        let av = level::access_version(c, &row.user_id)?;
-        Ok(Some((row, epoch::current(c)?, allowed, av, epoch::instance_id(c)?, epoch::team_name(c))))
-    })?
-    .ok_or_else(SyncError::unauthorized)?;
+    let (row, current, allowed, access_version, instance_id, team) = svc
+        .store()
+        .read(|c| {
+            let row = c.query_row(&format!("{DEVICE_SQL} WHERE token_hash = ?1"), [&hash], device_row).optional()?;
+            let Some(row) = row else { return Ok(None) };
+            let allowed = level::copy_level(c, &row.user_id)?;
+            let av = level::access_version(c, &row.user_id)?;
+            Ok(Some((row, epoch::current(c)?, allowed, av, epoch::instance_id(c)?, epoch::team_name(c))))
+        })?
+        .ok_or_else(SyncError::unauthorized)?;
     if row.revoked_at.is_some() {
         let mut e = SyncError::revoked();
         if let Some(r) = &row.revoked_reason {

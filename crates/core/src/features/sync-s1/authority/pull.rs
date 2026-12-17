@@ -73,9 +73,8 @@ fn pull_in(c: &Connection, caller: &Caller, req: &PullRequest, page_size: usize)
             feed::select_list(c, table, cols)?
         );
         let mut stmt = c.prepare(&sql)?;
-        let list = stmt
-            .query_map([from, to_seq], |r| feed::row_json(r, cols))?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
+        let list =
+            stmt.query_map([from, to_seq], |r| feed::row_json(r, cols))?.collect::<rusqlite::Result<Vec<_>>>()?;
         rows.insert(table.to_string(), list);
     }
     let fields = feed::event_fields(caller.protocol);

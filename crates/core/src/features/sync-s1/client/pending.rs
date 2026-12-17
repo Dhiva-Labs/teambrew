@@ -21,11 +21,15 @@ pub fn export_json(team: &str, instance_id: &str) -> Value {
 /// Writes `crewline-<team>-pending-<stamp>.json` and a readable `.txt`
 /// beside it, under `parent` (the save dialog's folder).
 pub fn export_pending(team: &str, instance_id: &str, parent: &Path) -> Result<(PathBuf, PathBuf)> {
-    let safe: String = team.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' { c } else { '-' }).take(40).collect();
+    let safe: String =
+        team.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' { c } else { '-' }).take(40).collect();
     let stem = format!("crewline-{safe}-pending-{}", clock::stamp());
     let json_path = parent.join(format!("{stem}.json"));
     let txt_path = parent.join(format!("{stem}.txt"));
     std::fs::write(&json_path, serde_json::to_vec_pretty(&export_json(team, instance_id))?)?;
-    std::fs::write(&txt_path, format!("Pending changes for {team}\n\nNothing is waiting to be sent from this computer.\n"))?;
+    std::fs::write(
+        &txt_path,
+        format!("Pending changes for {team}\n\nNothing is waiting to be sent from this computer.\n"),
+    )?;
     Ok((json_path, txt_path))
 }

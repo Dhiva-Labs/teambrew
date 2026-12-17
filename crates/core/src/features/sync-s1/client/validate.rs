@@ -135,7 +135,10 @@ pub fn event(protocol: u32, e: &Map<String, Value>, after: i64, max_seq: i64) ->
     let changes = e["changes"].as_array().ok_or_else(|| bad("an event's changes is not a list"))?;
     for ch in changes {
         let ok = ch.as_object().is_some_and(|o| {
-            o.len() == 3 && o.get("field").is_some_and(Value::is_string) && o.contains_key("old") && o.contains_key("new")
+            o.len() == 3
+                && o.get("field").is_some_and(Value::is_string)
+                && o.contains_key("old")
+                && o.contains_key("new")
         });
         if !ok {
             return Err(bad("an event change is not {field, old, new}"));

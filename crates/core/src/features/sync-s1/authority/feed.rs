@@ -78,7 +78,10 @@ pub const FEED_TABLES: &[(&str, &[&str])] = &[
             "row_seq",
         ],
     ),
-    ("label", &["id", "workspace_id", "project_id", "name", "colour", "created_at", "updated_at", "deleted_at", "row_seq"]),
+    (
+        "label",
+        &["id", "workspace_id", "project_id", "name", "colour", "created_at", "updated_at", "deleted_at", "row_seq"],
+    ),
     (
         "membership",
         &["id", "workspace_id", "project_id", "user_id", "role", "created_at", "updated_at", "deleted_at", "row_seq"],
@@ -147,7 +150,18 @@ pub const FEED_TABLES: &[(&str, &[&str])] = &[
     ),
     (
         "baseline",
-        &["id", "workspace_id", "project_id", "name", "taken_at", "tasks", "created_at", "updated_at", "deleted_at", "row_seq"],
+        &[
+            "id",
+            "workspace_id",
+            "project_id",
+            "name",
+            "taken_at",
+            "tasks",
+            "created_at",
+            "updated_at",
+            "deleted_at",
+            "row_seq",
+        ],
     ),
     ("holiday", &["id", "workspace_id", "date", "name", "created_at", "updated_at", "deleted_at", "row_seq"]),
 ];

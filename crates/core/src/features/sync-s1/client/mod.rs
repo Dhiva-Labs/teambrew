@@ -141,9 +141,8 @@ pub fn tidy(dir: &Path) -> Result<usize> {
         for e in entries.flatten() {
             let name = e.file_name().to_string_lossy().to_string();
             let p = e.path();
-            let orphan = ["-wal", "-shm"].iter().any(|s| {
-                name.strip_suffix(s).is_some_and(|main| !folder.join(main).exists())
-            });
+            let orphan =
+                ["-wal", "-shm"].iter().any(|s| name.strip_suffix(s).is_some_and(|main| !folder.join(main).exists()));
             if name.contains(".building") || orphan {
                 fs::remove_file(&p)?;
                 n += 1;

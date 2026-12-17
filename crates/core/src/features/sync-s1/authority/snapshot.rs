@@ -111,9 +111,14 @@ pub async fn handler(State(app): State<Arc<App>>, caller: DeviceCaller) -> Resul
             eprintln!("crewline: snapshot stopped: {e}");
         }
     });
-    let stream = futures_util::stream::unfold(rx, |mut rx| async move {
-        rx.recv().await.map(|s| (Ok::<_, std::io::Error>(s), rx))
-    });
-    Ok(([(header::CONTENT_TYPE, "application/x-ndjson"), (header::CACHE_CONTROL, "no-store")], Body::from_stream(stream))
+    let stream =
+        futures_util::stream::unfold(
+            rx,
+            |mut rx| async move { rx.recv().await.map(|s| (Ok::<_, std::io::Error>(s), rx)) },
+        );
+    Ok((
+        [(header::CONTENT_TYPE, "application/x-ndjson"), (header::CACHE_CONTROL, "no-store")],
+        Body::from_stream(stream),
+    )
         .into_response())
 }

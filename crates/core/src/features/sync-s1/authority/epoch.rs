@@ -54,5 +54,6 @@ pub fn event_id_at(c: &Connection, seq: i64) -> Result<Option<String>> {
 
 /// The team's name, for messages: the workspace's name.
 pub fn team_name(c: &Connection) -> String {
-    c.query_row("SELECT name FROM workspace LIMIT 1", [], |r| r.get::<_, String>(0)).unwrap_or_else(|_| "this team".into())
+    c.query_row("SELECT name FROM workspace LIMIT 1", [], |r| r.get::<_, String>(0))
+        .unwrap_or_else(|_| "this team".into())
 }

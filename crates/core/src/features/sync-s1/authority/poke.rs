@@ -82,11 +82,8 @@ pub async fn handler(State(app): State<Arc<App>>, headers: HeaderMap, caller: De
                 }
             }
             let mut moved = false;
-            loop {
-                match s.live.try_recv() {
-                    Ok(_) | Err(TryRecvError::Lagged(_)) => moved = true,
-                    Err(_) => break,
-                }
+            while let Ok(_) | Err(TryRecvError::Lagged(_)) = s.live.try_recv() {
+                moved = true;
             }
             if moved || s.last.is_none() || s.read.elapsed() >= READ_HEAD_EVERY {
                 s.read = Instant::now();

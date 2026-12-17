@@ -208,7 +208,7 @@ pub enum OpenProblem {
     Missing,
     /// Built by a build with another schema tag: "Connect once to rebuild
     /// your offline copy" (never migrated; 9.6).
-    Rebuild(ReplicaMeta),
+    Rebuild(Box<ReplicaMeta>),
     /// Damaged, or not a replica.
     Bad(String),
 }
@@ -240,7 +240,7 @@ pub fn open_read(path: &Path) -> std::result::Result<(Connection, ReplicaMeta), 
         return Err(OpenProblem::Bad(format!("an offline copy of kind {}", meta.kind)));
     }
     if meta.schema_tag != schema_tag(meta.protocol) {
-        return Err(OpenProblem::Rebuild(meta));
+        return Err(OpenProblem::Rebuild(Box::new(meta)));
     }
     Ok((conn, meta))
 }
@@ -250,7 +250,8 @@ pub fn peek_meta(path: &Path) -> Option<ReplicaMeta> {
     if !path.exists() {
         return None;
     }
-    let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX).ok()?;
+    let conn =
+        Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX).ok()?;
     conn.busy_timeout(Duration::from_secs(5)).ok()?;
     read_meta(&conn).ok()
 }
@@ -301,16 +302,14 @@ impl Inserter {
         }
         let names: Vec<String> = event_fields.iter().map(|f| format!("\"{f}\"")).collect();
         let marks: Vec<String> = (1..=names.len()).map(|i| format!("?{i}")).collect();
-        let event_sql = format!(
-            "INSERT INTO activity_event ({}, pending) VALUES ({}, 0)",
-            names.join(", "),
-            marks.join(", ")
-        );
+        let event_sql =
+            format!("INSERT INTO activity_event ({}, pending) VALUES ({}, 0)", names.join(", "), marks.join(", "));
         Ok(Inserter { tables, event_sql, event_fields })
     }
 
     fn row(&self, c: &Connection, protocol: u32, table: &str, row: &Map<String, Value>, upsert: bool) -> Result<()> {
-        let (insert, up, idx) = self.tables.get(table).ok_or_else(|| Error::Invalid(format!("{table} is not in the feed")))?;
+        let (insert, up, idx) =
+            self.tables.get(table).ok_or_else(|| Error::Invalid(format!("{table} is not in the feed")))?;
         let cols = feed::columns_of(protocol, table).unwrap_or_default();
         let values = idx.iter().map(|i| sql_of(&row[cols[*i]]));
         let sql = if upsert { up } else { insert };
@@ -575,7 +574,13 @@ impl Puller {
     }
 
     /// Commits the pull with the cursor at the last page's end.
-    pub fn commit(mut self, to_seq: i64, to_event_id: Option<String>, level: Level, access_version: i64) -> Result<ReplicaMeta> {
+    pub fn commit(
+        mut self,
+        to_seq: i64,
+        to_event_id: Option<String>,
+        level: Level,
+        access_version: i64,
+    ) -> Result<ReplicaMeta> {
         self.meta.cursor_seq = to_seq;
         self.meta.cursor_event_id = to_event_id;
         self.meta.level = level;

@@ -154,7 +154,7 @@ fn locked(app: &App, s: &CopySettings) -> bool {
 
 fn as_of(app: &App) -> Option<String> {
     let svc = app.service()?;
-    svc.store().read(|c| replica::read_meta(c)).ok().map(|m| m.synced_at)
+    svc.store().read(replica::read_meta).ok().map(|m| m.synced_at)
 }
 
 fn team_name(s: &CopySettings) -> String {

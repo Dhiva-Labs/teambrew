@@ -15,7 +15,11 @@ fn offline_for_a_day_reads_searches_and_history() {
     let a = Authority::start();
     let ravi = a.add_person("Ravi", "ravi@example.test", "member");
     let web = a.add_project("WEB", "Website");
-    let t1 = a.add_task_with(&web, "Launch page copy", json!({ "planned_start": "2027-01-04", "planned_end": "2027-01-08" }));
+    let t1 = a.add_task_with(
+        &web,
+        "Launch page copy",
+        json!({ "planned_start": "2027-01-04", "planned_end": "2027-01-08" }),
+    );
     a.add_task(&web, "Pricing table");
     a.update_task(&t1, json!({ "title": "Launch page copy, second draft", "assignee_id": ravi }));
 

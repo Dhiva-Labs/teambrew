@@ -22,8 +22,7 @@ use crate::features::sync_s1::protocol::{Level, NoCopy};
 pub const POLICIES: &[&str] = &["not_allowed", "read_only", "members_choose"];
 
 pub fn policy(c: &Connection) -> Result<String> {
-    Ok(c
-        .query_row("SELECT offline_copies FROM workspace LIMIT 1", [], |r| r.get::<_, String>(0))
+    Ok(c.query_row("SELECT offline_copies FROM workspace LIMIT 1", [], |r| r.get::<_, String>(0))
         .optional()?
         .unwrap_or_else(|| "members_choose".into()))
 }

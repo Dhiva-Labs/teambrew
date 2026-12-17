@@ -32,7 +32,8 @@ pub fn archive_copy(paths: &Paths) -> Result<Option<(String, Epoch)>> {
         return Ok(None);
     }
     let meta = match replica::open_read(&src) {
-        Ok((_, m)) | Err(OpenProblem::Rebuild(m)) => m,
+        Ok((_, m)) => m,
+        Err(OpenProblem::Rebuild(m)) => *m,
         Err(_) => {
             // A damaged copy holds nothing worth comparing.
             remove_db(&src)?;
@@ -254,7 +255,8 @@ pub fn write_lost_export(report: &LostReport, parent: &Path) -> Result<PathBuf> 
         let who = e.actor_name.clone().or_else(|| e.actor_id.clone()).unwrap_or_default();
         let base = [e.seq.to_string(), e.at.clone(), who, e.entity_type.clone(), e.entity_id.clone(), e.action.clone()];
         if changes.is_empty() {
-            let cells: Vec<String> = base.iter().map(|c| csv_cell(c)).chain(["".into(), "".into(), "".into()]).collect();
+            let cells: Vec<String> =
+                base.iter().map(|c| csv_cell(c)).chain(["".into(), "".into(), "".into()]).collect();
             csv.push_str(&cells.join(","));
             csv.push('\n');
         }

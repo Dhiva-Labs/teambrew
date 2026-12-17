@@ -86,9 +86,7 @@ impl Authority {
             })
             .unwrap();
         let storage = Storage::inspect(dir.path());
-        let app = Arc::new(
-            App::new(Mode::Normal(svc), 0, "not-used".into(), lock, storage).with_kind(AppKind::Server),
-        );
+        let app = Arc::new(App::new(Mode::Normal(svc), 0, "not-used".into(), lock, storage).with_kind(AppKind::Server));
         authority::settings(&app).set_credentials(Arc::new(TestCredentials));
         let a = Authority { dir, app, owner_id: res.owner_id.clone(), owner_email: "asha@example.test".into() };
         let owner = res.owner_id;
@@ -120,7 +118,7 @@ impl Authority {
     }
 
     pub fn instance_id(&self) -> String {
-        self.read(|c| epoch::instance_id(c))
+        self.read(epoch::instance_id)
     }
 
     pub fn transport(&self, name: &str) -> Arc<InProcess> {

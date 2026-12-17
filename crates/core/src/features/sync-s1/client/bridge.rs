@@ -76,7 +76,10 @@ impl CopyInfo {
 /// An offline tool answer: the text Claude reads first, and the JSON.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Answer {
-    Ok { text: String, json: Value },
+    Ok {
+        text: String,
+        json: Value,
+    },
     /// A refusal, answered as a tool error.
     Refused(String),
 }
@@ -107,11 +110,10 @@ fn team_of(s: &CopySettings) -> String {
 /// rely on it.
 pub fn record_token_check(dir: &Path, instance_id: &str, token: &str, user_id: &str) -> Result<()> {
     let paths = Paths::new(dir, instance_id)?;
-    let mut s = CopySettings::load(&paths)?.unwrap_or_else(|| CopySettings {
-        instance_id: instance_id.to_string(),
-        ..Default::default()
-    });
-    s.bridge = Some(BridgeCheck { token_sha256: sha256_hex(token), user_id: user_id.to_string(), checked_at: clock::now() });
+    let mut s = CopySettings::load(&paths)?
+        .unwrap_or_else(|| CopySettings { instance_id: instance_id.to_string(), ..Default::default() });
+    s.bridge =
+        Some(BridgeCheck { token_sha256: sha256_hex(token), user_id: user_id.to_string(), checked_at: clock::now() });
     s.save(&paths)
 }
 
@@ -154,7 +156,13 @@ fn arg<'a>(args: &'a Map<String, Value>, k: &str) -> Option<&'a str> {
 
 /// Answers one tool call from the copy: read tools stamped with the copy's
 /// age, write tools refused.
-pub fn call_offline(dir: &Path, instance_id: &str, token: Option<&str>, tool: &str, args: &Map<String, Value>) -> Answer {
+pub fn call_offline(
+    dir: &Path,
+    instance_id: &str,
+    token: Option<&str>,
+    tool: &str,
+    args: &Map<String, Value>,
+) -> Answer {
     let copy = match open(dir, instance_id, token) {
         Ok(c) => c,
         Err(msg) => return Answer::Refused(msg),

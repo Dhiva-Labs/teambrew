@@ -36,11 +36,18 @@ pub fn routes() -> Router<Arc<App>> {
     authority::routes()
 }
 
-/// Paths an authority answers without a session or device token: device
-/// sign-in carries its credentials in the body (SYNC.md, 6.5). Hello is
-/// L1's. Not yet joined into `features::is_open`: on the desktop loopback
-/// listener these routes are never used.
-pub fn is_open(method: &Method, path: &str) -> bool {
+/// Paths the desktop listener opens without the launch secret: none. The
+/// sync routes are an authority's, never the desktop loopback's (SYNC.md,
+/// 6.5).
+pub fn is_open(_method: &Method, _path: &str) -> bool {
+    false
+}
+
+/// Paths the server slice's guard lets through without a session: device
+/// sign-in carries its credentials in the body (hello is L1's). Every other
+/// `/api/sync/v1/` path goes to this slice's own extractors
+/// (`authority::auth`), which accept only the credential each route names.
+pub fn server_open(method: &Method, path: &str) -> bool {
     method == Method::POST && path == "/api/sync/v1/device/sign-in"
 }
 

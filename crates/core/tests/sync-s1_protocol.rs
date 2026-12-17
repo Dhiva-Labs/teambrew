@@ -13,7 +13,8 @@ use serde_json::{Value, json};
 use support::{Authority, Device};
 
 fn raw(d: &Device, path: &str, protocol: Option<&str>, token: &str) -> (u16, Value) {
-    let mut b = axum::http::Request::builder().method("GET").uri(path).header("authorization", format!("Bearer {token}"));
+    let mut b =
+        axum::http::Request::builder().method("GET").uri(path).header("authorization", format!("Bearer {token}"));
     if let Some(p) = protocol {
         b = b.header("crewline-sync-protocol", p);
     }
