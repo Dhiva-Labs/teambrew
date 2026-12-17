@@ -52,11 +52,11 @@ fn desktop_only(app: &App) -> Result<(), ApiError> {
 /// Where this workspace lives, its lock, and what the Move screen needs.
 async fn status(State(app): State<Arc<App>>) -> ApiResult {
     let desktop = app.kind == AppKind::Desktop;
-    let base = json!({
-        "desktop": desktop,
-        "version": upgrade::VERSION,
-        "data_dir": app.dir.display().to_string(),
-    });
+    let mut base = json!({ "desktop": desktop, "version": upgrade::VERSION });
+    if desktop {
+        // Only the desktop's own window sees where its files are.
+        base["data_dir"] = json!(app.dir.display().to_string());
+    }
     let Some(svc) = app.service() else {
         let mut v = base;
         v["state"] = json!("recovery");
@@ -87,7 +87,9 @@ async fn status(State(app): State<Arc<App>>) -> ApiResult {
     v["locked"] = json!(lock.is_some());
     v["moved_message"] = json!(lock.as_ref().map(|l| super::moved_message(l.moved_to.as_deref(), false)));
     v["lock"] = serde_json::to_value(&lock).map_err(Error::from)?;
-    v["people_without_email"] = serde_json::to_value(needs_email).map_err(Error::from)?;
+    if desktop {
+        v["people_without_email"] = serde_json::to_value(needs_email).map_err(Error::from)?;
+    }
     Ok(Json(v))
 }
 

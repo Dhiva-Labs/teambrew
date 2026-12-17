@@ -78,6 +78,10 @@ fn check_source(src: &Connection) -> Result<(String, String, String)> {
     let [(owner_id, _)] = owners.as_slice() else {
         return Err(refuse(&format!("it has {} owners, not one", owners.len())));
     };
+    let signing_in: i64 = src.query_row("SELECT count(*) FROM user WHERE can_sign_in <> 0", [], |r| r.get(0))?;
+    if signing_in > 0 {
+        return Err(refuse("a desktop workspace has no sign-in accounts, and this file has some"));
+    }
     let mut s = src.prepare("SELECT DISTINCT role FROM user")?;
     for role in s.query_map([], |r| r.get::<_, String>(0))? {
         let role = role?;

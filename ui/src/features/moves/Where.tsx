@@ -211,16 +211,21 @@ export function WherePage() {
         <h2 id="h-kept">Kept on</h2>
         <dl className="facts">
           <dt>Kept on</dt>
-          <dd>{locked ? <>Moved to <span className="mono">{to}</span>. This copy is read-only.</> : 'This computer'}</dd>
+          <dd>
+            {locked ? <>Moved to <span className="mono">{to}</span>. This copy is read-only.</>
+              : status.desktop ? 'This computer' : <span className="mono">{location.host}</span>}
+          </dd>
           <dt>Workspace</dt><dd>{status.workspace_name}</dd>
           {locked && status.lock?.locked_at && (<><dt>Locked</dt><dd>{when(status.lock.locked_at)}</dd></>)}
-          <dt>Data folder</dt><dd className="mono">{status.data_dir}</dd>
+          {status.data_dir && (<><dt>Data folder</dt><dd className="mono">{status.data_dir}</dd></>)}
           <dt>Version</dt><dd className="mono">Crewline {status.version}</dd>
         </dl>
         <p className="muted small">
           {locked
             ? 'The workspace now lives on the server. Reading, History and exports still work here.'
-            : 'Nothing leaves this computer. Browsers, phones and teammates cannot reach it.'}
+            : status.desktop
+              ? 'Nothing leaves this computer. Browsers, phones and teammates cannot reach it.'
+              : 'This team server is the workspace’s home. Its admin moves it with the server’s own backup and restore.'}
         </p>
         {status.desktop && !changing && !moving && (
           <div className="row"><button type="button" className="btn" onClick={() => setChanging(true)}>Change…</button></div>

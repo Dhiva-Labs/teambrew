@@ -74,6 +74,24 @@ module.exports = function teamsProbe({ app, win, session }) {
         await win.webContents.executeJavaScript(`window.open('/api/moves/teams/${id}/open', '_blank', 'noopener'); true`);
         await new Promise((r) => setTimeout(r, 800));
         out.windows = BrowserWindow.getAllWindows().length;
+        // "Save a copy…" after Move to a server: the download carries the
+        // launch secret like every request to the app's own address.
+        const name = await win.webContents.executeJavaScript(`fetch('/api/moves/export', { method: 'POST',
+          headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({}) }).then((r) => r.json()).then((r) => r.file_name)`);
+        const saveTo = require('node:path').join(require('node:os').tmpdir(), `teams-probe-${process.pid}.tar`);
+        const done = new Promise((resolve) => {
+          session.defaultSession.once('will-download', (_e, item) => {
+            item.setSavePath(saveTo);
+            item.once('done', (_e2, state) => resolve(state));
+          });
+        });
+        const link = JSON.stringify(`/api/moves/exports/${name}`);
+        await win.webContents.executeJavaScript(`(() => { const a = document.createElement('a');
+          a.href = ${link}; a.download = ${JSON.stringify(name)}; document.body.append(a); a.click(); a.remove(); return true; })()`);
+        out.download_state = await done;
+        const head = fs.readFileSync(saveTo).subarray(0, 512).toString('latin1');
+        out.download_is_bundle = head.startsWith('manifest.json');
+        fs.rmSync(saveTo, { force: true });
         out.steps.push('done');
       } catch (e) {
         out.error = String(e && e.stack ? e.stack : e);

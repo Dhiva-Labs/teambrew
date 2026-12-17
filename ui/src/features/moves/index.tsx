@@ -23,10 +23,12 @@ function KeptOnLine() {
   const { app } = useStore();
   const { data } = useFetch<MovesStatus>('/api/moves/status');
   const locked = data?.locked === true;
+  // On a team server, the workspace is kept on the server this page came from.
+  const keptOn = data?.desktop === false ? location.host : data?.kept_on ?? app?.kept_on;
   return (
     <>
       <span className={`dot${locked ? ' moved' : ''}`} aria-hidden="true" />
-      {locked ? <>Moved to: {host(data?.lock?.moved_to)}</> : <>Kept on: {data?.kept_on ?? app?.kept_on}</>}
+      {locked ? <>Moved to: {host(data?.lock?.moved_to)}</> : <>Kept on: {keptOn}</>}
     </>
   );
 }

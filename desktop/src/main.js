@@ -187,7 +187,8 @@ function hardenTeamSession(ses, origin) {
 async function openTeamWindow(id) {
   let team;
   try {
-    team = checkTeam(await askCore(`/api/moves/teams/${encodeURIComponent(id)}/open?json=1`), id);
+    const answer = await askCore(`/api/moves/teams/${encodeURIComponent(id)}/open?json=1`);
+    team = checkTeam(answer, id, { allowLoopbackHttp: !app.isPackaged });
   } catch (e) {
     dialog.showErrorBox('Could not open the team', String(e.message || e));
     return;

@@ -101,6 +101,17 @@ pub fn run(cmd: Cmd) -> anyhow::Result<ExitCode> {
                     Ok(ExitCode::SUCCESS)
                 }
                 Err(crewline_core::Error::Refused(_)) => {
+                    // Someone holds the folder: stage only for a running server.
+                    let mode = db::connect_untrusted(&ops::db_path(&d))
+                        .and_then(|c| ops::file_info(&c))
+                        .ok()
+                        .and_then(|i| i.mode);
+                    if mode.as_deref() != Some("server") {
+                        anyhow::bail!(
+                            "{} is in use and holds no server workspace; import into a server's data folder",
+                            d.display()
+                        );
+                    }
                     let staged = moves::stage_import(&d, &file)?;
                     println!(
                         "The server is running with this data folder. The file passed its checks and is staged as {}; \

@@ -120,6 +120,15 @@ test('the server UI can be installed: manifest and icons, no service worker', as
   expect(await page.evaluate(async () => (await navigator.serviceWorker?.getRegistrations())?.length ?? 0)).toBe(0);
 });
 
+test('a picked file larger than the usual request limit is checked, not cut off', async () => {
+  const res = await page.request.post('/api/moves/upload?name=big.tar', {
+    headers: { Origin: desk.url, 'Content-Type': 'application/octet-stream' },
+    data: Buffer.alloc(2 * 1024 * 1024, 7),
+  });
+  expect(res.status()).toBe(409);
+  expect((await res.json()).error).toContain('not a Crewline workspace file');
+});
+
 test('Join a team keeps the team under Teams and opens it on its own address', async () => {
   await page.goto('/p/WEB');
   const nav = page.getByRole('navigation', { name: 'Workspace' });

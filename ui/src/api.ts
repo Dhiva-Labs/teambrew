@@ -67,6 +67,8 @@ export type LogEvent = {
   action: string;
   changes: Change[];
   batch_id: string | null;
+  /** Set when an import brought this event in (moves slice). */
+  imported_at?: string | null;
 };
 
 export type Person = { id: string; name: string; colour: string; role: string };

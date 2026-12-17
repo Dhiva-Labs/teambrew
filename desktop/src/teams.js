@@ -56,11 +56,14 @@ function partitionFor(id) {
   return `persist:team-${id}`;
 }
 
-/** Checks the app's answer about a team before any window opens. */
-function checkTeam(info, id) {
+/** Checks the app's answer about a team before any window opens. Plain
+ * http on loopback is for development and tests: an installed app opens
+ * teams over https only (plan, section 10). */
+function checkTeam(info, id, { allowLoopbackHttp = false } = {}) {
   if (!info || info.id !== id) return null;
   const origin = teamOrigin(info.origin);
   if (!origin || origin !== info.origin) return null;
+  if (origin.startsWith('http:') && !allowLoopbackHttp) return null;
   if (!isTeamUrl(info.url, origin)) return null;
   return { id, origin, url: info.url, name: String(info.name || origin).slice(0, 80), partition: partitionFor(id) };
 }

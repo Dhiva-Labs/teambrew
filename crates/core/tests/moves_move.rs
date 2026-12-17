@@ -245,6 +245,11 @@ fn a_newer_or_hostile_file_is_refused_and_the_desktop_can_unlock() {
     Connection::open(&db).unwrap().execute_batch("UPDATE user SET role = 'owner'").unwrap();
     assert!(matches!(moves::import_desktop(&slock, &db), Err(Error::Refused(m)) if m.contains("owners")));
 
+    // A person who can sign in: a desktop file never has one.
+    let db = bundle_db(&r.path, scratch.path());
+    Connection::open(&db).unwrap().execute_batch("UPDATE user SET can_sign_in = 1 WHERE role <> 'owner'").unwrap();
+    assert!(matches!(moves::import_desktop(&slock, &db), Err(Error::Refused(m)) if m.contains("sign-in accounts")));
+
     // An unknown event in the log (the triggers block edits, so add one).
     let db = bundle_db(&r.path, scratch.path());
     Connection::open(&db)
