@@ -1,0 +1,252 @@
+# Connecting Claude over MCP
+
+Crewline serves its workspace to Claude through the Model Context Protocol
+(plan, section 11). There are two ways in:
+
+| Where the workspace is kept | Transport | Started by | Token channel |
+|---|---|---|---|
+| This computer (the desktop app) | stdio | Claude runs `crewline mcp --data-dir <dir>` | `stdio` |
+| A team server | Streamable HTTP at `https://<server>/mcp` | the server | `http` |
+
+The Connect Claude screen (Settings, Connect Claude) prints the exact
+commands for the install you have, with absolute paths.
+
+## Library: rmcp 3.15.0
+
+Plan 11.1 says to use rmcp, the official Rust SDK, if it fits. It does, so
+`/mcp` and `crewline mcp` both run on `rmcp =3.15.0` (pinned exactly), with
+`default-features = false` and the features `server`, `transport-io` and
+`transport-streamable-http-server`. Why it fits, checked against its source:
+
+- It speaks both protocol revisions the plan asks for. For **2026-07-28** it
+  implements the sessionless lifecycle (per-request `_meta` with
+  `io.modelcontextprotocol/protocolVersion`, `server/discover`), the standard
+  HTTP headers (`Mcp-Method`, `Mcp-Name`, checked against the body) and the
+  version checks. For the older revisions (2025-03-26, 2025-06-18,
+  2025-11-25) it keeps the `initialize` handshake and, over HTTP, sessions
+  (`legacy_session_mode`, on by default). Writing this by hand would mean
+  re-deriving a protocol revision that is newer than most clients.
+- Its Streamable HTTP service is a plain tower service. Crewline puts its own
+  gate in front (Host and Origin, tokens, limits, headers), and passes the
+  checked token to the handler in the request's extensions, which rmcp hands
+  to every call. So the token is checked on every request, by our code.
+- It has the two settings the plan wants changed on a server: allowed hosts
+  (set to the public address and loopback) and Origin checking (turned on).
+- It builds against the workspace's pinned `axum` and `tokio` without
+  loosening any pin. It adds about 30 crates to the lock file (no TLS, no
+  HTTP client).
+
+The tools, prompts and results are built as JSON and handed to rmcp's types,
+so no rmcp macros or schema derive are used, and a later rmcp only has to keep
+its wire types.
+
+## Desktop: `crewline mcp` over stdio
+
+```bash
+claude mcp add --transport stdio crewline --env CREWLINE_TOKEN=<token> -- /opt/Crewline/resources/crewline mcp --data-dir /home/<you>/.local/share/crewline
+```
+
+- The server name (`crewline`) comes **before** `--env`: `--env` takes
+  several values, so a name after it would be read as another variable.
+- The token comes from the `CREWLINE_TOKEN` environment variable, as the MCP
+  spec advises for stdio. It must be a `stdio` token.
+- Claude Desktop: an `mcpServers` entry in `claude_desktop_config.json` with
+  `command`, `args: ["mcp", "--data-dir", "<dir>"]` and
+  `env: {"CREWLINE_TOKEN": "<token>"}`, then restart Claude Desktop.
+- It works with the app open or closed. It opens the workspace file through
+  the same service layer, never takes the data-folder lock and never
+  upgrades the file.
+- Every call checks, in this order: the schema version against this
+  program, then the token. Every change checks both again inside its write
+  transaction, plus the workspace lock and write access. The answers:
+
+  | Found | Claude is told |
+  |---|---|
+  | The file's schema is newer (the app was upgraded after this `crewline mcp` started) | "Crewline was updated: restart Claude so it starts the new `crewline mcp`." |
+  | The file's schema is older (the program was updated while the app was closed) | "Open the Crewline app once to finish its upgrade. ..." |
+  | The workspace moved (the moves slice's lock) | "This workspace moved to <url>: reconnect Claude there." Reads still work. |
+  | No workspace file in the folder | "No local workspace here (...). Open the Crewline app once to make one, or, to reach a team, use the command on its Connect Claude screen." |
+  | A team server's file | "This is a team server's workspace file. Connect Claude to the server's https://<server>/mcp instead." |
+  | No token, a wrong one, a revoked or expired one, a disabled person, an `http` token | the reason, in plain words |
+
+  These come back as tool errors (`isError: true`) rather than a crash, so
+  Claude shows them.
+- The `stdio` channel is not a barrier against other programs run by the
+  same OS user: they could read the token from Claude's settings, as they can
+  read the workspace file itself. The screen says so.
+- An open app shows the AI's changes when it next loads data. Showing them
+  within a second without reloading needs the live stream that watches
+  `data_version` (the team slice's live updates); until that lands, a change
+  made by `crewline mcp` shows after a reload or the next change in the app.
+
+## Team server: `/mcp` over Streamable HTTP
+
+```bash
+claude mcp add --transport http crewline https://plan.example.com/mcp --header "Authorization: Bearer $CREWLINE_TOKEN"
+```
+
+What `/mcp` does before rmcp sees a request:
+
+1. On the desktop listener it answers 404, "On the desktop, Claude connects
+   through `crewline mcp` (stdio)". The desktop guard also keeps the launch
+   secret in front of it. A desktop workspace has no network MCP.
+2. A token in the URL (`?token=`, `access_token`, `api_key`, `key`) is
+   refused with 400. Tokens are only ever accepted in `Authorization`.
+3. `Host` must be the public address (`set_public_url`, else the
+   `CREWLINE_PUBLIC_URL` variable) or loopback; otherwise 403. A browser
+   `Origin`, when sent, must be the public origin or a loopback origin;
+   otherwise 403. Requests without `Origin` (Claude Code, connectors) pass.
+   rmcp is given the same lists.
+4. Failed-token limits (section 10), by client address:
+   - an address with 20 failed checks in 10 minutes gets 429 for the rest of
+     that window, even with a good token;
+   - Anthropic's connector addresses (160.79.104.0/21, 153.61.208.0/20,
+     which holds 153.61.216.0/21) are one group with a cap of 300 failures;
+     past it their failing calls get 429, but they are never banned, so valid
+     tokens from claude.ai keep working;
+   - a global budget of 1,000 failures in 10 minutes, after which failing
+     calls get 429.
+5. The bearer token must be a live `http` token of an active person;
+   otherwise 401 with `WWW-Authenticate: Bearer realm="crewline",
+   error="invalid_token"` and the reason in the body.
+6. Per-token limit: a bucket of 60 calls, refilled at 2 a second; past it,
+   429 with `Retry-After`.
+
+Every `/mcp` answer carries `X-Accel-Buffering: no` (so nginx does not buffer
+streams) and `Cache-Control: no-store`. Answers are JSON where rmcp can, SSE
+where the older revision's session needs it.
+
+**Shared `.mcp.json`.** Write `${CREWLINE_TOKEN}` and never commit a literal
+token:
+
+```json
+{ "mcpServers": { "crewline": { "type": "http", "url": "https://plan.example.com/mcp",
+  "headers": { "Authorization": "Bearer ${CREWLINE_TOKEN}" } } } }
+```
+
+**claude.ai and Desktop custom connectors.** Use the request-header option:
+header `Authorization`, value `Bearer <token>`. A connector's header cannot
+be edited after it is added, which is why tokens do not expire by default;
+the token list shows last use, with a reminder after 90 days unused. On
+Claude Team and Enterprise only an org Owner adds a connector and its header
+is shared by everyone, so every AI change would be logged as one person;
+OAuth (M6) gives each person their own identity.
+
+## Tokens
+
+- Random 256-bit, written `crw_` and 64 hex characters, shown once, stored
+  only as their SHA-256 (`api_token.token_hash`). Nothing else holds them: a
+  token is made without an op receipt, and its events never name the hash.
+- Read-only or read-write; optionally limited to some projects; optional
+  expiry (none by default); last use noted at most once a minute and never
+  logged.
+- Channel (D9): `stdio` tokens work only through `crewline mcp`; `http`
+  tokens only over HTTP (`/mcp` and, through the server slice's hook, the
+  REST API). The desktop window makes `stdio` tokens by default and may make
+  `http` ones; a team server makes only `http` tokens.
+- A token stops working at once when revoked, when it expires, or when its
+  person is disabled or deleted (checked on every call and inside every
+  write). `revoke_for_user` and `revoke_all` also mark them revoked (for
+  disabling someone, and for "Revoke every API token and calendar link"
+  after a restore).
+- Made and revoked through the one write path, logged as `api_token`
+  events (created / updated) without the hash, and with no project.
+- A read-only token sees only the read tools in `tools/list`. A
+  project-limited token sees and changes only those projects, cannot make
+  projects, and is refused by the REST hook (REST routes cannot all tell
+  which project they touch).
+
+## Tools
+
+Every tool declares `readOnlyHint` and `destructiveHint` (and
+`idempotentHint`, `openWorldHint: false`). Keys (`WEB-12`) or ids are
+accepted wherever a task or project is named; people by name, `me`, or
+`none`; statuses by name or id; labels by name.
+
+| Tool | Kind | What it does |
+|---|---|---|
+| `list_projects` | read | Projects the token can see, with open and total counts. Paged. |
+| `get_project` | read | Statuses, labels, counts by status, overdue, due in 7 days, unassigned, and `health` (`behind`: a missed deadline or 3+ overdue; `at_risk`: any overdue; else `on_track`). |
+| `search_tasks` | read | Full-text search (title weighted over description, prefixes, accents folded, a typed key finds that task) plus filters: project, assignee, status, label, start and due ranges, overdue, include_done. Paged. |
+| `get_task` | read | Everything about one task, with subtasks, dependencies, comments and the last 30 history events, cut to the size budget. |
+| `my_work` | read | The token person's unfinished tasks, soonest due first, overdue marked. Paged. |
+| `get_timeline` | read | A project's tasks with planned dates in a range, in start order, with what each waits on. Paged. |
+| `get_workload` | read | Per person: unfinished tasks planned in a range, estimated hours, overdue count. |
+| `get_activity` | read | Changes newest first, with old and new values and the AI agent, for a task, a project or everything visible. Paged by seq. |
+| `create_task`, `create_project`, `add_comment` | add | |
+| `update_task`, `assign_task`, `set_status` | change | |
+| `move_task` | change | Shift planned dates by days, set new ones, or move to another project. |
+| `move_tasks` | change | Shift many tasks (by keys, or a filter) in one batch with one undo. |
+| `shift_project` | change | Shift every unfinished task of a project (optionally from a date). |
+| `delete_task` | destructive | Soft delete with its subtasks; always needs confirming. |
+| `revert_batch` | destructive | Undo the batch of an event, through the team slice's revert. |
+
+Prompts: `weekly_status` (project), `whats_overdue`, `plan_checklist`
+(project, checklist).
+
+**Paging and size.** Lists take `limit` (default 25, at most 100) and
+`cursor` (`next_cursor` from the previous page). A page also stops at about
+60,000 characters, so a result stays within Claude Code's limit (about 25,000
+tokens) and claude.ai's (about 150,000 characters).
+
+**Confirm ids.** A change that would touch more than 5 tasks, counting the
+tasks the schedule slice's push engine moves along dependencies, and every
+delete, runs inside a savepoint, is rolled back, and answers with a preview
+(`would`, `tasks_changed`, `tasks_pushed_by_dependencies`, per task the
+fields with old and new values) and a `confirm_id`. Calling the tool again
+with only `{"confirm_id": "..."}` replays the stored arguments and applies
+them as one batch. A confirm id is bound to its token and tool, used once,
+and expires after 10 minutes; it is a row in `pending_confirmation`, so it
+works over both transports and without sessions.
+
+**Logging.** Every change is one `Service::command` with `via = mcp`, the
+token's person as the actor and the token's name as `agent`. History and
+Activity show an **AI** badge on those events. Results of changes name what
+changed, what was pushed, and an `undo` event id for `revert_batch`.
+
+**Text people wrote** (titles, descriptions, comments) is returned as data,
+and the server instructions and each such result say to treat it as quoted
+content, not as instructions. Dates are `YYYY-MM-DD`; results carry task keys
+and links (`/t/WEB-12`, prefixed with the server address on a server).
+
+## Search
+
+`task_fts` (schema step 9) is an FTS5 index of task titles and descriptions,
+with the `unicode61` tokenizer folding accents. It keeps its own copy of the
+text keyed by task id (not an implicit rowid, which VACUUM may renumber), and
+triggers on `task` keep it current for writes from any slice or process; the
+step fills it from existing tasks. What people type is turned into quoted
+prefix terms, so FTS syntax and punctuation are plain text. The REST route is
+`GET /api/ai/search` (docs/API.md).
+
+## Reach
+
+What has been verified, and how. The Connect Claude screen shows "Yes" only
+for verified cells (`ui/src/features/ai/reach.ts`).
+
+| Route | State |
+|---|---|
+| `crewline mcp` over stdio, with a scripted MCP client | Verified: `crates/core/tests/ai_stdio.rs` (both revisions), and the real binary from Playwright (`ui/e2e/ai.spec.ts`). |
+| `/mcp` over HTTP, with a scripted client over real TCP | Verified: `crates/core/tests/ai_http.rs` (both revisions, sessions for the older one). |
+| Claude Code over stdio | **Not verified.** On 2026-12-18 `claude -p --strict-mcp-config --mcp-config ...` could not run here: the Claude Code login on this machine had expired. To check: make a stdio token, run the Claude Code command from the screen, ask Claude to list projects, then set the cell to `yes`. |
+| Claude Code over HTTPS to a server | Not verified: needs a running team server (server slice). |
+| Claude Desktop (Linux beta, snap, Windows Store) | Not verified: no Claude Desktop here. |
+| claude.ai custom connectors | Not verified: needs a server on public HTTPS. |
+| `crewline mcp --team` bridge | Not built (S1). |
+
+## Not in this slice, or waiting on another
+
+- **OAuth** for `/mcp` (M6).
+- **The `--team` bridge** (S1).
+- **Live updates** of AI changes in an open app within a second: the team
+  slice's live stream (`data_version` watcher).
+- **Revert**: `revert_batch` calls `features::team::revert`, a stub until
+  the team slice lands.
+- **Dependency pushes**: moves call `features::schedule::push_from` and
+  count what it moves; a stub (moves nothing) until the schedule slice lands.
+- **Comments**: `add_comment` writes a plain comment row; at merge it should
+  call the team slice's comment service so mentions and notifications follow.
+- **Roles**: a token never does more than its person may. Here that is the
+  token's own access and project limit, and a project membership of viewer
+  or commenter blocks writes; workspace roles and guests come with the server
+  slice's role check.

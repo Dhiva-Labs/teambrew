@@ -16,7 +16,10 @@ export const REACH: ReachRow[] = [
   {
     app: 'Claude Code',
     cells: [
-      { status: 'yes', note: '.deb and this build: through stdio (crewline mcp). Snap and Store: not verified yet.' },
+      {
+        status: 'notyet',
+        note: '.deb: through stdio (crewline mcp). Tested with a scripted MCP client, not yet with Claude Code itself. Snap and Store: not verified yet.',
+      },
       {
         status: 'notyet',
         note: "A desktop host's own Claude: stdio, as on the left. Teammates: with a token header and the team's CA, once sharing on your network is built.",
