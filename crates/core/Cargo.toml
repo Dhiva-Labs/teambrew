@@ -27,6 +27,9 @@ tar.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
 uuid.workspace = true
+chrono-tz.workspace = true
+ring.workspace = true
+ureq.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

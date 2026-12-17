@@ -1,0 +1,48 @@
+//! Release and operations (plan, sections 8, 9.5, 9.6, 9.7 and 13's M4 and
+//! M5): the "due tomorrow" and "overdue" reminders and the daily email digest
+//! as scheduler jobs, the desktop scheduler (a daily backup at launch and
+//! reminders with catch-up), `crewline migrate --check`, the rest of
+//! `crewline doctor`, and the signed update check.
+//!
+//! The scheduler loop of a team server, SMTP and the in-app notification
+//! list belong to other slices (server and team). This module talks to them
+//! only through the traits in [`jobs`]: [`jobs::Mailer`], [`jobs::Notifier`]
+//! and [`jobs::DigestSource`]. Paths under `/api/ops/...`.
+//!
+//! Nothing here writes a content table. Its own tables (`reminder_sent`,
+//! `reminder_pref`, `ops_setting`) are not content: they are never logged,
+//! like the team slice's notifications.
+
+pub mod data;
+pub mod desktop;
+pub mod doctor;
+mod handlers;
+pub mod jobs;
+pub mod migrate_check;
+pub mod release_key;
+pub mod reminders;
+pub mod update;
+pub mod when;
+
+use std::sync::Arc;
+
+use axum::Router;
+use axum::http::Method;
+use axum::routing::get;
+
+use crate::api::App;
+
+/// This module's routes, with full paths.
+pub fn routes() -> Router<Arc<App>> {
+    Router::new()
+        .route("/api/ops/update-check", get(handlers::update_status).put(handlers::set_update_check))
+        .route("/api/ops/reminders", get(handlers::my_prefs).put(handlers::set_my_prefs))
+}
+
+/// Paths served on the desktop listener without the launch secret: none.
+pub fn is_open(_method: &Method, _path: &str) -> bool {
+    false
+}
+
+/// Tables this module adds that are not content tables (never logged).
+pub const NOT_CONTENT: &[&str] = &["reminder_sent", "reminder_pref", "ops_setting"];

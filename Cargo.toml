@@ -27,6 +27,10 @@ tempfile = "=3.27.0"
 thiserror = "=2.0.21"
 tokio = { version = "=1.54.2", features = ["rt-multi-thread", "macros", "net", "io-util", "signal", "sync", "time"] }
 uuid = { version = "=1.29.3", features = ["v7"] }
+# Release and operations (reminders across timezones, the signed update check).
+chrono-tz = "=0.10.4"
+ring = "=0.17.14"
+ureq = { version = "=3.3.0", default-features = false, features = ["rustls"] }
 
 [profile.release]
 opt-level = 3
