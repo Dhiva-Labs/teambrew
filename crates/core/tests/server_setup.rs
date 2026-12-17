@@ -221,3 +221,18 @@ fn a_server_file_commits_with_synchronous_full() {
     let svc = s.app.service().unwrap();
     assert_eq!(svc.store().synchronous().unwrap(), 2);
 }
+
+#[test]
+fn an_older_desktop_file_is_refused_before_any_upgrade() {
+    let dir = tempfile::tempdir().unwrap();
+    let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/schema1.db");
+    crewline_core::config::prepare_data_dir(dir.path()).unwrap();
+    std::fs::copy(&fixture, dir.path().join("crewline.db")).unwrap();
+    let err = serve::open_app(dir.path(), ServerConfig::loopback(PORT), false).err().unwrap().to_string();
+    assert!(err.contains("desktop workspace"), "{err}");
+    let c = rusqlite::Connection::open(dir.path().join("crewline.db")).unwrap();
+    let v: i64 = c.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+    assert_eq!(v, 1, "the file was not migrated");
+    let snaps = std::fs::read_dir(dir.path().join("snapshots")).unwrap().count();
+    assert_eq!(snaps, 0, "no upgrade snapshot was taken");
+}

@@ -99,6 +99,12 @@ pub struct Principal {
 #[derive(Debug)]
 pub struct Denied(pub String);
 
+impl axum::response::IntoResponse for Denied {
+    fn into_response(self) -> axum::response::Response {
+        (axum::http::StatusCode::FORBIDDEN, axum::Json(serde_json::json!({ "error": self.0 }))).into_response()
+    }
+}
+
 impl From<Error> for Denied {
     fn from(e: Error) -> Self {
         match e {
@@ -135,6 +141,45 @@ pub fn visible_projects(c: &Connection, who: &Principal) -> Result<Option<Vec<St
     let mut stmt = c.prepare("SELECT project_id FROM membership WHERE user_id = ?1 AND deleted_at IS NULL")?;
     let ids = stmt.query_map([&who.user_id], |r| r.get(0))?.collect::<rusqlite::Result<Vec<String>>>()?;
     Ok(Some(ids))
+}
+
+/// The principal behind a command's actor, for slices that check roles in
+/// their handlers (`CurrentActor` gives them an `Actor`). The desktop's
+/// owner is the workspace owner, so desktop requests pass every check. None
+/// for the system or an unknown or disabled person.
+pub fn principal_for(c: &Connection, actor: &crate::service::Actor) -> Result<Option<Principal>> {
+    let Some(id) = actor.user_id.as_deref() else { return Ok(None) };
+    let row: Option<(String, String, i64)> = c
+        .query_row("SELECT name, role, disabled FROM user WHERE id = ?1 AND deleted_at IS NULL", [id], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+        })
+        .optional()?;
+    Ok(row.and_then(|(name, role, disabled)| {
+        let role = WsRole::parse(&role)?;
+        (disabled == 0).then(|| Principal { user_id: id.to_string(), name, role, session_id: None })
+    }))
+}
+
+/// [`require_project`] for an `Actor`: the check other slices call
+/// (docs/dev/SLICES.md, rule 5).
+pub fn require_project_role(
+    c: &Connection,
+    actor: &crate::service::Actor,
+    project_id: &str,
+    need: ProjectRole,
+) -> Result<(), Denied> {
+    match principal_for(c, actor)? {
+        Some(p) => require_project(c, &p, project_id, need),
+        None => Err(Denied("Sign in first.".into())),
+    }
+}
+
+/// [`require_workspace`] for an `Actor`.
+pub fn require_workspace_role(c: &Connection, actor: &crate::service::Actor, need: WsRole) -> Result<(), Denied> {
+    match principal_for(c, actor)? {
+        Some(p) => require_workspace(&p, need),
+        None => Err(Denied("Sign in first.".into())),
+    }
 }
 
 /// Refuses unless `who` has at least `need` in the project.

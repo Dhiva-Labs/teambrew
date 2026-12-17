@@ -4,11 +4,19 @@
 import { useEffect, useId, useState } from 'react';
 import { ApiError } from '../../api';
 import { errorText, raw, server, useHashParam, ROLE_NAMES, PROJECT_ROLE_NAMES, type Me, type ServerStatus } from './client';
-import { rememberEpoch } from './epoch';
+import { compareEpoch, rememberEpoch, seenEpoch } from './epoch';
 
 function nextPath(): string {
   const n = new URLSearchParams(location.search).get('next');
-  return n && n.startsWith('/') && !n.startsWith('//') && !n.startsWith('/signin') ? n : '/';
+  if (!n) return '/';
+  try {
+    // Only a page of this same server, never another site.
+    const u = new URL(n, location.origin);
+    if (u.origin !== location.origin || u.pathname.startsWith('/signin')) return '/';
+    return u.pathname + u.search + u.hash;
+  } catch {
+    return '/';
+  }
 }
 
 /** After signing in: setup first for an owner who hasn't finished it. */
@@ -270,15 +278,30 @@ export function SignIn() {
   const [resetDone, setResetDone] = useState<string | null>(null);
   const reset = hashReset && hashReset !== resetDone ? hashReset : null;
   const [notice, setNotice] = useState<string | null>(null);
+  const [older, setOlder] = useState<{ seen: number; now: number } | null>(null);
   useEffect(() => {
     server
       .status()
       .then((s) => {
+        const seen = seenEpoch(s.instance_id);
+        // Never send a password to an older copy of the workspace (D17).
+        if (seen && compareEpoch(seen, s.epoch) === 'older') setOlder({ seen: seen.counter, now: s.epoch.counter });
+        else rememberEpoch(s.instance_id, s.epoch);
         setStatus(s);
-        rememberEpoch(s.instance_id, s.epoch);
       })
       .catch(() => setNotServer(true));
   }, []);
+  if (older) {
+    return (
+      <Page title="This is an older copy of the workspace">
+        <p role="alert">
+          This browser has already seen a newer copy (epoch {older.seen}); the server now answers with epoch {older.now}.
+          Someone may have started an old backup by mistake. Don't sign in here: ask your admin, who can check with{' '}
+          <code>crewline doctor</code>.
+        </p>
+      </Page>
+    );
+  }
   if (notServer) {
     return (
       <Page title="Nothing to sign in to here">

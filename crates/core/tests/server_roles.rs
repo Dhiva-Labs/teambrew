@@ -278,3 +278,27 @@ async fn guests_see_only_their_projects() {
         StatusCode::FORBIDDEN
     );
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn other_slices_check_roles_from_an_actor() {
+    use crewline_core::features::server::roles::{ProjectRole, WsRole, require_project_role, require_workspace_role};
+    use crewline_core::service::{Actor, Via};
+    let s = server();
+    let (owner, ids) = world(&s).await;
+    let viewer =
+        s.join(&owner, "val@example.com", "guest", json!([{ "project_id": ids.project, "role": "viewer" }])).await;
+    let vid = s.me(&viewer).await["user"]["id"].as_str().unwrap().to_string();
+    let svc = s.app.service().unwrap();
+    let as_ = |id: Option<&str>| Actor { user_id: id.map(str::to_string), via: Via::Web, agent: None };
+    let (oid, pid) = (ids.user.clone(), ids.project.clone());
+    svc.store()
+        .read(move |c| {
+            assert!(require_project_role(c, &as_(Some(&oid)), &pid, ProjectRole::Lead).is_ok());
+            assert!(require_project_role(c, &as_(Some(&vid)), &pid, ProjectRole::Viewer).is_ok());
+            assert!(require_project_role(c, &as_(Some(&vid)), &pid, ProjectRole::Commenter).is_err());
+            assert!(require_workspace_role(c, &as_(Some(&vid)), WsRole::Member).is_err());
+            assert!(require_project_role(c, &as_(None), &pid, ProjectRole::Viewer).is_err());
+            Ok(())
+        })
+        .unwrap();
+}

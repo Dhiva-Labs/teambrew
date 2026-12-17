@@ -20,6 +20,15 @@ pub fn open_server(lock: &DataLock) -> Result<Store> {
     let mut conn = db::connect(&path)?;
     conn.pragma_update(None, "synchronous", "FULL")?;
     crate::config::tighten_file(&path)?;
+    // The mode first, before any snapshot or migration: a desktop file is
+    // refused untouched (plan, D7).
+    if migrate::user_version(&conn)? >= 1 {
+        let mode: Option<String> =
+            conn.query_row("SELECT mode FROM instance LIMIT 1", [], |r| r.get(0)).optional().unwrap_or(None);
+        if let Some(m) = mode.filter(|m| m != "server") {
+            return Err(refuse_mode(dir, &m));
+        }
+    }
     match migrate::plan(&conn)? {
         migrate::Plan::Newer { file, .. } => {
             return Err(Error::Refused(format!(
@@ -45,13 +54,7 @@ pub fn open_server(lock: &DataLock) -> Result<Store> {
             )?;
         }
         Some("server") => {}
-        Some(other) => {
-            return Err(Error::Refused(format!(
-                "{} holds a {other} workspace. A team server opens only server files: start it with an empty \
-                 data folder, and bring a desktop workspace in through setup's import.",
-                dir.display()
-            )));
-        }
+        Some(other) => return Err(refuse_mode(dir, other)),
     }
     upgrade::check_open_file(&conn, "server")?;
     let hosted: Option<String> = conn.query_row("SELECT hosted_by FROM instance LIMIT 1", [], |r| r.get(0))?;
@@ -76,6 +79,14 @@ pub fn open_server(lock: &DataLock) -> Result<Store> {
     let store = Store::open(&path)?;
     store.set_synchronous_full()?;
     Ok(store)
+}
+
+fn refuse_mode(dir: &Path, mode: &str) -> Error {
+    Error::Refused(format!(
+        "{} holds a {mode} workspace. A team server opens only server files: start it with an empty \
+         data folder, and bring a desktop workspace in through setup's import.",
+        dir.display()
+    ))
 }
 
 /// What `crewline restore` leaves for the next start, applied after any

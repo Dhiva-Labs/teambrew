@@ -300,3 +300,27 @@ test('sign-in mistakes are explained, and admins see sessions and backups', asyn
   await page.goto('/admin#email');
   await expect(page.getByText('Email is not configured.')).toBeVisible();
 });
+
+test('a window refuses an older copy of the workspace (a lower epoch)', async () => {
+  const page = await only(owner);
+  await page.goto('/');
+  await expect(shell(page)).toBeVisible();
+  const status = await (await page.request.get('/api/server/status')).json();
+  // This browser has "seen" a much newer epoch: the server now looks older.
+  await page.evaluate(
+    ([id, n]) => localStorage.setItem(`crewline.epoch.${id}`, JSON.stringify({ counter: n, nonce: 'seen-elsewhere' })),
+    [status.instance_id, status.epoch.counter + 5] as const,
+  );
+  await page.reload();
+  await expect(page.getByRole('alertdialog', { name: 'This is an older copy of the workspace' })).toBeVisible();
+  const signin = await (await fresh(owner.browser()!)).newPage();
+  await signin.goto('/');
+  await signin.evaluate(
+    ([id, n]) => localStorage.setItem(`crewline.epoch.${id}`, JSON.stringify({ counter: n, nonce: 'seen-elsewhere' })),
+    [status.instance_id, status.epoch.counter + 5] as const,
+  );
+  await signin.goto('/signin');
+  await expect(signin.getByRole('heading', { name: 'This is an older copy of the workspace' })).toBeVisible();
+  await expect(signin.getByLabel('Password', { exact: true })).toHaveCount(0);
+  await page.evaluate((id) => localStorage.removeItem(`crewline.epoch.${id}`), status.instance_id);
+});

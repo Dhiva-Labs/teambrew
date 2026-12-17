@@ -14,6 +14,8 @@ services:
     image: ${CREWLINE_IMAGE:-ghcr.io/dhiva-labs/crewline:1}
     restart: unless-stopped
     read_only: true
+    tmpfs:
+      - /tmp
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     environment:
