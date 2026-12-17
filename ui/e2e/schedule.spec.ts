@@ -246,6 +246,16 @@ test('shift with preview, baselines as ghost bars, slippage and finish against p
   await page.reload();
   await expect(page.locator(`[data-finish="${a.key}"]`)).toHaveText('Finished 2 days late');
 
+  // Zoom out to quarters: months under each quarter, and the bars and ghosts stay.
+  const zoom = page.getByRole('group', { name: 'Zoom' });
+  await zoom.getByRole('button', { name: 'Quarter' }).click();
+  await expect(zoom.getByRole('button', { name: 'Quarter' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('.sched-head-top')).toContainText('Q1 2027');
+  await expect(page.locator('.sched-head-bottom')).toContainText('Mar');
+  await expect(page.locator('.sched-grid')).toHaveAttribute('data-day-width', '2');
+  await expect(page.locator(`[data-task="${b.key}"]`)).toHaveAttribute('data-start', '2027-03-08');
+  await expect(page.locator('[data-baseline]')).toHaveCount(2);
+
   // The slippage report on Reports.
   await page.goto('/reports');
   const slip = page.getByRole('region', { name: 'Slippage' });

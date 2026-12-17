@@ -33,9 +33,9 @@ import {
 import { type ToastMsg, UndoToast } from './Toast';
 
 const RH = 44;
-const ZOOMS = { day: 36, week: 18, month: 6 } as const;
+const ZOOMS = { day: 36, week: 18, month: 6, quarter: 2 } as const;
 type Zoom = keyof typeof ZOOMS;
-const ZOOM_NAMES: Record<Zoom, string> = { day: 'Day', week: 'Week', month: 'Month' };
+const ZOOM_NAMES: Record<Zoom, string> = { day: 'Day', week: 'Week', month: 'Month', quarter: 'Quarter' };
 const LETTERS = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
 
 type Drag = { kind: 'move' | 'start' | 'end'; id: string; x0: number; s: number; e: number; delta: number };
@@ -176,9 +176,10 @@ export function TimelineView({ project }: ProjectViewProps) {
     let z = Math.max(...ns);
     if (z - a > 3 * 366) z = a + 3 * 366;
     a = mondayOf(a - 7);
-    z = z + 28;
+    // Room after the last date: about a screen's worth at each zoom.
+    z = z + (zoom === 'quarter' ? 150 : zoom === 'month' ? 56 : 28);
     return [a, z];
-  }, [data, baseline, today]);
+  }, [data, baseline, today, zoom]);
   const days = hi - lo + 1;
   const x = (n: number) => (n - lo) * dw;
   const width = days * dw;
@@ -363,11 +364,13 @@ export function TimelineView({ project }: ProjectViewProps) {
   const livePushed = drag && live ? live.spans.size : 0;
   const liveFlags = drag && live ? data.dependencies.filter((d) => bad(d) && !d.conflict).length : 0;
 
-  // Shading: weekends and holidays, merged into runs.
+  // Shading: weekends and holidays, merged into runs. At quarter zoom a
+  // weekend is a few pixels, so only holidays are shaded.
   const shades: [number, number, boolean][] = [];
   for (let n = lo; n <= hi; n++) {
     if (week.isWorking(n)) continue;
     const hol = week.holidays.has(n);
+    if (zoom === 'quarter' && !hol) continue;
     const last = shades[shades.length - 1];
     if (last && last[1] === n - 1 && last[2] === hol) last[1] = n;
     else shades.push([n, n, hol]);
@@ -375,7 +378,7 @@ export function TimelineView({ project }: ProjectViewProps) {
 
   // Header labels.
   const top: { n: number; text: string }[] = [];
-  const bottom: { n: number; text: string; off: boolean }[] = [];
+  const bottom: { n: number; text: string; off: boolean; days?: number }[] = [];
   for (let n = lo; n <= hi; n++) {
     const p = parts(n);
     if (zoom === 'day') {
@@ -384,12 +387,23 @@ export function TimelineView({ project }: ProjectViewProps) {
     } else if (zoom === 'week') {
       if (isoWeekday(n) === 1) top.push({ n, text: label(n) });
       bottom.push({ n, text: LETTERS[isoWeekday(n) - 1], off: !week.isWorking(n) });
-    } else {
+    } else if (zoom === 'month') {
       if (p.d === 1 || n === lo) top.push({ n, text: `${monthShort(p.m)} ${p.y}` });
-      if (isoWeekday(n) === 1) bottom.push({ n, text: String(p.d), off: false });
+      if (isoWeekday(n) === 1) bottom.push({ n, text: String(p.d), off: false, days: 7 });
+    } else {
+      if ((p.d === 1 && p.m % 3 === 0) || n === lo) top.push({ n, text: `Q${Math.floor(p.m / 3) + 1} ${p.y}` });
+      if (p.d === 1) {
+        const days = Math.round(Date.UTC(p.y, p.m + 1, 1) / 86_400_000) - n;
+        bottom.push({ n, text: monthShort(p.m), off: false, days });
+      }
     }
   }
-  const lines = zoom === 'month' ? top.map((t) => t.n) : bottom.filter((b) => isoWeekday(b.n) === 1).map((b) => b.n);
+  // The first label sits at the left edge; drop it when the next one would overlap it.
+  if (top.length > 1 && top[0].n === lo && (top[1].n - lo) * dw < 90) top.shift();
+  const lines =
+    zoom === 'month' || zoom === 'quarter'
+      ? (zoom === 'month' ? top : bottom).map((t) => t.n)
+      : bottom.filter((b) => isoWeekday(b.n) === 1).map((b) => b.n);
 
   const barY = (i: number) => i * RH + 10;
 
@@ -496,7 +510,7 @@ export function TimelineView({ project }: ProjectViewProps) {
                     {top.map((t) => <span key={t.n} style={{ left: x(t.n) }}>{t.text}</span>)}
                   </div>
                   <div className="sched-head-bottom">
-                    {bottom.map((b) => <span key={b.n} className={b.off ? 'off' : ''} style={{ left: x(b.n), width: zoom === 'month' ? 7 * dw : dw }}>{b.text}</span>)}
+                    {bottom.map((b) => <span key={b.n} className={b.off ? 'off' : ''} style={{ left: x(b.n), width: (b.days ?? 1) * dw }}>{b.text}</span>)}
                   </div>
                 </div>
                 <div className="sched-grid" ref={grid} style={{ height }} data-day-width={dw} data-first-day={dayStr(lo)}
