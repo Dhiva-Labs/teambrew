@@ -1,9 +1,14 @@
 //! Rate limits for `/mcp` and token use over HTTP (plan, section 10):
 //! - per token: a bucket of 60 calls, refilled at 2 a second
-//! - failed token checks: a global budget, plus a limit per client address.
+//! - failed token checks: a global budget, plus a limit per client address
+//!   (an IPv6 address counts by its /64, which one client usually holds).
 //!   Anthropic's connector addresses count as one group with a larger cap
 //!   and are never banned: past the cap their failing calls get 429, but
 //!   valid tokens from them keep working (every claude.ai user shares them).
+//!   Once the global budget is spent, an address that has not passed a
+//!   check in the window is refused before any lookup until the window ends;
+//!   addresses that passed one keep working, so a flood of bad tokens cannot
+//!   lock out people already using Crewline.
 
 use std::collections::HashMap;
 use std::net::IpAddr;
@@ -42,8 +47,12 @@ pub fn group_of(addr: Option<IpAddr>) -> Group {
                 return Group::Anthropic;
             }
         }
+        return Group::Addr(IpAddr::V4(v));
     }
-    Group::Addr(ip)
+    match ip {
+        IpAddr::V6(v) => Group::Addr(IpAddr::V6((u128::from(v) & (u128::MAX << 64)).into())),
+        IpAddr::V4(_) => Group::Addr(ip),
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -78,16 +87,35 @@ pub struct Limits {
     buckets: HashMap<String, Bucket>,
     failures: HashMap<Group, Window>,
     global: Option<Window>,
+    /// When each group last passed a token check.
+    passed: HashMap<Group, Instant>,
 }
 
 impl Limits {
     /// Before a token is checked: an address over its failure cap is
-    /// refused outright until its window ends. Anthropic's group and unknown
-    /// addresses are never refused here.
+    /// refused outright until its window ends, and so is any address that
+    /// has not passed a check in the window once the global budget is
+    /// spent. Anthropic's group and unknown addresses are never refused here.
     pub fn banned(&self, g: &Group, now: Instant) -> Option<Duration> {
-        match g {
-            Group::Addr(_) => self.failures.get(g).and_then(|w| w.over(now, FAIL_PER_ADDR)),
-            _ => None,
+        if !matches!(g, Group::Addr(_)) {
+            return None;
+        }
+        if let Some(r) = self.failures.get(g).and_then(|w| w.over(now, FAIL_PER_ADDR)) {
+            return Some(r);
+        }
+        let global = self.global.as_ref().and_then(|w| w.over(now, FAIL_GLOBAL))?;
+        let recent = self.passed.get(g).is_some_and(|t| now.duration_since(*t) < WINDOW);
+        (!recent).then_some(global)
+    }
+
+    /// After a passed check.
+    pub fn passed(&mut self, g: &Group, now: Instant) {
+        if !matches!(g, Group::Addr(_)) {
+            return;
+        }
+        self.passed.insert(g.clone(), now);
+        if self.passed.len() > 10_000 {
+            self.passed.retain(|_, t| now.duration_since(*t) < WINDOW);
         }
     }
 
@@ -173,6 +201,42 @@ mod tests {
             }
         }
         assert_eq!(over, 5);
+    }
+
+    #[test]
+    fn ipv6_counts_by_its_64() {
+        let a = group_of(Some("2001:db8:1:2:aaaa::1".parse().unwrap()));
+        let b = group_of(Some("2001:db8:1:2:ffff:1:2:3".parse().unwrap()));
+        let c = group_of(Some("2001:db8:1:3::1".parse().unwrap()));
+        assert_eq!(a, b, "one /64 is one client");
+        assert_ne!(a, c);
+        let mut l = Limits::default();
+        let now = Instant::now();
+        for i in 0..FAIL_PER_ADDR {
+            let g = group_of(Some(format!("2001:db8:1:2::{:x}", i + 1).parse().unwrap()));
+            assert!(l.banned(&g, now).is_none());
+            l.failed(&g, now);
+        }
+        assert!(l.banned(&group_of(Some("2001:db8:1:2::ffff".parse().unwrap())), now).is_some());
+    }
+
+    #[test]
+    fn a_spent_global_budget_refuses_new_addresses_but_not_known_good_ones() {
+        let mut l = Limits::default();
+        let now = Instant::now();
+        let good = group_of(Some("198.51.100.7".parse().unwrap()));
+        l.passed(&good, now);
+        for i in 0..FAIL_GLOBAL {
+            let g = group_of(Some(IpAddr::from([10, 1, (i / 250) as u8, (i % 250) as u8])));
+            assert!(l.banned(&g, now).is_none());
+            l.failed(&g, now);
+        }
+        let fresh = group_of(Some("192.0.2.200".parse().unwrap()));
+        assert!(l.banned(&fresh, now).is_some(), "a new address is refused before any lookup");
+        assert!(l.banned(&good, now).is_none(), "an address that passed a check keeps working");
+        assert!(l.banned(&Group::Anthropic, now).is_none());
+        assert!(l.banned(&Group::Unknown, now).is_none());
+        assert!(l.banned(&fresh, now + WINDOW).is_none(), "the refusal ends with the window");
     }
 
     #[test]

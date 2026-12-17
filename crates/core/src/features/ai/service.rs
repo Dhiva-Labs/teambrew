@@ -259,16 +259,17 @@ pub fn save_confirmation(w: &W<'_>, token_id: &str, tool: &str, args: &Value, pr
 }
 
 /// Uses a confirm id: it must be this token's, for this tool, unused and
-/// not expired. Returns the arguments that were previewed.
-pub fn take_confirmation(w: &W<'_>, id: &str, token_id: &str, tool: &str) -> Result<Value> {
-    let row: Option<(String, String, String, String, Option<String>)> =
+/// not expired. Returns the arguments that were previewed and the preview as
+/// it was saved.
+pub fn take_confirmation(w: &W<'_>, id: &str, token_id: &str, tool: &str) -> Result<(Value, Value)> {
+    let row: Option<(String, String, String, String, String, Option<String>)> =
         w.tx.query_row(
-            "SELECT token_id, tool, arguments, expires_at, used_at FROM pending_confirmation WHERE id = ?1",
+            "SELECT token_id, tool, arguments, preview, expires_at, used_at FROM pending_confirmation WHERE id = ?1",
             [id],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)),
         )
         .optional()?;
-    let Some((tok, t, args, expires_at, used_at)) = row else {
+    let Some((tok, t, args, preview, expires_at, used_at)) = row else {
         return Err(invalid("That confirm id is not known. Ask again without confirm_id to get a new preview."));
     };
     if tok != token_id {
@@ -284,7 +285,7 @@ pub fn take_confirmation(w: &W<'_>, id: &str, token_id: &str, tool: &str) -> Res
         return Err(invalid("That confirm id expired (they last 10 minutes). Ask again without confirm_id."));
     }
     w.tx.execute("UPDATE pending_confirmation SET used_at = ?1 WHERE id = ?2", rusqlite::params![w.at, id])?;
-    Ok(serde_json::from_str(&args)?)
+    Ok((serde_json::from_str(&args)?, serde_json::from_str(&preview)?))
 }
 
 /// Adds a comment to a task, as the actor. A plain version until the team

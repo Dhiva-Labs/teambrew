@@ -168,12 +168,21 @@ pub async fn check_http_token(
     };
     let secret = bearer(headers);
     let hash = secret.as_deref().map(tokens::hash).unwrap_or_default();
-    let checked = blocking(move || svc.store().read(|c| tokens::check_secret(c, secret.as_deref(), Channel::Http)))
-        .await
-        .map_err(|e| e.into_response())?;
+    let checked = blocking(move || {
+        let r = svc.store().read(|c| tokens::check_secret(c, secret.as_deref(), Channel::Http))?;
+        if let Ok(info) = &r {
+            // "Last used" counts every authenticated call, REST included.
+            ai_service::touch(&svc, &info.id);
+        }
+        Ok(r)
+    })
+    .await
+    .map_err(|e| e.into_response())?;
     match checked {
         Ok(info) => {
-            if let Err(retry) = lock_limits(app).take(&info.id, now) {
+            let mut l = lock_limits(app);
+            l.passed(&group, now);
+            if let Err(retry) = l.take(&info.id, now) {
                 return Err(too_many(retry, "This token is making calls too fast. Slow down and try again."));
             }
             Ok((info, hash))
@@ -245,10 +254,60 @@ async fn mcp_gate(app: &Arc<App>, mut req: Request) -> Response {
     app.slices.ai.mcp.get_or_init(|| build_mcp(app)).handle(req).await.map(Body::new)
 }
 
+/// The REST paths a bearer token may use: planning content only. Anything
+/// else (sign-in, passwords, sessions, two-factor, admin, server, calendar
+/// feeds and their tokens, moves, setup, recovery, API tokens) is refused,
+/// so a token never works as a full account credential. A slice whose
+/// content routes should take tokens adds its prefix here at merge.
+pub const TOKEN_ROUTES: &[&str] = &[
+    "/api/state",
+    "/api/live",
+    "/api/projects",
+    "/api/tasks",
+    "/api/labels",
+    "/api/ai/search",
+    "/api/team",
+    "/api/people",
+    "/api/events",
+    "/api/notifications",
+    "/api/schedule",
+];
+
+/// Whether a bearer token may call `path` (a prefix matches whole segments).
+pub fn token_route(path: &str) -> bool {
+    if path.split('/').any(|seg| seg == ".." || seg == "." || seg.contains('%')) {
+        return false;
+    }
+    // Credential words as whole parts of a route segment (`feed-token`,
+    // `two-factor`), so ids and keys (UUIDs, `WEB-12`) never match.
+    const WORDS: &[&str] = &[
+        "token",
+        "tokens",
+        "password",
+        "passwords",
+        "session",
+        "sessions",
+        "secret",
+        "secrets",
+        "feed",
+        "feeds",
+        "factor",
+        "2fa",
+        "mfa",
+        "otp",
+        "totp",
+    ];
+    if path.split('/').any(|seg| seg.split(['-', '_']).any(|w| WORDS.contains(&w))) {
+        return false;
+    }
+    TOKEN_ROUTES.iter().any(|p| path == *p || path.strip_prefix(p).is_some_and(|r| r.starts_with('/')))
+}
+
 /// Hook for the server slice: who a REST request with `Authorization:
 /// Bearer <http token>` acts as. None when it has no bearer token. Read-only
 /// tokens may only read; project-limited tokens work only over /mcp (the
-/// REST routes cannot all tell which project a request touches).
+/// REST routes cannot all tell which project a request touches); and a
+/// token reaches only the content routes in `TOKEN_ROUTES`.
 pub async fn rest_actor(app: &Arc<App>, parts: &axum::http::request::Parts) -> Option<Result<Actor, Response>> {
     bearer(&parts.headers)?;
     let addr = client_addr(&parts.extensions);
@@ -262,8 +321,11 @@ pub async fn rest_actor(app: &Arc<App>, parts: &axum::http::request::Parts) -> O
                 ))
             } else if !info.can_write() && !matches!(parts.method, Method::GET | Method::HEAD) {
                 Err(plain(StatusCode::FORBIDDEN, "This token is read-only."))
-            } else if parts.uri.path().starts_with("/api/ai/tokens") {
-                Err(plain(StatusCode::FORBIDDEN, "A token cannot list, make or revoke tokens."))
+            } else if !token_route(parts.uri.path()) {
+                Err(plain(
+                    StatusCode::FORBIDDEN,
+                    "An API token reaches only projects, tasks and other planning content, not accounts, sign-in, admin, feeds or tokens.",
+                ))
             } else {
                 Ok(info.actor(Via::Api))
             }

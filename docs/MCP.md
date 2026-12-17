@@ -108,8 +108,12 @@ What `/mcp` does before rmcp sees a request:
      which holds 153.61.216.0/21) are one group with a cap of 300 failures;
      past it their failing calls get 429, but they are never banned, so valid
      tokens from claude.ai keep working;
+   - an IPv6 address counts by its /64;
    - a global budget of 1,000 failures in 10 minutes, after which failing
-     calls get 429.
+     calls get 429, and an address that has not passed a token check in the
+     window is refused with 429 before any lookup until the window ends.
+     Addresses that passed one keep working, so a flood of bad tokens cannot
+     lock out people already using Crewline.
 5. The bearer token must be a live `http` token of an active person;
    otherwise 401 with `WWW-Authenticate: Bearer realm="crewline",
    error="invalid_token"` and the reason in the body.
@@ -199,11 +203,17 @@ delete, runs inside a savepoint, is rolled back, and answers with a preview
 (`would`, `tasks_changed`, `tasks_pushed_by_dependencies`, per task the
 fields with old and new values) and a `confirm_id`. Calling the tool again
 with only `{"confirm_id": "..."}` replays the stored arguments and applies
-them as one batch. A confirm id is bound to its token and tool, used once,
+them as one batch, but only if the replay changes exactly the tasks and
+field values the preview showed (pushed tasks included). If anything differs,
+because a filter now matches other tasks or a task changed since, nothing is
+applied: the answer is a new preview with `changed_since_preview: true` and
+a new confirm id. A confirm id is bound to its token and tool, used once,
 and expires after 10 minutes; it is a row in `pending_confirmation`, so it
-works over both transports and without sessions. The stored arguments are
-applied to the workspace as it is then: a filter that matches other tasks
-by then moves those, and the answer lists what actually changed.
+works over both transports and without sessions.
+
+**Project-limited tokens** change only their projects: a change whose
+dependency pushes, or a `revert_batch` whose batch, would reach another
+project is refused and nothing is changed.
 
 **Logging.** Every change is one `Service::command` with `via = mcp`, the
 token's person as the actor and the token's name as `agent`. History and

@@ -457,6 +457,59 @@ async fn big_moves_and_deletes_need_a_confirm_id() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_confirm_applies_only_what_was_previewed() {
+    let ws = workspace();
+    let web = project(&ws, "WEB", "Website");
+    for n in 0..8 {
+        task(&ws, &web, &format!("Task {n}"), json!({ "planned_start": "2027-02-01", "planned_end": "2027-02-02" }));
+    }
+    let rw = token(&ws, "Claude on laptop", "read_write", Channel::Stdio, None);
+    let mut c = StdioClient::start(&ws, Some(&rw)).await;
+    c.initialize("2025-06-18").await;
+    let p = c.ok("move_tasks", json!({ "project": "WEB", "shift_days": 1 })).await;
+    assert_eq!(p["tasks_changed"], 8, "{p}");
+    let old = p["confirm_id"].as_str().unwrap().to_string();
+    // Someone adds four more WEB tasks before the person confirms.
+    for n in 8..12 {
+        task(&ws, &web, &format!("Task {n}"), json!({ "planned_start": "2027-02-01", "planned_end": "2027-02-02" }));
+    }
+    let again = c.ok("move_tasks", json!({ "confirm_id": old })).await;
+    assert_eq!(again["needs_confirmation"], true, "a changed set is previewed again: {again}");
+    assert_eq!(again["changed_since_preview"], true);
+    assert_eq!(again["tasks_changed"], 12);
+    let start = |k: &str| ws.svc.store().read(|c| crewline_core::service::query::task(c, k)).unwrap().planned_start;
+    assert_eq!(start("WEB-1").as_deref(), Some("2027-02-01"), "nothing moved");
+    assert!(c.err("move_tasks", json!({ "confirm_id": old })).await.contains("already used"));
+    let done = c.ok("move_tasks", json!({ "confirm_id": again["confirm_id"] })).await;
+    assert_eq!(done["tasks_changed"], 12, "{done}");
+    assert_eq!(start("WEB-12").as_deref(), Some("2027-02-02"));
+    // A field changed since the preview also asks again.
+    let p = c.ok("move_tasks", json!({ "project": "WEB", "shift_days": 1 })).await;
+    c.ok("update_task", json!({ "task": "WEB-3", "planned_end": "2027-02-09" })).await;
+    let again = c.ok("move_tasks", json!({ "confirm_id": p["confirm_id"] })).await;
+    assert_eq!(again["changed_since_preview"], true, "{again}");
+    assert_eq!(start("WEB-1").as_deref(), Some("2027-02-02"));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_huge_shift_is_refused_without_a_panic() {
+    let ws = workspace();
+    let web = project(&ws, "WEB", "Website");
+    task(&ws, &web, "Dated", json!({ "planned_start": "2027-02-01", "planned_end": "2027-02-02" }));
+    let rw = token(&ws, "Claude", "read_write", Channel::Stdio, None);
+    let mut c = StdioClient::start(&ws, Some(&rw)).await;
+    c.initialize("2025-06-18").await;
+    let e = c.err("move_task", json!({ "task": "WEB-1", "shift_days": 1_000_000_000i64 })).await;
+    assert!(e.contains("past the years") && !e.contains("panicked"), "{e}");
+    let e = c.err("move_tasks", json!({ "project": "WEB", "shift_days": i64::MAX })).await;
+    assert!(e.contains("past the years") && !e.contains("panicked"), "{e}");
+    let e = c.err("shift_project", json!({ "project": "WEB", "days": 3_000_000 })).await;
+    assert!(e.contains("past the years"), "{e}");
+    let ok = c.ok("move_task", json!({ "task": "WEB-1", "shift_days": 2 })).await;
+    assert_eq!(ok["tasks_changed"], 1, "later calls still work: {ok}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_read_tools_answer() {
     let ws = workspace();
     let web = project(&ws, "WEB", "Website");

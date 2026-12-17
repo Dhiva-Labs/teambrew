@@ -23,8 +23,17 @@ The desktop listener never accepts tokens; on the desktop, Claude uses
 - the token must be a live `http` token of an active person;
 - a read-only token may only `GET` (and `HEAD`);
 - a project-limited token is refused (403): it works only over `/mcp`;
-- no token may list, make or revoke tokens;
-- the same failed-token and per-token limits as `/mcp` apply (docs/MCP.md).
+- a token reaches planning content only (`TOKEN_ROUTES` in that file):
+  `/api/state`, `/api/live`, `/api/projects`, `/api/tasks`, `/api/labels`,
+  `/api/ai/search`, `/api/team`, `/api/people`, `/api/events`,
+  `/api/notifications` and `/api/schedule`. Everything else is refused
+  with 403: sign-in, passwords, sessions and two-factor (`/api/auth`),
+  `/api/admin`, `/api/server`, `/api/calendar` and feeds, `/api/moves`,
+  setup, recovery, and listing, making or revoking tokens. A path segment
+  naming a credential (`feed-token`, `sessions`, `password`, ...) is refused
+  under any prefix. A token is never a full account credential;
+- the same failed-token and per-token limits as `/mcp` apply (docs/MCP.md);
+- every accepted call notes the token's "last used" time.
 
 Tokens are never accepted in a URL.
 

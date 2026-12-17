@@ -356,6 +356,41 @@ async fn the_rest_bearer_hook_maps_a_token_to_its_person() {
     assert!(rest_actor(&s.app, &parts("GET", "/api/projects", Some(&limited))).await.unwrap().is_ok());
     let r = rest_actor(&s.app, &parts("GET", "/api/ai/tokens", Some(&rw))).await.unwrap().unwrap_err();
     assert_eq!(r.status(), 403);
+    // A token reaches planning content only, never account, admin, feed or
+    // token routes, so it cannot work as a full account credential.
+    for (m, path) in [
+        ("POST", "/api/auth/password"),
+        ("GET", "/api/auth/sessions"),
+        ("POST", "/api/auth/two-factor"),
+        ("POST", "/api/admin/users"),
+        ("POST", "/api/server/settings"),
+        ("GET", "/api/calendar/feeds"),
+        ("POST", "/api/people/me/feed-token"),
+        ("POST", "/api/team/me/sessions"),
+        ("POST", "/api/moves/export"),
+        ("POST", "/api/setup"),
+        ("POST", "/api/recovery/restore"),
+        ("POST", "/api/ai/tokens/x/revoke"),
+        ("GET", "/api/ai/connect"),
+        ("GET", "/api/projectsx"),
+        ("GET", "/api/projects/../auth/sessions"),
+        ("GET", "/api/projects/%2e%2e/auth"),
+    ] {
+        let r = rest_actor(&s.app, &parts(m, path, Some(&rw))).await.unwrap().unwrap_err();
+        assert_eq!(r.status(), 403, "{m} {path}");
+    }
+    for (m, path) in [
+        ("GET", "/api/projects/WEB/tasks"),
+        ("PATCH", "/api/tasks/WEB-1"),
+        ("GET", "/api/ai/search"),
+        ("GET", "/api/state"),
+        ("POST", "/api/events/x/revert"),
+        // Ids and keys never trip the credential words.
+        ("GET", "/api/tasks/0190feed-2fa0-7abc-8def-000000000001"),
+        ("GET", "/api/projects/TOKEN/tasks"),
+    ] {
+        assert!(rest_actor(&s.app, &parts(m, path, Some(&rw))).await.unwrap().is_ok(), "{m} {path}");
+    }
     let r = rest_actor(&s.app, &parts("GET", "/api/projects", Some("crw_nope"))).await.unwrap().unwrap_err();
     assert_eq!(r.status(), 401);
     // Behind a proxy the server slice supplies the caller's address. Anthropic's
@@ -378,4 +413,38 @@ async fn the_rest_bearer_hook_maps_a_token_to_its_person() {
     }
     let r = rest_actor(&s.app, &from("GET", &rw, "198.51.100.4")).await.unwrap().unwrap_err();
     assert_eq!(r.status(), 429, "another address is banned after its failures");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn any_authenticated_http_call_notes_last_used() {
+    let ws = workspace();
+    let rest = token(&ws, "Script", "read_only", Channel::Http, None);
+    let over_mcp = token(&ws, "Claude", "read_only", Channel::Http, None);
+    let (rest_id, mcp_id) = (token_id(&ws, &rest), token_id(&ws, &over_mcp));
+    let s = serve(ws, AppKind::Server, None).await;
+    let last = |id: &str| -> Option<String> {
+        s.svc
+            .store()
+            .read(|c| Ok(c.query_row("SELECT last_used_at FROM api_token WHERE id = ?1", [id], |r| r.get(0))?))
+            .unwrap()
+    };
+    assert!(last(&rest_id).is_none() && last(&mcp_id).is_none());
+    // The REST hook.
+    let p = axum::http::Request::builder()
+        .method("GET")
+        .uri("/api/projects")
+        .header("authorization", format!("Bearer {rest}"))
+        .body(())
+        .unwrap()
+        .into_parts()
+        .0;
+    crewline_core::features::ai::http::rest_actor(&s.app, &p).await.unwrap().unwrap();
+    assert!(last(&rest_id).is_some(), "a REST call counts as a use");
+    // An /mcp request that is not a tool call.
+    let auth = bearer(&over_mcp);
+    let h = [("Authorization", auth.as_str()), ("MCP-Protocol-Version", "2026-07-28"), ("Mcp-Method", "tools/list")];
+    let r =
+        post(&s, &h, json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": { "_meta": meta() } })).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert!(last(&mcp_id).is_some(), "tools/list over /mcp counts as a use");
 }

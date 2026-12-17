@@ -550,8 +550,13 @@ fn field_value(k: &str, v: &Value) -> Value {
 }
 
 fn shift(d: &str, days: i64) -> Result<String> {
+    use chrono::Datelike;
     let nd = chrono::NaiveDate::parse_from_str(d, "%Y-%m-%d").map_err(|_| invalid(format!("{d} is not a date")))?;
-    Ok((nd + chrono::Duration::days(days)).format("%Y-%m-%d").to_string())
+    chrono::TimeDelta::try_days(days)
+        .and_then(|x| nd.checked_add_signed(x))
+        .filter(|x| (1..=9999).contains(&x.year()))
+        .map(|x| x.format("%Y-%m-%d").to_string())
+        .ok_or_else(|| invalid(format!("Moving {d} by {days} days goes past the years Crewline can plan (1 to 9999).")))
 }
 
 fn add_days(days: i64) -> String {
@@ -1349,10 +1354,43 @@ fn touched(w: &W<'_>, start: usize) -> Result<Vec<(String, Value)>> {
         .collect())
 }
 
+/// What a preview promised: each task's id, field changes and deleted flag,
+/// sorted by id. A confirm applies only if the replay gives the same.
+fn fingerprint(all: &[(String, Value)]) -> String {
+    let mut v: Vec<Value> =
+        all.iter().map(|(id, x)| json!([id, x.get("changes"), x.get("deleted").is_some()])).collect();
+    v.sort_by(|a, b| a[0].as_str().cmp(&b[0].as_str()));
+    tokens::hash(&Value::Array(v).to_string())
+}
+
+/// Every project the command's events touched (dependency pushes and undone
+/// batches included) must be in a project-limited token's reach.
+fn reach_check(w: &W<'_>, ctx: &Ctx<'_>, start: usize) -> Result<()> {
+    if ctx.token.projects.is_none() {
+        return Ok(());
+    }
+    let seqs: Vec<i64> = w.events[start..].to_vec();
+    let mut st = w.tx.prepare(
+        "SELECT DISTINCT project_id FROM activity_event
+          WHERE project_id IS NOT NULL AND seq IN (SELECT value FROM json_each(?1))",
+    )?;
+    let pids = st
+        .query_map([serde_json::to_string(&seqs)?], |r| r.get::<_, String>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    if pids.iter().any(|p| !ctx.token.can_see(p)) {
+        return Err(Error::Refused(
+            "This would also change tasks in projects this token cannot reach (through dependencies, or in the batch being undone), so nothing was changed.".into(),
+        ));
+    }
+    Ok(())
+}
+
 /// Runs a change in one command: checks inside the transaction, then either
 /// applies it, or (more than 5 tasks, or `always_confirm`) rolls it back to a
 /// savepoint and answers with a preview and a confirm id. With a confirm
-/// id, the previewed arguments are replayed and applied.
+/// id, the previewed arguments are replayed, and applied only if they change
+/// exactly the tasks and fields the preview showed; otherwise nothing changes
+/// and the answer is a new preview with a new confirm id.
 fn change<F>(ctx: &Ctx<'_>, tool: &str, args: &Map<String, Value>, always_confirm: bool, f: F) -> Result<Value>
 where
     F: FnOnce(&mut W<'_>, &Map<String, Value>) -> Result<Done>,
@@ -1363,23 +1401,30 @@ where
     let actor = ctx.token.actor(Via::Mcp);
     let out = ctx.svc.command_outcome(&actor, None, |w| {
         in_tx_checks(w, ctx)?;
-        if let Some(cid) = confirm_id {
-            let stored = ai_service::take_confirmation(w, &cid, &ctx.token.id, tool)?;
-            let stored = stored.as_object().cloned().unwrap_or_default();
-            if clean.iter().any(|(k, v)| stored.get(k) != Some(v)) {
-                return Err(invalid(
-                    "These arguments differ from the ones previewed. Send only confirm_id to apply the preview, or ask again without it.",
-                ));
+        let (run, promised) = match confirm_id {
+            Some(cid) => {
+                let (stored, saved) = ai_service::take_confirmation(w, &cid, &ctx.token.id, tool)?;
+                let stored = stored.as_object().cloned().unwrap_or_default();
+                if clean.iter().any(|(k, v)| stored.get(k) != Some(v)) {
+                    return Err(invalid(
+                        "These arguments differ from the ones previewed. Send only confirm_id to apply the preview, or ask again without it.",
+                    ));
+                }
+                (stored, Some(saved["fingerprint"].as_str().unwrap_or_default().to_string()))
             }
-            let start = w.events.len();
-            let done = f(w, &stored)?;
-            return finish(ctx, w, start, done);
-        }
+            None => (clean, None),
+        };
         w.tx.execute_batch("SAVEPOINT ai_preview")?;
         let start = w.events.len();
-        let done = f(w, &clean)?;
+        let done = f(w, &run)?;
+        reach_check(w, ctx, start)?;
         let all = touched(w, start)?;
-        if always_confirm || all.len() > CONFIRM_ABOVE {
+        let print = fingerprint(&all);
+        let ask = match &promised {
+            Some(p) => *p != print,
+            None => always_confirm || all.len() > CONFIRM_ABOVE,
+        };
+        if ask {
             let direct: Vec<Value> = all.iter().filter(|(id, _)| done.direct.contains(id)).map(|x| x.1.clone()).collect();
             let pushed: Vec<Value> = all.iter().filter(|(id, _)| !done.direct.contains(id)).map(|x| x.1.clone()).collect();
             w.tx.execute_batch("ROLLBACK TO ai_preview; RELEASE ai_preview")?;
@@ -1393,8 +1438,14 @@ where
             let (pushed, _) = paged(pushed, 0, MAX_BULK, false);
             preview["changed"] = json!(direct);
             preview["pushed"] = json!(pushed);
-            let id = ai_service::save_confirmation(w, &ctx.token.id, tool, &Value::Object(clean.clone()), &preview)?;
-            let why = if always_confirm && all.len() <= CONFIRM_ABOVE {
+            let mut saved = preview.clone();
+            saved["fingerprint"] = json!(print);
+            let id = ai_service::save_confirmation(w, &ctx.token.id, tool, &Value::Object(run.clone()), &saved)?;
+            let why = if promised.is_some() {
+                preview["changed_since_preview"] = json!(true);
+                "The tasks this would change are not the ones previewed: something changed in Crewline since. This is a new preview."
+                    .to_string()
+            } else if always_confirm && all.len() <= CONFIRM_ABOVE {
                 "This change needs confirming.".to_string()
             } else {
                 format!("This would change {} tasks, more than {CONFIRM_ABOVE}.", all.len())
