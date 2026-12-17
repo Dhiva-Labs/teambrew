@@ -84,9 +84,8 @@ pub fn create_token(
         Some(list) => {
             let mut ids: Vec<Value> = Vec::new();
             for p in list {
-                let id: Option<String> = w
-                    .tx
-                    .query_row(
+                let id: Option<String> =
+                    w.tx.query_row(
                         "SELECT id FROM project WHERE (id = ?1 OR key = ?1) AND deleted_at IS NULL",
                         [p.trim()],
                         |r| r.get(0),
@@ -168,10 +167,9 @@ fn revoke_row(w: &mut W<'_>, id: &str, reason: &str) -> Result<bool> {
 
 /// Revokes one token. With `owner`, only that person's own token.
 pub fn revoke_token(w: &mut W<'_>, id: &str, owner: Option<&str>, reason: &str) -> Result<()> {
-    let row: Option<(String, Option<String>)> = w
-        .tx
-        .query_row("SELECT user_id, revoked_at FROM api_token WHERE id = ?1", [id], |r| Ok((r.get(0)?, r.get(1)?)))
-        .optional()?;
+    let row: Option<(String, Option<String>)> =
+        w.tx.query_row("SELECT user_id, revoked_at FROM api_token WHERE id = ?1", [id], |r| Ok((r.get(0)?, r.get(1)?)))
+            .optional()?;
     let Some((user_id, revoked_at)) = row else {
         return Err(Error::NotFound("token"));
     };
@@ -249,8 +247,7 @@ fn later(minutes: i64) -> String {
 
 /// Keeps a previewed change for `token_id` and returns its confirm id.
 pub fn save_confirmation(w: &W<'_>, token_id: &str, tool: &str, args: &Value, preview: &Value) -> Result<String> {
-    let day_ago =
-        (chrono::Utc::now() - chrono::Duration::days(1)).to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+    let day_ago = (chrono::Utc::now() - chrono::Duration::days(1)).to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
     w.tx.execute("DELETE FROM pending_confirmation WHERE expires_at < ?1", [day_ago])?;
     let id = format!("cf_{}", tokens::random_hex(16));
     w.tx.execute(
@@ -264,9 +261,8 @@ pub fn save_confirmation(w: &W<'_>, token_id: &str, tool: &str, args: &Value, pr
 /// Uses a confirm id: it must be this token's, for this tool, unused and
 /// not expired. Returns the arguments that were previewed.
 pub fn take_confirmation(w: &W<'_>, id: &str, token_id: &str, tool: &str) -> Result<Value> {
-    let row: Option<(String, String, String, String, Option<String>)> = w
-        .tx
-        .query_row(
+    let row: Option<(String, String, String, String, Option<String>)> =
+        w.tx.query_row(
             "SELECT token_id, tool, arguments, expires_at, used_at FROM pending_confirmation WHERE id = ?1",
             [id],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),

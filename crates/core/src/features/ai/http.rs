@@ -57,8 +57,10 @@ fn too_many(retry: std::time::Duration, msg: &str) -> Response {
 
 fn unauthorized(msg: &str) -> Response {
     let mut r = plain(StatusCode::UNAUTHORIZED, msg);
-    r.headers_mut()
-        .insert(header::WWW_AUTHENTICATE, HeaderValue::from_static("Bearer realm=\"crewline\", error=\"invalid_token\""));
+    r.headers_mut().insert(
+        header::WWW_AUTHENTICATE,
+        HeaderValue::from_static("Bearer realm=\"crewline\", error=\"invalid_token\""),
+    );
     r
 }
 
@@ -118,9 +120,9 @@ fn origin_ok(origin: &str, app: &App) -> bool {
     {
         return true;
     }
-    ["http://localhost", "http://127.0.0.1", "http://[::1]"]
-        .iter()
-        .any(|l| o == *l || o.strip_prefix(l).is_some_and(|p| p.starts_with(':') && p[1..].chars().all(|c| c.is_ascii_digit())))
+    ["http://localhost", "http://127.0.0.1", "http://[::1]"].iter().any(|l| {
+        o == *l || o.strip_prefix(l).is_some_and(|p| p.starts_with(':') && p[1..].chars().all(|c| c.is_ascii_digit()))
+    })
 }
 
 fn bearer(h: &HeaderMap) -> Option<String> {
@@ -185,7 +187,11 @@ fn build_mcp(app: &Arc<App>) -> McpService {
         .with_allowed_hosts(hosts)
         .with_allowed_origins(allowed_origins(app))
         .with_json_response(true);
-    StreamableHttpService::new(move || Ok(CrewlineMcp::http(weak.clone())), Arc::new(LocalSessionManager::default()), config)
+    StreamableHttpService::new(
+        move || Ok(CrewlineMcp::http(weak.clone())),
+        Arc::new(LocalSessionManager::default()),
+        config,
+    )
 }
 
 /// `/mcp` (any method): the gate, then rmcp.
@@ -205,7 +211,10 @@ async fn mcp_gate(app: &Arc<App>, mut req: Request) -> Response {
         );
     }
     if url_has_token(req.uri().query()) {
-        return plain(StatusCode::BAD_REQUEST, "Tokens are never accepted in a URL: send Authorization: Bearer <token>.");
+        return plain(
+            StatusCode::BAD_REQUEST,
+            "Tokens are never accepted in a URL: send Authorization: Bearer <token>.",
+        );
     }
     let host = req.headers().get(header::HOST).and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
     if !host_ok(&host, &allowed_hosts(app)) {

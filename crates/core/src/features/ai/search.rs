@@ -103,27 +103,34 @@ pub fn today() -> String {
 /// Tasks matching `f`, limited to `scope` (project ids) when given, skipping
 /// `offset` and returning at most `limit`. Deleted tasks and tasks in
 /// deleted projects are never returned.
-pub fn search(conn: &Connection, f: &Filter, scope: Option<&[String]>, offset: usize, limit: usize) -> Result<Vec<Hit>> {
-    let mut sql = String::from(
-        "SELECT t.id, p.key || '-' || t.number, t.project_id, p.key, t.title, t.status, t.priority, t.assignee_id, u.name,
-                t.planned_start, t.planned_end, t.deadline, t.completed_at, t.labels, t.parent_id, t.milestone,
-                t.estimate_hours, ",
-    );
+pub fn search(
+    conn: &Connection,
+    f: &Filter,
+    scope: Option<&[String]>,
+    offset: usize,
+    limit: usize,
+) -> Result<Vec<Hit>> {
+    const COLS: &str = "SELECT t.id, p.key || '-' || t.number, t.project_id, p.key, t.title, t.status, t.priority,
+                t.assignee_id, u.name, t.planned_start, t.planned_end, t.deadline, t.completed_at, t.labels, t.parent_id,
+                t.milestone, t.estimate_hours, ";
+    let mut sql = String::new();
     let mut params: Vec<Sql> = Vec::new();
     let fts = f.text.as_deref().and_then(fts_query);
     let key = f.text.as_deref().and_then(parse_key);
     if fts.is_some() || key.is_some() {
-        sql.push_str("m.snip FROM task t JOIN project p ON p.id = t.project_id LEFT JOIN user u ON u.id = t.assignee_id ");
-        // Matches by text, plus the task whose key was typed.
+        // bm25() and snippet() work only straight on the FTS table, so the
+        // text matches are materialised first; the typed key joins them.
         let mut parts = Vec::new();
+        let mut with = Vec::new();
         if let Some(q) = &fts {
             params.push(Sql::Text(q.clone()));
-            parts.push(format!(
-                "SELECT task_id, bm25(task_fts, 0.0, 10.0, 1.0) AS rank,
+            with.push(format!(
+                "fts AS MATERIALIZED (SELECT task_id, bm25(task_fts, 0.0, 10.0, 1.0) AS rank,
                         snippet(task_fts, 2, '«', '»', '…', 12) AS snip
-                   FROM task_fts WHERE task_fts MATCH ?{}",
+                   FROM task_fts WHERE task_fts MATCH ?{})",
                 params.len()
             ));
+            parts.push("SELECT task_id, rank, snip FROM fts".to_string());
         }
         if let Some((k, n)) = &key {
             params.push(Sql::Text(k.clone()));
@@ -135,12 +142,18 @@ pub fn search(conn: &Connection, f: &Filter, scope: Option<&[String]>, offset: u
                 params.len()
             ));
         }
-        sql.push_str(&format!(
-            "JOIN (SELECT task_id, min(rank) AS rank, max(snip) AS snip FROM ({}) GROUP BY task_id) m ON m.task_id = t.id ",
+        with.push(format!(
+            "m AS (SELECT task_id, min(rank) AS rank, max(snip) AS snip FROM ({}) GROUP BY task_id)",
             parts.join(" UNION ALL ")
         ));
+        sql.push_str(&format!("WITH {} ", with.join(", ")));
+        sql.push_str(COLS);
+        sql.push_str("m.snip FROM task t JOIN m ON m.task_id = t.id JOIN project p ON p.id = t.project_id LEFT JOIN user u ON u.id = t.assignee_id ");
     } else {
-        sql.push_str("NULL FROM task t JOIN project p ON p.id = t.project_id LEFT JOIN user u ON u.id = t.assignee_id ");
+        sql.push_str(COLS);
+        sql.push_str(
+            "NULL FROM task t JOIN project p ON p.id = t.project_id LEFT JOIN user u ON u.id = t.assignee_id ",
+        );
     }
     sql.push_str("WHERE t.deleted_at IS NULL AND p.deleted_at IS NULL");
     let mut push = |cond: &str, v: Sql, sql: &mut String| {
@@ -230,9 +243,7 @@ pub fn search(conn: &Connection, f: &Filter, scope: Option<&[String]>, offset: u
     for h in &mut hits {
         let mut names = Vec::new();
         for id in &h.labels {
-            let n: Option<String> = conn
-                .query_row("SELECT name FROM label WHERE id = ?1", [id], |r| r.get(0))
-                .ok();
+            let n: Option<String> = conn.query_row("SELECT name FROM label WHERE id = ?1", [id], |r| r.get(0)).ok();
             names.push(n.unwrap_or_else(|| id.clone()));
         }
         h.labels = names;

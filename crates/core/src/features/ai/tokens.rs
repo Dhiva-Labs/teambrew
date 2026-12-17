@@ -271,7 +271,8 @@ pub fn list_for_user(conn: &Connection, user_id: &str) -> Result<Vec<TokenView>>
         .collect::<rusqlite::Result<Vec<_>>>()?;
     let mut out = Vec::new();
     let mut revoked = 0;
-    for (id, name, access, channel, projects, source, created_at, last_used_at, expires_at, revoked_at, reason) in rows {
+    for (id, name, access, channel, projects, source, created_at, last_used_at, expires_at, revoked_at, reason) in rows
+    {
         if revoked_at.is_some() {
             revoked += 1;
             if revoked > 20 {

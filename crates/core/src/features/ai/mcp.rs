@@ -190,10 +190,12 @@ for what is due. Cover: finished this week, in progress, slipping (overdue or at
 Cite task keys and dates as YYYY-MM-DD. Keep it under 250 words.",
             p = arg("project")
         ),
-        "whats_overdue" => "List what is overdue in Crewline: call search_tasks with overdue: true (follow next_cursor until \
+        "whats_overdue" => {
+            "List what is overdue in Crewline: call search_tasks with overdue: true (follow next_cursor until \
 there is none). Group by project, then by assignee, with each task's key, title and how many days late. End with the \
 three most urgent and a suggestion for each. Do not change anything."
-            .to_string(),
+                .to_string()
+        }
         "plan_checklist" => format!(
             "Turn the checklist below into tasks in the Crewline project {p}. First call get_project {p} for its statuses \
 and labels, then show me the plan as a table (title, assignee, planned_start, planned_end), and wait for my approval. \
@@ -322,9 +324,12 @@ pub fn open_for_stdio(dir: &std::path::Path) -> (Option<Arc<Service>>, Option<St
         Ok(match mode.as_deref() {
             Some("desktop") => None,
             Some("server") => Some(
-                "This is a team server's workspace file. Connect Claude to the server's https://<server>/mcp instead.".to_string(),
+                "This is a team server's workspace file. Connect Claude to the server's https://<server>/mcp instead."
+                    .to_string(),
             ),
-            Some(other) => Some(format!("This is a {other} workspace file; crewline mcp opens only desktop workspaces.")),
+            Some(other) => {
+                Some(format!("This is a {other} workspace file; crewline mcp opens only desktop workspaces."))
+            }
             None => Some("This workspace is not set up yet. Open the Crewline app first.".to_string()),
         })
     });
