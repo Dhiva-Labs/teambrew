@@ -51,6 +51,14 @@ table.cal-map { min-width: 560px; }
 
 /* Printing the Done report ("Print or save as PDF"): only the report. */
 @media print {
+  /* Paper is white whatever the theme: the light values, for the report. */
+  body.print-done {
+    --bg: #ffffff; --panel: #ffffff; --bar: #fbfaf7; --border: #c9c3b8; --border-soft: #e2ddd3;
+    --input-border: #c9c3b8; --ink: #1c1b19; --ink-2: #4a463f; --ink-3: #5e5a52; --link: #1c1b19;
+    --chip: #ece8e0; --chip-active: #e6e2d8; --hover: transparent; --late: #8a2a12; --ok-ink: #1f5233;
+    --risk-ink: #7a3e0c; --good: #2e7d4f; --danger: #b3261e;
+    color-scheme: light;
+  }
   body.print-done .sidebar,
   body.print-done .topbar,
   body.print-done .statusbar,

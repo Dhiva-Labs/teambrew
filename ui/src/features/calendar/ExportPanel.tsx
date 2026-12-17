@@ -2,7 +2,7 @@
 // and tasks from a CSV file into a project, with a preview and the columns
 // matched to fields. An import is one change, so it can be undone as one.
 import { useState } from 'react';
-import { api, type Person } from '../../api';
+import { api, ApiError, type Person } from '../../api';
 import { linkProps } from '../../router';
 import { useFetch, useStore } from '../../store';
 import { DownloadButton } from './DownloadButton';
@@ -146,7 +146,11 @@ function CsvImport() {
       setUndo(r.reverted ? 'The import was undone.' : "Some of these tasks changed since the import. Undo it from the project's Activity, where the changes are listed.");
       refresh();
     } catch (e) {
-      setUndo(`It could not be undone here: ${e instanceof Error ? e.message : String(e)}`);
+      setUndo(
+        e instanceof ApiError
+          ? `It could not be undone: ${e.message}`
+          : "Undo isn't available in this build yet. Delete the imported tasks from the project's List instead.",
+      );
     }
   };
   const key = live.find((p) => p.id === project)?.key;

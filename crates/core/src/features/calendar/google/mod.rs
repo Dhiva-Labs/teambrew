@@ -66,9 +66,16 @@ impl Endpoints {
         }
     }
 
+    /// Google's own endpoints, unless `CREWLINE_GOOGLE_BASE` names a fake on
+    /// this computer. Only `http://127.0.0.1:<port>` is taken, so the
+    /// variable can never send tokens anywhere else.
     fn from_env() -> Endpoints {
         match std::env::var("CREWLINE_GOOGLE_BASE") {
-            Ok(b) if !b.trim().is_empty() => Endpoints::at(&b),
+            Ok(b) if b.starts_with("http://127.0.0.1:") && !b[17..].contains(['@', '/', '?', '#']) => Endpoints::at(&b),
+            Ok(b) if !b.trim().is_empty() => {
+                eprintln!("crewline: ignoring CREWLINE_GOOGLE_BASE: only http://127.0.0.1:<port> is taken");
+                Endpoints::google()
+            }
             _ => Endpoints::google(),
         }
     }

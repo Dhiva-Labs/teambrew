@@ -23,9 +23,11 @@ That needs your Google account, so it is in "Your steps" below.
   events. Events you add to that calendar yourself stay.
 - Refresh tokens are encrypted (XChaCha20-Poly1305) with a key in
   `calendar-secrets.json` in the data folder (mode 600), next to the client
-  secret. They are never in the activity log, a JSON export or a URL. Because the
-  key sits beside the database, a backup of the whole data folder holds usable
-  tokens, limited to Crewline's own calendars (section 10).
+  secret. They are never in the activity log, a JSON export or a URL. The key
+  sits beside the database, so a copy of the whole data folder holds usable
+  tokens, limited to Crewline's own calendars (section 10). `crewline backup`
+  archives don't carry `calendar-secrets.json` yet, so a backup restored on
+  another computer shows **Reconnect Google** until each person reconnects.
 
 ## On just this computer ("Only me")
 

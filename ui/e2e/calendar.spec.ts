@@ -12,7 +12,10 @@ import { expect, test, type APIRequestContext, type Page } from '@playwright/tes
 // Done report (print and CSV), CSV and JSON export, CSV import, and the
 // Google Calendar settings, connect flow and Disconnect against a fake Google.
 
-const BASE = `http://127.0.0.1:${process.env.CREWLINE_E2E_PORT}`;
+const PORT = Number(process.env.CREWLINE_E2E_PORT);
+const BASE = `http://127.0.0.1:${PORT}`;
+// Each browser makes its own projects on the shared server, as m0.spec.ts does.
+const B = (name: string) => ({ chromium: 'C', firefox: 'F', webkit: 'K' })[name] ?? 'X';
 
 async function ensureSetup(page: Page) {
   await page.goto('/');
@@ -56,13 +59,14 @@ async function project(api: ReturnType<typeof apiOf>, key: string, name: string)
   return existing.find((p) => p.key === key) ?? api.post('/api/projects', { key, name });
 }
 
-test('Export .ics, and subscribe links are server only on the desktop', async ({ page, request }) => {
+test('Export .ics, and subscribe links are server only on the desktop', async ({ page, request, browserName }) => {
+  const K = `ICS${B(browserName)}`;
   await ensureSetup(page);
   const api = apiOf(request, BASE);
   const me = (await api.get('/api/state')).me.id;
-  await project(api, 'ICS', 'Calendar check');
-  await api.post('/api/projects/ICS/tasks', { title: 'Plan the launch', planned_start: '2026-12-07', planned_end: '2026-12-11', assignee_id: me });
-  await api.post('/api/projects/ICS/tasks', { title: 'Hand in the report', deadline: '2026-12-15' });
+  await project(api, K, 'Calendar check');
+  await api.post(`/api/projects/${K}/tasks`, { title: 'Plan the launch', planned_start: '2026-12-07', planned_end: '2026-12-11', assignee_id: me });
+  await api.post(`/api/projects/${K}/tasks`, { title: 'Hand in the report', deadline: '2026-12-15' });
 
   await page.goto('/settings');
   await page.getByRole('link', { name: 'Calendar feeds and Google Calendar' }).click();
@@ -78,15 +82,15 @@ test('Export .ics, and subscribe links are server only on the desktop', async ({
   let text = readFileSync(await download.path(), 'utf8');
   expect(download.suggestedFilename()).toMatch(/\.ics$/);
   expect(text).toContain('BEGIN:VCALENDAR');
-  expect(text).toContain('SUMMARY:ICS-1 Plan the launch');
+  expect(text).toContain(`SUMMARY:${K}-1 Plan the launch`);
   expect(text).toContain('DTEND;VALUE=DATE:20261212');
   expect(text).not.toContain('Hand in the report');
 
-  await ics.getByLabel('Which tasks').selectOption({ label: 'All of ICS Calendar check' });
+  await ics.getByLabel('Which tasks').selectOption({ label: `All of ${K} Calendar check` });
   [download] = await Promise.all([page.waitForEvent('download'), ics.getByRole('button', { name: 'Export .ics' }).click()]);
   text = readFileSync(await download.path(), 'utf8');
-  expect(download.suggestedFilename()).toBe('crewline-ics.ics');
-  expect(text).toContain('SUMMARY:Due: ICS-2 Hand in the report');
+  expect(download.suggestedFilename()).toBe(`crewline-${K.toLowerCase()}.ics`);
+  expect(text).toContain(`SUMMARY:Due: ${K}-2 Hand in the report`);
 
   // Google: the client setup comes first; My team needs a server.
   const google = page.getByRole('region', { name: 'Google Calendar' });
@@ -96,7 +100,8 @@ test('Export .ics, and subscribe links are server only on the desktop', async ({
   await expect(google.getByRole('button', { name: 'Save Google client' })).toBeDisabled();
 });
 
-test('the Done report: by project and person, print and CSV, and open work', async ({ page, request }) => {
+test('the Done report: by project and person, print and CSV, and open work', async ({ page, request, browserName }) => {
+  const K = `DONE${B(browserName)}`;
   await ensureSetup(page);
   await page.addInitScript(() => {
     (window as unknown as { printed: number }).printed = 0;
@@ -106,44 +111,44 @@ test('the Done report: by project and person, print and CSV, and open work', asy
   });
   const api = apiOf(request, BASE);
   const me = (await api.get('/api/state')).me.id;
-  await project(api, 'DONE', 'Report check');
-  const t1 = await api.post('/api/projects/DONE/tasks', { title: 'Finished on plan', planned_end: day(0), assignee_id: me });
-  const t2 = await api.post('/api/projects/DONE/tasks', { title: 'Finished late', planned_end: day(-2) });
-  await api.post('/api/projects/DONE/tasks', { title: 'Still open and late', planned_end: day(-3) });
-  await api.post('/api/projects/DONE/tasks', { title: 'Due very soon', deadline: day(2) });
+  await project(api, K, 'Report check');
+  const t1 = await api.post(`/api/projects/${K}/tasks`, { title: 'Finished on plan', planned_end: day(0), assignee_id: me });
+  const t2 = await api.post(`/api/projects/${K}/tasks`, { title: 'Finished late', planned_end: day(-2) });
+  await api.post(`/api/projects/${K}/tasks`, { title: 'Still open and late', planned_end: day(-3) });
+  await api.post(`/api/projects/${K}/tasks`, { title: 'Due very soon', deadline: day(2) });
   await api.patch(`/api/tasks/${t1.id}`, { status: 'done', completed_at: day(0) });
   await api.patch(`/api/tasks/${t2.id}`, { status: 'done', completed_at: day(0) });
 
   await page.goto('/reports');
   const report = page.getByRole('region', { name: 'Done', exact: true });
   await expect(report.getByRole('radio', { name: 'This week' })).toHaveAttribute('aria-checked', 'true');
-  const group = report.getByRole('region', { name: 'DONE Report check' });
+  const group = report.getByRole('region', { name: `${K} Report check` });
   await expect(group).toContainText('2 finished, 1 on time, 1 late (50% on time)');
   await expect(group.getByRole('row', { name: /Finished on plan/ })).toContainText('On time');
   await expect(group.getByRole('row', { name: /Finished late/ })).toContainText('2 days late');
   await expect(report.getByLabel('Totals')).toContainText('on-time rate');
 
   await report.getByRole('radio', { name: 'By person' }).click();
-  await expect(report.getByRole('region', { name: 'Asha Rao' }).getByRole('row', { name: /Finished on plan/ })).toBeVisible();
-  await expect(report.getByRole('region', { name: 'Nobody assigned' }).getByRole('row', { name: /Finished late/ })).toBeVisible();
+  await expect(report.getByRole('region', { name: 'Asha Rao' }).getByRole('row', { name: new RegExp(`${K}-1\\b.*Finished on plan`) })).toBeVisible();
+  await expect(report.getByRole('region', { name: 'Nobody assigned' }).getByRole('row', { name: new RegExp(`${K}-2\\b.*Finished late`) })).toBeVisible();
 
   const overdue = report.getByRole('region', { name: 'Overdue', exact: true });
   await expect(overdue).toContainText('Still open and late');
-  await expect(overdue.getByRole('listitem').filter({ hasText: 'Still open and late' })).toContainText('3 days overdue');
-  await expect(report.getByRole('region', { name: /Due in the next 7 days/ })).toContainText('Due very soon');
+  await expect(overdue.getByRole('listitem').filter({ hasText: `${K}-3` })).toContainText('3 days overdue');
+  await expect(report.getByRole('region', { name: /Due in the next 7 days/ })).toContainText(`${K}-4`);
 
   // Last week: nothing of this project finished then.
   await report.getByRole('radio', { name: 'Last week' }).click();
-  await expect(report.getByRole('region', { name: 'DONE Report check' })).toHaveCount(0);
+  await expect(report.getByRole('region', { name: `${K} Report check` })).toHaveCount(0);
   await report.getByRole('radio', { name: 'Custom range' }).click();
   await report.getByLabel('From').fill(day(-1));
   await report.getByLabel('To').fill(day(1));
-  await expect(report.getByRole('region', { name: 'Asha Rao' })).toContainText('Finished on plan');
+  await expect(report.getByRole('region', { name: 'Asha Rao' })).toContainText(`${K}-1`);
 
   const [download] = await Promise.all([page.waitForEvent('download'), report.getByRole('button', { name: 'Download CSV' }).click()]);
   const csv = readFileSync(await download.path(), 'utf8');
   expect(csv.split('\n')[0]).toBe('Project,Key,Title,Assignee,Planned end,Deadline,Finished,Result,Days late');
-  expect(csv).toContain('DONE Report check,DONE-2,Finished late,,');
+  expect(csv).toContain(`${K} Report check,${K}-2,Finished late,,`);
   expect(csv).toContain('2 days late,2');
 
   // Print: only the report is printed.
@@ -157,21 +162,23 @@ test('the Done report: by project and person, print and CSV, and open work', asy
   await page.emulateMedia({ media: 'screen' });
 });
 
-test('CSV and JSON export, and CSV import with a preview', async ({ page, request }) => {
+test('CSV and JSON export, and CSV import with a preview', async ({ page, request, browserName }) => {
+  const E = `EXPT${B(browserName)}`;
+  const I = `IMPT${B(browserName)}`;
   await ensureSetup(page);
   const api = apiOf(request, BASE);
-  await project(api, 'EXPT', 'Export check');
-  await project(api, 'IMPT', 'Import check');
-  await api.post('/api/projects/EXPT/tasks', { title: '=cmd|calc', planned_end: '2026-12-11', priority: 'high' });
-  await api.post('/api/projects/EXPT/tasks', { title: 'Write, then "check"', planned_end: '2026-12-20' });
+  await project(api, E, 'Export check');
+  await project(api, I, 'Import check');
+  await api.post(`/api/projects/${E}/tasks`, { title: '=cmd|calc', planned_end: '2026-12-11', priority: 'high' });
+  await api.post(`/api/projects/${E}/tasks`, { title: 'Write, then "check"', planned_end: '2026-12-20' });
 
   await page.goto('/reports');
   const panel = page.getByRole('region', { name: 'Export and import' });
   const tasks = panel.getByRole('group', { name: 'Tasks as CSV' });
-  await tasks.getByLabel('Project').selectOption({ label: 'EXPT Export check' });
+  await tasks.getByLabel('Project').selectOption({ label: `${E} Export check` });
   let [download] = await Promise.all([page.waitForEvent('download'), tasks.getByRole('button', { name: 'Download tasks CSV' }).click()]);
   let text = readFileSync(await download.path(), 'utf8');
-  expect(download.suggestedFilename()).toBe('crewline-tasks-expt.csv');
+  expect(download.suggestedFilename()).toBe(`crewline-tasks-${E.toLowerCase()}.csv`);
   expect(text.split('\n')).toHaveLength(4);
   expect(text).toContain("'=cmd|calc");
   expect(text).toContain('"Write, then ""check"""');
@@ -187,7 +194,7 @@ test('CSV and JSON export, and CSV import with a preview', async ({ page, reques
   // Import: a file with a row that can't go in.
   const imp = panel.getByRole('group', { name: 'Import tasks from CSV' });
   await expect(imp.getByLabel(/CSV file/)).toBeDisabled();
-  await imp.getByLabel('Into project').selectOption({ label: 'IMPT Import check' });
+  await imp.getByLabel('Into project').selectOption({ label: `${I} Import check` });
   const csv = 'Name,Due date,Status,Comment\nOrder chairs,2026-12-20,Done,Six of them\nBook movers,soon,Planned,\nPack the kitchen,2026-12-22,In progress,\n';
   await imp.getByLabel(/CSV file/).setInputFiles({ name: 'move.csv', mimeType: 'text/csv', buffer: Buffer.from(csv) });
   await expect(imp).toContainText('3 rows. 2 ready to import, 1 with problems (skipped).');
@@ -198,10 +205,10 @@ test('CSV and JSON export, and CSV import with a preview', async ({ page, reques
   await imp.getByLabel('Field for column Comment').selectOption({ label: 'Description' });
   await expect(imp.getByLabel('Field for column Comment')).toHaveValue('description');
   await imp.getByRole('button', { name: 'Import 2 tasks' }).click();
-  await expect(imp.getByRole('status').first()).toContainText('Imported 2 tasks into IMPT as one change. 1 row was skipped.');
+  await expect(imp.getByRole('status').first()).toContainText(`Imported 2 tasks into ${I} as one change. 1 row was skipped.`);
   await expect(imp.getByRole('button', { name: 'Undo this import' })).toBeVisible();
 
-  await imp.getByRole('link', { name: 'IMPT' }).click();
+  await imp.getByRole('link', { name: I }).click();
   await expect(page.getByRole('link', { name: 'Order chairs', exact: true })).toBeVisible();
   await expect(page.getByRole('link', { name: 'Pack the kitchen', exact: true })).toBeVisible();
   await page.getByRole('link', { name: 'Order chairs', exact: true }).click();
@@ -330,8 +337,9 @@ async function startCrewline(port: number, googleBase: string): Promise<{ child:
 }
 
 test('Google Calendar: set up, connect, check now and disconnect', async ({ browser }) => {
-  const googlePort = 47181;
-  const appPort = 47182;
+  // The slice's own ports: the next two after Playwright's.
+  const googlePort = PORT + 1;
+  const appPort = PORT + 2;
   const fake = fakeGoogle(googlePort);
   const { child, secret } = await startCrewline(appPort, `http://127.0.0.1:${googlePort}`);
   const base = `http://127.0.0.1:${appPort}`;
@@ -372,6 +380,11 @@ test('Google Calendar: set up, connect, check now and disconnect', async ({ brow
     const live = () => [...cal.events.values()].filter((e) => e.status !== 'cancelled');
     expect(live().map((e) => e.summary)).toEqual(['WEB-1 Content audit']);
     expect((live()[0].end as { date: string }).date).toBe('2026-12-12');
+
+    // A change reaches Google on its own, a few seconds later.
+    const audit = (await api.get('/api/projects/WEB/tasks')).find((t: { title: string }) => t.title === 'Content audit');
+    await api.patch(`/api/tasks/${audit.id}`, { title: 'Content audit, every page' });
+    await expect.poll(() => live()[0].summary, { timeout: 15_000 }).toBe('WEB-1 Content audit, every page');
 
     // Moved in Google, put back by Check now.
     (live()[0].start as { date: string }).date = '2026-12-01';

@@ -510,8 +510,11 @@ fn connect_push_check_now_and_disconnect() {
     assert_eq!(status, 200);
     assert!(page.contains("asha@example.com"), "{page}");
     // Single use, and the listener closes on success.
-    std::thread::sleep(Duration::from_millis(100));
-    assert!(fetch(&reply).is_err(), "the listener is closed");
+    let closed = (0..50).any(|_| {
+        std::thread::sleep(Duration::from_millis(40));
+        fetch(&reply).is_err()
+    });
+    assert!(closed, "the listener is closed");
     match oauth::status(e.st(), &started.flow_id, &e.me).unwrap() {
         oauth::FlowStatus::Confirm { email } => assert_eq!(email, "asha@example.com"),
         other => panic!("{other:?}"),

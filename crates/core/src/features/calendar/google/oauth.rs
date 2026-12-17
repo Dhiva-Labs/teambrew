@@ -247,19 +247,21 @@ pub struct Reply {
 }
 
 /// Which flow a reply belongs to, by its state's hash. None when no flow
-/// waits for it (then the listener answers 404 and stays open).
+/// waits for it (then the listener answers 404 and stays open). The state
+/// is used up here, under the lock, so a second reply with it finds nothing
+/// even while the first is still being exchanged.
 fn flow_for(st: &GoogleState, state: &str) -> Option<String> {
     let h = util::sha256_hex(state);
-    let flows = st.flows.lock().unwrap_or_else(|e| e.into_inner());
-    flows
-        .iter()
-        .find(|(_, f)| {
-            use subtle::ConstantTimeEq;
-            bool::from(f.state_hash.as_bytes().ct_eq(h.as_bytes()))
-                && matches!(f.status, FlowStatus::Waiting)
-                && !f.expired()
-        })
-        .map(|(id, _)| id.clone())
+    let mut flows = st.flows.lock().unwrap_or_else(|e| e.into_inner());
+    let (id, f) = flows.iter_mut().find(|(_, f)| {
+        use subtle::ConstantTimeEq;
+        !f.state_hash.is_empty()
+            && bool::from(f.state_hash.as_bytes().ct_eq(h.as_bytes()))
+            && matches!(f.status, FlowStatus::Waiting)
+            && !f.expired()
+    })?;
+    f.state_hash = String::new();
+    Some(id.clone())
 }
 
 fn set_status(
