@@ -16,12 +16,14 @@
 FROM busybox:1.37 AS prep
 # The data folder belongs to the user the server runs as, and only to it.
 RUN mkdir -p /out/data /out/tmp && chmod 700 /out/data && chmod 1777 /out/tmp
+COPY crewline /out/crewline
+RUN chmod 0755 /out/crewline
 
 FROM scratch
 COPY --from=prep --chown=65532:65532 /out/data /data
 # SQLite spills large sorts here; compose mounts a tmpfs over it.
 COPY --from=prep /out/tmp /tmp
-COPY --chmod=0755 crewline /usr/local/bin/crewline
+COPY --from=prep /out/crewline /usr/local/bin/crewline
 ENV CREWLINE_DATA_DIR=/data \
     CREWLINE_BIND=0.0.0.0:8080 \
     HOME=/data \

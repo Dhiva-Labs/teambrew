@@ -40,7 +40,7 @@ rustls = { version = "=0.23.37", default-features = false, features = ["ring", "
 sha1 = "=0.10.6"
 sha2 = "=0.10.9"
 tower = { version = "=0.5.3", features = ["util"] }
-url = "2"
+url = "=2.5.9"
 webpki-roots = "=1.0.6"
 
 [profile.release]

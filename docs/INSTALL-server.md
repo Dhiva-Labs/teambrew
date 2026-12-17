@@ -67,7 +67,8 @@ docker compose -f compose.yaml -f compose.proxy.yaml up -d
   gateway, so the override trusts that gateway (`172.30.157.1`, or
   `CREWLINE_GATEWAY`).
 - Your proxy must overwrite `X-Forwarded-For` with the client's address,
-  never append to what the client sent; pass the `Host` header; and not
+  never append to what the client sent; pass the `Host` header as the
+  browser sent it (nginx: `$http_host`, which keeps a non-default port); and not
   buffer `/api/live` or `/mcp`. `docker/nginx-crewline.conf` is a ready nginx
   site, with a sign-in rate limit and gzip off on sign-in replies; get HTTPS
   with `sudo certbot --nginx -d plan.example.com`.
