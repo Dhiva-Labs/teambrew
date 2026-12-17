@@ -280,6 +280,19 @@ fn a_newer_or_hostile_file_is_refused_and_the_desktop_can_unlock() {
         res => panic!("{res:?}"),
     }
 
+    // An older desktop file in the target is refused before anything
+    // touches it: no pre-upgrade snapshot, no upgrade.
+    let (od, olock) = server_dir();
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/schema1.db");
+    std::fs::copy(&fixture, od.path().join("crewline.db")).unwrap();
+    match moves::import_desktop(&olock, &r.path) {
+        Err(Error::Refused(m)) => assert!(m.contains("kept on a desktop"), "{m}"),
+        res => panic!("{res:?}"),
+    }
+    assert!(crewline_core::ops::list_snapshots(od.path()).is_empty(), "no snapshot of a refused target");
+    let c = db::connect_untrusted(&od.path().join("crewline.db")).unwrap();
+    assert_eq!(migrate::user_version(&c).unwrap(), 1, "the refused target keeps its schema");
+
     // The refused move leaves the desktop able to unlock and keep editing.
     ws.svc.command(&ws.owner, None, mv::unlock).unwrap();
     let t = ws.svc.store().read(|c| query::task(c, "WEB-1")).unwrap();

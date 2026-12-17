@@ -285,9 +285,20 @@ pub async fn replace(app: &Arc<App>, input: ReplaceInput) -> Result<ReplaceRepor
         Err(e) => {
             // Put the file that is there back in service.
             let app3 = app.clone();
-            if let Ok(upgrade::Opened::Ready { store, .. }) = run(move || upgrade::open_desktop(&app3.lock)).await {
-                *app.mode.write().unwrap_or_else(|e| e.into_inner()) =
-                    Mode::Normal(Arc::new(Service::new(Arc::new(store))));
+            match run(move || upgrade::open_desktop(&app3.lock)).await {
+                Ok(upgrade::Opened::Ready { store, .. }) => {
+                    *app.mode.write().unwrap_or_else(|e| e.into_inner()) =
+                        Mode::Normal(Arc::new(Service::new(Arc::new(store))));
+                }
+                Ok(upgrade::Opened::Newer { file, program, offers }) => {
+                    *app.mode.write().unwrap_or_else(|e| e.into_inner()) = Mode::Recovery(Recovery {
+                        reason: "newer_schema",
+                        file_schema: file,
+                        program_schema: program,
+                        offers,
+                    });
+                }
+                Err(_) => {}
             }
             return Err(e);
         }
