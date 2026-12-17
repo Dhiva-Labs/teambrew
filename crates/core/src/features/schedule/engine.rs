@@ -159,11 +159,17 @@ impl WorkCal {
         self.add(pred_end, 1 + lag)
     }
 
-    /// Does a task starting on `start` start before `earliest`? A start on
-    /// a weekend or holiday counts from the next working day, so a task set
-    /// for the Saturday after its predecessor's Friday finish is on time.
-    pub fn starts_too_early(&self, start: NaiveDate, earliest: NaiveDate) -> bool {
-        start < earliest && self.on_or_after(start) < earliest
+    /// Does a successor starting on `start` start too early for a
+    /// predecessor ending on `pred_end`, with `lag`? A start on a weekend or
+    /// holiday counts from the next working day, so a task set for the
+    /// Saturday after its predecessor's Friday finish is on time. With no
+    /// negative lag, starting on or before the predecessor's end never is.
+    pub fn starts_too_early(&self, start: NaiveDate, pred_end: NaiveDate, lag: i64) -> bool {
+        let earliest = self.earliest_start(pred_end, lag);
+        if start >= earliest {
+            return false;
+        }
+        (lag >= 0 && start <= pred_end) || self.on_or_after(start) < earliest
     }
 }
 
@@ -287,13 +293,14 @@ impl Plan {
                 if steps > MAX_PUSH_STEPS {
                     return;
                 }
-                let Some(earliest) = self.earliest(cal, &d) else { continue };
+                let Some((_, pred_end)) = self.tasks.get(&d.pred).and_then(PTask::span) else { continue };
+                let earliest = cal.earliest_start(pred_end, d.lag);
                 let Some(succ) = self.tasks.get(&d.succ) else { continue };
                 if succ.done || !(succ.auto || force) {
                     continue;
                 }
                 let Some((s, e)) = succ.span() else { continue };
-                if !cal.starts_too_early(s, earliest) {
+                if !cal.starts_too_early(s, pred_end, d.lag) {
                     continue;
                 }
                 let new_end = cal.keep_length(s, e, earliest);
@@ -341,9 +348,9 @@ impl Plan {
         self.deps
             .iter()
             .filter(|d| {
-                let Some(earliest) = self.earliest(cal, d) else { return false };
+                let Some((_, pred_end)) = self.tasks.get(&d.pred).and_then(PTask::span) else { return false };
                 let Some(succ) = self.tasks.get(&d.succ) else { return false };
-                !succ.done && succ.span().is_some_and(|(s, _)| cal.starts_too_early(s, earliest))
+                !succ.done && succ.span().is_some_and(|(s, _)| cal.starts_too_early(s, pred_end, d.lag))
             })
             .map(|d| d.id.clone())
             .collect()
@@ -530,6 +537,16 @@ mod tests {
         // A start on a day off before A finishes is still too early.
         let early = Plan::new([task("a", "2027-01-04", "2027-01-08"), task("b", "2027-01-02", "2027-01-03")], [dep("a", "b", 0)]);
         assert_eq!(early.conflicts(&cal), vec!["a>b".to_string()]);
+        // So is a start inside the same days off when A ends on the Sunday:
+        // B starts Saturday, before A ends.
+        let cal = WorkCal::default();
+        let mut sun = Plan::new([task("a", "2027-01-04", "2027-01-10"), task("b", "2027-01-09", "2027-01-09")], [dep("a", "b", 0)]);
+        assert_eq!(sun.conflicts(&cal), vec!["a>b".to_string()]);
+        sun.push(&cal, &["a".into()], true);
+        assert_eq!(sun.moves()[0].new_start.as_deref(), Some("2027-01-11"));
+        // A negative lag lets B start before A ends.
+        let lead = Plan::new([task("a", "2027-01-04", "2027-01-08"), task("b", "2027-01-08", "2027-01-08")], [dep("a", "b", -1)]);
+        assert!(lead.conflicts(&cal).is_empty());
     }
 
     #[test]

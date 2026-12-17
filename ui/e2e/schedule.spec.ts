@@ -263,6 +263,23 @@ test('a shift refuses a stale preview and shows the new one', async ({ page, bro
   expect(await dates(page, c)).toEqual(['2027-04-12', '2027-04-12']);
 });
 
+test('with auto-schedule off, the shift preview names pushes into other projects', async ({ page, browserName }) => {
+  await ensureSetup(page);
+  const off = await project(page, 'SO', browserName, false);
+  const on = await project(page, 'SN', browserName, true);
+  const a = await task(page, off.id, 'Spec', { planned_start: '2027-05-03', planned_end: '2027-05-04' });
+  const x = await task(page, on.id, 'Build', { planned_start: '2027-05-05', planned_end: '2027-05-05' });
+  await link(page, a, x);
+  await openTimeline(page, off.key);
+  await page.getByRole('button', { name: 'Shift tasks' }).click();
+  const sd = page.getByRole('dialog', { name: `Shift tasks in ${off.key}` });
+  await sd.getByLabel('Working days').fill('2');
+  await sd.getByRole('button', { name: 'Preview' }).click();
+  await expect(sd).toContainText('1 picked task, 1 pushed by a dependency');
+  await expect(sd).toContainText(`Auto-schedule is off in ${off.key}, so its tasks are not pushed; the pushed tasks are in projects with auto-schedule on.`);
+  await expect(sd).not.toContainText('tasks after these are not pushed');
+});
+
 test('calendar: week and month, drag to another day, deadlines, all projects', async ({ page, browserName }) => {
   await ensureSetup(page);
   const p = await project(page, 'CA', browserName, false);
