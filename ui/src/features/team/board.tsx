@@ -5,9 +5,11 @@ import { api, type Label, type Task } from '../../api';
 import { Avatar, LabelChip } from '../../components/bits';
 import { shortDate } from '../../format';
 import { linkProps, navigate } from '../../router';
-import { useAct, useFetch } from '../../store';
+import { useAct, useFetch, useStore } from '../../store';
 import type { ProjectViewProps } from '../slots';
+import { TaskFilters, matches, useTaskFilters } from './filters';
 import { usePeople } from './people';
+import { ReassignFlag, needsReassigning } from './taskblocks';
 
 function order(a: Task, b: Task): number {
   if (a.sort_key !== b.sort_key) return a.sort_key < b.sort_key ? -1 : 1;
@@ -17,7 +19,10 @@ function order(a: Task, b: Task): number {
 export function BoardView({ project }: ProjectViewProps) {
   const { data: tasks } = useFetch<Task[]>(`/api/projects/${project.id}/tasks`);
   const { data: labels } = useFetch<Label[]>(`/api/projects/${project.id}/labels`);
-  const { byId } = usePeople();
+  const { byId, live: people } = usePeople();
+  const { app } = useStore();
+  const filters = useTaskFilters(project.id);
+  const { f, filtering } = filters;
   const act = useAct();
   const [dragId, setDragId] = useState<string | null>(null);
   const [drop, setDrop] = useState<{ status: string; index: number } | null>(null);
@@ -29,11 +34,13 @@ export function BoardView({ project }: ProjectViewProps) {
   const keyOf = useMemo(() => new Map((tasks ?? []).map((t) => [t.id, t.key])), [tasks]);
   const columns = useMemo(() => {
     const known = new Set(project.statuses.map((s) => s.id));
+    // The columns are the statuses, so a status filter doesn't apply here.
+    const shown = (tasks ?? []).filter((t) => matches(t, { ...f, status: '' }, app?.me?.id));
     return project.statuses.map((s, i) => ({
       s,
-      cards: (tasks ?? []).filter((t) => t.status === s.id || (i === 0 && !known.has(t.status))).sort(order),
+      cards: shown.filter((t) => t.status === s.id || (i === 0 && !known.has(t.status))).sort(order),
     }));
-  }, [tasks, project.statuses]);
+  }, [tasks, project.statuses, f, app?.me?.id]);
 
   useEffect(() => {
     const id = focusNext.current;
@@ -96,6 +103,13 @@ export function BoardView({ project }: ProjectViewProps) {
         Drag a card to change its status or its place. From the keyboard: Tab to a card, then Shift + Left or Right moves
         it to another column, Shift + Up or Down moves it within its column, and Enter opens it.
       </p>
+      <TaskFilters filters={filters} project={project} people={people} labels={labels ?? []} me={app?.me?.id} showStatus={false} />
+      {filtering && (
+        <p className="muted small">
+          Showing {columns.reduce((n, c) => n + c.cards.length, 0)} of {(tasks ?? []).length} tasks. Moving a card places
+          it among the cards shown.
+        </p>
+      )}
       <div className="sr" role="status" aria-live="polite">{said}</div>
       <div className="board" ref={board}>
         {columns.map(({ s, cards }, col) => (
@@ -154,7 +168,7 @@ export function BoardView({ project }: ProjectViewProps) {
                       )}
                     </div>
                     <a {...linkProps(`/t/${t.key}`)} className="card-title" draggable={false}>{t.title}</a>
-                    {(t.labels.length > 0 || t.deadline) && (
+                    {(t.labels.length > 0 || t.deadline || needsReassigning(t, byId)) && (
                       <div className="card-meta">
                         {t.labels.map((id) => {
                           const l = labelMap.get(id);
@@ -166,6 +180,7 @@ export function BoardView({ project }: ProjectViewProps) {
                         {t.deadline && t.deadline < today && s.category !== 'done' && (
                           <span className="ap ap-late small">Overdue</span>
                         )}
+                        <ReassignFlag task={t} byId={byId} />
                       </div>
                     )}
                   </li>
@@ -174,7 +189,11 @@ export function BoardView({ project }: ProjectViewProps) {
               {drop?.status === s.id && drop.index >= cards.filter((c) => c.id !== dragId).length && (
                 <li className="drop-line end" aria-hidden="true" />
               )}
-              {cards.length === 0 && <li className="board-empty muted small">No tasks here. Drop a card to move it.</li>}
+              {cards.length === 0 && (
+                <li className="board-empty muted small">
+                  {filtering ? 'No matching tasks here.' : 'No tasks here.'} Drop a card to move it.
+                </li>
+              )}
             </ol>
           </section>
         ))}

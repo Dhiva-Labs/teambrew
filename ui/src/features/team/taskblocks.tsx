@@ -28,10 +28,27 @@ export function AssigneeSelect({ task, label, compact, people }: {
       onChange={(e) => act(() => api.patch<Task>(`/api/tasks/${task.id}`, { assignee_id: e.target.value || null }))}>
       <option value="">Unassigned</option>
       {current && !live.some((p) => p.id === current.id) && (
-        <option value={current.id}>{current.name} (removed)</option>
+        <option value={current.id}>{current.name} ({current.disabled && !current.deleted_at ? 'disabled' : 'removed'})</option>
       )}
       {live.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
     </select>
+  );
+}
+
+/** Whether the task's assignee was removed or disabled since: the task
+ * stays theirs until someone reassigns it (plan, section 8). */
+export function needsReassigning(task: Task, byId: Map<string, PersonRow>): PersonRow | null {
+  const p = task.assignee_id ? byId.get(task.assignee_id) : undefined;
+  return p && (p.deleted_at || p.disabled) && !task.deleted_at ? p : null;
+}
+
+export function ReassignFlag({ task, byId }: { task: Task; byId: Map<string, PersonRow> }) {
+  const p = needsReassigning(task, byId);
+  if (!p) return null;
+  return (
+    <span className="pill reassign-pill" title={`${p.name} was ${p.disabled ? 'disabled' : 'removed'}; pick someone else`}>
+      Reassign
+    </span>
   );
 }
 
@@ -55,6 +72,11 @@ export function TaskPeople({ task }: TaskSlotProps) {
         <label className="field">
           <span>Assignee</span>
           <AssigneeSelect task={task} label="Assignee" people={people} />
+          {needsReassigning(task, byId) && (
+            <span className="small reassign-note">
+              {needsReassigning(task, byId)?.name} is no longer here. The task stays theirs until you pick someone else.
+            </span>
+          )}
         </label>
         <div className="field">
           <span id="watchers-label">Watchers</span>

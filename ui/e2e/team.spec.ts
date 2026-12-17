@@ -357,3 +357,48 @@ test('a notification kind turned off sends nothing until it is on again', async 
   await bell.click();
   await expect(panel).toContainText(overdue);
 });
+
+test('a removed person keeps their tasks, flagged to reassign; the Board filters too', async ({ page, browserName }, info) => {
+  const b = B(browserName, info.repeatEachIndex);
+  await ensureSetup(page);
+  await page.getByRole('navigation', { name: 'Workspace' }).getByRole('link', { name: 'People' }).click();
+  await page.getByRole('button', { name: 'Add person' }).click();
+  await page.getByRole('form', { name: 'Add a person' }).getByLabel('Name').fill(`Ravi Kumar ${b}`);
+  await page.getByRole('form', { name: 'Add a person' }).getByRole('button', { name: 'Add person' }).click();
+  await expect(page.getByRole('list', { name: 'People' })).toContainText(`Ravi Kumar ${b}`);
+
+  await newProject(page, `Filter test ${b}`, `FT${b}`);
+  await addTask(page, 'Order the desks');
+  await addTask(page, 'Plan the seating');
+  await page.getByLabel(`Assignee of FT${b}-1`).selectOption({ label: `Ravi Kumar ${b}` });
+  await page.getByLabel(`Assignee of FT${b}-2`).selectOption({ label: 'Asha Rao' });
+
+  // Removed: the task stays Ravi's, and the List says to reassign it.
+  await page.getByRole('navigation', { name: 'Workspace' }).getByRole('link', { name: 'People' }).click();
+  await page.getByRole('button', { name: `Remove Ravi Kumar ${b}` }).click();
+  await expect(page.getByRole('list', { name: 'People' })).not.toContainText(`Ravi Kumar ${b}`);
+  await page.goto(`/p/FT${b}`);
+  const row = page.getByRole('row', { name: new RegExp(`FT${b}-1`) });
+  await expect(page.getByLabel(`Assignee of FT${b}-1`)).toHaveValue(/.+/);
+  await expect(row).toContainText(`Ravi Kumar ${b} (removed)`);
+  await expect(row.getByText('Reassign', { exact: true })).toBeVisible();
+
+  // The Board takes the same filters, kept in the URL.
+  await tabs(page).getByRole('link', { name: 'Board', exact: true }).click();
+  await page.getByLabel('Filter by assignee').selectOption('me');
+  await expect(page).toHaveURL(/\/board\?assignee=me/);
+  await expect(page.getByRole('main')).toContainText('Plan the seating');
+  await expect(page.getByRole('main')).not.toContainText('Order the desks');
+  await page.reload();
+  await expect(page.getByLabel('Filter by assignee')).toHaveValue('me');
+  await expect(page.getByRole('main')).not.toContainText('Order the desks');
+  await page.getByRole('button', { name: 'Clear filters' }).click();
+  await expect(page.getByRole('listitem', { name: new RegExp(`^FT${b}-1 Order the desks`) })).toContainText('Reassign');
+
+  // Brought back, the flag goes.
+  await page.goto('/people');
+  await page.getByLabel('Show removed people').check();
+  await page.getByRole('button', { name: `Bring back Ravi Kumar ${b}` }).click();
+  await page.goto(`/p/FT${b}`);
+  await expect(page.getByRole('row', { name: new RegExp(`FT${b}-1`) }).getByText('Reassign', { exact: true })).toHaveCount(0);
+});

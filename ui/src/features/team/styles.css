@@ -156,3 +156,8 @@ li.drop-line.end { position: static; height: 3px; }
 .about-undo { flex: 1 1 260px; max-width: 340px; padding: 16px 18px; display: flex; flex-direction: column; gap: 10px; }
 .about-undo ul { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 8px; font-size: 13px; color: var(--ink-2); }
 .about-undo strong { color: var(--ink); }
+
+/* A task whose assignee was removed or disabled */
+.assignee-cell { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; }
+.reassign-pill { background: var(--risk-bg); color: var(--risk-ink); }
+.reassign-note { color: var(--risk-ink); }
