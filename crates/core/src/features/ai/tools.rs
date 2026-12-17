@@ -539,6 +539,16 @@ fn page(a: &Map<String, Value>) -> Result<(usize, usize)> {
     Ok((offset, limit))
 }
 
+/// A task field as the service stores it. Hours are a REAL column, so a
+/// whole number is passed as 4.0: the event then says exactly what the row
+/// holds (the core passes the JSON number through as given).
+fn field_value(k: &str, v: &Value) -> Value {
+    match (k, v.as_f64()) {
+        ("estimate_hours", Some(f)) => json!(f),
+        _ => v.clone(),
+    }
+}
+
 fn shift(d: &str, days: i64) -> Result<String> {
     let nd = chrono::NaiveDate::parse_from_str(d, "%Y-%m-%d").map_err(|_| invalid(format!("{d} is not a date")))?;
     Ok((nd + chrono::Duration::days(days)).format("%Y-%m-%d").to_string())
@@ -1494,7 +1504,7 @@ fn write_tool(ctx: &Ctx<'_>, name: &str, a: &Map<String, Value>) -> Result<Value
                 ["description", "priority", "planned_start", "planned_end", "deadline", "estimate_hours", "milestone"]
             {
                 if let Some(v) = a.get(k) {
-                    rest.insert(k.into(), v.clone());
+                    rest.insert(k.into(), field_value(k, v));
                 }
             }
             if let Some(st) = s(a, "status") {
@@ -1562,7 +1572,7 @@ fn write_tool(ctx: &Ctx<'_>, name: &str, a: &Map<String, Value>) -> Result<Value
                 "milestone",
             ] {
                 if let Some(v) = a.get(k) {
-                    patch.insert(k.into(), v.clone());
+                    patch.insert(k.into(), field_value(k, v));
                 }
             }
             if let Some(l) = a.get("labels") {

@@ -330,7 +330,7 @@ async fn connect_info(State(app): State<Arc<App>>, CurrentActor(actor): CurrentA
     };
     let data_dir = app.dir.canonicalize().unwrap_or(app.dir.clone()).display().to_string();
     let public = super::public_url(&app);
-    let workspace = read(&app, |c| crate::service::query::workspace(c)).await?.map(|w| w.name);
+    let workspace = read(&app, crate::service::query::workspace).await?.map(|w| w.name);
     to_json(json!({
         "kind": if app.kind == AppKind::Server { "server" } else { "desktop" },
         "program": program_s,
