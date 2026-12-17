@@ -104,10 +104,12 @@ fn expired_and_not_yet_valid_leaves_are_refused() {
     let m = TlsManager::create(d.path(), &opts()).unwrap();
     let v = PinnedVerifier::new(m.ca_pin());
     let today = Utc::now().date_naive();
-    let old = m.issue_leaf_dated(&names(&["192.168.1.20"]), today - Duration::days(400), today - Duration::days(2)).unwrap();
+    let old =
+        m.issue_leaf_dated(&names(&["192.168.1.20"]), today - Duration::days(400), today - Duration::days(2)).unwrap();
     let err = verify(&v, &old.cert, std::slice::from_ref(m.ca_der()), "192.168.1.20").unwrap_err();
     assert!(format!("{err:?}").contains("Expired"), "{err:?}");
-    let future = m.issue_leaf_dated(&names(&["192.168.1.20"]), today + Duration::days(2), today + Duration::days(30)).unwrap();
+    let future =
+        m.issue_leaf_dated(&names(&["192.168.1.20"]), today + Duration::days(2), today + Duration::days(30)).unwrap();
     let err = verify(&v, &future.cert, std::slice::from_ref(m.ca_der()), "192.168.1.20").unwrap_err();
     assert!(format!("{err:?}").contains("NotValidYet"), "{err:?}");
 }
@@ -170,8 +172,10 @@ fn name_constraints_refuse_public_names_and_the_control_passes() {
     let v = PinnedVerifier::new(constrained.ca_pin());
     let today = Utc::now().date_naive();
     let ca = std::slice::from_ref(constrained.ca_der());
-    for host in ["example.com", "8.8.8.8", "other-host.local", "169.254.1.1"] {
-        let leaf = constrained.issue_leaf_dated(&names(&[host]), today - Duration::days(1), today + Duration::days(30)).unwrap();
+    for host in ["example.com", "8.8.8.8", "other-host.local", "169.254.1.1", "127.0.0.1"] {
+        let leaf = constrained
+            .issue_leaf_dated(&names(&[host]), today - Duration::days(1), today + Duration::days(30))
+            .unwrap();
         let err = verify(&v, &leaf.cert, ca, host).unwrap_err();
         assert!(format!("{err:?}").contains("NameConstraintViolation"), "{host}: {err:?}");
     }
@@ -180,12 +184,19 @@ fn name_constraints_refuse_public_names_and_the_control_passes() {
     let open = TlsManager::create(d2.path(), &CaOptions { local_name: None, name_constraints: false }).unwrap();
     let v2 = PinnedVerifier::new(open.ca_pin());
     for host in ["example.com", "8.8.8.8"] {
-        let leaf = open.issue_leaf_dated(&names(&[host]), today - Duration::days(1), today + Duration::days(30)).unwrap();
+        let leaf =
+            open.issue_leaf_dated(&names(&[host]), today - Duration::days(1), today + Duration::days(30)).unwrap();
         verify(&v2, &leaf.cert, std::slice::from_ref(open.ca_der()), host).unwrap_or_else(|e| panic!("{host}: {e}"));
     }
     // ensure_leaf never puts a name the CA cannot sign into the leaf.
     assert_eq!(
-        constrained.allowed_names(&names(&["192.168.1.20", "8.8.8.8", "fe80::1", "asha-laptop.local", "x.example.com"])),
+        constrained.allowed_names(&names(&[
+            "192.168.1.20",
+            "8.8.8.8",
+            "fe80::1",
+            "asha-laptop.local",
+            "x.example.com"
+        ])),
         names(&["192.168.1.20", "asha-laptop.local"])
     );
 }
@@ -197,7 +208,8 @@ fn a_ca_without_a_local_name_signs_no_dns_name() {
     assert_eq!(m.permitted_dns().as_deref(), Some("crewline.invalid"));
     let v = PinnedVerifier::new(m.ca_pin());
     let today = Utc::now().date_naive();
-    let leaf = m.issue_leaf_dated(&names(&["printer.local"]), today - Duration::days(1), today + Duration::days(9)).unwrap();
+    let leaf =
+        m.issue_leaf_dated(&names(&["printer.local"]), today - Duration::days(1), today + Duration::days(9)).unwrap();
     assert!(verify(&v, &leaf.cert, std::slice::from_ref(m.ca_der()), "printer.local").is_err());
 }
 
@@ -235,4 +247,35 @@ fn the_probe_finds_the_presented_ca_only_when_it_signs_the_leaf() {
     let p2 = ProbeVerifier::default();
     assert!(p2.verify_server_cert(&chain[0], &chain[1..], &sn("192.168.1.99"), &[], UnixTime::now()).is_err());
     assert!(p2.found().is_none());
+}
+
+#[test]
+fn chains_through_an_intermediate_to_the_pin() {
+    // Fixed certificates made with openssl (desktop/test/fixtures/lan): a
+    // CA, an intermediate (CA:TRUE, pathlen 0) and a leaf it signed, as
+    // Caddy's internal CA serves them.
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../desktop/test/fixtures/lan");
+    let der = |f: &str| {
+        CertificateDer::from(pem_decode("CERTIFICATE", &std::fs::read_to_string(dir.join(f)).unwrap()).unwrap())
+    };
+    let (ca, inter, leaf) = (der("ca.pem"), der("inter.pem"), der("leaf-via-inter.pem"));
+    let pin = CaPin::from_b64url(std::fs::read_to_string(dir.join("ca.pin")).unwrap().trim()).unwrap();
+    assert_eq!(CaPin::of_cert(&ca).unwrap(), pin);
+    let v = PinnedVerifier::new(pin);
+    verify(&v, &leaf, &[inter.clone(), ca.clone()], "192.168.1.20").unwrap();
+    verify(&v, &leaf, &[ca.clone(), inter.clone()], "asha-laptop.local").unwrap();
+    // Without the intermediate the leaf cannot reach the CA.
+    assert!(verify(&v, &leaf, std::slice::from_ref(&ca), "192.168.1.20").is_err());
+    // With the CA stored at join time, the server may send only the
+    // intermediate.
+    let stored = PinnedVerifier::with_stored_ca(pin, ca.clone()).unwrap();
+    verify(&stored, &leaf, std::slice::from_ref(&inter), "192.168.1.20").unwrap();
+    // A pin on the intermediate's key is accepted too: whichever key the pin
+    // names becomes the only trust anchor (lan-pin.js agrees). Invites carry
+    // the root's pin, so this only matters for a hand-made pin.
+    let inter_pin = PinnedVerifier::new(CaPin::of_cert(&inter).unwrap());
+    verify(&inter_pin, &leaf, &[inter.clone(), ca.clone()], "192.168.1.20").unwrap();
+    // A pin on the leaf's own key anchors nothing.
+    let leaf_pin = PinnedVerifier::new(CaPin::of_cert(&leaf).unwrap());
+    assert!(verify(&leaf_pin, &leaf, &[inter, ca], "192.168.1.20").is_err());
 }

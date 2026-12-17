@@ -7,7 +7,9 @@ use std::collections::HashMap;
 use std::net::IpAddr;
 
 use crewline_core::db::migrate;
-use crewline_core::features::lan::discovery::{Advert, DuplicateOutcome, Sighting, classify, judge_duplicate, short_id};
+use crewline_core::features::lan::discovery::{
+    Advert, DuplicateOutcome, Sighting, classify, judge_duplicate, short_id,
+};
 use crewline_core::features::lan::identity::{Binding, Epoch, InstanceKey, new_nonce};
 use crewline_core::features::lan::join::{InviteLink, address_url, confirm_typed_fingerprint, qr_svg};
 use crewline_core::features::lan::net::ApprovedNetwork;
@@ -62,7 +64,10 @@ fn sightings_are_classified() {
         Sighting::SameInstanceElsewhere { addresses: vec![ip("192.168.1.44")], port: 47300 }
     );
     // Our address, another port: another process (a restore beside us).
-    assert!(matches!(classify(&short_id(ID), &own, 47300, &advert(ID, &["192.168.1.20"], 47301)), Sighting::SameInstanceElsewhere { .. }));
+    assert!(matches!(
+        classify(&short_id(ID), &own, 47300, &advert(ID, &["192.168.1.20"], 47301)),
+        Sighting::SameInstanceElsewhere { .. }
+    ));
 }
 
 #[test]
@@ -72,16 +77,33 @@ fn only_a_verified_higher_epoch_stops_sharing() {
     let mine = Epoch { counter: 4, nonce: "aa".into() };
     let at = "192.168.1.44:47300";
     let hello = |key: &InstanceKey, c: u64, n: &str| {
-        key.sign_hello(ID, &Epoch { counter: c, nonce: n.into() }, &new_nonce(), &Binding { public_url: None, leaf_key_sha256: Some([3; 32]) })
+        key.sign_hello(
+            ID,
+            &Epoch { counter: c, nonce: n.into() },
+            &new_nonce(),
+            &Binding { public_url: None, leaf_key_sha256: Some([3; 32]) },
+        )
     };
     let newer = hello(&k, 5, "bb");
     assert_eq!(judge_duplicate(&pk, ID, &mine, at, Ok(newer.clone())), DuplicateOutcome::StopSharing { proof: newer });
-    assert_eq!(judge_duplicate(&pk, ID, &mine, at, Ok(hello(&k, 4, "cc"))), DuplicateOutcome::TwoClaims { address: at.into() });
-    assert_eq!(judge_duplicate(&pk, ID, &mine, at, Ok(hello(&k, 3, "dd"))), DuplicateOutcome::OlderCopy { address: at.into() });
-    assert_eq!(judge_duplicate(&pk, ID, &mine, at, Ok(hello(&k, 4, "aa"))), DuplicateOutcome::OlderCopy { address: at.into() });
+    assert_eq!(
+        judge_duplicate(&pk, ID, &mine, at, Ok(hello(&k, 4, "cc"))),
+        DuplicateOutcome::TwoClaims { address: at.into() }
+    );
+    assert_eq!(
+        judge_duplicate(&pk, ID, &mine, at, Ok(hello(&k, 3, "dd"))),
+        DuplicateOutcome::OlderCopy { address: at.into() }
+    );
+    assert_eq!(
+        judge_duplicate(&pk, ID, &mine, at, Ok(hello(&k, 4, "aa"))),
+        DuplicateOutcome::OlderCopy { address: at.into() }
+    );
     // A LAN device without the key claims a huge epoch: only a warning.
     let other = InstanceKey::generate().unwrap();
-    assert!(matches!(judge_duplicate(&pk, ID, &mine, at, Ok(hello(&other, 1000, "ee"))), DuplicateOutcome::Warn { .. }));
+    assert!(matches!(
+        judge_duplicate(&pk, ID, &mine, at, Ok(hello(&other, 1000, "ee"))),
+        DuplicateOutcome::Warn { .. }
+    ));
     // No answer, or no TLS with our pin: only a warning.
     assert!(matches!(
         judge_duplicate(&pk, ID, &mine, at, Err("connection refused".into())),
@@ -157,9 +179,18 @@ fn the_instance_lan_columns() {
     assert!(service::set_sharing(&c, Sharing::Paused, None).is_err());
     service::set_sharing(&c, Sharing::On, Some(PausedBy::Owner)).unwrap();
     assert_eq!(service::load(&c).unwrap().paused_by, None);
-    let net = ApprovedNetwork { gateway_ip: "192.168.1.1".parse().unwrap(), gateway_mac: "02:11:22:33:44:55".into(), label: None, approved_at: None };
+    let net = ApprovedNetwork {
+        gateway_ip: "192.168.1.1".parse().unwrap(),
+        gateway_mac: "02:11:22:33:44:55".into(),
+        label: None,
+        approved_at: None,
+    };
     service::approve_network(&c, &net).unwrap();
-    let nets = service::approve_network(&c, &ApprovedNetwork { gateway_mac: "02:11:22:33:44:55".to_uppercase(), ..net.clone() }).unwrap();
+    let nets = service::approve_network(
+        &c,
+        &ApprovedNetwork { gateway_mac: "02:11:22:33:44:55".to_uppercase(), ..net.clone() },
+    )
+    .unwrap();
     assert_eq!(nets.len(), 1);
     assert!(nets[0].approved_at.is_some());
     assert_eq!(service::saw_epoch(&c, 7).unwrap(), 7);

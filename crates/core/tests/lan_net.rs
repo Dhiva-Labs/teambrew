@@ -6,8 +6,8 @@
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 
 use crewline_core::features::lan::net::{
-    ApprovedNetwork, IfAddr, IfaceKind, Interface, NetChange, NetworkSnapshot, ShareOptions, classify, default_route, diff,
-    gateway_from, is_private, left_out_reason, parse_arp, parse_route,
+    ApprovedNetwork, IfAddr, IfaceKind, Interface, NetChange, NetworkSnapshot, ShareOptions, classify, default_route,
+    diff, gateway_from, is_private, left_out_reason, parse_arp, parse_route,
 };
 use crewline_core::features::lan::runner::{Decision, RunnerConfig, decide};
 
@@ -29,11 +29,21 @@ fn ip(s: &str) -> IpAddr {
 }
 
 fn iface(name: &str, kind: IfaceKind, addrs: &[&str]) -> Interface {
-    Interface { name: name.into(), kind, up: true, addrs: addrs.iter().map(|a| IfAddr { ip: ip(a), prefix: 24 }).collect() }
+    Interface {
+        name: name.into(),
+        kind,
+        up: true,
+        addrs: addrs.iter().map(|a| IfAddr { ip: ip(a), prefix: 24 }).collect(),
+    }
 }
 
 fn home() -> ApprovedNetwork {
-    ApprovedNetwork { gateway_ip: Ipv4Addr::new(192, 168, 0, 1), gateway_mac: "02:11:22:33:44:55".into(), label: None, approved_at: None }
+    ApprovedNetwork {
+        gateway_ip: Ipv4Addr::new(192, 168, 0, 1),
+        gateway_mac: "02:11:22:33:44:55".into(),
+        label: None,
+        approved_at: None,
+    }
 }
 
 fn snapshot() -> NetworkSnapshot {
@@ -54,8 +64,18 @@ fn private_ranges_follow_the_plan() {
         assert!(is_private(ip(a), false), "{a}");
     }
     for a in [
-        "8.8.8.8", "172.32.0.1", "172.15.0.1", "192.169.0.1", "127.0.0.1", "169.254.1.1", "fe80::1", "::1", "2001:db8::1",
-        "100.64.0.1", "0.0.0.0", "::",
+        "8.8.8.8",
+        "172.32.0.1",
+        "172.15.0.1",
+        "192.169.0.1",
+        "127.0.0.1",
+        "169.254.1.1",
+        "fe80::1",
+        "::1",
+        "2001:db8::1",
+        "100.64.0.1",
+        "0.0.0.0",
+        "::",
     ] {
         assert!(!is_private(ip(a), false), "{a}");
     }
@@ -84,7 +104,10 @@ fn proc_files_parse() {
     assert_eq!(arp.len(), 3);
     assert!(arp[0].complete && !arp[1].complete);
     let g = gateway_from(ROUTE, ARP).unwrap();
-    assert_eq!((g.iface.as_str(), g.ip, g.mac.as_deref()), ("wlan0", Ipv4Addr::new(192, 168, 0, 1), Some("02:11:22:33:44:55")));
+    assert_eq!(
+        (g.iface.as_str(), g.ip, g.mac.as_deref()),
+        ("wlan0", Ipv4Addr::new(192, 168, 0, 1), Some("02:11:22:33:44:55"))
+    );
     // A gateway not yet in the ARP table has no hardware address, so no
     // network can be recognised (and sharing pauses).
     let g = gateway_from(ROUTE, "IP address HW type Flags HW address Mask Device\n").unwrap();
@@ -157,10 +180,18 @@ fn changes_are_told_apart() {
 #[test]
 fn the_runner_serves_pauses_and_respects_the_owner() {
     let s = snapshot();
-    let cfg = RunnerConfig { port: 47300, approved: vec![home()], local_name: Some("asha-laptop.local".into()), ..Default::default() };
+    let cfg = RunnerConfig {
+        port: 47300,
+        approved: vec![home()],
+        local_name: Some("asha-laptop.local".into()),
+        ..Default::default()
+    };
     match decide(&s, &cfg, false) {
         Decision::Serve { addrs, names } => {
-            assert_eq!(addrs, vec![SocketAddr::new(ip("192.168.0.126"), 47300), SocketAddr::new(ip("fd00:1::126"), 47300)]);
+            assert_eq!(
+                addrs,
+                vec![SocketAddr::new(ip("192.168.0.126"), 47300), SocketAddr::new(ip("fd00:1::126"), 47300)]
+            );
             assert_eq!(names, vec!["192.168.0.126".to_string(), "asha-laptop.local".into(), "fd00:1::126".into()]);
         }
         d => panic!("{d:?}"),

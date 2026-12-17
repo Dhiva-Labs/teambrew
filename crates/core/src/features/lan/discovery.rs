@@ -116,8 +116,15 @@ impl Advertiser {
     pub fn start(advert: &Advert, interfaces: &[String]) -> Result<Advertiser> {
         let d = daemon(interfaces)?;
         let txt: HashMap<String, String> = advert.txt().into_iter().collect();
-        let info = ServiceInfo::new(SERVICE_TYPE, &advert.instance_name(), &advert.host, &advert.addresses[..], advert.port, txt)
-            .map_err(mdns_err)?;
+        let info = ServiceInfo::new(
+            SERVICE_TYPE,
+            &advert.instance_name(),
+            &advert.host,
+            &advert.addresses[..],
+            advert.port,
+            txt,
+        )
+        .map_err(mdns_err)?;
         let fullname = info.get_fullname().to_string();
         d.register(info).map_err(mdns_err)?;
         Ok(Advertiser { daemon: d, fullname })
@@ -188,7 +195,9 @@ pub fn classify(own_short_id: &str, own_addrs: &[IpAddr], own_port: u16, advert:
     if advert.short_id != own_short_id {
         return Sighting::OtherTeam;
     }
-    let ours = advert.port == own_port && !advert.addresses.is_empty() && advert.addresses.iter().all(|a| own_addrs.contains(a));
+    let ours = advert.port == own_port
+        && !advert.addresses.is_empty()
+        && advert.addresses.iter().all(|a| own_addrs.contains(a));
     if ours {
         Sighting::Ourselves
     } else {

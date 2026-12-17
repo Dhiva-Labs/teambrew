@@ -33,7 +33,7 @@ mdns-sd = { version = "=0.22.0", default-features = false, features = ["logging"
 qrcodegen = "=1.8.0"
 rcgen = { version = "=0.14.10", default-features = false, features = ["crypto", "pem", "ring"] }
 ring = "=0.17.14"
-rustls = { version = "=0.23.49", default-features = false, features = ["ring", "std", "tls12", "logging"] }
+rustls = { version = "=0.23.37", default-features = false, features = ["ring", "std", "tls12", "logging"] }
 rustls-webpki = { version = "=0.103.17", default-features = false, features = ["std", "ring"] }
 tokio-rustls = { version = "=0.26.6", default-features = false, features = ["ring", "tls12", "logging"] }
 

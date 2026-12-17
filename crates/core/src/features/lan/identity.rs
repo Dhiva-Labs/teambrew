@@ -105,7 +105,8 @@ impl InstanceKey {
     }
 
     pub fn from_pkcs8(der: &[u8]) -> Result<InstanceKey> {
-        let pair = Ed25519KeyPair::from_pkcs8(der).map_err(|_| invalid("the instance key is not an Ed25519 PKCS#8 key"))?;
+        let pair =
+            Ed25519KeyPair::from_pkcs8(der).map_err(|_| invalid("the instance key is not an Ed25519 PKCS#8 key"))?;
         Ok(InstanceKey { pair, pkcs8: der.to_vec() })
     }
 
@@ -308,7 +309,12 @@ fn malformed(e: Error) -> IdentityError {
 fn binding_of(h: &SignedHello) -> Result<Binding, IdentityError> {
     Ok(Binding {
         public_url: h.public_url.clone(),
-        leaf_key_sha256: h.leaf_key_sha256.as_deref().map(|s| unb64::<32>(s, "leaf_key_sha256")).transpose().map_err(malformed)?,
+        leaf_key_sha256: h
+            .leaf_key_sha256
+            .as_deref()
+            .map(|s| unb64::<32>(s, "leaf_key_sha256"))
+            .transpose()
+            .map_err(malformed)?,
     })
 }
 
@@ -339,9 +345,11 @@ pub fn same_origin(a: &str, b: &str) -> bool {
 }
 
 /// A device's check of a fresh hello (D17, section 10): context, signature,
-/// nonce, instance, and the address binding. On a LAN the signed leaf key
-/// must equal the leaf the device saw; elsewhere the signed public_url must
-/// equal the address it connected to.
+/// nonce, instance, and the address binding. The signed leaf key must equal
+/// the leaf the device saw (when it passes one), and the signed public_url
+/// must equal the address it connected to (when it passes one). A LAN box
+/// reached at another of its addresses than its public_url is checked by
+/// its leaf alone: pass `connected_url: None` there.
 pub fn verify_hello(h: &SignedHello, check: &HelloCheck<'_>) -> Result<VerifiedHello, IdentityError> {
     let key = unb64::<32>(&h.public_key, "public_key").map_err(malformed)?;
     if let Some(want) = check.expected_key
@@ -361,18 +369,24 @@ pub fn verify_hello(h: &SignedHello, check: &HelloCheck<'_>) -> Result<VerifiedH
         return Err(IdentityError::InstanceMismatch);
     }
     let b = binding_of(h)?;
-    match (check.seen_leaf_sha256, check.connected_url) {
-        (Some(seen), _) => match b.leaf_key_sha256 {
+    if check.seen_leaf_sha256.is_none() && check.connected_url.is_none() {
+        return Err(IdentityError::BindingMissing);
+    }
+    if let Some(seen) = check.seen_leaf_sha256 {
+        match b.leaf_key_sha256 {
             Some(k) if k == *seen => {}
             Some(_) => return Err(IdentityError::BindingMismatch),
             None => return Err(IdentityError::BindingMissing),
-        },
-        (None, Some(url)) => match &b.public_url {
+        }
+    }
+    if let Some(url) = check.connected_url {
+        match &b.public_url {
             Some(u) if same_origin(u, url) => {}
             Some(_) => return Err(IdentityError::BindingMismatch),
+            // A desktop host has no public_url: its leaf key is the binding.
+            None if check.seen_leaf_sha256.is_some() => {}
             None => return Err(IdentityError::BindingMissing),
-        },
-        (None, None) => return Err(IdentityError::BindingMissing),
+        }
     }
     Ok(VerifiedHello { instance_id: h.instance_id.clone(), epoch: h.epoch.clone(), public_key: key })
 }

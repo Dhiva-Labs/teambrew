@@ -74,7 +74,10 @@ pub enum IfaceKind {
 /// under `/sys/devices/virtual/` (`sysfs_virtual`).
 pub fn classify(name: &str, sysfs_virtual: bool) -> IfaceKind {
     const VPN: &[&str] = &["tun", "tap", "wg", "tailscale", "ppp", "utun", "zt", "nordlynx", "proton", "ipsec"];
-    const VIRT: &[&str] = &["docker", "br-", "veth", "virbr", "lxdbr", "lxcbr", "vmnet", "vboxnet", "cni", "flannel", "podman", "vnet", "kube"];
+    const VIRT: &[&str] = &[
+        "docker", "br-", "veth", "virbr", "lxdbr", "lxcbr", "vmnet", "vboxnet", "cni", "flannel", "podman", "vnet",
+        "kube",
+    ];
     if name == "lo" {
         return IfaceKind::Loopback;
     }
@@ -220,10 +223,8 @@ pub fn parse_arp(text: &str) -> Vec<ArpEntry> {
 pub fn gateway_from(route_text: &str, arp_text: &str) -> Option<Gateway> {
     let routes = parse_route(route_text);
     let r = default_route(&routes)?;
-    let mac = parse_arp(arp_text)
-        .into_iter()
-        .find(|a| a.ip == r.gateway && a.iface == r.iface && a.complete)
-        .map(|a| a.mac);
+    let mac =
+        parse_arp(arp_text).into_iter().find(|a| a.ip == r.gateway && a.iface == r.iface && a.complete).map(|a| a.mac);
     Some(Gateway { iface: r.iface.clone(), ip: r.gateway, mac })
 }
 
@@ -320,7 +321,8 @@ pub fn diff(old: &NetworkSnapshot, new: &NetworkSnapshot) -> Option<NetChange> {
     if gw(old) != gw(new) {
         return Some(NetChange::Network);
     }
-    if old.all_addrs() != new.all_addrs() || old.interfaces.iter().map(|i| i.up).ne(new.interfaces.iter().map(|i| i.up)) {
+    if old.all_addrs() != new.all_addrs() || old.interfaces.iter().map(|i| i.up).ne(new.interfaces.iter().map(|i| i.up))
+    {
         return Some(NetChange::Addresses);
     }
     None
@@ -421,7 +423,12 @@ mod linux {
             let idx = match list.iter().position(|i| i.name == name) {
                 Some(i) => i,
                 None => {
-                    list.push(Interface { kind: classify(&name, sysfs_virtual(&name)), name: name.clone(), up, addrs: vec![] });
+                    list.push(Interface {
+                        kind: classify(&name, sysfs_virtual(&name)),
+                        name: name.clone(),
+                        up,
+                        addrs: vec![],
+                    });
                     list.len() - 1
                 }
             };

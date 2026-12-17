@@ -16,7 +16,7 @@ use axum::routing::get;
 use crewline_core::features::lan::client::{fetch_hello, parse_response, probe_ca};
 use crewline_core::features::lan::identity::{Epoch, InstanceKey};
 use crewline_core::features::lan::listener::{
-    HostAllowlist, LanHooks, LanListener, RequestGate, TokenChannels, check_bind_ip, host_only,
+    HostAllowlist, LanHooks, LanListener, RequestGate, STOP_GRACE, TokenChannels, check_bind_ip, host_only,
 };
 use crewline_core::features::lan::net::{
     ApprovedNetwork, Gateway, IfAddr, IfaceKind, Interface, NetSource, NetworkSnapshot,
@@ -40,22 +40,44 @@ struct Host {
 
 fn host() -> Host {
     let dir = tempfile::tempdir().unwrap();
-    let tls = Arc::new(TlsManager::create(dir.path(), &CaOptions { local_name: Some("asha-laptop.local".into()), name_constraints: true }).unwrap());
+    let tls = Arc::new(
+        TlsManager::create(
+            dir.path(),
+            &CaOptions { local_name: Some("asha-laptop.local".into()), name_constraints: true },
+        )
+        .unwrap(),
+    );
     tls.ensure_leaf(&[IP.to_string(), "asha-laptop.local".into()]).unwrap();
     let key = InstanceKey::load_or_create(dir.path()).unwrap();
     let state = Arc::new(LanState {
         key,
-        info: RwLock::new(InstanceInfo { instance_id: ID.into(), epoch: Epoch { counter: 2, nonce: "ab".into() }, public_url: None }),
+        info: RwLock::new(InstanceInfo {
+            instance_id: ID.into(),
+            epoch: Epoch { counter: 2, nonce: "ab".into() },
+            public_url: None,
+        }),
         tls: Some(tls.clone()),
     });
     Host { _dir: dir, tls, state }
 }
+
+/// The tags of the /slow requests that reached their handler.
+static SLOW_ENTERED: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
 fn router(state: Arc<LanState>) -> Router {
     Router::new()
         .route("/healthz", get(|| async { "ok" }))
         .route("/api/projects", get(|| async { "projects" }))
         .route("/api/auth/signin", get(|| async { "signin" }))
+        // Never answers: a request held open, as a live stream would be.
+        // It notes its tag first, so a test knows the request got there.
+        .route(
+            "/slow/{tag}",
+            get(|axum::extract::Path(tag): axum::extract::Path<String>| async move {
+                SLOW_ENTERED.lock().unwrap().push(tag);
+                std::future::pending::<&'static str>().await
+            }),
+        )
         .merge(lan::routes(state))
 }
 
@@ -75,7 +97,7 @@ impl RequestGate for SignInLimit {
 
 async fn start(h: &Host, hosts: Vec<String>) -> LanListener {
     let hooks = LanHooks { gate: Some(Arc::new(SignInLimit)), tokens: Some(Arc::new(Stdio)), ..Default::default() };
-    LanListener::start_unchecked(
+    LanListener::start_loopback(
         &[SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 0)],
         h.tls.server_config(),
         router(h.state.clone()),
@@ -174,7 +196,7 @@ async fn the_guard_refuses_secret_header_unknown_host_and_stdio_tokens() {
 async fn a_reissued_leaf_is_served_without_a_restart() {
     let h = host();
     let hosts = HostAllowlist::new(vec![IP.to_string()]);
-    let l = LanListener::start_unchecked(
+    let l = LanListener::start_loopback(
         &[SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 0)],
         h.tls.server_config(),
         router(h.state.clone()),
@@ -224,7 +246,10 @@ fn net(mac: &str, ip: &str) -> NetworkSnapshot {
     }
 }
 
-async fn wait_for(rx: &mut tokio::sync::watch::Receiver<SharingStatus>, f: impl Fn(&SharingStatus) -> bool) -> SharingStatus {
+async fn wait_for(
+    rx: &mut tokio::sync::watch::Receiver<SharingStatus>,
+    f: impl Fn(&SharingStatus) -> bool,
+) -> SharingStatus {
     tokio::time::timeout(Duration::from_secs(5), async {
         loop {
             let s = rx.borrow_and_update().clone();
@@ -241,7 +266,12 @@ async fn wait_for(rx: &mut tokio::sync::watch::Receiver<SharingStatus>, f: impl 
 #[tokio::test]
 async fn the_runner_pauses_off_the_approved_network_and_resumes() {
     let h = host();
-    let home = ApprovedNetwork { gateway_ip: Ipv4Addr::new(192, 168, 1, 1), gateway_mac: "02:11:22:33:44:55".into(), label: None, approved_at: None };
+    let home = ApprovedNetwork {
+        gateway_ip: Ipv4Addr::new(192, 168, 1, 1),
+        gateway_mac: "02:11:22:33:44:55".into(),
+        label: None,
+        approved_at: None,
+    };
     let src = Arc::new(FakeNet(Mutex::new(net("02:11:22:33:44:55", IP))));
     let cfg = RunnerConfig {
         approved: vec![home],
@@ -261,7 +291,11 @@ async fn the_runner_pauses_off_the_approved_network_and_resumes() {
 
     // Same network, a new address: the leaf is reissued for it.
     *src.0.lock().unwrap() = net("02:11:22:33:44:55", "192.168.1.57");
-    wait_for(&mut st, |s| matches!(s, SharingStatus::Sharing { names, .. } if names.contains(&"192.168.1.57".to_string()))).await;
+    wait_for(
+        &mut st,
+        |s| matches!(s, SharingStatus::Sharing { names, .. } if names.contains(&"192.168.1.57".to_string())),
+    )
+    .await;
     assert!(h.tls.leaf_names().contains(&"192.168.1.57".to_string()));
 
     // Carried to a café: paused, nothing listening.
@@ -281,4 +315,88 @@ async fn the_runner_pauses_off_the_approved_network_and_resumes() {
     r.resume().await;
     wait_for(&mut st, |s| matches!(s, SharingStatus::Sharing { .. })).await;
     r.stop().await;
+}
+
+/// Opens a pinned TLS connection and sends a request for /slow, which never
+/// answers, then waits until its handler runs (tagged with the listener's
+/// port, which no other test shares).
+async fn hold_open(l: &LanListener, pin: CaPin) -> tokio_rustls::client::TlsStream<tokio::net::TcpStream> {
+    let a = l.local_addrs()[0];
+    let cfg = Arc::new(Arc::new(PinnedVerifier::new(pin)).client_config());
+    let tcp = tokio::net::TcpStream::connect(a).await.unwrap();
+    let mut tls = TlsConnector::from(cfg).connect(ServerName::try_from(IP.to_string()).unwrap(), tcp).await.unwrap();
+    let tag = a.port().to_string();
+    tls.write_all(req(&format!("/slow/{tag}"), IP, "").as_bytes()).await.unwrap();
+    tls.flush().await.unwrap();
+    eventually(|| SLOW_ENTERED.lock().unwrap().contains(&tag)).await;
+    assert_eq!(l.open_connections(), 1);
+    tls
+}
+
+async fn eventually(cond: impl Fn() -> bool) {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    while !cond() {
+        assert!(tokio::time::Instant::now() < deadline, "timed out waiting");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
+/// The client side of a cut: the read ends (end of file or an error)
+/// instead of waiting for an answer that never comes.
+async fn read_ends(mut tls: tokio_rustls::client::TlsStream<tokio::net::TcpStream>) {
+    let mut buf = Vec::new();
+    let r = tokio::time::timeout(Duration::from_secs(5), tls.read_to_end(&mut buf)).await;
+    assert!(r.is_ok(), "the client still waits after the cut");
+    assert!(buf.is_empty(), "no response was due: {}", String::from_utf8_lossy(&buf));
+}
+
+#[tokio::test]
+async fn cutting_connections_ends_an_open_request_and_keeps_listening() {
+    let h = host();
+    let l = start(&h, vec![IP.into()]).await;
+    let pin = h.tls.ca_pin();
+    let held = hold_open(&l, pin).await;
+    assert_eq!(l.cut_connections(), 1);
+    read_ends(held).await;
+    eventually(|| l.open_connections() == 0).await;
+    // The listening socket stays open: a new request is served.
+    let a = l.local_addrs()[0];
+    assert_eq!(raw(a, IP, pin, &req("/healthz", IP, "")).await.unwrap(), (200, "ok".into()));
+    eventually(|| l.open_connections() == 0).await;
+    l.stop().await;
+}
+
+#[tokio::test]
+async fn stop_cuts_what_is_still_open_after_the_grace() {
+    let h = host();
+    let l = start(&h, vec![IP.into()]).await;
+    let a = l.local_addrs()[0];
+    let held = hold_open(&l, h.tls.ca_pin()).await;
+    let t = tokio::time::Instant::now();
+    tokio::time::timeout(STOP_GRACE * 2 + Duration::from_secs(2), l.stop()).await.expect("stop returned");
+    assert!(t.elapsed() >= STOP_GRACE, "stop cut before the grace ran out");
+    read_ends(held).await;
+    // Nothing listens there any more (the accept task ends just after).
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+    while tokio::net::TcpStream::connect(a).await.is_ok() {
+        assert!(tokio::time::Instant::now() < deadline, "{a} still accepts after stop");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+#[tokio::test]
+async fn the_loopback_path_refuses_anything_but_loopback() {
+    let h = host();
+    for a in ["192.168.1.20:0", "0.0.0.0:0", "[::]:0", "8.8.8.8:0"] {
+        let r = LanListener::start_loopback(
+            &[a.parse().unwrap()],
+            h.tls.server_config(),
+            router(h.state.clone()),
+            LanHooks::default(),
+            HostAllowlist::new(vec![]),
+        )
+        .await;
+        let err = r.err().unwrap_or_else(|| panic!("{a} was bound")).to_string();
+        assert!(err.contains("binds only loopback"), "{a}: {err}");
+    }
 }

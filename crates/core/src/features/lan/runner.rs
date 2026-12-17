@@ -50,8 +50,8 @@ pub struct RunnerConfig {
     pub extra_hosts: Vec<String>,
     /// How often to look at the network.
     pub poll: Duration,
-    /// Tests only: bind this address instead of each shareable one (the
-    /// private-address check is skipped). Never set outside tests.
+    /// Tests only: bind this loopback address (port 0) instead of each
+    /// shareable one. Anything but loopback is refused.
     #[doc(hidden)]
     pub test_bind: Option<IpAddr>,
 }
@@ -227,7 +227,7 @@ async fn apply(
             }
             let started = match cfg.test_bind {
                 Some(ip) => {
-                    LanListener::start_unchecked(
+                    LanListener::start_loopback(
                         &[SocketAddr::new(ip, 0)],
                         tls.server_config(),
                         router.clone(),
@@ -237,8 +237,15 @@ async fn apply(
                     .await
                 }
                 None => {
-                    LanListener::start(addrs, cfg.share.allow_cgnat, tls.server_config(), router.clone(), hooks.clone(), hosts.clone())
-                        .await
+                    LanListener::start(
+                        addrs,
+                        cfg.share.allow_cgnat,
+                        tls.server_config(),
+                        router.clone(),
+                        hooks.clone(),
+                        hosts.clone(),
+                    )
+                    .await
                 }
             };
             match started {

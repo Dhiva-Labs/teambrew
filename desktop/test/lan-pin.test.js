@@ -48,6 +48,15 @@ test('through an intermediate, and with only a stored CA copy', () => {
   // Without the intermediate the chain cannot reach the CA.
   const r = verifyPinned({ chain: [viaInter, ca], hostname: '192.168.1.20', pin: PIN });
   assert.strictEqual(r.ok, false);
+  // A pin on the intermediate's key is accepted too, as the Rust verifier
+  // does (crates/core/tests/lan_tls.rs): that key becomes the only anchor.
+  const interPin = pinOf(inter);
+  assert.deepStrictEqual(verifyPinned({ chain: [viaInter, inter, ca], hostname: '192.168.1.20', pin: interPin }), {
+    ok: true,
+    anchor: interPin,
+  });
+  // A pin on the leaf's own key anchors nothing.
+  assert.strictEqual(verifyPinned({ chain: [viaInter, inter, ca], hostname: '192.168.1.20', pin: pinOf(viaInter) }).ok, false);
 });
 
 test('the wrong CA is refused, even when our CA is sent beside it', () => {

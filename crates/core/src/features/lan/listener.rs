@@ -9,9 +9,13 @@
 //! and the cap on concurrent password hashes are hooks the server slice
 //! fills ([`LanHooks`]).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::net::{IpAddr, SocketAddr};
-use std::sync::{Arc, RwLock};
+use std::os::fd::{AsFd, AsRawFd, OwnedFd};
+use std::pin::Pin;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, RwLock};
+use std::task::{Context, Poll};
 use std::time::Duration;
 
 use axum::Router;
@@ -22,6 +26,7 @@ use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use axum::serve::{IncomingStream, Listener};
 use rustls::ServerConfig;
+use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{Semaphore, mpsc, oneshot};
 use tokio_rustls::TlsAcceptor;
@@ -138,7 +143,12 @@ fn refuse(status: StatusCode, msg: &'static str) -> Response {
     (status, [(header::CONTENT_TYPE, HeaderValue::from_static("text/plain; charset=utf-8"))], msg).into_response()
 }
 
-async fn lan_guard(State(st): State<GuardState>, ConnectInfo(peer): ConnectInfo<PeerAddr>, req: Request, next: Next) -> Response {
+async fn lan_guard(
+    State(st): State<GuardState>,
+    ConnectInfo(peer): ConnectInfo<PeerAddr>,
+    req: Request,
+    next: Next,
+) -> Response {
     let (parts, body) = req.into_parts();
     if parts.headers.contains_key(crate::api::guard::SECRET_HEADER) {
         return refuse(StatusCode::BAD_REQUEST, "The launch secret is never accepted on the network.");
@@ -148,7 +158,11 @@ async fn lan_guard(State(st): State<GuardState>, ConnectInfo(peer): ConnectInfo<
         return refuse(StatusCode::MISDIRECTED_REQUEST, "Unknown host name for this team.");
     }
     if let Some(tokens) = &st.hooks.tokens
-        && let Some(t) = parts.headers.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()).and_then(|v| v.strip_prefix("Bearer "))
+        && let Some(t) = parts
+            .headers
+            .get(header::AUTHORIZATION)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.strip_prefix("Bearer "))
         && tokens.is_stdio(t.trim())
     {
         return refuse(
@@ -169,17 +183,103 @@ pub fn guard(router: Router, hooks: LanHooks, hosts: Arc<HostAllowlist>) -> Rout
     router.layer(axum::middleware::from_fn_with_state(GuardState { hooks, hosts }, lan_guard))
 }
 
+/// The open connections of one LAN listener, so a pause can cut them. Each
+/// holds a duplicate of its socket's descriptor only while the connection
+/// lives (the guard drops it), so a cut never touches a reused descriptor.
+#[derive(Default)]
+struct Conns {
+    next: AtomicU64,
+    open: Mutex<HashMap<u64, OwnedFd>>,
+}
+
+impl Conns {
+    fn track(self: &Arc<Self>, s: &TcpStream) -> Option<ConnGuard> {
+        let fd = s.as_fd().try_clone_to_owned().ok()?;
+        let id = self.next.fetch_add(1, Ordering::Relaxed);
+        self.open.lock().ok()?.insert(id, fd);
+        Some(ConnGuard { id, conns: self.clone() })
+    }
+
+    /// Shuts every open connection down (both directions): each wakes with
+    /// an error or end of file and closes, even mid-response.
+    fn cut_all(&self) -> usize {
+        let Ok(g) = self.open.lock() else { return 0 };
+        for fd in g.values() {
+            // SAFETY: fd is a descriptor we own (a dup); shutdown(2) acts on
+            // the socket it refers to and does not close the descriptor.
+            unsafe { libc::shutdown(fd.as_raw_fd(), libc::SHUT_RDWR) };
+        }
+        g.len()
+    }
+
+    fn count(&self) -> usize {
+        self.open.lock().map(|g| g.len()).unwrap_or(0)
+    }
+}
+
+struct ConnGuard {
+    id: u64,
+    conns: Arc<Conns>,
+}
+
+impl Drop for ConnGuard {
+    fn drop(&mut self) {
+        if let Ok(mut g) = self.conns.open.lock() {
+            g.remove(&self.id);
+        }
+    }
+}
+
+/// One connection on the LAN listener: TLS over TCP, tracked so a pause
+/// can cut it.
+pub struct LanConn {
+    inner: TlsStream<TcpStream>,
+    _guard: Option<ConnGuard>,
+}
+
+impl AsyncRead for LanConn {
+    fn poll_read(self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &mut ReadBuf<'_>) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut self.get_mut().inner).poll_read(cx, buf)
+    }
+}
+
+impl AsyncWrite for LanConn {
+    fn poll_write(self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &[u8]) -> Poll<std::io::Result<usize>> {
+        Pin::new(&mut self.get_mut().inner).poll_write(cx, buf)
+    }
+
+    fn poll_flush(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut self.get_mut().inner).poll_flush(cx)
+    }
+
+    fn poll_shutdown(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut self.get_mut().inner).poll_shutdown(cx)
+    }
+
+    fn poll_write_vectored(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        bufs: &[std::io::IoSlice<'_>],
+    ) -> Poll<std::io::Result<usize>> {
+        Pin::new(&mut self.get_mut().inner).poll_write_vectored(cx, bufs)
+    }
+
+    fn is_write_vectored(&self) -> bool {
+        self.inner.is_write_vectored()
+    }
+}
+
 /// A TCP listener that hands out finished TLS streams. Handshakes run in
 /// their own tasks (bounded, with a timeout), so a slow client never holds
 /// up the accept loop.
 pub struct TlsListener {
-    rx: mpsc::Receiver<(TlsStream<TcpStream>, SocketAddr)>,
+    rx: mpsc::Receiver<(LanConn, SocketAddr)>,
     local: SocketAddr,
     task: tokio::task::JoinHandle<()>,
 }
 
 impl TlsListener {
-    pub fn new(tcp: TcpListener, config: Arc<ServerConfig>) -> std::io::Result<TlsListener> {
+    fn new(tcp: TcpListener, config: Arc<ServerConfig>, conns: Arc<Conns>) -> std::io::Result<TlsListener> {
         let local = tcp.local_addr()?;
         let (tx, rx) = mpsc::channel(32);
         let acceptor = TlsAcceptor::from(config);
@@ -191,12 +291,13 @@ impl TlsListener {
                     continue;
                 };
                 let Ok(permit) = permits.clone().try_acquire_owned() else { continue };
+                let guard = conns.track(&tcp);
                 let acceptor = acceptor.clone();
                 let out = tx.clone();
                 tokio::spawn(async move {
                     let _permit = permit;
                     if let Ok(Ok(tls)) = tokio::time::timeout(HANDSHAKE_TIMEOUT, acceptor.accept(tcp)).await {
-                        let _ = out.send((tls, peer)).await;
+                        let _ = out.send((LanConn { inner: tls, _guard: guard }, peer)).await;
                     }
                 });
                 if tx.is_closed() {
@@ -215,7 +316,7 @@ impl Drop for TlsListener {
 }
 
 impl Listener for TlsListener {
-    type Io = TlsStream<TcpStream>;
+    type Io = LanConn;
     type Addr = SocketAddr;
 
     async fn accept(&mut self) -> (Self::Io, Self::Addr) {
@@ -231,14 +332,18 @@ impl Listener for TlsListener {
     }
 }
 
-/// The LAN listener on a set of addresses. Dropping it, or [`stop`], closes
-/// every socket.
+/// How long `stop` lets open requests finish before it cuts them.
+pub const STOP_GRACE: Duration = Duration::from_secs(2);
+
+/// The LAN listener on a set of addresses. [`stop`] closes every socket,
+/// open connections included; dropping it does too.
 ///
 /// [`stop`]: LanListener::stop
 pub struct LanListener {
     addrs: Vec<SocketAddr>,
     stops: Vec<oneshot::Sender<()>>,
     tasks: Vec<tokio::task::JoinHandle<()>>,
+    conns: Arc<Conns>,
 }
 
 impl LanListener {
@@ -255,13 +360,26 @@ impl LanListener {
         for a in addrs {
             check_bind_ip(a.ip(), allow_cgnat)?;
         }
-        Self::start_unchecked(addrs, tls, router, hooks, hosts).await
+        Self::bind_all(addrs, tls, router, hooks, hosts).await
     }
 
-    /// Like `start` without the private-address check. Only for tests,
-    /// which bind loopback.
+    /// For tests and the spike helper: like `start`, but on loopback only
+    /// (which `start` refuses). Any other address is refused here too.
     #[doc(hidden)]
-    pub async fn start_unchecked(
+    pub async fn start_loopback(
+        addrs: &[SocketAddr],
+        tls: Arc<ServerConfig>,
+        router: Router,
+        hooks: LanHooks,
+        hosts: Arc<HostAllowlist>,
+    ) -> Result<LanListener> {
+        if let Some(a) = addrs.iter().find(|a| !a.ip().is_loopback()) {
+            return Err(Error::Refused(format!("start_loopback binds only loopback, not {a}")));
+        }
+        Self::bind_all(addrs, tls, router, hooks, hosts).await
+    }
+
+    async fn bind_all(
         addrs: &[SocketAddr],
         tls: Arc<ServerConfig>,
         router: Router,
@@ -269,38 +387,60 @@ impl LanListener {
         hosts: Arc<HostAllowlist>,
     ) -> Result<LanListener> {
         let app = guard(router, hooks, hosts);
-        let mut bound = Vec::new();
-        let mut stops = Vec::new();
-        let mut tasks = Vec::new();
+        let conns = Arc::new(Conns::default());
+        let mut l = LanListener { addrs: vec![], stops: vec![], tasks: vec![], conns: conns.clone() };
         for a in addrs {
+            // On an error, dropping `l` closes what was bound already.
             let tcp = TcpListener::bind(a).await.map_err(|e| Error::Refused(format!("cannot listen on {a}: {e}")))?;
-            let tl = TlsListener::new(tcp, tls.clone())?;
-            bound.push(tl.local);
+            let tl = TlsListener::new(tcp, tls.clone(), conns.clone())?;
+            l.addrs.push(tl.local);
             let (stx, srx) = oneshot::channel::<()>();
             let svc = app.clone().into_make_service_with_connect_info::<PeerAddr>();
-            tasks.push(tokio::spawn(async move {
+            l.tasks.push(tokio::spawn(async move {
                 let _ = axum::serve(tl, svc)
                     .with_graceful_shutdown(async move {
                         let _ = srx.await;
                     })
                     .await;
             }));
-            stops.push(stx);
+            l.stops.push(stx);
         }
-        Ok(LanListener { addrs: bound, stops, tasks })
+        Ok(l)
     }
 
     pub fn local_addrs(&self) -> &[SocketAddr] {
         &self.addrs
     }
 
-    /// Stops accepting and waits (briefly) for open requests to finish.
+    /// Connections open now.
+    pub fn open_connections(&self) -> usize {
+        self.conns.count()
+    }
+
+    /// Cuts every open connection at once (fencing, a lock), without
+    /// closing the listening sockets.
+    pub fn cut_connections(&self) -> usize {
+        self.conns.cut_all()
+    }
+
+    /// Stops accepting, lets open requests finish for [`STOP_GRACE`], then
+    /// cuts whatever is still open (a live stream, a slow download).
     pub async fn stop(mut self) {
         for s in self.stops.drain(..) {
             let _ = s.send(());
         }
-        for t in self.tasks.drain(..) {
-            let _ = tokio::time::timeout(Duration::from_secs(5), t).await;
+        let tasks: Vec<_> = self.tasks.drain(..).collect();
+        let deadline = tokio::time::Instant::now() + STOP_GRACE;
+        while tasks.iter().any(|t| !t.is_finished()) && tokio::time::Instant::now() < deadline {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        self.conns.cut_all();
+        let deadline = tokio::time::Instant::now() + STOP_GRACE;
+        while tasks.iter().any(|t| !t.is_finished()) && tokio::time::Instant::now() < deadline {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        for t in tasks {
+            t.abort();
         }
     }
 }
@@ -310,5 +450,6 @@ impl Drop for LanListener {
         for t in &self.tasks {
             t.abort();
         }
+        self.conns.cut_all();
     }
 }

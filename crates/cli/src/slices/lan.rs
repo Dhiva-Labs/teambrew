@@ -107,7 +107,10 @@ pub fn run(cmd: Cmd) -> anyhow::Result<ExitCode> {
                 }
                 println!("CA valid until: {}", m.ca_not_after());
                 let names = m.leaf_names();
-                println!("Certificate names: {}", if names.is_empty() { "(none yet)".to_string() } else { names.join(", ") });
+                println!(
+                    "Certificate names: {}",
+                    if names.is_empty() { "(none yet)".to_string() } else { names.join(", ") }
+                );
                 println!("Certificate valid until: {}", m.leaf_not_after());
                 if let Some(k) = key {
                     println!("Instance key: {k}");
@@ -129,7 +132,9 @@ pub fn run(cmd: Cmd) -> anyhow::Result<ExitCode> {
         TlsCmd::RotateCa { dir, yes } => {
             let d = dir.resolve()?;
             if !yes {
-                eprintln!("This makes a new team CA: every teammate's pin stops working and they join again. Run again with --yes.");
+                eprintln!(
+                    "This makes a new team CA: every teammate's pin stops working and they join again. Run again with --yes."
+                );
                 return Ok(ExitCode::from(2));
             }
             let _lock = DataLock::try_acquire(&d)?;
@@ -144,7 +149,9 @@ pub fn run(cmd: Cmd) -> anyhow::Result<ExitCode> {
         TlsCmd::RotateInstanceKey { dir, yes } => {
             let d = dir.resolve()?;
             if !yes {
-                eprintln!("This makes a new instance key: teammates' apps no longer recognise this host. Run again with --yes.");
+                eprintln!(
+                    "This makes a new instance key: teammates' apps no longer recognise this host. Run again with --yes."
+                );
                 return Ok(ExitCode::from(2));
             }
             let _lock = DataLock::try_acquire(&d)?;

@@ -61,10 +61,7 @@ pub fn private_subtrees() -> Vec<GeneralSubtree> {
         GeneralSubtree::IpAddress(CidrSubnet::from_v4_prefix([172, 16, 0, 0], 12)),
         GeneralSubtree::IpAddress(CidrSubnet::from_v4_prefix([192, 168, 0, 0], 16)),
         GeneralSubtree::IpAddress(CidrSubnet::from_v4_prefix([100, 64, 0, 0], 10)),
-        GeneralSubtree::IpAddress(CidrSubnet::from_v6_prefix(
-            [0xfc, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
-            7,
-        )),
+        GeneralSubtree::IpAddress(CidrSubnet::from_v6_prefix([0xfc, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], 7)),
     ]
 }
 
@@ -237,10 +234,8 @@ pub fn pem_decode(label: &str, pem: &str) -> Result<Vec<u8>> {
 
 fn certified_key(chain: Vec<CertificateDer<'static>>, key_pkcs8: &[u8]) -> Result<Arc<CertifiedKey>> {
     let key = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(key_pkcs8.to_vec()));
-    let signing = pin::provider()
-        .key_provider
-        .load_private_key(key)
-        .map_err(|e| Error::Refused(format!("leaf key: {e}")))?;
+    let signing =
+        pin::provider().key_provider.load_private_key(key).map_err(|e| Error::Refused(format!("leaf key: {e}")))?;
     Ok(Arc::new(CertifiedKey::new(chain, signing)))
 }
 
@@ -469,7 +464,12 @@ impl TlsManager {
 
     /// Issues a leaf with the given names and dates, without installing it.
     /// Used by `ensure_leaf`, and by tests for expired and wrong-host leaves.
-    pub fn issue_leaf_dated(&self, names: &[String], not_before: NaiveDate, not_after: NaiveDate) -> Result<IssuedLeaf> {
+    pub fn issue_leaf_dated(
+        &self,
+        names: &[String],
+        not_before: NaiveDate,
+        not_after: NaiveDate,
+    ) -> Result<IssuedLeaf> {
         let key = KeyPair::generate().map_err(rcgen_err)?;
         let mut p = CertificateParams::default();
         let mut dn = DistinguishedName::new();

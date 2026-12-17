@@ -47,7 +47,12 @@ fn issue(dir: PathBuf, names: Vec<String>) {
     let (nb, na) = (today - chrono::Duration::days(1), today + chrono::Duration::days(30));
     let good = m.issue_leaf_dated(&names, nb, na).unwrap();
     std::fs::write(dir.join("leaf.pem"), pem(&good.cert)).unwrap();
-    for (f, n) in [("bad-dns.pem", "example.com"), ("bad-ip.pem", "8.8.8.8"), ("bad-local.pem", "other-host.local"), ("bad-loopback.pem", "127.0.0.1")] {
+    for (f, n) in [
+        ("bad-dns.pem", "example.com"),
+        ("bad-ip.pem", "8.8.8.8"),
+        ("bad-local.pem", "other-host.local"),
+        ("bad-loopback.pem", "127.0.0.1"),
+    ] {
         let l = m.issue_leaf_dated(&[n.to_string()], nb, na).unwrap();
         std::fs::write(dir.join(f), pem(&l.cert)).unwrap();
     }
@@ -64,13 +69,18 @@ async fn serve(dir: PathBuf, ip: IpAddr, port: u16, secs: u64, force: Vec<String
     } else {
         // A leaf for names the CA may not sign, served as is (negative controls).
         let today = Utc::now().date_naive();
-        let l = tls.issue_leaf_dated(&force, today - chrono::Duration::days(1), today + chrono::Duration::days(30)).unwrap();
+        let l = tls
+            .issue_leaf_dated(&force, today - chrono::Duration::days(1), today + chrono::Duration::days(30))
+            .unwrap();
         names.extend(force.iter().cloned());
         let mut c = ServerConfig::builder_with_provider(pin::provider())
             .with_safe_default_protocol_versions()
             .unwrap()
             .with_no_client_auth()
-            .with_single_cert(vec![l.cert, tls.ca_der().clone()], PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(l.key_pkcs8)))
+            .with_single_cert(
+                vec![l.cert, tls.ca_der().clone()],
+                PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(l.key_pkcs8)),
+            )
             .unwrap();
         c.alpn_protocols = vec![b"http/1.1".to_vec()];
         Arc::new(c)
@@ -89,7 +99,7 @@ async fn serve(dir: PathBuf, ip: IpAddr, port: u16, secs: u64, force: Vec<String
     let hosts = HostAllowlist::new(names);
     let addr = SocketAddr::new(ip, port);
     let l = if ip.is_loopback() {
-        LanListener::start_unchecked(&[addr], config, router, LanHooks::default(), hosts).await.unwrap()
+        LanListener::start_loopback(&[addr], config, router, LanHooks::default(), hosts).await.unwrap()
     } else {
         LanListener::start(&[addr], false, config, router, LanHooks::default(), hosts).await.unwrap()
     };
@@ -109,15 +119,32 @@ async fn main() {
         "issue" => issue(PathBuf::from(a(1)), args[2..].to_vec()),
         "serve" => {
             let rest = &args[5..];
-            let force: Vec<String> = rest.iter().skip_while(|x| *x != "--force").skip(1).take_while(|x| !x.starts_with("--")).cloned().collect();
+            let force: Vec<String> = rest
+                .iter()
+                .skip_while(|x| *x != "--force")
+                .skip(1)
+                .take_while(|x| !x.starts_with("--"))
+                .cloned()
+                .collect();
             let constrained = !rest.iter().any(|x| x == "--no-constraints");
-            serve(PathBuf::from(a(1)), a(2).parse().unwrap(), a(3).parse().unwrap(), a(4).parse().unwrap(), force, constrained).await
+            serve(
+                PathBuf::from(a(1)),
+                a(2).parse().unwrap(),
+                a(3).parse().unwrap(),
+                a(4).parse().unwrap(),
+                force,
+                constrained,
+            )
+            .await
         }
         "hello" => {
             let addr = SocketAddr::new(a(1).parse().unwrap(), a(2).parse().unwrap());
             let pin = CaPin::from_b64url(&a(3)).unwrap();
             match client::fetch_hello(addr, &a(1), pin, None, None).await {
-                Ok((ans, v)) => println!("verified hello: instance {} epoch {} ca {:?}", v.instance_id, v.epoch.counter, ans.ca_display),
+                Ok((ans, v)) => println!(
+                    "verified hello: instance {} epoch {} ca {:?}",
+                    v.instance_id, v.epoch.counter, ans.ca_display
+                ),
                 Err(e) => {
                     println!("refused: {e}");
                     std::process::exit(1);
@@ -126,13 +153,14 @@ async fn main() {
         }
         "advertise" => {
             let ifaces = vec![a(4)];
-            let ip = crewline_core::features::lan::net::NetSource::snapshot(&crewline_core::features::lan::net::SystemNet)
-                .unwrap()
-                .interfaces
-                .into_iter()
-                .find(|i| i.name == a(4))
-                .and_then(|i| i.addrs.into_iter().map(|x| x.ip).find(|ip| ip.is_ipv4()))
-                .expect("an IPv4 address on that interface");
+            let ip =
+                crewline_core::features::lan::net::NetSource::snapshot(&crewline_core::features::lan::net::SystemNet)
+                    .unwrap()
+                    .interfaces
+                    .into_iter()
+                    .find(|i| i.name == a(4))
+                    .and_then(|i| i.addrs.into_iter().map(|x| x.ip).find(|ip| ip.is_ipv4()))
+                    .expect("an IPv4 address on that interface");
             let adv = Advert {
                 short_id: short_id(&a(1)),
                 ca_hex16: "0123456789abcdef".into(),

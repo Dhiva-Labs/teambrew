@@ -53,7 +53,8 @@ impl CaPin {
     }
 
     pub fn from_b64url(s: &str) -> Result<CaPin> {
-        let v = BASE64URL_NOPAD.decode(s.trim().as_bytes()).map_err(|_| invalid("the CA fingerprint is not base64url"))?;
+        let v =
+            BASE64URL_NOPAD.decode(s.trim().as_bytes()).map_err(|_| invalid("the CA fingerprint is not base64url"))?;
         let arr: [u8; 32] = v.try_into().map_err(|_| invalid("the CA fingerprint must be 32 bytes"))?;
         Ok(CaPin(arr))
     }
@@ -156,10 +157,9 @@ impl PinnedVerifier {
     }
 
     fn anchor<'a>(&'a self, presented: &'a [CertificateDer<'a>]) -> Option<&'a CertificateDer<'a>> {
-        self.stored_ca
-            .iter()
-            .chain(presented.iter())
-            .find(|c| CaPin::of_cert(c).is_ok_and(|p| bool::from(subtle::ConstantTimeEq::ct_eq(&p.0[..], &self.pin.0[..]))))
+        self.stored_ca.iter().chain(presented.iter()).find(|c| {
+            CaPin::of_cert(c).is_ok_and(|p| bool::from(subtle::ConstantTimeEq::ct_eq(&p.0[..], &self.pin.0[..])))
+        })
     }
 }
 
@@ -182,7 +182,8 @@ impl ServerCertVerifier for PinnedVerifier {
         let inner = WebPkiServerVerifier::builder_with_provider(Arc::new(roots), self.provider.clone())
             .build()
             .map_err(|e| rustls::Error::General(format!("verifier: {e}")))?;
-        let rest: Vec<CertificateDer<'_>> = intermediates.iter().filter(|c| c.as_ref() != anchor.as_ref()).cloned().collect();
+        let rest: Vec<CertificateDer<'_>> =
+            intermediates.iter().filter(|c| c.as_ref() != anchor.as_ref()).cloned().collect();
         let ok = inner.verify_server_cert(end_entity, &rest, server_name, ocsp_response, now)?;
         if let Ok(mut g) = self.last_leaf.lock() {
             *g = Some(end_entity.clone().into_owned());

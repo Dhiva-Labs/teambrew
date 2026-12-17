@@ -93,7 +93,10 @@ fn the_binding_and_nonce_are_checked() {
         Err(IdentityError::StaleNonce)
     );
     // No binding to check at all.
-    assert_eq!(verify_hello(&h, &HelloCheck { nonce: Some(&n), ..Default::default() }), Err(IdentityError::BindingMissing));
+    assert_eq!(
+        verify_hello(&h, &HelloCheck { nonce: Some(&n), ..Default::default() }),
+        Err(IdentityError::BindingMissing)
+    );
     // A hello with no leaf binding, checked on a LAN.
     let bare = k.sign_hello(ID, &epoch(1, "aa"), &n, &Binding::default());
     assert_eq!(
@@ -101,12 +104,43 @@ fn the_binding_and_nonce_are_checked() {
         Err(IdentityError::BindingMissing)
     );
     // public_url binding on a server.
-    let srv = k.sign_hello(ID, &epoch(1, "aa"), &n, &Binding { public_url: Some("https://team.example.org".into()), leaf_key_sha256: None });
-    verify_hello(&srv, &HelloCheck { nonce: Some(&n), connected_url: Some("https://TEAM.example.org:443/"), ..Default::default() }).unwrap();
+    let srv = k.sign_hello(
+        ID,
+        &epoch(1, "aa"),
+        &n,
+        &Binding { public_url: Some("https://team.example.org".into()), leaf_key_sha256: None },
+    );
+    verify_hello(
+        &srv,
+        &HelloCheck { nonce: Some(&n), connected_url: Some("https://TEAM.example.org:443/"), ..Default::default() },
+    )
+    .unwrap();
     assert_eq!(
-        verify_hello(&srv, &HelloCheck { nonce: Some(&n), connected_url: Some("https://evil.example.net"), ..Default::default() }),
+        verify_hello(
+            &srv,
+            &HelloCheck { nonce: Some(&n), connected_url: Some("https://evil.example.net"), ..Default::default() }
+        ),
         Err(IdentityError::BindingMismatch)
     );
+    // A LAN box binds both: the leaf it showed and its public_url.
+    let leaf = [7u8; 32];
+    let lanbox = k.sign_hello(
+        ID,
+        &epoch(1, "aa"),
+        &n,
+        &Binding { public_url: Some("https://192.168.1.20:47300".into()), leaf_key_sha256: Some(leaf) },
+    );
+    let both = |url| HelloCheck {
+        nonce: Some(&n),
+        seen_leaf_sha256: Some(&leaf),
+        connected_url: Some(url),
+        ..Default::default()
+    };
+    verify_hello(&lanbox, &both("https://192.168.1.20:47300/")).unwrap();
+    assert_eq!(verify_hello(&lanbox, &both("https://192.168.1.99:47300")), Err(IdentityError::BindingMismatch));
+    // A desktop host has no public_url: its leaf is the whole binding.
+    let host = k.sign_hello(ID, &epoch(1, "aa"), &n, &lan(leaf));
+    verify_hello(&host, &both("https://192.168.1.20:47300")).unwrap();
 }
 
 #[test]

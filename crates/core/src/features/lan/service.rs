@@ -111,7 +111,10 @@ pub fn set_sharing(conn: &Connection, sharing: Sharing, paused_by: Option<Paused
         (Sharing::Paused, None) => return Err(invalid("a pause needs who paused it")),
         _ => None,
     };
-    conn.execute("UPDATE instance SET sharing = ?1, sharing_paused_by = ?2 WHERE id = 1", params![sharing.as_str(), by])?;
+    conn.execute(
+        "UPDATE instance SET sharing = ?1, sharing_paused_by = ?2 WHERE id = 1",
+        params![sharing.as_str(), by],
+    )?;
     Ok(())
 }
 
@@ -162,7 +165,10 @@ pub fn saw_epoch(conn: &Connection, counter: u64) -> Result<u64> {
 /// Keeps the proof that superseded this host. Wave 2 sets the moves
 /// slice's `instance.lock = 'superseded'` in the same transaction.
 pub fn record_proof(conn: &Connection, proof_json: &str) -> Result<()> {
-    conn.execute("UPDATE instance SET lock_proof = ?1, sharing = 'off', sharing_paused_by = NULL WHERE id = 1", [proof_json])?;
+    conn.execute(
+        "UPDATE instance SET lock_proof = ?1, sharing = 'off', sharing_paused_by = NULL WHERE id = 1",
+        [proof_json],
+    )?;
     Ok(())
 }
 

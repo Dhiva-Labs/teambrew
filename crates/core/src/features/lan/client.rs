@@ -29,7 +29,12 @@ fn host_header(host: &str, port: u16) -> String {
 }
 
 /// GET `path` over TLS with `config`; returns (status, body).
-pub async fn get(addr: SocketAddr, host: &str, path: &str, config: Arc<rustls::ClientConfig>) -> Result<(u16, Vec<u8>)> {
+pub async fn get(
+    addr: SocketAddr,
+    host: &str,
+    path: &str,
+    config: Arc<rustls::ClientConfig>,
+) -> Result<(u16, Vec<u8>)> {
     let fut = async {
         let tcp = TcpStream::connect(addr).await?;
         let mut tls = TlsConnector::from(config).connect(server_name(host)?, tcp).await?;
@@ -74,8 +79,11 @@ pub fn parse_response(buf: &[u8]) -> Result<(u16, Vec<u8>)> {
         let mut rest = body;
         loop {
             let nl = rest.windows(2).position(|w| w == b"\r\n").ok_or_else(|| invalid("bad chunk"))?;
-            let size = usize::from_str_radix(std::str::from_utf8(&rest[..nl]).unwrap_or("").split(';').next().unwrap_or("").trim(), 16)
-                .map_err(|_| invalid("bad chunk size"))?;
+            let size = usize::from_str_radix(
+                std::str::from_utf8(&rest[..nl]).unwrap_or("").split(';').next().unwrap_or("").trim(),
+                16,
+            )
+            .map_err(|_| invalid("bad chunk size"))?;
             rest = &rest[nl + 2..];
             if size == 0 {
                 break;
@@ -135,7 +143,8 @@ pub async fn fetch_hello(
 pub async fn fetch_hello_unchecked(addr: SocketAddr, host: &str, pin: CaPin) -> Result<InstanceAnswer> {
     let verifier = Arc::new(PinnedVerifier::new(pin));
     let (status, body) =
-        get(addr, host, &format!("/api/instance?nonce={}", b64(&new_nonce())), Arc::new(verifier.client_config())).await?;
+        get(addr, host, &format!("/api/instance?nonce={}", b64(&new_nonce())), Arc::new(verifier.client_config()))
+            .await?;
     if status != 200 {
         return Err(Error::Refused(format!("{addr} answered {status} for its hello")));
     }
@@ -154,7 +163,9 @@ pub async fn probe_ca(addr: SocketAddr, host: &str) -> Result<CaPin> {
         let _ = tls.shutdown().await;
         Ok::<_, Error>(())
     };
-    let r = tokio::time::timeout(TIMEOUT, fut).await.map_err(|_| Error::Refused(format!("{addr} did not answer in time")))?;
+    let r = tokio::time::timeout(TIMEOUT, fut)
+        .await
+        .map_err(|_| Error::Refused(format!("{addr} did not answer in time")))?;
     match (probe.found(), r) {
         (Some((pin, _)), _) => Ok(pin),
         (None, Err(e)) => Err(e),
