@@ -238,3 +238,42 @@ fn a_revert_is_linked_to_what_it_reverted() {
     let jl = crewline_core::features::team::query::to_json_lines(&all).unwrap();
     assert_eq!(jl.lines().count(), all.len());
 }
+
+#[test]
+fn a_revert_that_would_put_the_end_before_the_start_is_refused() {
+    let ws = common::workspace();
+    let (svc, a) = (&ws.svc, &ws.owner);
+    let p = proj(svc, a, "WEB");
+    let t = new_task(svc, a, &p, "Wireframes", json!({"planned_start": "2026-12-14", "planned_end": "2026-12-18"}));
+    patch(svc, a, &t, json!({"planned_end": "2026-12-21"}));
+    let (_, ev) = last_event(svc);
+    patch(svc, a, &t, json!({"planned_start": "2026-12-20"}));
+    let e = svc.command(a, None, |w| team::revert(w, &ev, false, true)).err().unwrap();
+    assert!(matches!(e, Error::Refused(_)), "{e:?}");
+    assert_eq!(svc.store().read(|c| query::task(c, &t)).unwrap().planned_end.as_deref(), Some("2026-12-21"));
+}
+
+#[test]
+fn the_board_places_a_card_between_two_cards_that_share_a_key() {
+    use crewline_core::features::team::service::board;
+    let ws = common::workspace();
+    let (svc, a) = (&ws.svc, &ws.owner);
+    let p = proj(svc, a, "WEB");
+    let t1 = new_task(svc, a, &p, "One", json!({}));
+    let t2 = new_task(svc, a, &p, "Two", json!({}));
+    let t3 = new_task(svc, a, &p, "Three", json!({}));
+    // The first subtask of One gets the same key as One.
+    let s1 = new_task(svc, a, &p, "One, first part", json!({"parent_id": t1}));
+    let order = || {
+        let mut ts = svc.store().read(|c| query::tasks(c, &p, false)).unwrap();
+        ts.sort_by(|x, y| x.sort_key.cmp(&y.sort_key).then(x.number.cmp(&y.number)));
+        ts.into_iter().map(|t| t.id).collect::<Vec<_>>()
+    };
+    assert_eq!(order(), vec![t1.clone(), s1.clone(), t2.clone(), t3.clone()]);
+    svc.command(a, None, |w| board::place(w, &t3, None, Some(&t1), None)).unwrap();
+    assert_eq!(order(), vec![t1.clone(), t3.clone(), s1.clone(), t2.clone()]);
+    // The subtask keeps its place among its own siblings.
+    let s2 = new_task(svc, a, &p, "One, second part", json!({"parent_id": t1}));
+    let subs: Vec<String> = order().into_iter().filter(|x| *x == s1 || *x == s2).collect();
+    assert_eq!(subs, vec![s1, s2]);
+}

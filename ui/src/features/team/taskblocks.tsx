@@ -11,9 +11,15 @@ import { Markdown } from './markdown';
 import { mentionsToNames, namesToMentions, usePeople } from './people';
 import type { Comment, PersonRow } from './types';
 
-/** The assignee picker, shared by the task page and the List. */
-export function AssigneeSelect({ task, label, compact }: { task: Task; label: string; compact?: boolean }) {
-  const { live, byId } = usePeople();
+/** The assignee picker, shared by the task page and the List (which
+ * passes the people in, so its rows don't each fetch them). */
+export function AssigneeSelect({ task, label, compact, people }: {
+  task: Task;
+  label: string;
+  compact?: boolean;
+  people: { live: PersonRow[]; byId: Map<string, PersonRow> };
+}) {
+  const { live, byId } = people;
   const act = useAct();
   const current = task.assignee_id ? byId.get(task.assignee_id) : undefined;
   return (
@@ -31,7 +37,8 @@ export function AssigneeSelect({ task, label, compact }: { task: Task; label: st
 
 export function TaskPeople({ task }: TaskSlotProps) {
   const { app } = useStore();
-  const { live, byId } = usePeople();
+  const people = usePeople();
+  const { live, byId } = people;
   const act = useAct();
   const [adding, setAdding] = useState('');
   const me = app?.me?.id;
@@ -47,7 +54,7 @@ export function TaskPeople({ task }: TaskSlotProps) {
       <div className="grid">
         <label className="field">
           <span>Assignee</span>
-          <AssigneeSelect task={task} label="Assignee" />
+          <AssigneeSelect task={task} label="Assignee" people={people} />
         </label>
         <div className="field">
           <span id="watchers-label">Watchers</span>

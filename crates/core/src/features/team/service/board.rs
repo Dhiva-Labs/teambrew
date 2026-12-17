@@ -34,6 +34,9 @@ pub fn place(w: &mut W<'_>, id: &str, status: Option<&str>, after: Option<&str>,
     }
     let after = after.filter(|a| *a != id);
     let before = before.filter(|b| *b != id);
+    // Tasks that share `after`'s key but sort after it (the Board breaks ties
+    // by number) must follow the moved card; they get keys after it.
+    let mut followers: Vec<(String, Value)> = Vec::new();
     let key = match (after, before) {
         (Some(a), _) => {
             let ak = sort_key_of(w, &project_id, a)?;
@@ -42,6 +45,15 @@ pub fn place(w: &mut W<'_>, id: &str, status: Option<&str>, after: Option<&str>,
                 rusqlite::params![project_id, ak, id],
                 |r| r.get(0),
             )?;
+            let mut stmt = w.tx.prepare(
+                "SELECT id, sort_key FROM task WHERE project_id = ?1 AND sort_key = ?2 AND id <> ?3 AND id <> ?4
+                   AND number > (SELECT number FROM task WHERE id = ?4) ORDER BY number",
+            )?;
+            followers = stmt
+                .query_map(rusqlite::params![project_id, ak, id, a], |r| {
+                    Ok((r.get::<_, String>(0)?, Value::String(r.get::<_, String>(1)?)))
+                })?
+                .collect::<rusqlite::Result<_>>()?;
             sortkey::between(Some(&ak), next.as_deref())
         }
         (None, Some(b)) => {
@@ -70,9 +82,27 @@ pub fn place(w: &mut W<'_>, id: &str, status: Option<&str>, after: Option<&str>,
     if old.as_str() == Some(key.as_str()) {
         return Ok(());
     }
-    let changes = vec![Change { field: "sort_key".into(), old, new: Value::String(key) }];
+    // Nothing else lies between `after` and the next key up, so the
+    // followers stay in the same order against everything else.
+    let next_up: Option<String> = match after {
+        Some(_) => w.tx.query_row(
+            "SELECT min(sort_key) FROM task WHERE project_id = ?1 AND sort_key > ?2",
+            rusqlite::params![project_id, key],
+            |r| r.get(0),
+        )?,
+        None => None,
+    };
+    let changes = vec![Change { field: "sort_key".into(), old, new: Value::String(key.clone()) }];
     fields::apply(w.tx, "task", fields::TASK, id, &changes, &w.at)?;
     w.event("task", id, Some(&project_id), "updated", &changes)?;
+    let mut prev = key;
+    for (fid, fold) in followers {
+        let k = sortkey::between(Some(&prev), next_up.as_deref());
+        let changes = vec![Change { field: "sort_key".into(), old: fold, new: Value::String(k.clone()) }];
+        fields::apply(w.tx, "task", fields::TASK, &fid, &changes, &w.at)?;
+        w.event("task", &fid, Some(&project_id), "updated", &changes)?;
+        prev = k;
+    }
     Ok(())
 }
 

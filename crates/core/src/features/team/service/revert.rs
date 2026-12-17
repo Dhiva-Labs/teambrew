@@ -301,6 +301,13 @@ fn check_task_row(w: &W<'_>, id: &str, row: &Map<String, Value>, moving: &HashSe
             cur = w.tx.query_row("SELECT parent_id FROM task WHERE id = ?1", [&c], |r| r.get(0)).optional()?.flatten();
         }
     }
+    if let (Some(start), Some(end)) = (row["planned_start"].as_str(), row["planned_end"].as_str())
+        && end < start
+    {
+        return Err(Error::Refused(format!(
+            "Reverting would put the planned end ({end}) before the planned start ({start}); change one of them first"
+        )));
+    }
     if let Some(s) = row["status"].as_str() {
         let proj = fields::read(w.tx, "project", fields::PROJECT, pid)?.ok_or(Error::NotFound("project"))?;
         let ok = proj["statuses"].as_array().is_some_and(|a| a.iter().any(|x| x["id"].as_str() == Some(s)));
@@ -372,6 +379,11 @@ fn update_back(w: &mut W<'_>, e: &Ev) -> Result<()> {
     fields::apply(w.tx, &e.entity_type, &cols, &e.entity_id, &changes, &w.at)?;
     let pid = project_of(e, &new);
     w.event(&e.entity_type, &e.entity_id, pid.as_deref(), "reverted", &changes)?;
+    // New planned dates push successors, as any date change does (contract,
+    // docs/dev/SLICES.md); the pushes land in this same batch.
+    if e.entity_type == "task" && changes.iter().any(|c| c.field == "planned_start" || c.field == "planned_end") {
+        crate::features::schedule::push_from(w, &e.entity_id)?;
+    }
     Ok(())
 }
 

@@ -83,7 +83,10 @@ test('people, assigning, watching and comments with mentions', async ({ page, br
   await page.getByLabel('Search tasks').fill('wire');
   await expect(page).toHaveURL(/q=wire/);
   await expect(page.getByRole('link', { name: 'Sitemap', exact: true })).toHaveCount(0);
-  await page.getByRole('button', { name: 'Clear filters' }).click();
+  // The List tab link drops the query, and the filters follow it.
+  await tabs(page).getByRole('link', { name: 'List', exact: true }).click();
+  await expect(page.getByLabel('Search tasks')).toHaveValue('');
+  await expect(page.getByRole('link', { name: 'Sitemap', exact: true })).toBeVisible();
 
   // The task page: assignee, watchers and History naming them.
   await page.getByRole('link', { name: 'Wireframes', exact: true }).click();
@@ -101,7 +104,7 @@ test('people, assigning, watching and comments with mentions', async ({ page, br
   await box.pressSequentially(`@Mei`);
   await expect(page.getByRole('listbox', { name: 'People to mention' }).getByRole('option', { name: `Mei Chen-Li ${b}` })).toBeVisible();
   await box.press('Enter');
-  await box.pressSequentially('the **sitemap** is in, see [the brief](https://example.com/brief) <img src=x onerror=alert(1)>');
+  await box.pressSequentially('the **sitemap** is in, see [the brief](https://example.com/brief) <img src=x onerror=alert(1)> [x](javascript:alert(1)) [d](data:text/html,hi)');
   await page.getByRole('button', { name: 'Comment', exact: true }).click();
   const comments = page.locator('.comment-list');
   await expect(comments.locator('strong')).toHaveText('sitemap');
@@ -111,6 +114,10 @@ test('people, assigning, watching and comments with mentions', async ({ page, br
   await expect(link).toHaveAttribute('href', 'https://example.com/brief');
   await expect(comments.locator('img')).toHaveCount(0);
   await expect(comments).toContainText('<img src=x onerror=alert(1)>');
+  // Only http, https and mailto links: other schemes stay plain text.
+  await expect(comments.locator('a')).toHaveCount(1);
+  await expect(comments).toContainText('[x](javascript:alert(1))');
+  await expect(comments).toContainText('[d](data:text/html,hi)');
   await expect(page.getByRole('heading', { name: /Comments/ })).toContainText('1');
 });
 

@@ -63,9 +63,16 @@ export function ListView({ project, newTaskSignal }: { project: Project; newTask
   const [showDeleted, setShowDeleted] = useState(false);
   const { data: all } = useFetch<Task[]>(`/api/projects/${project.id}/tasks${showDeleted ? '?deleted=1' : ''}`);
   const { app } = useStore();
-  const { live: people } = usePeople();
+  const everyone = usePeople();
+  const people = everyone.live;
   const [f, setF] = useState<Filters>(readFilters);
   useEffect(() => setF(readFilters()), [project.id]);
+  // A link to this list (the tab, the sidebar) drops the query: follow it.
+  useEffect(() => {
+    const on = () => setF(readFilters());
+    window.addEventListener('popstate', on);
+    return () => window.removeEventListener('popstate', on);
+  }, []);
   useEffect(() => {
     const q = new URLSearchParams();
     for (const k of FILTER_KEYS) if (f[k]) q.set(k, f[k]);
@@ -230,7 +237,7 @@ export function ListView({ project, newTaskSignal }: { project: Project; newTask
                     </span>
                   </td>
                   <td>
-                    <AssigneeSelect task={t} label={`Assignee of ${t.key}`} compact />
+                    <AssigneeSelect task={t} label={`Assignee of ${t.key}`} compact people={everyone} />
                   </td>
                   <td className="mono date">{shortDate(t.planned_start) || <SR>None</SR>}</td>
                   <td className="mono date">{shortDate(t.planned_end) || <SR>None</SR>}</td>
