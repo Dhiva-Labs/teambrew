@@ -7,6 +7,8 @@ import { WherePage } from './Where';
 import { host, type MovesStatus } from './movesApi';
 
 export { MovedBanner } from './Where';
+/** For History (team slice): the mark on an event an import brought in. */
+export { ImportedMark } from './ImportedMark';
 export { TeamsGroup } from './Teams';
 
 export function FirstLaunch() {

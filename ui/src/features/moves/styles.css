@@ -128,3 +128,9 @@
 .fork-warning .mv-check { color: var(--risk-ink); font-weight: 600; }
 .field > .mv-hint { font-weight: 400; }
 .banner.moved a.btn { text-decoration: none; }
+
+/* History: the mark on an event an import brought in (ImportedMark.tsx). */
+.mv-imported {
+  font-size: 12px; padding: 1px 8px; border-radius: 999px; align-self: flex-start; white-space: nowrap;
+  border: 1px dashed var(--input-border); color: var(--ink-2); background: transparent;
+}
