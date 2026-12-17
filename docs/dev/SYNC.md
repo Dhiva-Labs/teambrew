@@ -45,8 +45,8 @@ Shared files sync touches, each additively and named in the slice's summary:
 | `crates/core/src/db/migrate.rs` | steps 11 and 12 |
 | `crates/core/src/service/fields.rs` | `BOOKKEEPING` gains `row_seq` and `access_version`; `WORKSPACE` gains `offline_copies` (Text) and `offline_max_days` (Int) |
 | `crates/core/src/service/mod.rs` | S2: `W` gains `origin_device_id`, `client_at` and `copy: CopyMode` (appended fields), `W::event` writes the two new columns, `prune_receipts` keeps receipts of live devices, and `Service::sync_command` (section 12.6) |
-| `crates/core/src/service/task.rs` | S2: `NewTask` gains `id: Option<String>`; `create` uses it when given, and in a working copy leaves `number` NULL (section 12.8) |
-| `crates/core/src/service/query.rs` | S2: a task with `number` NULL shows `key` null and `provisional_key` `WEB-•3f2a`, and carries `pending_sync` |
+| `crates/core/src/service/task.rs` | S2: `NewTask` gains `id: Option<String>`; `create` uses it when given, and in a working copy gives `number` a negative placeholder instead of calling `next_number` (section 12.8) |
+| `crates/core/src/service/query.rs` | S2: a task whose `number` is below 1 shows `key` null and `provisional_key` `WEB-•3f2a`; a negative number never reaches an answer |
 | `crates/core/src/api/actor.rs` | `AppKind::Copy`: on a copy-view listener the actor is the copy's person (`replica_meta.user_id`), `via = app` |
 | `crates/core/src/ops/backup.rs`, `restore.rs` | nothing new: a test proves `replicas/`, `outbox/` and `sync/` are never in an archive, and that a replica is refused |
 | `crates/cli/src/slices/server.rs` | `crewline admin list-devices` and `revoke-device <id>`, calling `sync::authority::device` |
@@ -124,7 +124,7 @@ L1's version wins and this page is updated.
 ```text
 crates/core/src/features/sync/
   mod.rs          routes(), is_open(), NOT_CONTENT, State { engine: Option<client::engine::Engine> }
-  protocol.rs     every wire type below, shared by both sides (serde); PROTOCOL = 1 in S1, 2 in S2; MIN_PROTOCOL = PROTOCOL - 1
+  protocol.rs     every wire type below, shared by both sides (serde); PROTOCOL = 1 in S1, 2 in S2; MIN_PROTOCOL = max(1, PROTOCOL - 1)
   error.rs        SyncError { status, code, message, extra } -> the sync error body (section 6.2)
   authority/
     mod.rs        the /api/sync/v1 routes
@@ -362,6 +362,17 @@ Why each part is built this way:
   fields: changing the policy writes a `workspace` `updated` event.
 - **Rows changed without an event.** Only `project.next_task_number` is
   changed without an event. It is not in the feed (section 5).
+- **The contract every writer keeps:** a change to a content row is logged
+  with `entity_type` equal to the row's table (`user_access` for a
+  person's access fields) and `entity_id` equal to its id. Checked on
+  2026-12-18 by reading every `w.event(` in the team, schedule, server,
+  moves, calendar and ai branches:
+  - Each content write follows the rule.
+  - Moves logs its lock and import under `instance`, which names no content
+    row and never reaches a copy.
+  - `moves::import_desktop` copies the content tables first, then the
+    events in seq order, so the trigger stamps every imported row with its
+    original seq.
 - Checked on 2026-12-18 with Python's sqlite3, on steps 1 to 3, the
   branches' steps 4 to 9, then 11 and 12. Events stamp their rows. A plain
   UPDATE still sets `updated_at`. A role change and membership changes bump
@@ -452,14 +463,14 @@ decides who may keep a copy and at what level. Every device call runs it.
 |---|---|
 | guest (`role = 'guest'`) | none: reason `guest` |
 | disabled, or `can_sign_in = 0` | none: reason `disabled` or `no_sign_in` |
-| owner or admin | `read_edit` |
-| member, policy `not_allowed` | none: reason `policy` |
-| member, policy `read_only` | `read_only` |
-| member, policy `members_choose` | `read_edit` |
+| owner, admin or member, policy `not_allowed` | none: reason `policy` |
+| owner, admin or member, policy `read_only` | `read_only` |
+| owner, admin or member, policy `members_choose` | `read_edit` |
 
-- The policy names "members' computers" (D20), so it caps members only.
-  Owners and admins set it, and are not capped by it. This is a judgment;
-  it is listed in the open points.
+- The policy, "Offline copies on members' computers" (D20), covers
+  everyone who may keep a copy: owners and admins as well as members. That
+  is the plain reading of section 8 of the plan, and the safer default. It
+  is a judgment, listed in section 15.
 - The device keeps `min(person's choice, level)`. A level of none on any
   call revokes that device row (`revoked_by = 'system'`, reason
   `made_guest`, `disabled` or `policy`) and answers `copy_not_allowed`
@@ -653,11 +664,18 @@ An **event** has the fields listed in 5.2. `changes` is parsed JSON.
 | `GET /api/sync/v1/holds` | device or session | S2 | 6.13 |
 | `POST /api/sync/v1/holds/{id}/resolve` | device or session | S2 | 6.13 |
 
-- **Open routes.** `sync::is_open` returns true for hello (L1),
-  device sign-in and the two import-token routes. The server's guard hands
-  every `/api/sync/v1/` path to sync's extractors in `authority/auth.rs`,
-  which accept only the credential the table names. A session never opens
-  a device route, and a device token never opens a session route.
+- **Only an authority answers them.** Every `/api/sync/v1/` handler
+  answers 404 unless `app.kind == AppKind::Server`. That covers a standalone
+  server, a LAN box, and a desktop host's `serve --hosted`. The desktop
+  app's own 127.0.0.1 listener and every copy-view listener never serve
+  them.
+- **Open routes.** `sync::is_open` returns false for every path, because
+  `features::is_open` opens paths on the desktop guard. Instead the server
+  slice's guard treats hello, device sign-in, `import/upload` and
+  `import/status` as open, and hands every other `/api/sync/v1/` path to
+  sync's extractors in `authority/auth.rs`. Those accept only the
+  credential the table names. A session never opens a device route, and a
+  device token never opens a session route.
 - **On a desktop host** they are served on the LAN listener. The owner's
   loopback window never uses them.
 
@@ -1088,9 +1106,10 @@ desktop shell through `api::desktop::emit`:
    `*_updated_at`, `activity_event_row_seq`, `user_access_version` and the
    two `membership_access_version_*`. All times come from the authority
    (2.8). The `task_fts_*` triggers stay, so search works.
-3. Recreate `task` with `number` nullable, for provisional keys (S2). This
-   is DDL generated from `PRAGMA table_info(task)`, so later columns come
-   along; the table is still empty here. Recreate its indexes.
+3. Keep `task` as it is. Nothing is rebuilt, so the `task_fts_*` triggers
+   and every index stay. Provisional keys use negative placeholder numbers,
+   which fit `number INTEGER NOT NULL` and `UNIQUE(project_id, number)`
+   (12.8).
 4. Add `activity_event.pending INTEGER NOT NULL DEFAULT 1`. The applier
    always writes 0. Anything a local command writes in a working copy is
    pending by default (12.4).
@@ -1111,7 +1130,7 @@ desktop shell through `api::desktop::emit`:
      access_version  INTEGER NOT NULL,
      level           TEXT NOT NULL,     -- read_only | read_edit
      protocol        INTEGER NOT NULL,
-     schema_tag      TEXT NOT NULL,     -- "<app version>/<migrate::LATEST>/<REPLICA_OVERLAY>"
+     schema_tag      TEXT NOT NULL,     -- "<migrate::LATEST>/<REPLICA_OVERLAY>/<protocol>"; no app version, so an update that keeps the schema keeps the copy
      built_at        TEXT NOT NULL,
      synced_at       TEXT NOT NULL,     -- "Offline copy as of": the last pull that ended with more = false
      applied_local_seq INTEGER          -- working copies only (12.4)
@@ -1626,20 +1645,20 @@ connected (D21).
 
 | `cmd` (`cmd_v` 1) | `args` | `base` holds | `preview_hash` | Runs |
 |---|---|---|---|---|
-| `create_task` | `{id, project_id, parent_id?, title, …fields}` | the parent's `deleted_at`, if any | no | `task::create` with `NewTask.id` |
-| `update_task` | `{id, patch, labels_add?, labels_remove?, watchers_add?, watchers_remove?}` | each guarded field in `patch`, and `deleted_at` | when `patch` changes planned dates | `task::update`; `task::move_to_project` when `patch` has `project_id` |
-| `move_task` | `{id, planned_start, planned_end}` (a drag or stretch) | both dates and `deleted_at` | yes | schedule's single move, with `push_from` |
-| `move_tasks` | `{ids, by_working_days}` or `{ids, planned_start, planned_end}` | each task's dates and `deleted_at` | yes | schedule's filtered move; the filter is resolved to ids on the device |
-| `shift_project` | `{project_id, by_working_days, from?}` | every open task's dates it saw | yes | schedule's shift |
-| `assign_task` | `{id, assignee_id}` | `assignee_id`, `deleted_at` | no | team's assign |
-| `set_status` | `{id, status}` | `status`, `deleted_at` | no | `task::update` |
-| `add_dependency` | `{id, predecessor_id, successor_id, lag_days}` | the pair's existence (`exists: false`), both tasks' `deleted_at` | yes | schedule's add (cycle check, pushes) |
-| `update_dependency` | `{id, lag_days}` | `lag_days`, `deleted_at` | yes | schedule's lag edit |
-| `remove_dependency` | `{id}` | `lag_days`, `deleted_at` | no | schedule's remove |
-| `add_comment` | `{id, task_id, body, mentions}` | the task's `deleted_at` | no | team's add comment |
-| `delete_task` | `{id}` | every guarded field | no | `task::delete` |
-| `restore_task` | `{id}` | `deleted_at` as seen | no | `task::restore`; already restored is applied with no events |
-| `take_baseline` | `{id, project_id, name}` | nothing | no | schedule's baseline |
+| `create_task` | `{id, project_id, parent_id?, title, …fields}` | the parent's `deleted_at`, if any | no | `service::task::create` with `NewTask.id` |
+| `update_task` | `{id, patch, labels_add?, labels_remove?, watchers_add?, watchers_remove?}` | each guarded field in `patch`, and `deleted_at` | when `patch` changes planned dates | `service::task::update`; `service::task::move_to_project` when `patch` has `project_id`; `schedule::service::set_dates` when it has planned dates |
+| `move_task` | `{id, planned_start, planned_end}` (a drag or stretch) | both dates and `deleted_at` | yes | `schedule::service::set_dates` (it runs `push_from`) |
+| `move_tasks` | `{ids, days}` (working days; the filter is resolved to ids on the device) | each task's dates and `deleted_at` | yes | `schedule::service::move_tasks(w, ids, days)`, the body of ai's `move_tasks` tool moved into schedule so both call it (a contract) |
+| `shift_project` | `{project_id, days, from?, assignee_id?, label_id?, include_done?}` (schedule's `ShiftInput`) | the dates it saw of every task the shift selects | yes | `schedule::service::shift` |
+| `assign_task` | `{id, assignee_id}` | `assignee_id`, `deleted_at` | no | `service::task::update` with `assignee_id` (team's membership checks run there) |
+| `set_status` | `{id, status}` | `status`, `deleted_at` | no | `service::task::update`; a Board drop (`team::service::board::place`) sends `update_task` with `status` and `sort_key` |
+| `add_dependency` | `{id, predecessor_id, successor_id, lag_days}` | the pair's existence (`exists: false`), both tasks' `deleted_at` | yes | `schedule::service::add_dependency` (cycle check, pushes) |
+| `update_dependency` | `{id, lag_days}` | `lag_days`, `deleted_at` | yes | `schedule::service::update_dependency` |
+| `remove_dependency` | `{id}` | `lag_days`, `deleted_at` | no | `schedule::service::remove_dependency` |
+| `add_comment` | `{id, task_id, body}` (mentions are parsed from the body) | the task's `deleted_at` | no | `team::service::comments::add` |
+| `delete_task` | `{id}` | every guarded field | no | `service::task::delete` |
+| `restore_task` | `{id}` | `deleted_at` as seen | no | `service::task::restore`; already restored is applied with no events |
+| `take_baseline` | `{id, project_id, name}` | nothing | no | `schedule::service::take_baseline` |
 | `revert_event` | `{event_id, batch: false}` | the event's new values | when dates change | `team::revert(w, event_id, false, false)` |
 | `revert_batch` | `{batch_id}` | the batch's new values | when dates change | `team::revert(w, first_event, true, false)` |
 | `undo` | `{of_client_op_id, steps: [{cmd, args}]}` | every field the steps set back, at the values my batch set | when dates change | each step, in one batch (12.10) |
@@ -1648,13 +1667,16 @@ connected (D21).
   `add_dependency` and `take_baseline`, so references by id never need
   rewriting.
   - `NewTask` gains `id: Option<String>` (core).
-  - Team's comment create and schedule's dependency and baseline creates
-    take the same optional id. These are contracts with those slices.
+  - `team::service::comments::add`, and `NewDependency` and `NewBaseline`
+    in schedule, take the same optional id. These are contracts with those
+    slices.
   - The authority checks the id's shape and that it is unused. An id that
     exists already is `rejected`, unless it is a replay (12.6).
 - **`update_dependency`** is not in the plan's list. It is added because
-  D21 guards lag. If schedule has no lag edit, it is a remove plus an add,
-  sent as two commands.
+  D21 guards lag, and schedule already has the function and route.
+- **Watchers** set from the task page (`POST /api/tasks/{id}/watchers`,
+  `team::service::board::set_watching`) travel as `update_task` with
+  `watchers_add` or `watchers_remove`.
 - **`preview_hash`** is
   `protocol::preview_hash(moves) = sha256_hex(canonical JSON of [{task_id, planned_start, planned_end}] sorted by task_id)`,
   over every task whose planned dates the command changes, its own targets
@@ -1674,11 +1696,28 @@ is the only map from the UI's writes to commands. It builds `base` and
 | `PATCH /api/tasks/{id}` otherwise | `update_task`; whole `labels` and `watchers` arrays become `*_add` and `*_remove` against the copy's current value (`to_set_ops`) |
 | `POST /api/tasks/{id}/move` (to another project) | `update_task` with `patch.project_id` |
 | `DELETE /api/tasks/{id}` and `POST /api/tasks/{id}/restore` | `delete_task` and `restore_task` |
-| schedule's drag, filtered move, shift, dependency and baseline routes | `move_task`, `move_tasks`, `shift_project`, `add_dependency`, `update_dependency`, `remove_dependency` and `take_baseline` |
-| team's comment and assign routes | `add_comment`, `assign_task` |
+| `POST /api/schedule/tasks/{id}/dates` | `move_task` |
+| `POST /api/schedule/projects/{id}/shift` | `shift_project` (`…/shift/preview` is answered by `/preview` online, by the working copy offline) |
+| `POST /api/schedule/dependencies`, `PATCH` and `DELETE /api/schedule/dependencies/{id}` | `add_dependency`, `update_dependency`, `remove_dependency` |
+| `POST /api/schedule/projects/{id}/baselines` | `take_baseline` |
+| `POST /api/tasks/{id}/comments` | `add_comment` |
+| `POST /api/tasks/{id}/watchers` | `update_task` with `watchers_add` or `watchers_remove` |
+| `POST /api/team/board/{id}/place` | `update_task` with `status` and `sort_key` |
 | `POST /api/events/{event_id}/revert` | `revert_event` or `revert_batch` |
 | `POST /api/sync/view/undo` | `undo` (12.10) |
-| any other write | 409 `not_in_offline_copy` |
+| any other write (people, projects, labels, holidays, working days, comment edits, `…/push`, settings) | 409 `not_in_offline_copy` |
+
+**What an intercepted write answers.** The UI expects each route's normal
+answer, so `view::intercept` gives one:
+- **Success** (applied online, or queued offline) answers the status the
+  core or slice handler would (201 for a create, 200 otherwise). The body
+  is built by re-running that slice's own read for the entity on the copy
+  the view now serves. `commands::answer_for(route, conn, ids)` maps each
+  route to its read, for example `GET /api/tasks/{id}` after a task write.
+- Offline answers also carry the header `Crewline-Pending: <client_op_id>`.
+- A **hold** found online answers 409 `held`, with the hold object (6.13).
+- A **rejection** answers the authority's status and message.
+- A **local failure** answers the local error, and nothing is queued.
 
 **The CI rule (2.8).** Every write on a copy produces one outbox command,
 which ends as applied, held or rejected.
@@ -1760,7 +1799,7 @@ while commands are pending and only offline (12.5), by
 2. `BEGIN IMMEDIATE` on the working copy. Run the command through the
    service layer with a working `Service` (`Service::new_working(store)`,
    so `W.copy = CopyMode::Working`). This means:
-   - `task::create` leaves `number` NULL (12.8)
+   - `task::create` gives `number` a negative placeholder (12.8)
    - every event lands with `pending = 1`
    - offline pushes and previews are computed here and labelled "estimate"
 3. If the command fails, roll back and return the error to the form.
@@ -1868,8 +1907,13 @@ transaction per command:
      with `last_device_seq`.
    - `device_seq` at or below `last_device_seq`: look up
      `op_receipt (client_id, device_seq)`. The same `client_op_id` returns
-     the stored result with `replayed: true`. A different one, or none,
-     returns 409 `client_state_mismatch`. Nothing is skipped silently.
+     the stored result with `replayed: true`.
+   - A receipt with a different `client_op_id` gives 409
+     `client_state_mismatch`.
+   - No receipt there (it was pruned): run step 2's lookups by
+     `client_op_id` and return what they find, with `replayed: true` and
+     no change to `last_device_seq`. Only if they find nothing is the
+     answer `client_state_mismatch`. Nothing is skipped silently.
 2. **Has this change already been decided?** (`device_seq` is exactly
    `last + 1`.) It checks, in order:
    1. `op_receipt` by `client_op_id`. Another actor's receipt gives
@@ -1954,10 +1998,14 @@ deletes them (6.10). Devices are never hard-deleted.
 
 ### 12.8 Provisional keys
 
-- A task made in a working copy has the device's id and `number` NULL (7.4
-  made the column nullable there).
-- `service::query` shows it with `key: null` and `provisional_key:
-  "WEB-•3f2a"`. The suffix is the last 4 hex digits of the id (the random
+- A task made in a working copy has the device's id, and a negative
+  placeholder `number`: one less than the project's lowest negative
+  number, or -1 when it has none. That number fits `NOT NULL` and the unique index, and a
+  rebuild that replays the outbox in order gives the same numbers. A
+  working copy never calls `next_number`, so `project.next_task_number`
+  stays the authority's.
+- `service::query` shows a task whose `number` is below 1 with `key: null`
+  and `provisional_key: "WEB-•3f2a"`. The suffix is the last 4 hex digits of the id (the random
   end of the UUIDv7). The UI shows the provisional key with the "pending"
   badge, and MCP returns `key: null` and `pending_sync: true` (11.5).
 - When the authority runs `create_task`, it assigns the number. The push
@@ -2049,7 +2097,7 @@ the authority's own UI. It has two sections:
 |---|---|---|
 | 1 | A laptop offline for a day reads the team plan, searches it and sees History, marked "Offline copy as of <time>" | `sync_s1_read.rs::offline_for_a_day_reads_searches_and_history`. Snapshot, then the device goes offline and `last_contact_at` is aged 24 h. On the copy view it checks projects, `search_tasks`, task History, timeline, and `status.as_of`. Also e2e `sync.spec.ts` "offline copy shows its as-of banner" |
 | 2 | Revoking it deletes the copy at the next contact | `sync_s1_revoke.rs::revoke_deletes_copy_at_next_contact`; also `connected_device_is_wiped_within_a_poke_check` and `export_is_offered_before_the_wipe` |
-| 3 | Making a member a guest deletes their copy | `sync_s1_access.rs::member_made_guest_loses_copy`; also `policy_not_allowed_wipes_members_not_admins` and `access_change_rebuilds_without_archive` |
+| 3 | Making a member a guest deletes their copy | `sync_s1_access.rs::member_made_guest_loses_copy`; also `policy_not_allowed_wipes_every_copy` and `access_change_rebuilds_without_archive` |
 | 4 | Restoring the host makes every copy archive itself and rebuild, and offer "Export what the server lost" | `sync_s1_restore.rs::restore_archives_rebuilds_and_offers_lost_export`. Two devices; backup; more changes; restore (epoch up). Both get `epoch_changed`, sign in, archive and rebuild, and `export_lost` lists exactly the changes made after the backup. Also `power_cut_rollback_in_same_epoch_resets` and `lower_epoch_is_refused` |
 | 5 | A guest never gets the switch | `sync_s1_access.rs::guest_never_gets_the_switch`: sign-in answers 403 `copy_not_allowed` (`guest`); `/api/sync/local/copies` greys both choices with the reason; a guest's device row (planted by the test) gets 403 on snapshot and pull. Also e2e |
 | 6 | Claude reads the copy offline with an "as of" stamp, and its writes are refused | `sync_s1_bridge.rs::bridge_reads_copy_offline_with_stamp_and_refuses_writes`; also `bridge_forwards_every_call_online`, `bridge_refuses_another_persons_token` and `bridge_asks_to_rebuild_on_schema_tag_mismatch` |
@@ -2065,7 +2113,7 @@ the authority's own UI. It has two sections:
 | 3 | An offline drag whose pushes changed on the server asks again | `sync_s2_preview.rs::offline_drag_with_changed_pushes_asks_again`: `push_changed` with the new preview; `apply_mine` answers `needs_confirmation`; with `confirm` it applies |
 | 4 | A cycle made by two offline edits lands in "Couldn't be applied" | `sync_s2_conflicts.rs::cycle_from_two_offline_edits_is_rejected` |
 | 5 | A command that keeps failing stops blocking after its limit | `sync_s2_retry.rs::failing_command_stops_blocking_after_its_limit`: 20 temporary failures from the `authority_busy` fault, then abandon, then `failed`; the commands after it apply. Also `abandon_of_an_applied_command_returns_applied` |
-| 6 | A create whose answer was lost, resent after 31 days offline, makes no duplicate | `sync_s2_replay.rs::lost_create_answer_resent_after_31_days_makes_no_duplicate`: the answer is dropped; `last_seen_at` is aged 31 days, so `expired`; sign-in with `device_id`; resend gives a replay. Also `…_with_its_receipt_pruned`, which deletes the receipt and gets a mismatch, a new client, and the `activity_event` path |
+| 6 | A create whose answer was lost, resent after 31 days offline, makes no duplicate | `sync_s2_replay.rs::lost_create_answer_resent_after_31_days_makes_no_duplicate`: the answer is dropped; `last_seen_at` is aged 31 days, so `expired`; sign-in with `device_id`; resend gives a replay. Also `…_with_its_receipt_pruned`, which deletes the receipt; the resend is answered from `activity_event`, with no mismatch and no second task |
 | 7 | A copied app folder triggers client_state_mismatch, and nothing is skipped silently | `sync_s2_replay.rs::copied_app_folder_mismatches_and_skips_nothing`: two outboxes with one `client_id`; both commands end applied, under two clients |
 | 8 | Killing the app between the outbox write and the working-copy write loses nothing | `sync_crash.rs::kill_between_outbox_and_working_copy_loses_nothing` |
 | 9 | Online edits on a desktop set to "Read and edit" never create a working copy | `sync_s2_online.rs::online_edits_never_make_a_working_copy`: 50 edits, bulk included; no `*.working.db` ever exists |
@@ -2094,7 +2142,7 @@ All in `sync_crash.rs`, each at a named kill point:
 |---|---|
 | `sync_row_seq.rs` | `row_seq_matches_log`, `stamping_row_seq_keeps_updated_at`, `backfill_matches_log_on_upgrade` (from the schema-9 fixture), `access_version_follows_role_membership_disable` |
 | `sync_feed.rs` | `snapshot_holds_no_credential_rows_or_events` (seeds one event of every credential and access type), `user_rows_carry_no_email`, `user_events_keep_only_public_changes`, `unlisted_table_never_leaves`, `pages_end_on_seq_boundaries_with_at_most_5000_rows`, `pull_across_concurrent_writes_ends_at_last_page_state`, `cursor_checks_give_each_reset_why` |
-| `sync_protocol.rs` | `every_example_in_sync_md_parses` (reads this file's JSON blocks), `previous_protocol_is_served`, `outside_range_is_426_and_copy_stays_readable`, `cmd_v_current_and_previous_accepted_older_rejected` |
+| `sync_protocol.rs` | `every_json_example_in_sync_md_is_valid_json` (reads this file's `json` blocks; NDJSON blocks line by line), `protocol_types_round_trip` (fixtures in `tests/fixtures/sync/`, one per body on this page), `previous_protocol_is_served`, `outside_range_is_426_and_copy_stays_readable`, `cmd_v_current_and_previous_accepted_older_rejected` |
 | `sync_device.rs` | `sign_in_with_two_factor`, `sign_in_rate_limited`, `unknown_email_and_wrong_password_answer_alike`, `re_sign_in_keeps_device_row`, `only_token_hash_is_stored`, `expired_after_30_idle_days`, `epoch_changed_after_restore`, `device_events_never_hold_the_token`, `disable_user_revokes_devices` |
 | `sync_files.rs` | `backup_never_holds_replicas_outboxes_or_tokens`, `restore_and_import_refuse_replicas`, `snapshot_is_never_opened_as_sqlite`, `sync_folder_refuses_a_copy`, `files_are_0600_and_folders_0700` |
 | `sync_view.rs` | `view_guard_checks_host_origin_and_secret`, `s1_every_write_route_answers_read_only_copy`, `courtesy_lock_answers_423`, `swap_never_serves_half_a_file` |
@@ -2142,8 +2190,8 @@ All in `sync_crash.rs`, each at a named kill point:
 
 ## 15. Judgments made here, to confirm
 
-1. The offline-copies policy caps members only. Owners and admins may
-   always keep a "Read and edit" copy (5.1).
+1. The offline-copies policy covers owners and admins too, not only
+   members (5.1).
 2. The copy carries a person's `role` and `disabled`, but not their email
    (5.2).
 3. A cursor's `event_id` can name an event the device cannot read, and so
@@ -2169,4 +2217,13 @@ All in `sync_crash.rs`, each at a named kill point:
     - `ai::mcp::CrewlineMcp::copy` (11)
     - the server guard passing `/api/sync/v1/` through, and the admin CLI
       (1)
-    - `import_desktop` keeping the `import_link` row (10.1)
+    - `import_desktop` keeping the `import_link` row (10.1): it imports
+      into the existing file on `feat/moves` `debf82a`
+    - `schedule::service::move_tasks(w, ids, days)`, taken out of ai's
+      `move_tasks` tool so the command and the tool share it (12.1)
+11. The hello's byte layout in 1.1 is written here, not taken from L1;
+    L1's, when it lands, wins.
+12. Step 10 is taken to be L1's, so sync's steps are 11 and 12.
+13. Provisional keys use negative placeholder numbers in the working copy
+    rather than a nullable column, so the replica keeps the workspace's
+    `task` table and its search triggers (7.4, 12.8).
