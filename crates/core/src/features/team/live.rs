@@ -14,7 +14,7 @@
 
 use std::convert::Infallible;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Weak};
+use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
 use axum::extract::State;
@@ -32,6 +32,8 @@ use crate::error::Result;
 
 /// How often the pump looks at `data_version`.
 const POLL: Duration = Duration::from_millis(200);
+/// How long the pump waits after an error before it reads again.
+const RETRY: Duration = Duration::from_secs(2);
 /// How often reminders (due tomorrow, overdue) are checked.
 const REMINDERS: Duration = Duration::from_secs(600);
 /// The most events one reconnect replays; past that the window reloads.
@@ -61,26 +63,46 @@ pub enum Msg {
 pub struct Hub {
     tx: broadcast::Sender<Msg>,
     running: AtomicBool,
+    /// Held while a window reads the head and, the first time, starts the
+    /// pump from it: the pump then never starts past a head a window was
+    /// given, so no event between the two is lost.
+    start: Mutex<()>,
 }
 
 impl Default for Hub {
     fn default() -> Self {
         let (tx, _) = broadcast::channel(1024);
-        Hub { tx, running: AtomicBool::new(false) }
+        Hub { tx, running: AtomicBool::new(false), start: Mutex::new(()) }
     }
 }
 
+/// Where the pump has read the log to: a seq, the event id there, and the
+/// file's epoch.
+#[derive(Clone, Debug)]
+struct Cursor {
+    seq: i64,
+    id: String,
+    epoch: String,
+}
+
 impl Hub {
-    /// Starts the pump once per process, on the first window that listens.
-    pub fn ensure_running(&self, app: &Arc<App>) {
-        if self.running.swap(true, Ordering::SeqCst) {
-            return;
+    /// Reads the head with `c` and, on the first call in this process,
+    /// starts the pump from that head. Returns the head (seq, event id) and
+    /// the epoch. The caller subscribes before calling, so it receives every
+    /// event after the head it is given.
+    fn head_and_start(&self, app: &Arc<App>, c: &Connection) -> Result<(i64, String, String)> {
+        let _held = self.start.lock().unwrap_or_else(|e| e.into_inner());
+        let (seq, id) = head(c)?;
+        let ep = epoch(c);
+        if !self.running.swap(true, Ordering::SeqCst) {
+            let weak = Arc::downgrade(app);
+            let from = Cursor { seq, id: id.clone(), epoch: ep.clone() };
+            let started = std::thread::Builder::new().name("crewline-live".into()).spawn(move || pump(weak, from));
+            if started.is_err() {
+                self.running.store(false, Ordering::SeqCst);
+            }
         }
-        let weak = Arc::downgrade(app);
-        let started = std::thread::Builder::new().name("crewline-live".into()).spawn(move || pump(weak));
-        if started.is_err() {
-            self.running.store(false, Ordering::SeqCst);
-        }
+        Ok((seq, id, ep))
     }
 
     pub fn subscribe(&self) -> broadcast::Receiver<Msg> {
@@ -129,38 +151,51 @@ fn sse_id(epoch: &str, c: &Change) -> String {
 }
 
 struct Pump {
-    /// The store this state reads, to notice a swapped file. A Weak keeps
-    /// the allocation, so the comparison can't be fooled by a reused address.
-    store: Weak<crate::db::Store>,
-    conn: Connection,
+    /// The store the cursor belongs to, to notice a swapped file. A Weak
+    /// keeps the allocation, so the comparison can't be fooled by a reused
+    /// address. None until the first look.
+    store: Option<Weak<crate::db::Store>>,
+    /// The pump's own read connection; dropped after an error and opened
+    /// again, keeping the cursor, so no event is skipped.
+    conn: Option<Connection>,
     data_version: i64,
-    cursor: i64,
-    cursor_id: String,
-    epoch: String,
+    at: Cursor,
 }
 
 /// One look at the file; broadcasts what is new.
-fn step(app: &App, state: &mut Option<Pump>, tx: &broadcast::Sender<Msg>, remind: bool) -> Result<()> {
+fn step(app: &App, p: &mut Pump, tx: &broadcast::Sender<Msg>, remind: bool) -> Result<()> {
     let Some(svc) = app.service() else {
-        *state = None;
+        // Recovery: nothing to read until a restore brings a file back.
+        p.conn = None;
         return Ok(());
     };
     let store = svc.store_arc();
-    if state.as_ref().is_some_and(|p| !std::ptr::eq(p.store.as_ptr(), Arc::as_ptr(&store))) {
-        // The file was swapped under us: a restore.
-        *state = None;
-        let _ = tx.send(Msg::Reload("The workspace was restored from a backup".into()));
+    let mut swapped = false;
+    match &p.store {
+        Some(w) if std::ptr::eq(w.as_ptr(), Arc::as_ptr(&store)) => {}
+        Some(_) => swapped = true,
+        None => {}
     }
-    if state.is_none() {
+    if swapped || p.store.is_none() {
+        p.store = Some(Arc::downgrade(&store));
+    }
+    if swapped {
+        p.conn = None;
+    }
+    if p.conn.is_none() {
         let conn = crate::db::connect(svc.store().path())?;
         conn.pragma_update(None, "query_only", "ON")?;
-        let (seq, id) = head(&conn)?;
-        let ep = epoch(&conn);
-        *state =
-            Some(Pump { store: Arc::downgrade(&store), conn, data_version: -1, cursor: seq, cursor_id: id, epoch: ep });
+        p.conn = Some(conn);
+        p.data_version = -1;
     }
-    let p = state.as_mut().expect("pump state");
-    let dv: i64 = p.conn.query_row("PRAGMA data_version", [], |r| r.get(0))?;
+    let conn = p.conn.as_ref().expect("pump connection");
+    if swapped {
+        // The file was swapped under us (a restore): start at its end.
+        let (seq, id) = head(conn)?;
+        p.at = Cursor { seq, id, epoch: epoch(conn) };
+        let _ = tx.send(Msg::Reload("The workspace was restored from a backup".into()));
+    }
+    let dv: i64 = conn.query_row("PRAGMA data_version", [], |r| r.get(0))?;
     let changed = dv != p.data_version;
     if remind || changed {
         // A new due date, or a new day, can make a reminder due.
@@ -172,28 +207,26 @@ fn step(app: &App, state: &mut Option<Pump>, tx: &broadcast::Sender<Msg>, remind
     // Our own writes (notifications) move data_version too; read it again so
     // they don't cause another pass.
     notify::process(svc.store())?;
-    p.data_version = p.conn.query_row("PRAGMA data_version", [], |r| r.get(0))?;
-    let ep = epoch(&p.conn);
-    if p.cursor > 0 {
+    p.data_version = conn.query_row("PRAGMA data_version", [], |r| r.get(0))?;
+    let ep = epoch(conn);
+    if p.at.seq > 0 {
         let there: Option<String> =
-            p.conn.query_row("SELECT id FROM activity_event WHERE seq = ?1", [p.cursor], |r| r.get(0)).optional()?;
-        if there.as_deref() != Some(p.cursor_id.as_str()) || ep != p.epoch {
-            let (seq, id) = head(&p.conn)?;
-            p.cursor = seq;
-            p.cursor_id = id;
-            p.epoch = ep;
+            conn.query_row("SELECT id FROM activity_event WHERE seq = ?1", [p.at.seq], |r| r.get(0)).optional()?;
+        if there.as_deref() != Some(p.at.id.as_str()) || ep != p.at.epoch {
+            let (seq, id) = head(conn)?;
+            p.at = Cursor { seq, id, epoch: ep };
             let _ = tx.send(Msg::Reload("The workspace's history changed (a restore)".into()));
             return Ok(());
         }
     }
     loop {
-        let batch = changes_after(&p.conn, p.cursor, 500)?;
+        let batch = changes_after(conn, p.at.seq, 500)?;
         let Some(last) = batch.last() else { break };
-        p.cursor = last.seq;
-        p.cursor_id = last.id.clone();
+        p.at.seq = last.seq;
+        p.at.id = last.id.clone();
         let full = batch.len() == 500;
         for c in batch {
-            let _ = tx.send(Msg::Change(sse_id(&p.epoch, &c), c));
+            let _ = tx.send(Msg::Change(sse_id(&p.at.epoch, &c), c));
         }
         if !full {
             break;
@@ -202,8 +235,8 @@ fn step(app: &App, state: &mut Option<Pump>, tx: &broadcast::Sender<Msg>, remind
     Ok(())
 }
 
-fn pump(weak: Weak<App>) {
-    let mut state: Option<Pump> = None;
+fn pump(weak: Weak<App>, from: Cursor) {
+    let mut p = Pump { store: None, conn: None, data_version: -1, at: from };
     let mut last_reminder: Option<Instant> = None;
     loop {
         let Some(app) = weak.upgrade() else { return };
@@ -212,12 +245,17 @@ fn pump(weak: Weak<App>) {
             last_reminder = Some(Instant::now());
         }
         let tx = app.slices.team.live.tx.clone();
-        if let Err(e) = step(&app, &mut state, &tx, remind) {
-            eprintln!("crewline: live updates: {e}");
-            state = None;
-        }
+        let failed = match step(&app, &mut p, &tx, remind) {
+            Ok(()) => false,
+            Err(e) => {
+                eprintln!("crewline: live updates: {e}");
+                // Read again on a fresh connection, from the same cursor.
+                p.conn = None;
+                true
+            }
+        };
         drop(app);
-        std::thread::sleep(POLL);
+        std::thread::sleep(if failed { RETRY } else { POLL });
     }
 }
 
@@ -231,16 +269,17 @@ pub async fn stream(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<R
     use tokio::sync::broadcast::error::RecvError;
 
     let svc = service(&app)?;
-    app.slices.team.live.ensure_running(&app);
+    // Subscribe first, then read the head: every event after that head is
+    // then either replayed below or received here.
     let rx = app.slices.team.live.subscribe();
     let last = headers.get("last-event-id").and_then(|v| v.to_str().ok()).map(str::to_string);
 
     // What to send first: a replay of what was missed, or a hello at the
     // head, or a reload when the window's id belongs to another history.
+    let app2 = app.clone();
     let (first, from_seq) = blocking(move || {
         svc.store().read(|c| {
-            let ep = epoch(c);
-            let (hseq, hid) = head(c)?;
+            let (hseq, hid, ep) = app2.slices.team.live.head_and_start(&app2, c)?;
             let hello = || {
                 SseEvent::default()
                     .event("hello")
