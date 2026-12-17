@@ -33,23 +33,54 @@
 //! - A repeat import of the same projects skips events whose original id is
 //!   already here, and brings rows up to date field by field, keeping any
 //!   field someone changed here since the last import (reported as a
-//!   conflict).
+//!   conflict). Importing again after an undo brings the rows back.
+//! - The import is an ordinary batch: the instance row, its id and epoch are
+//!   never touched (D17). A bundle exported from this workspace is refused.
+//! - The command's `Outcome.events` lists the copied events as well as its
+//!   own; tell them apart by `origin_event_id` (set only on copies). The
+//!   completeness rule holds for the command's own events.
 //!
 //! Hooks for the integration wave (nothing here is mounted yet):
 //! - Routes: [`routes`] is empty and not merged into `features::routes()`.
 //!   Suggested paths, all taking `CurrentActor`: `POST /api/imports/preview`
-//!   and `POST /api/imports` (a bundle upload plus [`service::ImportChoices`]),
+//!   and `POST /api/imports` (a bundle upload plus [`service::ImportChoices`];
+//!   raise axum's 2 MB body limit to [`bundle::MAX_BUNDLE_BYTES`] there, and
+//!   open the upload with [`bundle::open`] off the async runtime),
 //!   `POST /api/imports/{id}/undo` (`{"confirm": bool}`),
 //!   `GET /api/imports/people/pending` and
 //!   `POST /api/imports/people/{id}` (`{"accept": bool}`), and
-//!   `POST /api/projects/export` (project ids, answers the bundle file).
+//!   `POST /api/imports/export` (project ids or keys; answers the bundle
+//!   file). History and Activity: serve [`history::task_history`] and
+//!   [`history::project_activity`] (or call [`history::attach`] on the
+//!   team slice's own event lists).
+//! - CLI: `crewline export-projects <KEY>... --out FILE` and
+//!   `crewline import-projects FILE [--yes]` for headless servers, calling
+//!   [`service::export::export_projects`] and [`bundle::open`] then
+//!   [`service::import`] as the server admin.
 //! - Who may import or export: the server slice's role check, once it lands.
-//! - `features::team::revert`: when the event belongs to an import batch
-//!   ([`service::import_batch_of`]) and `batch` is true, call
-//!   [`service::undo_import`] instead. Imported events revert like native
-//!   ones through their `changes`.
+//!   The engine checks only that the member answering a match is that
+//!   member.
+//! - Memberships: the bundle carries none. On a server, add the importer to
+//!   each imported project (the team slice's membership write) in the same
+//!   command as [`service::import`], so the project is visible to them.
+//! - `features::team::revert`: imported events revert like native ones
+//!   through their `changes`; [`service::revert_imported_event`] refuses
+//!   events that were not imported or whose import was undone, then calls
+//!   it. When the event's batch is an import ([`service::import_batch_of`])
+//!   and `batch` is true, call [`service::undo_import`] instead.
+//! - Credentials: the bundle never holds them, and the importer reads only
+//!   allow-listed tables and columns (people: name, colour, timezone, email,
+//!   deleted_at), dropping every event outside [`bundle::HISTORY_TYPES`].
+//!   When the server slice adds credential tables in `0004_server.sql`,
+//!   nothing here needs to change; keep them out of `bundle::read`.
 //! - `0005_moves.sql` adds `imported_at` and `import_batch_id`: delete the two
-//!   ALTERs (and a clashing index) from `0013_merge_import.sql`.
+//!   ALTERs (and the `activity_event_import` index if 0005 has one on the
+//!   same column) from `0013_merge_import.sql`. Steps 10 to 12 here are
+//!   placeholders. `tests/log_shape.rs` added a column named `imported_at`
+//!   in its VACUUM test; on this branch it adds `shape_probe` instead.
+//! - Offline copies (sync slice): imported rows are ordinary rows, and the
+//!   import's `imported` events are ordinary events. The copied events keep
+//!   their source times; the sync feed sends them by `seq` like any other.
 
 pub mod bundle;
 pub mod history;

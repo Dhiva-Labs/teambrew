@@ -219,7 +219,7 @@ fn described(c: &Connection, seqs: &[i64]) -> (Diff, BTreeSet<String>) {
     for seq in seqs {
         let (et, eid, changes, batch, origin): (String, String, String, String, Option<String>) = c
             .query_row(
-                "SELECT entity_type, entity_id, changes, batch_id || ' ' || at, origin_event_id FROM activity_event WHERE seq = ?1",
+                "SELECT entity_type, entity_id, changes, coalesce(batch_id, '') || ' ' || at, origin_event_id FROM activity_event WHERE seq = ?1",
                 [seq],
                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
             )

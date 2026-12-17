@@ -491,3 +491,86 @@ fn the_importer_chooses_keys_and_emails() {
     let t = tgt.svc.store().read(|c| crewline_core::service::query::task(c, "SITE-1")).unwrap();
     assert_eq!(t.id, s.task);
 }
+
+#[test]
+fn a_server_exports_and_a_copy_does_not() {
+    let s = small();
+    let tmp = tempfile::tempdir().unwrap();
+    let out = tmp.path().join("x.bundle");
+    let req = ExportRequest { projects: vec!["WEB".into()], exported_by: None };
+    let set_mode = |mode: &str| {
+        Connection::open(s.ws.path()).unwrap().execute("UPDATE instance SET mode = ?1", [mode]).unwrap();
+    };
+    // A desktop host's hosted file and a team server are both server mode.
+    set_mode("server");
+    let r = s.ws.svc.store().read(|c| export_projects(c, &req, &out)).unwrap();
+    assert_eq!(r.manifest.source.mode, "server");
+    let b = bundle::open(&out, tmp.path()).unwrap();
+    let tgt = common::workspace();
+    import(&tgt, &b);
+    // Copies are never a source (plan, section 10).
+    set_mode("replica");
+    fs::remove_file(&out).unwrap();
+    let e = s.ws.svc.store().read(|c| export_projects(c, &req, &out)).unwrap_err();
+    assert!(matches!(&e, Error::Refused(m) if m.contains("replica")), "{e}");
+    assert!(!out.exists());
+}
+
+#[test]
+fn an_older_bundle_is_upgraded_on_the_way_in() {
+    // A bundle written by a Crewline at schema 3, before the log had
+    // origin_event_id.
+    let tmp = tempfile::tempdir().unwrap();
+    let db = tmp.path().join("bundle.db");
+    let t = at(1, 9);
+    let inst = crewline_core::clock::new_id();
+    {
+        let mut c = Connection::open(&db).unwrap();
+        migrate::apply(&mut c, 3).unwrap();
+        c.execute(
+            "INSERT INTO instance (mode, instance_id, created_at, created_by_version) VALUES ('bundle', ?1, ?2, '0.0.1')",
+            [&inst, &t],
+        )
+        .unwrap();
+        c.execute_batch(&format!(
+            "INSERT INTO workspace VALUES ('w1', 'Old desk', 'UTC', '1,2,3,4,5', '{t}', '{t}');
+             INSERT INTO user (id, workspace_id, name, colour, role, can_sign_in, created_at, updated_at)
+               VALUES ('u1', 'w1', 'Old Owner', '#CFE0D8', 'member', 0, '{t}', '{t}');
+             INSERT INTO project (id, workspace_id, key, name, colour, status, lead_id, description, statuses,
+                                  next_task_number, sort_key, created_at, updated_at)
+               VALUES ('p1', 'w1', 'OLD', 'Old project', '#3A63C9', 'active', 'u1', '', '{statuses}', 2, 'V', '{t}', '{t}');
+             INSERT INTO task (id, workspace_id, project_id, number, title, status, sort_key, created_at, updated_at)
+               VALUES ('t1', 'w1', 'p1', 1, 'Old task', 'planned', 'V', '{t}', '{t}');
+             INSERT INTO activity_event (id, workspace_id, project_id, at, actor_id, via, entity_type, entity_id, action, changes)
+               VALUES ('e1', 'w1', 'p1', '{t}', 'u1', 'app', 'project', 'p1', 'created', '[]'),
+                      ('e2', 'w1', 'p1', '{t}', 'u1', 'app', 'task', 't1', 'created',
+                       '[{{\"field\":\"title\",\"old\":null,\"new\":\"Old task\"}}]');",
+            statuses = project::default_statuses()
+        ))
+        .unwrap();
+    }
+    let manifest = json!({
+        "format": 1, "kind": bundle::KIND, "created_at": t, "crewline_version": "0.0.1", "schema": 3,
+        "source": {"instance_id": inst, "mode": "desktop", "workspace_name": "Old desk"},
+        "exported_by": null,
+        "projects": [{"id": "p1", "key": "OLD", "name": "Old project", "tasks": 1}],
+        "events": 2,
+    });
+    let file = tmp.path().join("old.bundle");
+    pack(
+        &file,
+        vec![
+            Entry::File("manifest.json", serde_json::to_vec(&manifest).unwrap()),
+            Entry::File("bundle.db", fs::read(&db).unwrap()),
+        ],
+    );
+    let b = bundle::open(&file, tmp.path()).unwrap();
+    assert_eq!((b.projects.len(), b.tasks.len(), b.events.len()), (1, 1, 2));
+    let tgt = common::workspace();
+    let r = import(&tgt, &b);
+    assert_eq!(r.events_imported, 2);
+    let task = tgt.svc.store().read(|c| crewline_core::service::query::task(c, "OLD-1")).unwrap();
+    assert_eq!(task.title, "Old task");
+    // The file given was left as it was.
+    assert_eq!(migrate::user_version(&Connection::open(&db).unwrap()).unwrap(), 3);
+}
