@@ -18,12 +18,12 @@ function Route({ title, children, action, later }: {
 }) {
   const id = `route-${title.toLowerCase().replace(/[^a-z]+/g, '-')}`;
   return (
-    <section className={`route${later ? ' later' : ''}`} aria-labelledby={id}>
-      <div className="route-head">
+    <section className={`mv-route${later ? ' later' : ''}`} aria-labelledby={id}>
+      <div className="mv-route-head">
         <h3 id={id}>{title}</h3>
         {later && <span className="chip-later">Comes later</span>}
       </div>
-      <ul className="consequences">{children}</ul>
+      <ul className="mv-consequences">{children}</ul>
       {action && <div className="row">{action}</div>}
     </section>
   );
@@ -117,11 +117,11 @@ function MoveScreen({ status, onDone, onCancel }: {
       </p>
       <fieldset className="field">
         <legend>Before you write the file</legend>
-        <label className="check">
+        <label className="mv-check">
           <input type="checkbox" required checked={version} onChange={(e) => setVersion(e.target.checked)} />
           The server runs Crewline {status.version} or newer.
         </label>
-        <label className="check">
+        <label className="mv-check">
           <input type="checkbox" required checked={empty} onChange={(e) => setEmpty(e.target.checked)} />
           The server has no workspace yet: it is a fresh install, still at its setup page.
         </label>
@@ -130,7 +130,7 @@ function MoveScreen({ status, onDone, onCancel }: {
         <span>The server’s address (optional)</span>
         <input value={address} onChange={(e) => setAddress(e.target.value)} placeholder="plan.example.com"
           spellCheck={false} autoCapitalize="off" aria-describedby="addr-hint" />
-        <span className="muted small" id="addr-hint">
+        <span className="muted small mv-hint" id="addr-hint">
           Leave it blank if the server is not set up yet. This computer names it in the notice it shows after the move.
         </span>
       </label>
@@ -172,7 +172,7 @@ function MoveScreen({ status, onDone, onCancel }: {
 
 function Written({ r }: { r: ExportReport }) {
   return (
-    <section className="panel form written" aria-labelledby="h-written" aria-live="polite">
+    <section className="panel form mv-written" aria-labelledby="h-written" aria-live="polite">
       <h2 id="h-written">The workspace file is ready</h2>
       <dl className="facts">
         <dt>File</dt><dd className="mono">{r.path}</dd>
@@ -234,7 +234,7 @@ export function WherePage() {
       )}
 
       {status.desktop && changing && !moving && (
-        <section className="panel form chooser" aria-labelledby="h-change">
+        <section className="panel form mv-chooser" aria-labelledby="h-change">
           <div className="row">
             <h2 id="h-change" className="grow">Change where this workspace lives</h2>
             <button type="button" className="btn small" onClick={() => setChanging(false)}>Close</button>

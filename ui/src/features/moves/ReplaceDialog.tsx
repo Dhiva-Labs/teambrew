@@ -102,12 +102,12 @@ export function ReplaceDialog({ open, onClose, mode, hasWorkspace, locked }: {
           {archives === null && !error && <p className="muted small">Looking for backups…</p>}
           {archives && archives.length === 0 && <p className="muted small">No backups or exported files yet.</p>}
           {archives && archives.length > 0 && (
-            <ul className="archive-list">
+            <ul className="mv-archive-list">
               {archives.map((a) => (
                 <li key={a.name}>
-                  <button type="button" className={`archive${picked?.file_name === a.name ? ' on' : ''}`}
+                  <button type="button" className={`mv-archive${picked?.file_name === a.name ? ' on' : ''}`}
                     aria-pressed={picked?.file_name === a.name} onClick={() => pickArchive(a.name)} disabled={busy}>
-                    <span className="archive-when">{when(a.taken_at)}</span>
+                    <span className="mv-archive-when">{when(a.taken_at)}</span>
                     <span className="muted small">{KIND[a.kind]} · {kb(a.bytes)}</span>
                   </button>
                 </li>
@@ -131,7 +131,7 @@ export function ReplaceDialog({ open, onClose, mode, hasWorkspace, locked }: {
         {mode === 'replace' && (
           <section aria-labelledby="h-new-ws">
             <h3 id="h-new-ws">A new workspace</h3>
-            <label className="check">
+            <label className="mv-check">
               <input type="radio" name="replace-new" checked={fresh} onChange={() => { setPicked(null); setFresh(true); }} />
               Start again with a new, empty workspace on this computer
             </label>
@@ -139,7 +139,7 @@ export function ReplaceDialog({ open, onClose, mode, hasWorkspace, locked }: {
         )}
 
         {picked && (
-          <div className="picked" role="status">
+          <div className="mv-picked" role="status">
             <strong>{picked.workspace_name ?? 'A workspace'}</strong>
             <span className="muted small">
               {picked.written_at ? `Written ${when(picked.written_at)}` : picked.file_name} · {picked.events} changes in its history
@@ -149,14 +149,14 @@ export function ReplaceDialog({ open, onClose, mode, hasWorkspace, locked }: {
         {picked?.fork_warning && (
           <div className="fork-warning" role="alert">
             <p>{picked.fork_warning}</p>
-            <label className="check">
+            <label className="mv-check">
               <input type="checkbox" checked={fork} onChange={(e) => setFork(e.target.checked)} />
               Open it here as a separate copy
             </label>
           </div>
         )}
         {(picked || fresh) && needsConfirm && (
-          <label className="check">
+          <label className="mv-check">
             <input type="checkbox" checked={confirm} onChange={(e) => setConfirm(e.target.checked)} />
             Keep the workspace on this computer as a backup archive, and replace it
           </label>

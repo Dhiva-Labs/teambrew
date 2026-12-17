@@ -85,11 +85,11 @@ export function FirstLaunchPage() {
   return (
     <div className="welcome">
       <header className="welcome-head">
-        <div className="brand">
-          <span className="brand-mark" aria-hidden="true">
+        <div className="mv-brand">
+          <span className="mv-brand-mark" aria-hidden="true">
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round"><path d="M4 6h9M8 12h12M4 18h7" /></svg>
           </span>
-          <span className="brand-name">Crewline</span>
+          <span className="mv-brand-name">Crewline</span>
         </div>
         <h1>Welcome to Crewline</h1>
         <h2 className="welcome-question">How will you use Crewline?</h2>
@@ -131,11 +131,11 @@ export function FirstLaunchPage() {
               </p>
               <fieldset className="field start-choice">
                 <legend>Start with</legend>
-                <label className="check">
+                <label className="mv-check">
                   <input type="radio" name="start" checked={!sample} onChange={() => setSample(false)} />
                   An empty workspace
                 </label>
-                <label className="check">
+                <label className="mv-check">
                   <input type="radio" name="start" checked={sample} onChange={() => setSample(true)} />
                   A sample project: a website relaunch with dates, people and a few finished tasks
                 </label>
@@ -157,13 +157,13 @@ export function FirstLaunchPage() {
           <p className="muted">One machine on the local network holds the workspace, and teammates sign in to it.</p>
           <KeptOn where="Asha’s laptop" />
           <div className="place-actions">
-            <button type="button" className="choice" disabled aria-describedby="share-later">
-              <span className="choice-title">Share from this computer</span>
-              <span className="choice-line" id="share-later">Comes in a later version of Crewline. Start just on this computer for now; nothing is lost.</span>
+            <button type="button" className="mv-choice" disabled aria-describedby="share-later">
+              <span className="mv-choice-title">Share from this computer</span>
+              <span className="mv-choice-line" id="share-later">Comes in a later version of Crewline. Start just on this computer for now; nothing is lost.</span>
             </button>
-            <button type="button" className="choice" onClick={() => setJoin('network')}>
-              <span className="choice-title">Join a team on this network</span>
-              <span className="choice-line">Paste the invite link, or type the address of the computer that shares the team.</span>
+            <button type="button" className="mv-choice" onClick={() => setJoin('network')}>
+              <span className="mv-choice-title">Join a team on this network</span>
+              <span className="mv-choice-line">Paste the invite link, or type the address of the computer that shares the team.</span>
             </button>
           </div>
           <Facts rows={[
@@ -178,13 +178,13 @@ export function FirstLaunchPage() {
           <p className="muted">Self-hosted by one admin on a VPS, home server or NAS. Always on, for members away from the office.</p>
           <KeptOn where="plan.example.com" mono />
           <div className="place-actions">
-            <button type="button" className="choice" onClick={() => setJoin('server')}>
-              <span className="choice-title">Join a team server</span>
-              <span className="choice-line">Open your invite link, or type the server’s address and sign in.</span>
+            <button type="button" className="mv-choice" onClick={() => setJoin('server')}>
+              <span className="mv-choice-title">Join a team server</span>
+              <span className="mv-choice-line">Open your invite link, or type the server’s address and sign in.</span>
             </button>
-            <button type="button" className="choice" onClick={setUpServerLater} disabled={hasWorkspace}>
-              <span className="choice-title">I’ll set up a server</span>
-              <span className="choice-line">Starts a workspace on this computer that can move to your server later.</span>
+            <button type="button" className="mv-choice" onClick={setUpServerLater} disabled={hasWorkspace}>
+              <span className="mv-choice-title">I’ll set up a server</span>
+              <span className="mv-choice-line">Starts a workspace on this computer that can move to your server later.</span>
             </button>
           </div>
           <Facts rows={[
