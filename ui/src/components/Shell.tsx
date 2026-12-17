@@ -1,4 +1,4 @@
-import { WhereItLives } from '../features/moves';
+import { MovedBanner, TeamsGroup, WhereItLives } from '../features/moves';
 import { NotificationsBell } from '../features/team';
 import { useStore } from '../store';
 import { linkProps, type Route } from '../router';
@@ -54,6 +54,7 @@ export function Shell({ route, children, onNewProject, onNewTask, onShortcuts }:
             New project
           </button>
         </div>
+        <TeamsGroup />
         <div className="group bottom">
           <a {...linkProps('/audit')} className="nav-item" aria-current={route.name === 'audit' ? 'page' : undefined}>
             <Icon d={icons.log} />
@@ -90,6 +91,7 @@ export function Shell({ route, children, onNewProject, onNewTask, onShortcuts }:
             </span>
           )}
         </div>
+        <MovedBanner />
         {app?.storage_warning && <div className="banner warn" role="status">{app.storage_warning}</div>}
         {error && (
           <div className="banner error" role="alert">

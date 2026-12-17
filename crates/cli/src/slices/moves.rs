@@ -82,16 +82,20 @@ pub fn run(cmd: Cmd) -> anyhow::Result<ExitCode> {
                 Ok(lock) => {
                     let r = moves::import_desktop_as(&lock, &file, &moves::cli_actor())?;
                     println!(
-                        "Imported \"{}\": {} people, {} projects, {} tasks and {} events, each marked as imported.",
-                        r.workspace_name, r.people, r.projects, r.tasks, r.events
+                        "Imported \"{}\": {}, {}, {} and {}, each marked as imported.",
+                        r.workspace_name,
+                        count(r.people, "person", "people"),
+                        count(r.projects, "project", "projects"),
+                        count(r.tasks, "task", "tasks"),
+                        count(r.events, "event", "events"),
                     );
                     if let Some(name) = r.owner_name {
                         println!("{name} is the owner. Open the setup link to set their email and password.");
                     }
                     if !r.people_without_sign_in.is_empty() {
                         println!(
-                            "{} people without sign-in become pending invites; none are sent until you choose to.",
-                            r.people_without_sign_in.len()
+                            "{} without sign-in become pending invites; none are sent until you choose to.",
+                            count(r.people_without_sign_in.len(), "person", "people")
                         );
                     }
                     Ok(ExitCode::SUCCESS)
@@ -109,4 +113,8 @@ pub fn run(cmd: Cmd) -> anyhow::Result<ExitCode> {
             }
         }
     }
+}
+
+fn count(n: usize, one: &str, many: &str) -> String {
+    format!("{n} {}", if n == 1 { one } else { many })
 }
