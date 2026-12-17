@@ -168,6 +168,13 @@ impl TeamCopy {
         self.working.recover(&self.outbox, &self.hooks, &self.device, false)
     }
 
+    /// After S1's pull: with commands pending, a pull that changed anything
+    /// rebuilds the working copy (12.4); with none, it goes.
+    pub fn after_pull(&self, changed: bool) -> Result<()> {
+        let pending = !self.outbox.is_empty()?;
+        self.working.recover(&self.outbox, &self.hooks, &self.device, changed && pending)
+    }
+
     fn check_level(&self) -> Result<()> {
         if self.level() != "read_edit" {
             return Err(Error::Refused(format!("{}'s admin allows read-only copies", self.team)));

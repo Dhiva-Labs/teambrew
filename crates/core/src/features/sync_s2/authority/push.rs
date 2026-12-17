@@ -553,7 +553,12 @@ pub(crate) fn reason(cmd: &Command, kind: HoldKind, items: &[HoldItem], preview:
                     keys.join(", ")
                 );
             }
-            let Some(i) = items.iter().find(|i| i.field != "deleted_at").or(items.first()) else {
+            let Some(i) = items
+                .iter()
+                .find(|i| i.field == "planned_start")
+                .or_else(|| items.iter().find(|i| i.field != "deleted_at"))
+                .or(items.first())
+            else {
                 return "This changed while you were offline.".into();
             };
             if i.field == "planned_start" || i.field == "planned_end" {
