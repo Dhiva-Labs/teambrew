@@ -47,6 +47,14 @@ pub struct LocalRun {
     pub preview: Option<Preview>,
 }
 
+/// What a local command runs with.
+#[derive(Clone, Copy)]
+pub struct Env<'a> {
+    pub outbox: &'a Outbox,
+    pub hooks: &'a Hooks,
+    pub device: &'a DeviceIdentity,
+}
+
 pub struct Working {
     paths: Paths,
     svc: Mutex<Option<Arc<Service>>>,
@@ -238,14 +246,13 @@ impl Working {
     /// command fails, nothing is queued and the error goes back to the form.
     pub(super) fn run_local(
         &self,
-        outbox: &Outbox,
-        hooks: &Hooks,
-        device: &DeviceIdentity,
+        env: &Env<'_>,
         confirmed: &Connection,
         client_op_id: &str,
         mut cmd: Command,
         keep_base: bool,
     ) -> Result<LocalRun> {
+        let Env { outbox, hooks, device } = *env;
         let svc = self.ensure(outbox, hooks, device)?;
         let meta = meta_for(client_op_id, device, cmd.client_at.clone());
         let out = svc.sync_command(&actor(device), &meta, |w| {

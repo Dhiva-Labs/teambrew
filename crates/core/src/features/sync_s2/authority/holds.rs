@@ -233,7 +233,18 @@ impl Authority {
             .svc
             .sync_command(&actor, &SyncMeta::default(), |w| dry_run(w, &hooks, &plan))
             .map_err(|e| SyncError::new(409, "conflict", e.to_string()))?;
-        let changed = hold.preview.as_ref().is_some_and(|p| p.preview_hash != preview.preview_hash);
+        // What the person saw: the hold's preview, less the conflicting
+        // tasks when they chose the ones without conflicts.
+        let seen = hold.preview.as_ref().map(|p| {
+            if how == Resolution::ApplyWithoutConflicts {
+                let conflicting: Vec<String> = hold.items.iter().map(|i| i.entity.clone()).collect();
+                let moves = p.moves.iter().filter(|m| !conflicting.contains(&format!("task:{}", m.task_id))).cloned();
+                Preview::of(moves.collect()).preview_hash
+            } else {
+                p.preview_hash.clone()
+            }
+        });
+        let changed = seen.is_some_and(|h| h != preview.preview_hash);
         if (changed || preview.count > CONFIRM_ABOVE) && req.confirm.as_deref() != Some(preview.preview_hash.as_str()) {
             return Err(SyncError::needs_confirmation(
                 serde_json::to_value(&preview).unwrap_or(Value::Null),

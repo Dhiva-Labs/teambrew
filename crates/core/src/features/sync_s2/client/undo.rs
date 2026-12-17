@@ -88,10 +88,18 @@ pub fn events_by_id(c: &Connection, ids: &[String]) -> Result<Vec<Ev>> {
 /// authority's to give, and the list place moves freely.
 const NOT_GUARDED: &[&str] = &["number", "sort_key"];
 
-/// The inverse of a batch (12.10's table): the steps, newest event first,
-/// and the base (each field at the value the batch left). Also names what
-/// Ctrl+Z leaves alone (comments, baselines).
-pub fn inverse(events: &[Ev]) -> (Vec<Step>, BTreeMap<String, Map<String, Value>>, Vec<String>) {
+/// The inverse of a batch (12.10's table).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Inverse {
+    /// Newest event first.
+    pub steps: Vec<Step>,
+    /// Each field at the value the batch left.
+    pub base: BTreeMap<String, Map<String, Value>>,
+    /// What Ctrl+Z leaves alone (comments, baselines).
+    pub skipped: Vec<String>,
+}
+
+pub fn inverse(events: &[Ev]) -> Inverse {
     let mut base: BTreeMap<String, Map<String, Value>> = BTreeMap::new();
     let mut steps = Vec::new();
     let mut skipped = Vec::new();
@@ -149,5 +157,5 @@ pub fn inverse(events: &[Ev]) -> (Vec<Step>, BTreeMap<String, Map<String, Value>
         }
     }
     skipped.dedup();
-    (steps, base, skipped)
+    Inverse { steps, base, skipped }
 }

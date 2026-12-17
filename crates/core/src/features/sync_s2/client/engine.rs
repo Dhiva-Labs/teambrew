@@ -200,6 +200,11 @@ impl TeamCopy {
         cmd.client_at = Some(clock::now());
         if self.reachable() && self.outbox.is_empty()? && !self.working.exists() {
             if let Some(done) = self.submit_online(&op, &mut cmd, keep_base)? {
+                if let Submitted::Applied { events, .. } = &done {
+                    let mut undo = lock(&self.undo);
+                    undo.push(&op);
+                    undo.applied(&op, events);
+                }
                 return Ok(done);
             }
             // No answer: the row is queued, and the offline path shows it.
@@ -208,7 +213,8 @@ impl TeamCopy {
             return Ok(Submitted::Queued { client_op_id: op });
         }
         let confirmed = self.confirmed_conn()?;
-        self.working.run_local(&self.outbox, &self.hooks, &self.device, &confirmed, &op, cmd, keep_base)?;
+        let env = super::working::Env { outbox: &self.outbox, hooks: &self.hooks, device: &self.device };
+        self.working.run_local(&env, &confirmed, &op, cmd, keep_base)?;
         lock(&self.undo).push(&op);
         if self.reachable() {
             // A backlog: send it now, in order.
@@ -254,7 +260,6 @@ impl TeamCopy {
                 match r.status {
                     Status::Applied => {
                         self.outbox.remove(op)?;
-                        lock(&self.undo).applied(op, &r.events);
                         self.pull_quietly();
                         Ok(Some(Submitted::Applied { client_op_id: op.into(), events: r.events, keys: r.keys }))
                     }
@@ -458,7 +463,7 @@ impl TeamCopy {
     pub fn undo(&self) -> Result<Submitted> {
         let entry = lock(&self.undo).pop().ok_or_else(|| Error::Refused("Nothing to undo".into()))?;
         let events = self.batch_events(&entry)?;
-        let (steps, base, skipped) = super::undo::inverse(&events);
+        let super::undo::Inverse { steps, base, skipped } = super::undo::inverse(&events);
         if steps.is_empty() {
             let what = if skipped.is_empty() { "That change".to_string() } else { skipped.join(" and ") };
             return Err(Error::Refused(format!("{what} can't be undone with Ctrl+Z; use History")));

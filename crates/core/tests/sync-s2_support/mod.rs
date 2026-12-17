@@ -267,7 +267,7 @@ pub struct Dev {
     pub identity: DeviceIdentity,
     pub link: Arc<Link>,
     pub pull: Arc<BackupPull>,
-    pub copy: TeamCopy,
+    pub copy: Arc<TeamCopy>,
 }
 
 pub fn device(auth: &Auth, user_id: &str, name: &str) -> Dev {
@@ -300,7 +300,8 @@ pub fn device_in(auth: &Auth, user_id: &str, name: &str, dir: tempfile::TempDir,
         inner: InProcess::new(auth.authority.clone(), identity.clone()),
         asleep: auth.asleep.clone(),
     });
-    let copy = TeamCopy::open(paths, "Northwind", identity.clone(), pull.clone(), link.clone(), Hooks::default()).unwrap();
+    let copy =
+        Arc::new(TeamCopy::open(paths, "Northwind", identity.clone(), pull.clone(), link.clone(), Hooks::default()).unwrap());
     Dev { dir, identity, link, pull, copy }
 }
 

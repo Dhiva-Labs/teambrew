@@ -44,7 +44,7 @@ pub fn busy_error() -> Error {
 }
 
 enum Outcome {
-    Done(PushResult),
+    Done(Box<PushResult>),
     OutOfOrder(i64),
     Mismatch(i64, i64),
 }
@@ -70,7 +70,7 @@ impl Authority {
         let mut results = Vec::new();
         for pc in &req.commands {
             match self.push_one(device, &req.client_id, pc) {
-                Ok(Outcome::Done(r)) => results.push(r),
+                Ok(Outcome::Done(r)) => results.push(*r),
                 Ok(Outcome::OutOfOrder(last)) => return Err(SyncError::out_of_order(last)),
                 Ok(Outcome::Mismatch(seq, last)) => return Err(SyncError::client_state_mismatch(seq, last)),
                 Err(e) if is_temporary(&e) => {
@@ -146,13 +146,13 @@ impl Authority {
                     .optional()?;
                 return Ok(match at {
                     Some((op, response)) if op == pc.client_op_id => {
-                        Outcome::Done(replayed(stored(&response, pc), true))
+                        Outcome::Done(Box::new(replayed(stored(&response, pc), true)))
                     }
                     Some(_) => Outcome::Mismatch(pc.device_seq, last),
                     // The receipt was pruned: look the change up; only if
                     // nothing knows it is this a mismatch.
                     None => match decided(w, device, pc)? {
-                        Some(r) => Outcome::Done(replayed(r, true)),
+                        Some(r) => Outcome::Done(Box::new(replayed(r, true))),
                         None => Outcome::Mismatch(pc.device_seq, last),
                     },
                 });
@@ -169,7 +169,7 @@ impl Authority {
                 } else {
                     advance(w, client_id, pc.device_seq)?;
                 }
-                return Ok(Outcome::Done(r));
+                return Ok(Outcome::Done(Box::new(r)));
             }
             // 3. Abandon.
             let result = if pc.abandon {
@@ -188,7 +188,7 @@ impl Authority {
             };
             // 5. Record.
             record(w, client_id, pc.device_seq, &result)?;
-            Ok(Outcome::Done(result))
+            Ok(Outcome::Done(Box::new(result)))
         })
     }
 }
