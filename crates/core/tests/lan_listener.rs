@@ -318,14 +318,14 @@ async fn the_runner_pauses_off_the_approved_network_and_resumes() {
 }
 
 /// Opens a pinned TLS connection and sends a request for /slow, which never
-/// answers, then waits until its handler runs (tagged with the listener's
-/// port, which no other test shares).
+/// answers, then waits until its handler runs (each request has its own tag).
 async fn hold_open(l: &LanListener, pin: CaPin) -> tokio_rustls::client::TlsStream<tokio::net::TcpStream> {
     let a = l.local_addrs()[0];
     let cfg = Arc::new(Arc::new(PinnedVerifier::new(pin)).client_config());
     let tcp = tokio::net::TcpStream::connect(a).await.unwrap();
     let mut tls = TlsConnector::from(cfg).connect(ServerName::try_from(IP.to_string()).unwrap(), tcp).await.unwrap();
-    let tag = a.port().to_string();
+    static NEXT_TAG: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let tag = NEXT_TAG.fetch_add(1, std::sync::atomic::Ordering::Relaxed).to_string();
     tls.write_all(req(&format!("/slow/{tag}"), IP, "").as_bytes()).await.unwrap();
     tls.flush().await.unwrap();
     eventually(|| SLOW_ENTERED.lock().unwrap().contains(&tag)).await;
