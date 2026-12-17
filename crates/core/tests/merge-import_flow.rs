@@ -662,5 +662,10 @@ fn a_single_imported_event_goes_to_revert() {
     tgt.ws.svc.command(&tgt.ws.owner, None, |w| mi::undo_import(w, &batch, true)).unwrap();
     let e = revert(&imported).unwrap_err();
     assert!(matches!(&e, Error::Refused(m) if m.contains("undone")), "{e}");
+    // A match from an undone import can no longer be confirmed.
+    let ben = r.people.iter().find(|p| p.source_user_id == src.ben).unwrap().mapping_id.clone();
+    assert!(tgt.ws.svc.store().read(|c| mi::pending_for(c, &tgt.ben)).unwrap().is_empty());
+    let e = tgt.ws.svc.command(&as_person(&tgt.ben), None, |w| mi::confirm_person(w, &ben, true)).unwrap_err();
+    assert!(matches!(&e, Error::Refused(m) if m.contains("undone")), "{e}");
     assert_eq!(tgt.ws.svc.store().read(|c| mi::import_batch_of(c, &batch)).unwrap(), None);
 }

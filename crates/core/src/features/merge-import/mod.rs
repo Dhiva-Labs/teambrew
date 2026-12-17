@@ -78,6 +78,21 @@
 //!   same column) from `0013_merge_import.sql`. Steps 10 to 12 here are
 //!   placeholders. `tests/log_shape.rs` added a column named `imported_at`
 //!   in its VACUUM test; on this branch it adds `shape_probe` instead.
+//! - Other slices' rules: [`bundle`]'s checks for dependencies (type `fs`,
+//!   lag within ten years), comments (100,000 characters), baselines and
+//!   holidays (120-character names) are this branch's guesses; match them
+//!   to the team and schedule slices' services, or genuine exports are
+//!   refused. A column another slice appends to `service/fields.rs` travels
+//!   unchecked: add a check for it in `Bundle::validate`, and add any column
+//!   holding a person's id to [`bundle::PERSON_FIELDS`]. A new content table
+//!   does not travel until it is added to the export, `bundle::read` and the
+//!   import.
+//! - Side effects: the import writes rows with `fields::insert`, not through
+//!   other slices' service functions, so their side effects (search index,
+//!   notifications, calendar pushes, the schedule push engine) do not run.
+//!   Rebuild what needs it after an import, and have anything driven off the
+//!   log skip events with `import_batch_id` set (no notifications for a
+//!   month of someone else's history).
 //! - Offline copies (sync slice): imported rows are ordinary rows, and the
 //!   import's `imported` events are ordinary events. The copied events keep
 //!   their source times; the sync feed sends them by `seq` like any other.
