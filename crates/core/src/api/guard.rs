@@ -20,9 +20,9 @@ use super::App;
 pub const SECRET_HEADER: &str = "x-crewline-launch";
 
 /// Routes that answer without the secret (section 10's open routes that
-/// exist in M0).
+/// exist in M0, and any a slice declares open in its `is_open`).
 fn is_open(method: &Method, path: &str) -> bool {
-    path == "/healthz" || (method == Method::GET && path == "/api/instance")
+    path == "/healthz" || (method == Method::GET && path == "/api/instance") || crate::features::is_open(method, path)
 }
 
 fn refuse(status: StatusCode, msg: &'static str) -> Response {

@@ -51,6 +51,24 @@ export const icons = {
   ),
   back: <path d="M15 6l-6 6 6 6" />,
   undo: <path d="M9 14L4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3" />,
+  check: <path d="M4 12l5 5L20 6" />,
+  grid: (
+    <>
+      <rect x="3" y="3" width="7" height="7" rx="1" />
+      <rect x="14" y="3" width="7" height="7" rx="1" />
+      <rect x="3" y="14" width="7" height="7" rx="1" />
+      <rect x="14" y="14" width="7" height="7" rx="1" />
+    </>
+  ),
+  bars: <path d="M4 20V10M10 20V4M16 20v-7M22 20H2" />,
+  report: <path d="M6 3h9l4 4v14H6zM14 3v5h5M9 13h7M9 17h5" />,
+  people: (
+    <>
+      <circle cx="9" cy="8" r="3.5" />
+      <path d="M2.5 20c.8-3.5 3.4-5.5 6.5-5.5s5.7 2 6.5 5.5M16 4.5a3.5 3.5 0 0 1 0 7M18.5 14.8c1.6.9 2.6 2.6 3 5.2" />
+    </>
+  ),
+  log: <path d="M5 4h14M5 9h14M5 14h9M5 19h6" />,
 };
 
 export function StatusChip({ status, statuses }: { status: string; statuses: Status[] }) {

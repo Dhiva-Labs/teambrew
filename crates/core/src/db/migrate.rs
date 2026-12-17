@@ -22,6 +22,15 @@ pub struct Step {
 pub const STEPS: &[Step] = &[
     Step { version: 1, name: "core", sql: include_str!("../../migrations/0001_core.sql") },
     Step { version: 2, name: "labels", sql: include_str!("../../migrations/0002_labels.sql") },
+    Step { version: 3, name: "shared", sql: include_str!("../../migrations/0003_shared.sql") },
+    // Steps 4 to 9 are reserved, one per slice (docs/dev/SLICES.md). Each
+    // slice fills only its own file; an empty step still advances user_version.
+    Step { version: 4, name: "server", sql: include_str!("../../migrations/0004_server.sql") },
+    Step { version: 5, name: "moves", sql: include_str!("../../migrations/0005_moves.sql") },
+    Step { version: 6, name: "team", sql: include_str!("../../migrations/0006_team.sql") },
+    Step { version: 7, name: "schedule", sql: include_str!("../../migrations/0007_schedule.sql") },
+    Step { version: 8, name: "calendar", sql: include_str!("../../migrations/0008_calendar.sql") },
+    Step { version: 9, name: "ai", sql: include_str!("../../migrations/0009_ai.sql") },
 ];
 
 pub const LATEST: i64 = STEPS.len() as i64;
@@ -207,6 +216,22 @@ mod tests {
         // Running again is a no-op.
         apply(&mut c, LATEST).unwrap();
         assert_eq!(user_version(&c).unwrap(), LATEST);
+    }
+
+    #[test]
+    fn a_comment_only_step_still_advances_the_version() {
+        let mut c = Connection::open_in_memory().unwrap();
+        apply(&mut c, 3).unwrap();
+        assert_eq!(user_version(&c).unwrap(), 3);
+        let before = actual_schema(&c).unwrap();
+        // Steps 4 to 9 may hold only a comment until their slice fills them.
+        apply(&mut c, LATEST).unwrap();
+        assert_eq!(user_version(&c).unwrap(), LATEST);
+        if STEPS.iter().skip(3).all(|s| s.sql.lines().all(|l| l.trim().is_empty() || l.trim_start().starts_with("--")))
+        {
+            assert_eq!(actual_schema(&c).unwrap(), before);
+        }
+        check_schema(&c).unwrap();
     }
 
     #[test]

@@ -33,6 +33,7 @@ pub struct Project {
     pub description: String,
     pub statuses: Value,
     pub deleted_at: Option<String>,
+    pub auto_schedule: bool,
     pub open_tasks: i64,
     pub tasks: i64,
 }
@@ -58,6 +59,8 @@ pub struct Task {
     pub progress: i64,
     pub milestone: bool,
     pub labels: Value,
+    pub assignee_id: Option<String>,
+    pub watchers: Value,
     pub sort_key: String,
     pub created_at: String,
     pub updated_at: String,
@@ -108,7 +111,7 @@ pub fn people(c: &Connection) -> Result<Vec<Person>> {
 }
 
 const PROJECT_SQL: &str =
-    "SELECT p.id, p.key, p.name, p.colour, p.status, p.lead_id, p.description, p.statuses, p.deleted_at,
+    "SELECT p.id, p.key, p.name, p.colour, p.status, p.lead_id, p.description, p.statuses, p.deleted_at, p.auto_schedule,
     (SELECT count(*) FROM task t WHERE t.project_id = p.id AND t.deleted_at IS NULL AND t.completed_at IS NULL),
     (SELECT count(*) FROM task t WHERE t.project_id = p.id AND t.deleted_at IS NULL)
   FROM project p";
@@ -125,8 +128,9 @@ fn project_row(r: &Row<'_>) -> rusqlite::Result<Project> {
         description: r.get(6)?,
         statuses: serde_json::from_str(&statuses).unwrap_or(Value::Null),
         deleted_at: r.get(8)?,
-        open_tasks: r.get(9)?,
-        tasks: r.get(10)?,
+        auto_schedule: r.get::<_, i64>(9)? != 0,
+        open_tasks: r.get(10)?,
+        tasks: r.get(11)?,
     })
 }
 
@@ -150,13 +154,15 @@ pub fn project(c: &Connection, id_or_key: &str) -> Result<Project> {
 fn task_sql() -> String {
     "SELECT t.id, p.key || '-' || t.number, t.project_id, p.key, t.number, t.parent_id, t.title, t.description,
         t.status, t.priority, t.planned_start, t.planned_end, t.deadline, t.actual_start, t.completed_at,
-        t.estimate_hours, t.progress, t.milestone, t.labels, t.sort_key, t.created_at, t.updated_at, t.deleted_at
+        t.estimate_hours, t.progress, t.milestone, t.labels, t.sort_key, t.created_at, t.updated_at, t.deleted_at,
+        t.assignee_id, t.watchers
      FROM task t JOIN project p ON p.id = t.project_id"
         .to_string()
 }
 
 fn task_row(r: &Row<'_>) -> rusqlite::Result<Task> {
     let labels: String = r.get(18)?;
+    let watchers: String = r.get(24)?;
     Ok(Task {
         id: r.get(0)?,
         key: r.get(1)?,
@@ -177,6 +183,8 @@ fn task_row(r: &Row<'_>) -> rusqlite::Result<Task> {
         progress: r.get(16)?,
         milestone: r.get::<_, i64>(17)? != 0,
         labels: serde_json::from_str(&labels).unwrap_or(Value::Array(Vec::new())),
+        assignee_id: r.get(23)?,
+        watchers: serde_json::from_str(&watchers).unwrap_or(Value::Array(Vec::new())),
         sort_key: r.get(19)?,
         created_at: r.get(20)?,
         updated_at: r.get(21)?,

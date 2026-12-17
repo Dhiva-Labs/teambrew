@@ -1,13 +1,16 @@
 import type { Project } from '../api';
 import { PROJECT_STATUS_NAMES } from '../format';
-import { linkProps } from '../router';
+import { linkProps, type ProjectTab } from '../router';
 import { Swatch } from './bits';
 
-export type Tab = 'list' | 'activity' | 'project-settings';
+export type Tab = ProjectTab;
 
 export function ProjectHeader({ project, tab }: { project: Project; tab: Tab }) {
   const tabs: [Tab, string, string][] = [
     ['list', 'List', `/p/${project.key}`],
+    ['board', 'Board', `/p/${project.key}/board`],
+    ['timeline', 'Timeline', `/p/${project.key}/timeline`],
+    ['calendar', 'Calendar', `/p/${project.key}/calendar`],
     ['activity', 'Activity', `/p/${project.key}/activity`],
     ['project-settings', 'Settings', `/p/${project.key}/settings`],
   ];

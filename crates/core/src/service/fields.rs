@@ -40,7 +40,7 @@ pub const WORKSPACE: &[Col] = &[c("name", Text), c("timezone", Text), c("working
 /// written only through `user_access` events (plan, section 5).
 pub const USER: &[Col] =
     &[c("name", Text), c("colour", Text), c("timezone", Text), c("email", Text), c("deleted_at", Text)];
-pub const USER_ACCESS: &[Col] = &[c("role", Text), c("can_sign_in", Bool)];
+pub const USER_ACCESS: &[Col] = &[c("role", Text), c("can_sign_in", Bool), c("disabled", Bool)];
 
 /// Fields that may never appear in a task or user "updated" event.
 pub const ACCESS_FIELDS: &[&str] = &[
@@ -67,6 +67,7 @@ pub const PROJECT: &[Col] = &[
     c("statuses", Json),
     c("sort_key", Text),
     c("deleted_at", Text),
+    c("auto_schedule", Bool),
 ];
 
 pub const TASK: &[Col] = &[
@@ -88,9 +89,38 @@ pub const TASK: &[Col] = &[
     c("sort_key", Text),
     c("deleted_at", Text),
     c("labels", Json),
+    c("assignee_id", Text),
+    c("watchers", Json),
 ];
 
 pub const LABEL: &[Col] = &[c("project_id", Text), c("name", Text), c("colour", Text), c("deleted_at", Text)];
+
+/// A person's role in a project (lead, editor, commenter, viewer).
+pub const MEMBERSHIP: &[Col] = &[c("project_id", Text), c("user_id", Text), c("role", Text), c("deleted_at", Text)];
+
+/// predecessor -> successor; project_id is the successor's project.
+pub const DEPENDENCY: &[Col] = &[
+    c("project_id", Text),
+    c("predecessor_id", Text),
+    c("successor_id", Text),
+    c("type", Text),
+    c("lag_days", Int),
+    c("deleted_at", Text),
+];
+
+pub const COMMENT: &[Col] = &[
+    c("project_id", Text),
+    c("task_id", Text),
+    c("author_id", Text),
+    c("body", Text),
+    c("mentions", Json),
+    c("deleted_at", Text),
+];
+
+pub const HOLIDAY: &[Col] = &[c("date", Text), c("name", Text), c("deleted_at", Text)];
+
+pub const BASELINE: &[Col] =
+    &[c("project_id", Text), c("name", Text), c("taken_at", Text), c("tasks", Json), c("deleted_at", Text)];
 
 /// Which logged columns belong to which table, for the completeness test and
 /// the column check.
@@ -101,13 +131,23 @@ pub fn logged_columns(table: &str) -> Vec<Col> {
         "project" => PROJECT.to_vec(),
         "task" => TASK.to_vec(),
         "label" => LABEL.to_vec(),
+        "membership" => MEMBERSHIP.to_vec(),
+        "dependency" => DEPENDENCY.to_vec(),
+        "comment" => COMMENT.to_vec(),
+        "holiday" => HOLIDAY.to_vec(),
+        "baseline" => BASELINE.to_vec(),
         _ => Vec::new(),
     }
 }
 
 /// The content tables: every write to them goes through the service and is
 /// logged.
-pub const CONTENT_TABLES: &[&str] = &["workspace", "user", "project", "task", "label"];
+pub const CONTENT_TABLES: &[&str] =
+    &["workspace", "user", "project", "task", "label", "membership", "dependency", "comment", "holiday", "baseline"];
+
+/// Tables that are not content: written outside commands, or the log
+/// itself. Slices add theirs through `crate::features::not_content_tables`.
+pub const NOT_CONTENT: &[&str] = &["instance", "activity_event", "op_receipt"];
 
 pub fn to_json(kind: Kind, v: ValueRef<'_>) -> Value {
     match (kind, v) {

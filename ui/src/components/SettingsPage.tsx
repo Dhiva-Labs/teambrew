@@ -1,4 +1,6 @@
 import { useState } from 'react';
+import { HolidaysPanel } from '../features/schedule';
+import { linkProps } from '../router';
 import { useStore } from '../store';
 import { getTheme, setTheme, type ThemeChoice } from '../theme';
 import { ShortcutList } from './Shortcuts';
@@ -35,6 +37,17 @@ export function SettingsPage() {
         <p className="muted small">
           Backups: run <code>crewline backup</code>. To check this install, run <code>crewline doctor</code>.
         </p>
+      </section>
+      <section className="panel form" aria-labelledby="h-connect">
+        <h2 id="h-connect">Connections</h2>
+        <ul className="link-list">
+          <li><a {...linkProps('/settings/calendar')}>Calendar feeds and Google Calendar</a></li>
+          <li><a {...linkProps('/settings/claude')}>Connect Claude</a></li>
+        </ul>
+      </section>
+      <section className="panel form" aria-labelledby="h-holidays">
+        <h2 id="h-holidays">Holidays</h2>
+        <HolidaysPanel />
       </section>
       <section className="panel form" aria-labelledby="h-keys">
         <h2 id="h-keys">Keyboard shortcuts</h2>

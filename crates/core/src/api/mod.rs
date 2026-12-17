@@ -1,8 +1,9 @@
 //! The HTTP API and the embedded UI, as the desktop window uses them.
 
+pub mod actor;
 pub mod desktop;
 pub mod guard;
-mod handlers;
+pub(crate) mod handlers;
 mod ui;
 
 use std::path::PathBuf;
@@ -18,6 +19,8 @@ use tokio::sync::broadcast;
 use crate::config::Storage;
 use crate::ops::{DataLock, Snapshot};
 use crate::service::Service;
+
+pub use actor::{AppKind, CurrentActor};
 
 /// Why the app is not serving the workspace, and what it offers instead.
 #[derive(Clone, Serialize)]
@@ -37,6 +40,11 @@ pub enum Mode {
 
 pub struct App {
     pub mode: RwLock<Mode>,
+    /// Desktop or server: decides who acts on a request (see `actor`).
+    pub kind: AppKind,
+    /// Each slice's own state (its `State` in features/<slice>), so no
+    /// slice adds fields here.
+    pub slices: crate::features::SliceState,
     pub port: u16,
     pub secret: String,
     pub dir: PathBuf,
@@ -54,6 +62,8 @@ impl App {
         let (live, _) = broadcast::channel(64);
         App {
             mode: RwLock::new(mode),
+            kind: AppKind::Desktop,
+            slices: Default::default(),
             port,
             secret,
             dir: lock.dir().to_path_buf(),
@@ -64,6 +74,12 @@ impl App {
             served: AtomicU64::new(0),
             refused: AtomicU64::new(0),
         }
+    }
+
+    /// The same app, serving as `kind` (App::new makes a desktop app).
+    pub fn with_kind(mut self, kind: AppKind) -> App {
+        self.kind = kind;
+        self
     }
 
     pub fn service(&self) -> Option<Arc<Service>> {
@@ -86,9 +102,11 @@ impl App {
     }
 }
 
-pub fn router(app: Arc<App>) -> Router {
+/// Every route, unguarded: the core API, each slice's routes and the
+/// embedded UI. [`router`] adds the desktop guard; a team server adds its own.
+pub fn routes() -> Router<Arc<App>> {
     use handlers as h;
-    let api = Router::new()
+    Router::new()
         .route("/api/instance", get(h::instance))
         .route("/api/state", get(h::state))
         .route("/api/setup", post(h::setup))
@@ -105,8 +123,15 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/tasks/{id}/history", get(h::task_history))
         .route("/api/live", get(h::live))
         .route("/api/recovery/restore", post(h::recovery_restore))
-        .route("/healthz", get(h::healthz));
-    api.fallback(ui::serve)
+        .route("/healthz", get(h::healthz))
+        // Each slice registers its own full paths (docs/dev/SLICES.md).
+        .merge(crate::features::routes())
+        .fallback(ui::serve)
+}
+
+/// The desktop listener: every route behind the desktop guard.
+pub fn router(app: Arc<App>) -> Router {
+    routes()
         .layer(middleware::from_fn_with_state(app.clone(), guard::check))
         .with_state(app)
         .method_not_allowed_fallback(|| async { (axum::http::StatusCode::METHOD_NOT_ALLOWED, "Method not allowed") })

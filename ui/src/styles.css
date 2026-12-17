@@ -333,3 +333,7 @@ dl.changes { margin: 0; display: flex; flex-direction: column; gap: 3px; }
 .dialog form, .dialog { display: flex; flex-direction: column; gap: 14px; }
 .dialog:not([open]) { display: none; }
 .dialog h2 { margin: 0; font-size: 18px; }
+
+/* Slots a slice has not built yet (docs/dev/SLICES.md). */
+.not-built { margin: 0; }
+.link-list { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 6px; }

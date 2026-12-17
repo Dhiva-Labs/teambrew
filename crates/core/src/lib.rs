@@ -7,6 +7,7 @@ pub mod clock;
 pub mod config;
 pub mod db;
 pub mod error;
+pub mod features;
 pub mod health;
 pub mod ops;
 pub mod service;

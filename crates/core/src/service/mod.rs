@@ -135,7 +135,9 @@ impl W<'_> {
         {
             panic!("{entity_type} updated events never carry the access field {}", c.field);
         }
-        if matches!(entity_type, "project" | "task" | "label") && project_id.is_none() {
+        if matches!(entity_type, "project" | "task" | "label" | "membership" | "dependency" | "comment" | "baseline")
+            && project_id.is_none()
+        {
             panic!("{entity_type} events always carry project_id");
         }
         self.tx.execute(

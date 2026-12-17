@@ -6,14 +6,37 @@ import { NewProjectDialog } from './components/NewProject';
 import { ProjectHeader } from './components/ProjectHeader';
 import { ProjectSettings } from './components/ProjectSettings';
 import { Recovery } from './components/Recovery';
+import { ReportsPage } from './components/ReportsPage';
 import { SettingsPage } from './components/SettingsPage';
 import { Setup } from './components/Setup';
 import { Shell } from './components/Shell';
 import { ShortcutsDialog } from './components/Shortcuts';
 import { TaskPage } from './components/TaskPage';
-import { navigate, useRoute } from './router';
+import { ConnectClaudePage } from './features/ai';
+import { CalendarSettingsPage } from './features/calendar';
+import { FirstLaunch, WhereItLives } from './features/moves';
+import { CalendarView, PortfolioPage, TimelineView, WorkloadPage } from './features/schedule';
+import { AdminPage, ServerSetupPage, SignInPage } from './features/server';
+import { AuditPage, BoardView, MyWorkPage, PeoplePage } from './features/team';
+import { navigate, useRoute, type PageName } from './router';
 import { useStore } from './store';
 import { toggleTheme } from './theme';
+
+/** Pages outside any project, inside the shell. */
+const PAGES: Partial<Record<PageName, () => React.ReactNode>> = {
+  settings: () => <SettingsPage />,
+  'settings-calendar': () => <CalendarSettingsPage />,
+  'settings-claude': () => <ConnectClaudePage />,
+  deleted: () => <DeletedProjects />,
+  'my-work': () => <MyWorkPage />,
+  people: () => <PeoplePage />,
+  audit: () => <AuditPage />,
+  portfolio: () => <PortfolioPage />,
+  workload: () => <WorkloadPage />,
+  reports: () => <ReportsPage />,
+  admin: () => <AdminPage />,
+  where: () => <WhereItLives />,
+};
 
 export function App() {
   const { app, projects, error } = useStore();
@@ -62,20 +85,27 @@ export function App() {
     return () => window.removeEventListener('keydown', on);
   }, [project, projects, route.name]);
 
+  // Pages shown before there is a workspace to open (or a session).
+  if (route.name === 'signin') return <SignInPage />;
+  if (route.name === 'setup-server') return <ServerSetupPage />;
+  if (route.name === 'welcome') return <FirstLaunch />;
   if (!app) return <div className="center-page"><p className="muted">{error ?? 'Opening the workspace…'}</p></div>;
   if (app.state === 'recovery') return <Recovery app={app} />;
   if (app.state === 'setup') return <Setup />;
 
   let body: React.ReactNode;
+  const page = route.name in PAGES ? PAGES[route.name as PageName] : undefined;
   if (route.name === 'task') body = <TaskPage taskKey={route.key} />;
-  else if (route.name === 'settings') body = <SettingsPage />;
-  else if (route.name === 'deleted') body = <DeletedProjects />;
-  else if (project) {
-    const tab = route.name === 'home' ? 'list' : route.name;
+  else if (page) body = page();
+  else if (project && 'key' in route) {
+    const tab = route.name;
     body = (
       <>
-        <ProjectHeader project={project} tab={tab as 'list' | 'activity' | 'project-settings'} />
+        <ProjectHeader project={project} tab={tab} />
         {tab === 'list' && <ListView project={project} newTaskSignal={newTaskSignal} />}
+        {tab === 'board' && <BoardView project={project} />}
+        {tab === 'timeline' && <TimelineView project={project} />}
+        {tab === 'calendar' && <CalendarView project={project} />}
         {tab === 'activity' && <ActivityView project={project} />}
         {tab === 'project-settings' && <ProjectSettings project={project} />}
       </>

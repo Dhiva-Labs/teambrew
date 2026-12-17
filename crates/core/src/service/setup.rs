@@ -73,7 +73,7 @@ pub fn setup(w: &mut W<'_>, input: &SetupInput) -> Result<SetupResult> {
     let user: Map<String, Value> =
         json!({ "name": name, "colour": PERSON_COLOURS[0], "timezone": tz }).as_object().cloned().expect("object");
     let access: Map<String, Value> =
-        json!({ "role": "owner", "can_sign_in": false }).as_object().cloned().expect("object");
+        json!({ "role": "owner", "can_sign_in": false, "disabled": false }).as_object().cloned().expect("object");
     let mut row = user.clone();
     row.extend(access.clone());
     let all: Vec<_> = fields::logged_columns("user");

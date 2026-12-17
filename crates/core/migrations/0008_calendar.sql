@@ -1,0 +1,1 @@
+-- Crewline schema step 8: reserved for the calendar slice (docs/dev/SLICES.md); only that slice edits this file.

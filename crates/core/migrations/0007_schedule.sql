@@ -1,0 +1,1 @@
+-- Crewline schema step 7: reserved for the schedule slice (docs/dev/SLICES.md); only that slice edits this file.

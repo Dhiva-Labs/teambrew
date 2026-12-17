@@ -28,7 +28,24 @@ pub const EDITABLE: &[&str] = &[
     "milestone",
     "parent_id",
     "labels",
+    "assignee_id",
+    "watchers",
 ];
+
+/// The most people who can watch one task.
+const MAX_WATCHERS: usize = 100;
+
+/// A person who can be assigned to or watch a task: in this workspace, not
+/// deleted and not disabled. Project membership rules come with the team slice.
+fn check_person(w: &W<'_>, uid: &str) -> Result<()> {
+    let found: Option<i64> =
+        w.tx.query_row("SELECT 1 FROM user WHERE id = ?1 AND deleted_at IS NULL AND disabled = 0", [uid], |r| r.get(0))
+            .optional()?;
+    if found.is_none() {
+        return Err(invalid("that person is not in this workspace"));
+    }
+    Ok(())
+}
 
 #[derive(Debug, Deserialize)]
 pub struct NewTask {
@@ -120,6 +137,29 @@ fn set_field(w: &W<'_>, row: &mut Map<String, Value>, statuses: &[(String, Strin
             let pid = row["project_id"].as_str().unwrap_or_default().to_string();
             label::check_task_labels(w, &pid, v)?
         }
+        "assignee_id" => match v {
+            Value::Null => Value::Null,
+            Value::String(uid) => {
+                check_person(w, uid)?;
+                v.clone()
+            }
+            _ => return Err(invalid("assignee_id must be text or null")),
+        },
+        "watchers" => {
+            let list = v.as_array().ok_or_else(|| invalid("watchers must be a list of person ids"))?;
+            let mut out: Vec<Value> = Vec::new();
+            for x in list {
+                let uid = x.as_str().ok_or_else(|| invalid("watchers must be a list of person ids"))?;
+                check_person(w, uid)?;
+                if !out.contains(x) {
+                    out.push(x.clone());
+                }
+            }
+            if out.len() > MAX_WATCHERS {
+                return Err(invalid(format!("A task can have at most {MAX_WATCHERS} watchers")));
+            }
+            Value::Array(out)
+        }
         other => return Err(invalid(format!("{other} cannot be set here"))),
     };
     row.insert(k.to_string(), value);
@@ -205,6 +245,7 @@ pub fn create(w: &mut W<'_>, project_id: &str, input: &NewTask) -> Result<String
         "progress": 0,
         "milestone": false,
         "labels": [],
+        "watchers": [],
     })
     .as_object()
     .cloned()

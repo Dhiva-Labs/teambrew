@@ -1,6 +1,17 @@
+import { WhereItLives } from '../features/moves';
+import { NotificationsBell } from '../features/team';
 import { useStore } from '../store';
 import { linkProps, type Route } from '../router';
 import { Avatar, Icon, Swatch, icons } from './bits';
+
+/** Workspace-wide pages, above the projects. */
+const WORKSPACE_LINKS: [Route['name'], string, string, React.ReactNode][] = [
+  ['my-work', 'My Work', '/my-work', icons.check],
+  ['portfolio', 'Portfolio', '/portfolio', icons.grid],
+  ['workload', 'Workload', '/workload', icons.bars],
+  ['reports', 'Reports', '/reports', icons.report],
+  ['people', 'People', '/people', icons.people],
+];
 
 export function Shell({ route, children, onNewProject, onNewTask, onShortcuts }: {
   route: Route;
@@ -17,9 +28,16 @@ export function Shell({ route, children, onNewProject, onNewTask, onShortcuts }:
         <div className="ws">
           <div className="ws-name">{app?.workspace?.name}</div>
           <div className="kept-on">
-            <span className="dot" aria-hidden="true" />
-            Kept on: {app?.kept_on}
+            <WhereItLives variant="summary" />
           </div>
+        </div>
+        <div className="group">
+          {WORKSPACE_LINKS.map(([name, label, href, icon]) => (
+            <a key={name} {...linkProps(href)} className="nav-item" aria-current={route.name === name ? 'page' : undefined}>
+              <Icon d={icon} />
+              {label}
+            </a>
+          ))}
         </div>
         <div className="group">
           <div className="group-title">Projects</div>
@@ -37,6 +55,10 @@ export function Shell({ route, children, onNewProject, onNewTask, onShortcuts }:
           </button>
         </div>
         <div className="group bottom">
+          <a {...linkProps('/audit')} className="nav-item" aria-current={route.name === 'audit' ? 'page' : undefined}>
+            <Icon d={icons.log} />
+            Audit
+          </a>
           <a {...linkProps('/deleted')} className="nav-item" aria-current={route.name === 'deleted' ? 'page' : undefined}>
             <Icon d={icons.trash} />
             Deleted projects
@@ -55,6 +77,7 @@ export function Shell({ route, children, onNewProject, onNewTask, onShortcuts }:
       <main className="main">
         <div className="topbar">
           <div className="push" />
+          <NotificationsBell />
           {onNewTask && (
             <button type="button" className="btn primary" onClick={onNewTask}>
               New task

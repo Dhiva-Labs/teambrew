@@ -4,6 +4,8 @@ import { PRIORITY_NAMES, againstPlan } from '../format';
 import { useNames } from '../names';
 import { linkProps, navigate } from '../router';
 import { useAct, useFetch, useStore } from '../store';
+import { TaskDependencies } from '../features/schedule';
+import { TaskComments, TaskPeople } from '../features/team';
 import { EventList } from './EventList';
 import { Icon, LabelChip, StatusChip, Swatch, icons } from './bits';
 
@@ -177,6 +179,9 @@ export function TaskPage({ taskKey }: { taskKey: string }) {
             <TextField label="Description" multiline value={task.description} onSave={(v) => save({ description: v })} />
           </fieldset>
 
+          <TaskPeople task={task} project={project} />
+          <TaskDependencies task={task} project={project} />
+
           <section className="subtasks" aria-labelledby="h-subtasks">
             <h2 id="h-subtasks">Subtasks</h2>
             <ul>
@@ -236,6 +241,7 @@ export function TaskPage({ taskKey }: { taskKey: string }) {
         </section>
 
         <aside className="history" aria-labelledby="h-history">
+          <TaskComments task={task} project={project} />
           <div className="history-head">
             <h2 id="h-history">History</h2>
             <span className="muted small">From the activity log, newest first</span>

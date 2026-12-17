@@ -98,6 +98,7 @@ pub fn create(w: &mut W<'_>, input: &NewProject) -> Result<String> {
         "description": description,
         "statuses": default_statuses(),
         "sort_key": sortkey::between(last.as_deref(), None),
+        "auto_schedule": false,
     })
     .as_object()
     .cloned()
@@ -123,7 +124,7 @@ pub(crate) fn load(w: &W<'_>, id: &str) -> Result<Map<String, Value>> {
 }
 
 /// Fields a person may edit directly.
-const EDITABLE: &[&str] = &["key", "name", "colour", "description", "status", "lead_id"];
+const EDITABLE: &[&str] = &["key", "name", "colour", "description", "status", "lead_id", "auto_schedule"];
 
 pub fn update(w: &mut W<'_>, id: &str, patch: &Map<String, Value>) -> Result<()> {
     require_workspace(w)?;
@@ -179,6 +180,10 @@ pub fn update(w: &mut W<'_>, id: &str, patch: &Map<String, Value>) -> Result<()>
                     return Err(invalid("lead_id must be text or null"));
                 }
                 new.insert(k.clone(), v.clone());
+            }
+            "auto_schedule" => {
+                let b = v.as_bool().ok_or_else(|| invalid("auto_schedule is true or false"))?;
+                new.insert(k.clone(), Value::Bool(b));
             }
             _ => unreachable!(),
         }

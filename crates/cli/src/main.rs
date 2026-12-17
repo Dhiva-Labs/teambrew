@@ -10,6 +10,8 @@ use crewline_core::api::desktop;
 use crewline_core::ops::{self, DataLock, backup, doctor, restore};
 use crewline_core::{config, health};
 
+mod slices;
+
 #[derive(Parser)]
 #[command(name = "crewline", version, about = "Crewline: a team project planner. Pre-release (M0).")]
 struct Cli {
@@ -85,6 +87,25 @@ enum Cmd {
         #[command(flatten)]
         dir: DataDir,
     },
+
+    // Each slice's subcommands live in slices/<slice>.rs.
+    #[command(flatten)]
+    Server(slices::server::Cmd),
+
+    #[command(flatten)]
+    Moves(slices::moves::Cmd),
+
+    #[command(flatten)]
+    Team(slices::team::Cmd),
+
+    #[command(flatten)]
+    Schedule(slices::schedule::Cmd),
+
+    #[command(flatten)]
+    Calendar(slices::calendar::Cmd),
+
+    #[command(flatten)]
+    Ai(slices::ai::Cmd),
 }
 
 fn main() -> ExitCode {
@@ -198,5 +219,17 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
                 }
             }
         }
+
+        Cmd::Server(c) => slices::server::run(c),
+
+        Cmd::Moves(c) => slices::moves::run(c),
+
+        Cmd::Team(c) => slices::team::run(c),
+
+        Cmd::Schedule(c) => slices::schedule::run(c),
+
+        Cmd::Calendar(c) => slices::calendar::run(c),
+
+        Cmd::Ai(c) => slices::ai::run(c),
     }
 }

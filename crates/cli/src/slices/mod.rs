@@ -1,0 +1,8 @@
+//! Each slice's own subcommands (docs/dev/SLICES.md).
+
+pub mod ai;
+pub mod calendar;
+pub mod moves;
+pub mod schedule;
+pub mod server;
+pub mod team;

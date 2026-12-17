@@ -18,9 +18,6 @@ use crewline_core::service::{Actor, Service, Via, query};
 use rusqlite::Connection;
 use serde_json::{Map, Value, json};
 
-/// Tables that are not content: written outside commands, or the log itself.
-const NOT_CONTENT: &[&str] = &["instance", "activity_event", "op_receipt"];
-
 type Snapshot = BTreeMap<(String, String), Map<String, Value>>;
 
 /// Every row of every content table, logged columns only. Fails on a column
@@ -34,8 +31,10 @@ fn snapshot(c: &Connection) -> Snapshot {
         .map(Result::unwrap)
         .collect();
     let mut out = Snapshot::new();
+    // Tables that are not content: written outside commands, or the log itself.
+    let not_content = crewline_core::features::not_content_tables();
     for t in &tables {
-        if NOT_CONTENT.contains(&t.as_str()) {
+        if not_content.contains(&t.as_str()) {
             continue;
         }
         assert!(CONTENT_TABLES.contains(&t.as_str()), "table {t} is not classified as content or not");
@@ -239,6 +238,12 @@ fn every_write_is_logged_and_described_exactly() {
         label::update(w, &copy, json!({"name": "Copywriting", "colour": "#F1D4C2"}).as_object().unwrap())
     });
     ck.run("delete label takes it off tasks", |w| label::delete(w, &urgent));
+    let me = ws.owner.user_id.clone().unwrap();
+    ck.run("assign and watch", |w| {
+        task::update(w, &t2, json!({"assignee_id": me, "watchers": [me, me]}).as_object().unwrap())
+    });
+    ck.run("unassign", |w| task::update(w, &t2, json!({"assignee_id": null, "watchers": []}).as_object().unwrap()));
+    ck.run("auto-schedule on", |w| project::update(w, &web, json!({"auto_schedule": true}).as_object().unwrap()));
     ck.run("unparent", |w| task::update(w, &t2, json!({"parent_id": null}).as_object().unwrap()));
     ck.run("reparent", |w| task::update(w, &t2, json!({"parent_id": t1}).as_object().unwrap()));
     ck.run("delete with subtasks", |w| task::delete(w, &t1));

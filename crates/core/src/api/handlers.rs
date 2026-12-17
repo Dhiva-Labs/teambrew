@@ -13,6 +13,7 @@ use axum::response::{IntoResponse, Response};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
+use super::actor::CurrentActor;
 use super::{App, Mode};
 use crate::db::migrate;
 use crate::error::Error;
@@ -23,7 +24,7 @@ use crate::service::setup::{self, SetupInput};
 use crate::service::task::{self, NewTask};
 use crate::service::{Actor, Service, Via, query};
 
-pub struct ApiError(Error);
+pub struct ApiError(pub Error);
 
 impl From<Error> for ApiError {
     fn from(e: Error) -> Self {
@@ -46,49 +47,40 @@ impl IntoResponse for ApiError {
     }
 }
 
-type ApiResult<T = Json<Value>> = Result<T, ApiError>;
+pub type ApiResult<T = Json<Value>> = Result<T, ApiError>;
 
-fn service(app: &App) -> Result<Arc<Service>, ApiError> {
+pub fn service(app: &App) -> Result<Arc<Service>, ApiError> {
     app.service().ok_or_else(|| ApiError(Error::Refused("Crewline is in recovery; restore first.".into())))
 }
 
-async fn blocking<T: Send + 'static>(f: impl FnOnce() -> crate::Result<T> + Send + 'static) -> Result<T, ApiError> {
+pub async fn blocking<T: Send + 'static>(f: impl FnOnce() -> crate::Result<T> + Send + 'static) -> Result<T, ApiError> {
     tokio::task::spawn_blocking(f)
         .await
         .map_err(|e| ApiError(Error::Refused(format!("worker failed: {e}"))))?
         .map_err(ApiError)
 }
 
-/// The desktop's own window acts as the owner (plan, 2.1).
-fn owner_actor(svc: &Service) -> crate::Result<Actor> {
-    let owner = svc.store().read(query::owner)?;
-    Ok(Actor { user_id: owner.map(|o| o.id), via: Via::App, agent: None })
-}
-
-fn op_id(h: &HeaderMap) -> Option<String> {
+pub fn op_id(h: &HeaderMap) -> Option<String> {
     h.get("x-client-op-id").and_then(|v| v.to_str().ok()).map(str::to_string)
 }
 
-/// Runs a command as the owner and tells live listeners about it.
-async fn command<T, F>(app: &Arc<App>, headers: &HeaderMap, f: F) -> Result<T, ApiError>
+/// Runs a command as `actor` and tells live listeners about it.
+pub async fn command<T, F>(app: &Arc<App>, actor: &Actor, headers: &HeaderMap, f: F) -> Result<T, ApiError>
 where
     T: serde::Serialize + serde::de::DeserializeOwned + Send + 'static,
     F: FnOnce(&mut crate::service::W<'_>) -> crate::Result<T> + Send + 'static,
 {
     let svc = service(app)?;
     let op = op_id(headers);
-    let out = blocking(move || {
-        let actor = owner_actor(&svc)?;
-        svc.command_outcome(&actor, op.as_deref(), f)
-    })
-    .await?;
+    let actor = actor.clone();
+    let out = blocking(move || svc.command_outcome(&actor, op.as_deref(), f)).await?;
     if let Some(last) = out.events.last() {
         let _ = app.live.send(*last);
     }
     Ok(out.value)
 }
 
-async fn read<T: Send + 'static>(
+pub async fn read<T: Send + 'static>(
     app: &Arc<App>,
     f: impl FnOnce(&rusqlite::Connection) -> crate::Result<T> + Send + 'static,
 ) -> Result<T, ApiError> {
@@ -174,7 +166,7 @@ impl Deleted {
     }
 }
 
-fn to_json<T: serde::Serialize>(v: T) -> ApiResult {
+pub fn to_json<T: serde::Serialize>(v: T) -> ApiResult {
     Ok(Json(serde_json::to_value(v).map_err(Error::from)?))
 }
 
@@ -187,43 +179,59 @@ pub async fn get_project(State(app): State<Arc<App>>, Path(id): Path<String>) ->
     to_json(read(&app, move |c| query::project(c, &id)).await?)
 }
 
-pub async fn create_project(State(app): State<Arc<App>>, headers: HeaderMap, Json(b): Json<NewProject>) -> ApiResult {
-    let id = command(&app, &headers, move |w| project::create(w, &b)).await?;
+pub async fn create_project(
+    State(app): State<Arc<App>>,
+    CurrentActor(actor): CurrentActor,
+    headers: HeaderMap,
+    Json(b): Json<NewProject>,
+) -> ApiResult {
+    let id = command(&app, &actor, &headers, move |w| project::create(w, &b)).await?;
     to_json(read(&app, move |c| query::project(c, &id)).await?)
 }
 
 /// Resolves a project id or key to its id.
-async fn project_id(app: &Arc<App>, id_or_key: String) -> Result<String, ApiError> {
+pub async fn project_id(app: &Arc<App>, id_or_key: String) -> Result<String, ApiError> {
     Ok(read(app, move |c| query::project(c, &id_or_key)).await?.id)
 }
 
-async fn task_id(app: &Arc<App>, id_or_key: String) -> Result<String, ApiError> {
+pub async fn task_id(app: &Arc<App>, id_or_key: String) -> Result<String, ApiError> {
     Ok(read(app, move |c| query::task(c, &id_or_key)).await?.id)
 }
 
 pub async fn update_project(
     State(app): State<Arc<App>>,
+    CurrentActor(actor): CurrentActor,
     Path(id): Path<String>,
     headers: HeaderMap,
     Json(patch): Json<Map<String, Value>>,
 ) -> ApiResult {
     let id = project_id(&app, id).await?;
     let id2 = id.clone();
-    command(&app, &headers, move |w| project::update(w, &id2, &patch)).await?;
+    command(&app, &actor, &headers, move |w| project::update(w, &id2, &patch)).await?;
     to_json(read(&app, move |c| query::project(c, &id)).await?)
 }
 
-pub async fn delete_project(State(app): State<Arc<App>>, Path(id): Path<String>, headers: HeaderMap) -> ApiResult {
+pub async fn delete_project(
+    State(app): State<Arc<App>>,
+    CurrentActor(actor): CurrentActor,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+) -> ApiResult {
     let id = project_id(&app, id).await?;
     let id2 = id.clone();
-    command(&app, &headers, move |w| project::set_deleted(w, &id2, true)).await?;
+    command(&app, &actor, &headers, move |w| project::set_deleted(w, &id2, true)).await?;
     to_json(read(&app, move |c| query::project(c, &id)).await?)
 }
 
-pub async fn restore_project(State(app): State<Arc<App>>, Path(id): Path<String>, headers: HeaderMap) -> ApiResult {
+pub async fn restore_project(
+    State(app): State<Arc<App>>,
+    CurrentActor(actor): CurrentActor,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+) -> ApiResult {
     let id = project_id(&app, id).await?;
     let id2 = id.clone();
-    command(&app, &headers, move |w| project::set_deleted(w, &id2, false)).await?;
+    command(&app, &actor, &headers, move |w| project::set_deleted(w, &id2, false)).await?;
     to_json(read(&app, move |c| query::project(c, &id)).await?)
 }
 
@@ -235,12 +243,13 @@ pub async fn list_tasks(State(app): State<Arc<App>>, Path(id): Path<String>, Que
 
 pub async fn create_task(
     State(app): State<Arc<App>>,
+    CurrentActor(actor): CurrentActor,
     Path(id): Path<String>,
     headers: HeaderMap,
     Json(b): Json<NewTask>,
 ) -> ApiResult {
     let pid = project_id(&app, id).await?;
-    let tid = command(&app, &headers, move |w| task::create(w, &pid, &b)).await?;
+    let tid = command(&app, &actor, &headers, move |w| task::create(w, &pid, &b)).await?;
     to_json(read(&app, move |c| query::task(c, &tid)).await?)
 }
 
@@ -250,27 +259,38 @@ pub async fn get_task(State(app): State<Arc<App>>, Path(id): Path<String>) -> Ap
 
 pub async fn update_task(
     State(app): State<Arc<App>>,
+    CurrentActor(actor): CurrentActor,
     Path(id): Path<String>,
     headers: HeaderMap,
     Json(patch): Json<Map<String, Value>>,
 ) -> ApiResult {
     let id = task_id(&app, id).await?;
     let id2 = id.clone();
-    command(&app, &headers, move |w| task::update(w, &id2, &patch)).await?;
+    command(&app, &actor, &headers, move |w| task::update(w, &id2, &patch)).await?;
     to_json(read(&app, move |c| query::task(c, &id)).await?)
 }
 
-pub async fn delete_task(State(app): State<Arc<App>>, Path(id): Path<String>, headers: HeaderMap) -> ApiResult {
+pub async fn delete_task(
+    State(app): State<Arc<App>>,
+    CurrentActor(actor): CurrentActor,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+) -> ApiResult {
     let id = task_id(&app, id).await?;
     let id2 = id.clone();
-    command(&app, &headers, move |w| task::delete(w, &id2)).await?;
+    command(&app, &actor, &headers, move |w| task::delete(w, &id2)).await?;
     to_json(read(&app, move |c| query::task(c, &id)).await?)
 }
 
-pub async fn restore_task(State(app): State<Arc<App>>, Path(id): Path<String>, headers: HeaderMap) -> ApiResult {
+pub async fn restore_task(
+    State(app): State<Arc<App>>,
+    CurrentActor(actor): CurrentActor,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+) -> ApiResult {
     let id = task_id(&app, id).await?;
     let id2 = id.clone();
-    command(&app, &headers, move |w| task::restore(w, &id2)).await?;
+    command(&app, &actor, &headers, move |w| task::restore(w, &id2)).await?;
     to_json(read(&app, move |c| query::task(c, &id)).await?)
 }
 
@@ -281,6 +301,7 @@ pub struct MoveBody {
 
 pub async fn move_task(
     State(app): State<Arc<App>>,
+    CurrentActor(actor): CurrentActor,
     Path(id): Path<String>,
     headers: HeaderMap,
     Json(b): Json<MoveBody>,
@@ -288,7 +309,7 @@ pub async fn move_task(
     let id = task_id(&app, id).await?;
     let to = project_id(&app, b.project_id).await?;
     let id2 = id.clone();
-    command(&app, &headers, move |w| task::move_to_project(w, &id2, &to)).await?;
+    command(&app, &actor, &headers, move |w| task::move_to_project(w, &id2, &to)).await?;
     to_json(read(&app, move |c| query::task(c, &id)).await?)
 }
 
@@ -315,29 +336,36 @@ pub async fn list_labels(State(app): State<Arc<App>>, Path(id): Path<String>) ->
 
 pub async fn create_label(
     State(app): State<Arc<App>>,
+    CurrentActor(actor): CurrentActor,
     Path(id): Path<String>,
     headers: HeaderMap,
     Json(b): Json<NewLabel>,
 ) -> ApiResult {
     let pid = project_id(&app, id).await?;
     let pid2 = pid.clone();
-    let lid = command(&app, &headers, move |w| label::create(w, &pid2, &b)).await?;
+    let lid = command(&app, &actor, &headers, move |w| label::create(w, &pid2, &b)).await?;
     let labels = read(&app, move |c| query::labels(c, &pid)).await?;
     to_json(labels.into_iter().find(|l| l.id == lid))
 }
 
 pub async fn update_label(
     State(app): State<Arc<App>>,
+    CurrentActor(actor): CurrentActor,
     Path(id): Path<String>,
     headers: HeaderMap,
     Json(patch): Json<Map<String, Value>>,
 ) -> ApiResult {
-    command(&app, &headers, move |w| label::update(w, &id, &patch)).await?;
+    command(&app, &actor, &headers, move |w| label::update(w, &id, &patch)).await?;
     Ok(Json(json!({ "ok": true })))
 }
 
-pub async fn delete_label(State(app): State<Arc<App>>, Path(id): Path<String>, headers: HeaderMap) -> ApiResult {
-    command(&app, &headers, move |w| label::delete(w, &id)).await?;
+pub async fn delete_label(
+    State(app): State<Arc<App>>,
+    CurrentActor(actor): CurrentActor,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+) -> ApiResult {
+    command(&app, &actor, &headers, move |w| label::delete(w, &id)).await?;
     Ok(Json(json!({ "ok": true })))
 }
 

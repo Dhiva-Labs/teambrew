@@ -7,7 +7,8 @@ change. The plan is `~/dhiva-labs/notes/team-planner-plan.md` (draft v0.5).
 **Status: milestone M0, pre-release.** A desktop app that keeps the
 workspace on this computer. See [docs/M0.md](docs/M0.md) for what is done
 and what is not, and [docs/spikes/](docs/spikes/README.md) for the three
-day-one spikes.
+day-one spikes. The next work is split into six slices built in parallel:
+see [docs/dev/SLICES.md](docs/dev/SLICES.md).
 
 ## Layout (plan, section 14)
 

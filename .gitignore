@@ -11,3 +11,4 @@ node_modules/
 /ui/test-results/
 /ui/playwright-report/
 /desktop/resources/
+*.tsbuildinfo

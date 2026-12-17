@@ -1,5 +1,6 @@
 // The API client. Every request goes to the app's own address; the desktop
 // window adds the launch secret header itself, so the page never sees it.
+import { navigate } from './router';
 
 export type Status = { id: string; name: string; category: 'todo' | 'active' | 'done' };
 
@@ -13,6 +14,7 @@ export type Project = {
   description: string;
   statuses: Status[];
   deleted_at: string | null;
+  auto_schedule: boolean;
   open_tasks: number;
   tasks: number;
 };
@@ -37,6 +39,8 @@ export type Task = {
   progress: number;
   milestone: boolean;
   labels: string[];
+  assignee_id: string | null;
+  watchers: string[];
   sort_key: string;
   created_at: string;
   updated_at: string;
@@ -94,6 +98,24 @@ export class ApiError extends Error {
   }
 }
 
+// Whether this is a team server, from the open /api/instance; asked once,
+// and only after a 401. The desktop never sends anyone to sign in.
+let serverMode: boolean | null = null;
+async function isServerMode(): Promise<boolean> {
+  if (serverMode === null) {
+    try {
+      const res = await fetch('/api/instance', { headers: { Accept: 'application/json' } });
+      if (res.ok) serverMode = (await res.json())?.mode === 'server';
+    } catch {
+      // Unknown: ask again next time.
+    }
+  }
+  return serverMode === true;
+}
+
+/** Pages a signed-out person may be on, so a 401 there never redirects. */
+const SIGNED_OUT_PAGES = ['/signin', '/setup-server'];
+
 async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
   const headers: Record<string, string> = { Accept: 'application/json' };
   if (body !== undefined) headers['Content-Type'] = 'application/json';
@@ -105,6 +127,9 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
     res = await fetch(path, init);
   } catch {
     res = await fetch(path, init); // same op id: the server answers from its receipt
+  }
+  if (res.status === 401 && !SIGNED_OUT_PAGES.includes(location.pathname) && (await isServerMode())) {
+    navigate('/signin');
   }
   const text = await res.text();
   const data = text ? JSON.parse(text) : null;

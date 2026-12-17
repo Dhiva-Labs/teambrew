@@ -48,10 +48,10 @@ fn the_desktop_listener_answers_only_its_window_and_stops_with_it() {
     let cmdline = std::fs::read(format!("/proc/{}/cmdline", child.id())).unwrap();
     assert!(!String::from_utf8_lossy(&cmdline).contains(SECRET));
 
-    assert_eq!(get(port, "GET", "/healthz", &[host.clone()]), 200, "open route");
-    assert_eq!(get(port, "GET", "/api/instance", &[host.clone()]), 200, "open route");
-    assert_eq!(get(port, "GET", "/api/state", &[host.clone()]), 401, "no secret");
-    assert_eq!(get(port, "GET", "/", &[host.clone()]), 401, "no secret, page");
+    assert_eq!(get(port, "GET", "/healthz", std::slice::from_ref(&host)), 200, "open route");
+    assert_eq!(get(port, "GET", "/api/instance", std::slice::from_ref(&host)), 200, "open route");
+    assert_eq!(get(port, "GET", "/api/state", std::slice::from_ref(&host)), 401, "no secret");
+    assert_eq!(get(port, "GET", "/", std::slice::from_ref(&host)), 401, "no secret, page");
     let wrong = ("X-Crewline-Launch", SECRET.replace('0', "1"));
     assert_eq!(get(port, "GET", "/api/state", &[host.clone(), wrong]), 401, "wrong secret");
     assert_eq!(

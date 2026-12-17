@@ -2,29 +2,84 @@ import { useEffect, useState } from 'react';
 
 // A small router over the History API. Routes:
 //   /p/:key            the project's List
+//   /p/:key/board      its Board (team)
+//   /p/:key/timeline   its Timeline (schedule)
+//   /p/:key/calendar   its Calendar (schedule)
 //   /p/:key/activity   its Activity feed
 //   /p/:key/settings   its settings and labels
 //   /t/:key            a task (WEB-12)
 //   /settings          workspace settings
+//   /settings/calendar calendar feeds and Google (calendar)
+//   /settings/claude   Connect Claude (ai)
 //   /deleted           deleted projects
+//   /my-work, /people, /audit                    (team)
+//   /portfolio, /workload                        (schedule)
+//   /reports           Done, slippage and export (calendar, schedule)
+//   /admin, /signin, /setup-server               (server)
+//   /where, /welcome                             (moves)
+
+export type ProjectTab = 'list' | 'board' | 'timeline' | 'calendar' | 'activity' | 'project-settings';
+
+/** Pages that are not about one project or task. */
+export type PageName =
+  | 'settings'
+  | 'settings-calendar'
+  | 'settings-claude'
+  | 'deleted'
+  | 'my-work'
+  | 'people'
+  | 'audit'
+  | 'portfolio'
+  | 'workload'
+  | 'reports'
+  | 'admin'
+  | 'signin'
+  | 'setup-server'
+  | 'where'
+  | 'welcome';
 
 export type Route =
   | { name: 'home' }
-  | { name: 'list' | 'activity' | 'project-settings'; key: string }
+  | { name: ProjectTab; key: string }
   | { name: 'task'; key: string }
-  | { name: 'settings' }
-  | { name: 'deleted' };
+  | { name: PageName };
+
+const PROJECT_VIEWS: Record<string, ProjectTab> = {
+  board: 'board',
+  timeline: 'timeline',
+  calendar: 'calendar',
+  activity: 'activity',
+  settings: 'project-settings',
+};
+
+const PAGES: Record<string, PageName> = {
+  deleted: 'deleted',
+  'my-work': 'my-work',
+  people: 'people',
+  audit: 'audit',
+  portfolio: 'portfolio',
+  workload: 'workload',
+  reports: 'reports',
+  admin: 'admin',
+  signin: 'signin',
+  'setup-server': 'setup-server',
+  where: 'where',
+  welcome: 'welcome',
+};
 
 export function parse(path: string): Route {
   const parts = path.split('/').filter(Boolean).map(decodeURIComponent);
   if (parts[0] === 'p' && parts[1]) {
-    if (parts[2] === 'activity') return { name: 'activity', key: parts[1] };
-    if (parts[2] === 'settings') return { name: 'project-settings', key: parts[1] };
-    return { name: 'list', key: parts[1] };
+    const view = Object.hasOwn(PROJECT_VIEWS, parts[2] ?? '') ? PROJECT_VIEWS[parts[2]] : 'list';
+    return { name: view, key: parts[1] };
   }
   if (parts[0] === 't' && parts[1]) return { name: 'task', key: parts[1] };
-  if (parts[0] === 'settings') return { name: 'settings' };
-  if (parts[0] === 'deleted') return { name: 'deleted' };
+  if (parts[0] === 'settings') {
+    if (parts[1] === 'calendar') return { name: 'settings-calendar' };
+    if (parts[1] === 'claude') return { name: 'settings-claude' };
+    return { name: 'settings' };
+  }
+  if (parts[0] && Object.hasOwn(PAGES, parts[0])) return { name: PAGES[parts[0]] };
   return { name: 'home' };
 }
 
