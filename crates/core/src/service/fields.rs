@@ -32,9 +32,18 @@ use Kind::*;
 
 /// Columns no event lists: identity and timestamps the event already carries,
 /// and counters. Every other column of a content table is logged.
-pub const BOOKKEEPING: &[&str] = &["id", "workspace_id", "created_at", "updated_at", "next_task_number"];
+pub const BOOKKEEPING: &[&str] =
+    &["id", "workspace_id", "created_at", "updated_at", "next_task_number", "row_seq", "access_version"];
 
-pub const WORKSPACE: &[Col] = &[c("name", Text), c("timezone", Text), c("working_days", Text)];
+/// `offline_copies` and `offline_max_days` are the offline-copies policy
+/// (schema step 11, D20): not_allowed | read_only | members_choose.
+pub const WORKSPACE: &[Col] = &[
+    c("name", Text),
+    c("timezone", Text),
+    c("working_days", Text),
+    c("offline_copies", Text),
+    c("offline_max_days", Int),
+];
 
 /// The public fields of a person. Role and sign-in are access fields and are
 /// written only through `user_access` events (plan, section 5).

@@ -1,0 +1,119 @@
+//! `GET /api/sync/v1/snapshot` (SYNC.md, 6.7): every row the person may see
+//! and every visible event, as JSON Lines, streamed from one read
+//! transaction. The device validates each line and never opens the stream
+//! as a SQLite file.
+//!
+//! Lines: a header, then rows table by table in [`feed::FEED_TABLES`] order,
+//! then events in seq order, then an `end` line with the counts. A stream
+//! without its `end` line is incomplete and the device drops it.
+
+use std::sync::Arc;
+
+use axum::body::Body;
+use axum::extract::State;
+use axum::http::header;
+use axum::response::{IntoResponse, Response};
+use rusqlite::Connection;
+
+use super::auth::DeviceCaller;
+use super::device::Caller;
+use super::{epoch, feed, level, service};
+use crate::api::App;
+use crate::clock;
+use crate::error::Result;
+use crate::features::sync_s1::error::SyncError;
+use crate::features::sync_s1::protocol::{SnapshotHeader, SnapshotLine};
+
+/// Writes the snapshot's lines to `emit`, which answers false to stop (the
+/// device went away). Run it inside one read transaction.
+pub fn produce(c: &Connection, caller: &Caller, emit: &mut dyn FnMut(&SnapshotLine) -> bool) -> Result<()> {
+    let protocol = caller.protocol;
+    let head = epoch::head(c)?;
+    let workspace_id: String = c.query_row("SELECT id FROM workspace LIMIT 1", [], |r| r.get(0))?;
+    let header = SnapshotLine::Header(SnapshotHeader {
+        protocol,
+        instance_id: epoch::instance_id(c)?,
+        workspace_id,
+        epoch: epoch::current(c)?,
+        user_id: caller.user_id.clone(),
+        access_version: level::access_version(c, &caller.user_id)?,
+        level: caller.level,
+        head_seq: head.seq,
+        head_event_id: head.event_id.clone(),
+        at: clock::now(),
+        tables: feed::header_tables(protocol),
+    });
+    if !emit(&header) {
+        return Ok(());
+    }
+    let _visible = feed::visible_projects(c, &caller.user_id);
+    let mut rows = 0u64;
+    for (table, cols) in feed::tables(protocol) {
+        let sql = format!("SELECT {} FROM {table} ORDER BY id", feed::select_list(c, table, cols)?);
+        let mut stmt = c.prepare(&sql)?;
+        let mut q = stmt.query([])?;
+        while let Some(r) = q.next()? {
+            let row = feed::row_json(r, cols)?;
+            rows += 1;
+            if !emit(&SnapshotLine::Row { table: table.to_string(), row }) {
+                return Ok(());
+            }
+        }
+    }
+    let fields = feed::event_fields(protocol);
+    let sql = format!(
+        "SELECT {} FROM activity_event WHERE entity_type IN ({}) AND seq <= ?1 ORDER BY seq",
+        feed::select_list(c, "activity_event", &fields)?,
+        feed::event_types_sql()
+    );
+    let mut stmt = c.prepare(&sql)?;
+    let mut q = stmt.query([head.seq])?;
+    let mut events = 0u64;
+    while let Some(r) = q.next()? {
+        if let Some(event) = feed::event_json(r, &fields)? {
+            events += 1;
+            if !emit(&SnapshotLine::Event { event }) {
+                return Ok(());
+            }
+        }
+    }
+    emit(&SnapshotLine::End { rows, events });
+    Ok(())
+}
+
+/// Runs [`produce`] in one read transaction on `c`.
+pub fn produce_in_transaction(
+    c: &Connection,
+    caller: &Caller,
+    emit: &mut dyn FnMut(&SnapshotLine) -> bool,
+) -> Result<()> {
+    c.execute_batch("BEGIN")?;
+    let out = produce(c, caller, emit);
+    let _ = c.execute_batch("ROLLBACK");
+    out
+}
+
+pub async fn handler(State(app): State<Arc<App>>, caller: DeviceCaller) -> Result<Response, SyncError> {
+    let svc = service(&app)?;
+    let (tx, rx) = tokio::sync::mpsc::channel::<String>(64);
+    let caller: Caller = caller.0;
+    tokio::task::spawn_blocking(move || {
+        let out = svc.store().read(|c| {
+            produce_in_transaction(c, &caller, &mut |line| match serde_json::to_string(line) {
+                Ok(mut s) => {
+                    s.push('\n');
+                    tx.blocking_send(s).is_ok()
+                }
+                Err(_) => false,
+            })
+        });
+        if let Err(e) = out {
+            eprintln!("crewline: snapshot stopped: {e}");
+        }
+    });
+    let stream = futures_util::stream::unfold(rx, |mut rx| async move {
+        rx.recv().await.map(|s| (Ok::<_, std::io::Error>(s), rx))
+    });
+    Ok(([(header::CONTENT_TYPE, "application/x-ndjson"), (header::CACHE_CONTROL, "no-store")], Body::from_stream(stream))
+        .into_response())
+}

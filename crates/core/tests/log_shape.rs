@@ -41,7 +41,10 @@ fn add_column_index_and_vacuum_keep_triggers_and_seq() {
     }
     let before = seqs(&c);
     let trig_before = triggers(&c);
-    assert_eq!(trig_before.len(), 2);
+    // The two append-only triggers, plus any that only read NEW (schema step
+    // 11's row_seq stamp).
+    let names: Vec<&str> = trig_before.iter().map(|t| t.0.as_str()).collect();
+    assert!(names.contains(&"activity_event_no_update") && names.contains(&"activity_event_no_delete"), "{names:?}");
 
     c.execute_batch(
         "ALTER TABLE activity_event ADD COLUMN imported_at TEXT;

@@ -31,6 +31,11 @@ pub const STEPS: &[Step] = &[
     Step { version: 7, name: "schedule", sql: include_str!("../../migrations/0007_schedule.sql") },
     Step { version: 8, name: "calendar", sql: include_str!("../../migrations/0008_calendar.sql") },
     Step { version: 9, name: "ai", sql: include_str!("../../migrations/0009_ai.sql") },
+    // Step 10 is L1's (the LAN engine); a comment-only placeholder keeps the
+    // runner contiguous until the integration wave puts L1's step there.
+    Step { version: 10, name: "lan", sql: include_str!("../../migrations/0010_lan_placeholder.sql") },
+    // Step 11: offline copies (S1; docs/dev/SYNC.md, section 4.1).
+    Step { version: 11, name: "sync", sql: include_str!("../../migrations/0011_sync.sql") },
 ];
 
 pub const LATEST: i64 = STEPS.len() as i64;

@@ -27,6 +27,17 @@ tar.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
 uuid.workspace = true
+base64.workspace = true
+keyring-core.workspace = true
+rand.workspace = true
+sha2.workspace = true
+tower.workspace = true
+zbus-secret-service-keyring-store = { workspace = true, optional = true }
+
+[features]
+# The Secret Service store for device tokens (Linux, D-Bus). Off by default:
+# the integration wave turns it on once the packaging spike passes.
+keyring-secret-service = ["dep:zbus-secret-service-keyring-store"]
 
 [dev-dependencies]
 tempfile.workspace = true
