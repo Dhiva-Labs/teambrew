@@ -130,7 +130,8 @@ fn dep_views(c: &Connection, filter: &str, arg: &str) -> Result<Vec<DepView>> {
     let mut out: Vec<DepView> = rows.collect::<rusqlite::Result<_>>()?;
     for d in &mut out {
         d.conflict = conflicts.contains(&d.id);
-        let pd = PDep { id: d.id.clone(), pred: d.predecessor_id.clone(), succ: d.successor_id.clone(), lag: d.lag_days };
+        let pd =
+            PDep { id: d.id.clone(), pred: d.predecessor_id.clone(), succ: d.successor_id.clone(), lag: d.lag_days };
         d.earliest_start = plan.earliest(&cal, &pd).map(engine::fmt);
     }
     Ok(out)
@@ -180,11 +181,7 @@ pub struct Timeline {
 pub fn timeline(c: &Connection, project_id: &str) -> Result<Timeline> {
     let project = core::project(c, project_id)?;
     let tasks = core::tasks(c, &project.id, false)?;
-    let dependencies = dep_views(
-        c,
-        "a.project_id = ?1 OR b.project_id = ?1",
-        &project.id,
-    )?;
+    let dependencies = dep_views(c, "a.project_id = ?1 OR b.project_id = ?1", &project.id)?;
     Ok(Timeline {
         baselines: baselines(c, &project.id)?,
         project,
@@ -523,7 +520,8 @@ pub fn portfolio(c: &Connection, today: NaiveDate) -> Result<Vec<PortfolioRow>> 
         let start = rows.iter().filter_map(|t| t.planned_start.clone().or(t.planned_end.clone())).min();
         let end = rows.iter().filter_map(|t| t.planned_end.clone().or(t.planned_start.clone())).max();
         let open: Vec<&PTaskRow> = rows.iter().filter(|t| !t.completed).collect();
-        let overdue = open.iter().filter(|t| t.deadline.as_deref().is_some_and(|d| d < today_s.as_str())).count() as i64;
+        let overdue =
+            open.iter().filter(|t| t.deadline.as_deref().is_some_and(|d| d < today_s.as_str())).count() as i64;
         let late = open
             .iter()
             .filter(|t| {
@@ -559,7 +557,14 @@ pub fn portfolio(c: &Connection, today: NaiveDate) -> Result<Vec<PortfolioRow>> 
         } else if late > 0 {
             ("at_risk", format!("{late} task{} past the planned end", if late == 1 { "" } else { "s" }))
         } else if drift_days.is_some_and(|d| d > 0) {
-            ("at_risk", format!("{} working day{} behind the baseline", drift_days.unwrap_or(0), if drift_days == Some(1) { "" } else { "s" }))
+            (
+                "at_risk",
+                format!(
+                    "{} working day{} behind the baseline",
+                    drift_days.unwrap_or(0),
+                    if drift_days == Some(1) { "" } else { "s" }
+                ),
+            )
         } else {
             ("on_track", "Nothing overdue".to_string())
         };
@@ -665,9 +670,8 @@ pub fn workload(c: &Connection, from: NaiveDate, weeks: i64) -> Result<Workload>
     let mut index: BTreeMap<String, usize> = BTreeMap::new();
     // Disabled and deleted members get a row too, kept only when they still
     // hold open work, so it never hides under "Not assigned".
-    let mut stmt = c.prepare(
-        "SELECT id, name, colour, deleted_at IS NOT NULL OR disabled != 0 FROM user ORDER BY name",
-    )?;
+    let mut stmt =
+        c.prepare("SELECT id, name, colour, deleted_at IS NOT NULL OR disabled != 0 FROM user ORDER BY name")?;
     let users = stmt.query_map([], |r| {
         Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, i64>(3)? != 0))
     })?;
@@ -754,7 +758,13 @@ pub fn workload(c: &Connection, from: NaiveDate, weeks: i64) -> Result<Workload>
             let h = round1(hours * share);
             let cell = &mut person.weeks[i];
             cell.hours = round1(cell.hours + h);
-            cell.tasks.push(CellTask { id: id.clone(), key: key.clone(), title: title.clone(), project_id: project_id.clone(), hours: h });
+            cell.tasks.push(CellTask {
+                id: id.clone(),
+                key: key.clone(),
+                title: title.clone(),
+                project_id: project_id.clone(),
+                hours: h,
+            });
         }
     }
     for p in people.iter_mut().chain(std::iter::once(&mut unassigned)) {

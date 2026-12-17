@@ -146,11 +146,7 @@ impl WorkCal {
     /// keeps its length in calendar days.
     pub fn keep_length(&self, start: NaiveDate, end: NaiveDate, new_start: NaiveDate) -> NaiveDate {
         let wd = self.count(start, end);
-        if wd >= 1 && self.is_working(new_start) {
-            self.add(new_start, wd - 1)
-        } else {
-            new_start + (end - start)
-        }
+        if wd >= 1 && self.is_working(new_start) { self.add(new_start, wd - 1) } else { new_start + (end - start) }
     }
 
     /// The earliest start a successor may have: the working day after the
@@ -530,22 +526,34 @@ mod tests {
         h.push(&cal, &["a".into()], true);
         assert!(h.moves().is_empty());
         // Starting on A's last day is still too early, and pushes to the next working day.
-        let mut q = Plan::new([task("a", "2027-01-04", "2027-01-08"), task("b", "2027-01-08", "2027-01-08")], [dep("a", "b", 0)]);
+        let mut q = Plan::new(
+            [task("a", "2027-01-04", "2027-01-08"), task("b", "2027-01-08", "2027-01-08")],
+            [dep("a", "b", 0)],
+        );
         assert_eq!(q.conflicts(&cal), vec!["a>b".to_string()]);
         q.push(&cal, &["a".into()], true);
         assert_eq!(q.moves()[0].new_start.as_deref(), Some("2027-01-12"));
         // A start on a day off before A finishes is still too early.
-        let early = Plan::new([task("a", "2027-01-04", "2027-01-08"), task("b", "2027-01-02", "2027-01-03")], [dep("a", "b", 0)]);
+        let early = Plan::new(
+            [task("a", "2027-01-04", "2027-01-08"), task("b", "2027-01-02", "2027-01-03")],
+            [dep("a", "b", 0)],
+        );
         assert_eq!(early.conflicts(&cal), vec!["a>b".to_string()]);
         // So is a start inside the same days off when A ends on the Sunday:
         // B starts Saturday, before A ends.
         let cal = WorkCal::default();
-        let mut sun = Plan::new([task("a", "2027-01-04", "2027-01-10"), task("b", "2027-01-09", "2027-01-09")], [dep("a", "b", 0)]);
+        let mut sun = Plan::new(
+            [task("a", "2027-01-04", "2027-01-10"), task("b", "2027-01-09", "2027-01-09")],
+            [dep("a", "b", 0)],
+        );
         assert_eq!(sun.conflicts(&cal), vec!["a>b".to_string()]);
         sun.push(&cal, &["a".into()], true);
         assert_eq!(sun.moves()[0].new_start.as_deref(), Some("2027-01-11"));
         // A negative lag lets B start before A ends.
-        let lead = Plan::new([task("a", "2027-01-04", "2027-01-08"), task("b", "2027-01-08", "2027-01-08")], [dep("a", "b", -1)]);
+        let lead = Plan::new(
+            [task("a", "2027-01-04", "2027-01-08"), task("b", "2027-01-08", "2027-01-08")],
+            [dep("a", "b", -1)],
+        );
         assert!(lead.conflicts(&cal).is_empty());
     }
 
@@ -555,7 +563,8 @@ mod tests {
         let mut done = task("b", "2026-12-08", "2026-12-08");
         done.done = true;
         let undated = PTask { id: "c".into(), start: None, end: None, done: false, auto: true };
-        let mut p = Plan::new([task("a", "2026-12-07", "2026-12-07"), done, undated], [dep("a", "b", 0), dep("a", "c", 0)]);
+        let mut p =
+            Plan::new([task("a", "2026-12-07", "2026-12-07"), done, undated], [dep("a", "b", 0), dep("a", "c", 0)]);
         p.set("a", Some(d("2026-12-10")), Some(d("2026-12-10")));
         p.push(&cal, &["a".into()], false);
         assert_eq!(p.moves().len(), 1);

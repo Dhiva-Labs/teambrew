@@ -32,7 +32,13 @@ impl Fx {
             .command(&ws.owner, None, |w| {
                 let p = project::create(
                     w,
-                    &NewProject { key: "WEB".into(), name: "Website relaunch".into(), colour: None, description: None, status: None },
+                    &NewProject {
+                        key: "WEB".into(),
+                        name: "Website relaunch".into(),
+                        colour: None,
+                        description: None,
+                        status: None,
+                    },
                 )?;
                 project::update(w, &p, &obj(json!({"auto_schedule": auto})))?;
                 Ok(p)
@@ -87,7 +93,12 @@ fn links_refuse_loops_repeats_and_deleted_tasks() {
     assert!(matches!(fx.link(&a, &a, 0), Err(Error::Invalid(_))));
     assert!(matches!(fx.link(&a, &b, 0), Err(Error::Conflict(_))));
     assert!(matches!(fx.link(&a, &c, 999), Err(Error::Invalid(_))));
-    let input = service::NewDependency { predecessor_id: a.clone(), successor_id: c.clone(), lag_days: None, kind: Some("ss".into()) };
+    let input = service::NewDependency {
+        predecessor_id: a.clone(),
+        successor_id: c.clone(),
+        lag_days: None,
+        kind: Some("ss".into()),
+    };
     assert!(fx.ws.svc.command(&fx.ws.owner, None, |w| service::add_dependency(w, &input)).is_err());
     fx.ws.svc.command(&fx.ws.owner, None, |w| task::delete(w, &c)).unwrap();
     assert!(matches!(fx.link(&a, &c, 0), Err(Error::Refused(_))));
@@ -180,13 +191,17 @@ fn baselines_and_slippage() {
     let base = fx
         .ws
         .svc
-        .command(&fx.ws.owner, None, |w| service::take_baseline(w, &web, &service::NewBaseline { name: "Kickoff plan".into() }))
+        .command(&fx.ws.owner, None, |w| {
+            service::take_baseline(w, &web, &service::NewBaseline { name: "Kickoff plan".into() })
+        })
         .unwrap();
     // B slips by two working days (Fri 11 to Tue 15); A finishes a day late.
     fx.move_to(&b, "2026-12-14", "2026-12-15");
     fx.ws
         .svc
-        .command(&fx.ws.owner, None, |w| task::update(w, &a, &obj(json!({"status": "done", "completed_at": "2026-12-10"}))))
+        .command(&fx.ws.owner, None, |w| {
+            task::update(w, &a, &obj(json!({"status": "done", "completed_at": "2026-12-10"})))
+        })
         .unwrap();
     let c = fx.task("Copy", json!({"planned_start": "2026-12-14", "planned_end": "2026-12-14"}));
     let s = fx.ws.svc.store().read(|cn| query::slippage(cn, &web, None)).unwrap();
@@ -237,9 +252,15 @@ fn workload_spreads_estimates_over_working_days() {
     let fx = Fx::new(false);
     let me = fx.ws.owner.user_id.clone().unwrap();
     // 40 h over Mon 14 to Fri 25 Dec (10 working days): 20 h a week.
-    fx.task("Copywriting", json!({"planned_start": "2026-12-14", "planned_end": "2026-12-25", "estimate_hours": 40, "assignee_id": me}));
+    fx.task(
+        "Copywriting",
+        json!({"planned_start": "2026-12-14", "planned_end": "2026-12-25", "estimate_hours": 40, "assignee_id": me}),
+    );
     // 30 h in one week: with the 20 h above, 50 h is over 40.
-    fx.task("Visual design", json!({"planned_start": "2026-12-14", "planned_end": "2026-12-18", "estimate_hours": 30, "assignee_id": me}));
+    fx.task(
+        "Visual design",
+        json!({"planned_start": "2026-12-14", "planned_end": "2026-12-18", "estimate_hours": 30, "assignee_id": me}),
+    );
     fx.task("Unassigned", json!({"planned_start": "2026-12-21", "planned_end": "2026-12-21", "estimate_hours": 4}));
     fx.task("No dates", json!({"estimate_hours": 4, "assignee_id": me}));
     fx.task("Done", json!({"planned_start": "2026-12-14", "planned_end": "2026-12-14", "estimate_hours": 99, "assignee_id": me, "status": "done"}));
@@ -305,7 +326,13 @@ fn a_drag_preview_shows_exactly_what_the_drop_writes() {
     fx.link(&a, &b, 0).unwrap();
     fx.link(&b, &c, 1).unwrap();
     let preview = |patch: Value| fx.ws.svc.store().read(|c| query::preview_dates(c, &a, &obj(patch)));
-    let events = || fx.ws.svc.store().read(|c| Ok(c.query_row("SELECT count(*) FROM activity_event", [], |r| r.get::<_, i64>(0))?)).unwrap();
+    let events = || {
+        fx.ws
+            .svc
+            .store()
+            .read(|c| Ok(c.query_row("SELECT count(*) FROM activity_event", [], |r| r.get::<_, i64>(0))?))
+            .unwrap()
+    };
 
     let before = events();
     let p = preview(json!({"planned_start": "2027-03-03", "planned_end": "2027-03-05"})).unwrap();

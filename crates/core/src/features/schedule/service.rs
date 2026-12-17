@@ -7,7 +7,7 @@ use rusqlite::OptionalExtension;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
-use super::engine::{self, MAX_LAG, MIN_LAG, MAX_SHIFT, Move};
+use super::engine::{self, MAX_LAG, MAX_SHIFT, MIN_LAG, Move};
 use super::query;
 use crate::clock;
 use crate::error::{Error, Result, invalid};
@@ -34,7 +34,8 @@ fn batch_ref(w: &W<'_>) -> Result<BatchRef> {
     let first = w.events.first().copied();
     let event_id = match first {
         Some(seq) => {
-            w.tx.query_row("SELECT id FROM activity_event WHERE seq = ?1", [seq], |r| r.get::<_, String>(0)).optional()?
+            w.tx.query_row("SELECT id FROM activity_event WHERE seq = ?1", [seq], |r| r.get::<_, String>(0))
+                .optional()?
         }
         None => None,
     };
@@ -234,7 +235,8 @@ pub fn shift(w: &mut W<'_>, project_id: &str, input: &ShiftInput) -> Result<Shif
         have.sort();
         if want != have {
             return Err(Error::Conflict(
-                "The plan changed since the preview: tasks, links or holidays were edited. Check the new preview.".into(),
+                "The plan changed since the preview: tasks, links or holidays were edited. Check the new preview."
+                    .into(),
             ));
         }
     }
@@ -315,9 +317,8 @@ pub fn add_dependency(w: &mut W<'_>, input: &NewDependency) -> Result<Dependency
     .cloned()
     .expect("object");
     // The pair is unique: a link removed before comes back as the same row.
-    let existing: Option<String> = w
-        .tx
-        .query_row(
+    let existing: Option<String> =
+        w.tx.query_row(
             "SELECT id FROM dependency WHERE predecessor_id = ?1 AND successor_id = ?2",
             [&input.predecessor_id, &input.successor_id],
             |r| r.get(0),
@@ -325,7 +326,8 @@ pub fn add_dependency(w: &mut W<'_>, input: &NewDependency) -> Result<Dependency
         .optional()?;
     let id = match existing {
         Some(id) => {
-            let old = fields::read(w.tx, "dependency", fields::DEPENDENCY, &id)?.ok_or(Error::NotFound("dependency"))?;
+            let old =
+                fields::read(w.tx, "dependency", fields::DEPENDENCY, &id)?.ok_or(Error::NotFound("dependency"))?;
             let mut new = old.clone();
             for (k, v) in &row {
                 new.insert(k.clone(), v.clone());
@@ -522,15 +524,13 @@ pub fn add_holiday(w: &mut W<'_>, input: &NewHoliday) -> Result<String> {
         return Err(invalid("A holiday's date is YYYY-MM-DD"));
     }
     let name = clean_name(&input.name, "A holiday's name", 80)?;
-    let taken: Option<String> = w
-        .tx
-        .query_row("SELECT name FROM holiday WHERE date = ?1 AND deleted_at IS NULL", [&input.date], |r| r.get(0))
-        .optional()?;
+    let taken: Option<String> =
+        w.tx.query_row("SELECT name FROM holiday WHERE date = ?1 AND deleted_at IS NULL", [&input.date], |r| r.get(0))
+            .optional()?;
     if let Some(other) = taken {
         return Err(Error::Conflict(format!("{} is already a holiday: {other}", input.date)));
     }
-    let row: Map<String, Value> =
-        json!({ "date": input.date, "name": name }).as_object().cloned().expect("object");
+    let row: Map<String, Value> = json!({ "date": input.date, "name": name }).as_object().cloned().expect("object");
     let id = clock::new_id();
     fields::insert(
         w.tx,
@@ -567,9 +567,8 @@ pub fn update_holiday(w: &mut W<'_>, id: &str, patch: &Map<String, Value>) -> Re
                 if !clock::is_date(s) {
                     return Err(invalid("A holiday's date is YYYY-MM-DD"));
                 }
-                let taken: Option<String> = w
-                    .tx
-                    .query_row(
+                let taken: Option<String> =
+                    w.tx.query_row(
                         "SELECT id FROM holiday WHERE date = ?1 AND deleted_at IS NULL AND id <> ?2",
                         [s, id],
                         |r| r.get(0),

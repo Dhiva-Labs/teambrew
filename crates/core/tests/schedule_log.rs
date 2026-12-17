@@ -7,11 +7,11 @@ mod common;
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use crewline_core::Error;
 use crewline_core::features::schedule::{self, service};
 use crewline_core::service::fields::{self, BOOKKEEPING, CONTENT_TABLES};
 use crewline_core::service::project::{self, NewProject};
 use crewline_core::service::task::{self, NewTask};
-use crewline_core::Error;
 use crewline_core::service::{Actor, Service, W};
 use rusqlite::Connection;
 use serde_json::{Map, Value, json};
@@ -165,7 +165,8 @@ fn every_schedule_write_is_logged_and_described_exactly() {
     let (a, _) = ck.run("task a", |w| task::create(w, &web, &new_task("Content audit", "2026-12-07", "2026-12-09")));
     let (b, _) = ck.run("task b", |w| task::create(w, &web, &new_task("Wireframes", "2026-12-10", "2026-12-11")));
     let (c, _) = ck.run("task c", |w| task::create(w, &web, &new_task("Visual design", "2026-12-14", "2026-12-16")));
-    let (x, _) = ck.run("task in OPS", |w| task::create(w, &ops, &new_task("Pack the studio", "2026-12-10", "2026-12-10")));
+    let (x, _) =
+        ck.run("task in OPS", |w| task::create(w, &ops, &new_task("Pack the studio", "2026-12-10", "2026-12-10")));
 
     let (ab, _) = ck.run("link a to b", |w| {
         service::add_dependency(
@@ -193,7 +194,9 @@ fn every_schedule_write_is_logged_and_described_exactly() {
     });
     ck.run("lag on a to b", |w| service::update_dependency(w, &ab.id, &obj(json!({"lag_days": 2}))));
     ck.run("lag back", |w| service::update_dependency(w, &ab.id, &obj(json!({"lag_days": 0}))));
-    ck.run("drag a", |w| service::set_dates(w, &a, &obj(json!({"planned_start": "2026-12-08", "planned_end": "2026-12-10"}))));
+    ck.run("drag a", |w| {
+        service::set_dates(w, &a, &obj(json!({"planned_start": "2026-12-08", "planned_end": "2026-12-10"})))
+    });
     ck.run("stretch a", |w| service::set_dates(w, &a, &obj(json!({"planned_end": "2026-12-14"}))));
     ck.run("remove a to b", |w| service::remove_dependency(w, &ab.id));
     let (again, _) = ck.run("link a to b again", |w| {
@@ -214,7 +217,8 @@ fn every_schedule_write_is_logged_and_described_exactly() {
     ck.run("push after a", |w| service::push_after(w, &a));
     ck.run("the contract's push_from", |w| schedule::push_from(w, &a));
 
-    let (base, _) = ck.run("baseline", |w| service::take_baseline(w, &web, &service::NewBaseline { name: "Kickoff plan".into() }));
+    let (base, _) =
+        ck.run("baseline", |w| service::take_baseline(w, &web, &service::NewBaseline { name: "Kickoff plan".into() }));
     ck.run("rename baseline", |w| service::rename_baseline(w, &base, "Kickoff plan, 7 Dec"));
     ck.run("delete baseline", |w| service::remove_baseline(w, &base));
     let (h, _) = ck.run("holiday", |w| {
@@ -255,7 +259,12 @@ fn dragging_a_predecessor_two_days_later_pushes_three_successors_in_one_batch() 
         ck.run("link", |w| {
             service::add_dependency(
                 w,
-                &service::NewDependency { predecessor_id: p.clone(), successor_id: s.clone(), lag_days: None, kind: None },
+                &service::NewDependency {
+                    predecessor_id: p.clone(),
+                    successor_id: s.clone(),
+                    lag_days: None,
+                    kind: None,
+                },
             )
         });
     }
@@ -282,7 +291,9 @@ fn dragging_a_predecessor_two_days_later_pushes_three_successors_in_one_batch() 
     assert_eq!(out.batch.batch_id, batch);
     let ids: BTreeSet<String> = ck
         .conn
-        .prepare("SELECT entity_id FROM activity_event WHERE batch_id = ?1 AND entity_type = 'task' AND action = 'updated'")
+        .prepare(
+            "SELECT entity_id FROM activity_event WHERE batch_id = ?1 AND entity_type = 'task' AND action = 'updated'",
+        )
         .unwrap()
         .query_map([&batch], |r| r.get(0))
         .unwrap()
@@ -321,7 +332,9 @@ fn a_shift_applies_exactly_its_preview_as_one_batch() {
     assert_eq!(preview.shifted, 2, "the finished task keeps its dates");
     assert_eq!(preview.pushed, 1, "the APP task is pushed: auto-schedule is on there");
     let (out, events) = ck.run("shift", |w| service::shift(w, &web, &input));
-    let ids = |v: &[schedule::query::MoveView]| v.iter().map(|m| (m.id.clone(), m.new_start.clone(), m.new_end.clone())).collect::<Vec<_>>();
+    let ids = |v: &[schedule::query::MoveView]| {
+        v.iter().map(|m| (m.id.clone(), m.new_start.clone(), m.new_end.clone())).collect::<Vec<_>>()
+    };
     assert_eq!(ids(&out.moved), ids(&preview.moved));
     assert_eq!(events.len(), 3);
     assert_eq!(dates(&ck.conn, &a), (Some("2026-12-10".into()), Some("2026-12-11".into())));
@@ -400,9 +413,11 @@ fn a_trashed_project_is_never_pushed_or_listed() {
     assert_eq!(dates(&ck.conn, &x), (Some("2027-01-11".into()), Some("2027-01-12".into())));
     let in_bb: i64 = ck
         .conn
-        .query_row("SELECT COUNT(*) FROM activity_event WHERE batch_id = ?1 AND project_id = ?2", [&out.batch.batch_id, &bb], |r| {
-            r.get(0)
-        })
+        .query_row(
+            "SELECT COUNT(*) FROM activity_event WHERE batch_id = ?1 AND project_id = ?2",
+            [&out.batch.batch_id, &bb],
+            |r| r.get(0),
+        )
         .unwrap();
     assert_eq!(in_bb, 0, "nothing is logged in the trashed project");
     assert!(ws.svc.store().read(|c| schedule::query::timeline(c, &aa)).unwrap().dependencies.is_empty());
