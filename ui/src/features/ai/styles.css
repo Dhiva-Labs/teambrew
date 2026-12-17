@@ -42,6 +42,7 @@
   font-size: 12.5px; line-height: 1.6; color: var(--ink);
 }
 .ai-copy pre.wrap { white-space: pre-wrap; overflow-wrap: anywhere; }
+.ai-copy code { background: none; padding: 0; border-radius: 0; font-size: inherit; color: inherit; }
 .ai-copy pre:focus-visible { outline: 2px solid var(--action); outline-offset: 2px; border-radius: 4px; }
 .ai-copy .btn { flex: none; }
 
@@ -84,7 +85,10 @@ td.ai-actions { text-align: right; }
 .ai-revoked ul { margin: 6px 0 0; padding-left: 18px; font-size: 13px; color: var(--ink-3); }
 .ai-new { display: flex; flex-direction: column; gap: 14px; padding-top: 16px; border-top: 1px solid var(--border-soft); }
 .ai-col { display: flex; flex-direction: column; gap: 14px; }
+.check.ai-radio { align-items: flex-start; }
+.check.ai-radio input { margin-top: 3px; }
 .ai-radio > span { display: flex; flex-direction: column; color: var(--ink); }
+.ai-new .field > span.muted, .ai-new .field > .muted { font-weight: 400; }
 .ai-projects { display: flex; flex-direction: column; max-height: 180px; overflow-y: auto; }
 .ai-submit { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; }
 .ai-submit p { flex: 1 1 320px; }

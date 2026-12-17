@@ -63,7 +63,7 @@ function ShownOnce({ made, info, onDone }: { made: Made; info: ConnectInfo | nul
           <p className="small"><strong>Claude Code</strong>, with this token filled in:</p>
           <CopyBlock text={stdioCommand(info, made.secret)} what="the Claude Code command with the token" />
           <p className="small"><strong>Claude Desktop</strong>: add this to <span className="mono">claude_desktop_config.json</span>, then restart Claude Desktop.</p>
-          <CopyBlock text={desktopConfig(info, made.secret)} what="the Claude Desktop config with the token" wrap={false} />
+          <CopyBlock text={desktopConfig(info, made.secret)} what="the Claude Desktop config with the token" />
         </>
       )}
       {made.token.channel === 'http' && (

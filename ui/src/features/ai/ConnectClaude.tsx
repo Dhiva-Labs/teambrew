@@ -16,7 +16,7 @@ const CHIP: Record<Cell['status'], string> = {
 function ReachTable({ here }: { here: number }) {
   return (
     <section className="panel form" aria-labelledby="h-reach">
-      <div className="ai-head row-wrap">
+      <div className="ai-head">
         <h2 id="h-reach">Which Claude can reach which install</h2>
         <p className="muted">A cell shows Yes only once that route has been verified with that Claude app.</p>
       </div>
@@ -92,7 +92,7 @@ function StdioPanel({ info }: { info: ConnectInfo }) {
           Add this to <span className="mono">claude_desktop_config.json</span> (Settings, Developer, Edit config), then
           restart Claude Desktop.
         </span>
-        <CopyBlock text={desktopConfig(info, '…')} what="the Claude Desktop config" wrap={false} />
+        <CopyBlock text={desktopConfig(info, '…')} what="the Claude Desktop config" />
       </div>
       <ul className="ai-points">
         <li>
@@ -148,7 +148,7 @@ function SharedConfig({ info }: { info: ConnectInfo }) {
         In a shared <span className="mono">.mcp.json</span>, write <span className="mono">{'${CREWLINE_TOKEN}'}</span> and
         never commit a literal token. Each person sets the variable to their own token.
       </p>
-      <CopyBlock text={mcpJson(info)} what="the .mcp.json entry" wrap={false} />
+      <CopyBlock text={mcpJson(info)} what="the .mcp.json entry" />
     </section>
   );
 }
