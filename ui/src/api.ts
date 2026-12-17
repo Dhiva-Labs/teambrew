@@ -129,10 +129,15 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
     res = await fetch(path, init); // same op id: the server answers from its receipt
   }
   if (res.status === 401 && !SIGNED_OUT_PAGES.includes(location.pathname) && (await isServerMode())) {
-    navigate('/signin');
+    // Back to this page after signing in.
+    navigate(`/signin?next=${encodeURIComponent(location.pathname)}`);
   }
   const text = await res.text();
   const data = text ? JSON.parse(text) : null;
+  // A team server with no owner yet answers only setup.
+  if (res.status === 503 && data?.setup_required && !SIGNED_OUT_PAGES.includes(location.pathname)) {
+    navigate('/setup-server');
+  }
   if (!res.ok) throw new ApiError(res.status, (data && data.error) || `Request failed (${res.status})`);
   return data as T;
 }

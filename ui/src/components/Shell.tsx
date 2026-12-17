@@ -1,4 +1,5 @@
 import { WhereItLives } from '../features/moves';
+import { ServerBanners, ServerNav } from '../features/server';
 import { NotificationsBell } from '../features/team';
 import { useStore } from '../store';
 import { linkProps, type Route } from '../router';
@@ -63,6 +64,7 @@ export function Shell({ route, children, onNewProject, onNewTask, onShortcuts }:
             <Icon d={icons.trash} />
             Deleted projects
           </a>
+          <ServerNav route={route} />
           <a {...linkProps('/settings')} className="nav-item" aria-current={route.name === 'settings' ? 'page' : undefined}>
             <Icon d={icons.gear} />
             Settings
@@ -91,6 +93,7 @@ export function Shell({ route, children, onNewProject, onNewTask, onShortcuts }:
           )}
         </div>
         {app?.storage_warning && <div className="banner warn" role="status">{app.storage_warning}</div>}
+        <ServerBanners />
         {error && (
           <div className="banner error" role="alert">
             <span className="grow">{error}</span>
