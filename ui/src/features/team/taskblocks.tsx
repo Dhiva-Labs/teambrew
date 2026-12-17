@@ -112,7 +112,8 @@ export function TaskPeople({ task }: TaskSlotProps) {
 /** "@" plus what was typed after it, right before the caret. */
 function mentionQuery(text: string, caret: number): { start: number; q: string } | null {
   const before = text.slice(0, caret);
-  const m = /(^|\s)@([^\s@<>]{0,30}(?: [^\s@<>]{0,30})?)$/.exec(before);
+  // A name of up to three words.
+  const m = /(^|\s)@([^\s@<>]{0,30}(?: [^\s@<>]{0,30}){0,2})$/.exec(before);
   if (!m) return null;
   return { start: caret - m[2].length - 1, q: m[2].toLowerCase() };
 }
@@ -130,7 +131,14 @@ function MentionBox({ value, onChange, people, label, id, onSubmit }: {
   const [query, setQuery] = useState<{ start: number; q: string } | null>(null);
   const [active, setActive] = useState(0);
   const listId = useId();
-  const matches = query ? people.filter((p) => p.name.toLowerCase().includes(query.q)).slice(0, 6) : [];
+  // Exact names first, then names that start with what was typed.
+  const rank = (name: string) => (name === query?.q ? 0 : name.startsWith(query?.q ?? '') ? 1 : 2);
+  const matches = query
+    ? people
+        .filter((p) => p.name.toLowerCase().includes(query.q))
+        .sort((a, b) => rank(a.name.toLowerCase()) - rank(b.name.toLowerCase()))
+        .slice(0, 6)
+    : [];
   const open = matches.length > 0;
 
   const update = (v: string, caret: number) => {

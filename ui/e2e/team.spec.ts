@@ -4,7 +4,10 @@ import { expect, test, type Page } from '@playwright/test';
 // My Work, the Board, List filters, live updates, audit and revert. Each
 // browser makes its own projects and people.
 
-const B = (name: string) => ({ chromium: 'C', firefox: 'F', webkit: 'K' })[name] ?? 'X';
+// One letter per browser, and a digit per repeat (--repeat-each), so runs
+// in one data folder never reuse a project key.
+const B = (name: string, repeat = 0) =>
+  (({ chromium: 'C', firefox: 'F', webkit: 'K' })[name] ?? 'X') + (repeat ? String(repeat) : '');
 
 function day(offset: number): string {
   const d = new Date();
@@ -43,8 +46,8 @@ async function addTask(page: Page, title: string) {
 const tabs = (page: Page) => page.getByRole('navigation', { name: 'Project views' });
 const history = (page: Page) => page.getByLabel(/^History of /);
 
-test('people, assigning, watching and comments with mentions', async ({ page, browserName }) => {
-  const b = B(browserName);
+test('people, assigning, watching and comments with mentions', async ({ page, browserName }, info) => {
+  const b = B(browserName, info.repeatEachIndex);
   await ensureSetup(page);
 
   // People without sign-in.
@@ -101,7 +104,7 @@ test('people, assigning, watching and comments with mentions', async ({ page, br
   // A comment with markdown and a mention picked from the list.
   const box = page.getByRole('combobox', { name: 'Add a comment' });
   await box.fill('');
-  await box.pressSequentially(`@Mei`);
+  await box.pressSequentially(`@Mei Chen-Li ${b}`);
   await expect(page.getByRole('listbox', { name: 'People to mention' }).getByRole('option', { name: `Mei Chen-Li ${b}` })).toBeVisible();
   await box.press('Enter');
   await box.pressSequentially('the **sitemap** is in, see [the brief](https://example.com/brief) <img src=x onerror=alert(1)> [x](javascript:alert(1)) [d](data:text/html,hi)');
@@ -121,8 +124,8 @@ test('people, assigning, watching and comments with mentions', async ({ page, br
   await expect(page.getByRole('heading', { name: /Comments/ })).toContainText('1');
 });
 
-test('notifications, My Work and the Board', async ({ page, browserName }) => {
-  const b = B(browserName);
+test('notifications, My Work and the Board', async ({ page, browserName }, info) => {
+  const b = B(browserName, info.repeatEachIndex);
   await ensureSetup(page);
   await newProject(page, `Board test ${b}`, `TB${b}`);
   await addTask(page, 'Sign the lease');
@@ -187,8 +190,8 @@ test('notifications, My Work and the Board', async ({ page, browserName }) => {
   await expect(page.getByRole('main')).not.toContainText('Sign the lease');
 });
 
-test('revert with the later-change warning, the audit page and export', async ({ page, browserName }) => {
-  const b = B(browserName);
+test('revert with the later-change warning, the audit page and export', async ({ page, browserName }, info) => {
+  const b = B(browserName, info.repeatEachIndex);
   await ensureSetup(page);
   await newProject(page, `Revert test ${b}`, `RV${b}`);
   await addTask(page, 'Brand review');
@@ -263,8 +266,8 @@ test('revert with the later-change warning, the audit page and export', async ({
   await expect(page.getByText('No events match these filters.')).toBeVisible();
 });
 
-test('live updates reach other windows without a reload', async ({ page, context, browserName }) => {
-  const b = B(browserName);
+test('live updates reach other windows without a reload', async ({ page, context, browserName }, info) => {
+  const b = B(browserName, info.repeatEachIndex);
   await ensureSetup(page);
   await newProject(page, `Live test ${b}`, `LV${b}`);
   const other = await context.newPage();
@@ -293,8 +296,8 @@ test('live updates reach other windows without a reload', async ({ page, context
   await other.close();
 });
 
-test('a task History reverts its whole batch, other tasks included', async ({ page, browserName }) => {
-  const b = B(browserName);
+test('a task History reverts its whole batch, other tasks included', async ({ page, browserName }, info) => {
+  const b = B(browserName, info.repeatEachIndex);
   await ensureSetup(page);
   await newProject(page, `Batch test ${b}`, `BT${b}`);
   await addTask(page, 'Pricing page');
@@ -320,8 +323,8 @@ test('a task History reverts its whole batch, other tasks included', async ({ pa
   await expect(history(page).locator('.event[data-action="deleted"]')).toHaveCount(1);
 });
 
-test('a notification kind turned off sends nothing until it is on again', async ({ page, browserName }) => {
-  const b = B(browserName);
+test('a notification kind turned off sends nothing until it is on again', async ({ page, browserName }, info) => {
+  const b = B(browserName, info.repeatEachIndex);
   await ensureSetup(page);
   await newProject(page, `Quiet test ${b}`, `QT${b}`);
   await addTask(page, 'File the receipts');
