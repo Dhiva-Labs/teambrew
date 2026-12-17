@@ -202,6 +202,8 @@ pub struct AuditFilter {
     pub entity_type: Option<String>,
     pub action: Option<String>,
     pub via: Option<String>,
+    /// Only events that change this field (a column name, as `changes` has it).
+    pub field: Option<String>,
     /// "1" or "true": only changes made by an AI (an agent, or via MCP).
     pub ai: Option<String>,
     /// YYYY-MM-DD, inclusive, in UTC.
@@ -309,6 +311,12 @@ fn audit_where(c: &Connection, f: &AuditFilter) -> Result<(String, Vec<rusqlite:
     }
     if let Some(v) = f.via.as_deref().filter(|s| !s.is_empty()) {
         push("e.via = ?", V::Text(v.into()));
+    }
+    if let Some(x) = f.field.as_deref().filter(|s| !s.is_empty()) {
+        push(
+            "EXISTS (SELECT 1 FROM json_each(e.changes) j WHERE json_extract(j.value, '$.field') = ?)",
+            V::Text(x.into()),
+        );
     }
     if let Some(d) = f.from.as_deref().filter(|s| crate::clock::is_date(s)) {
         push("e.at >= ?", V::Text(d.into()));

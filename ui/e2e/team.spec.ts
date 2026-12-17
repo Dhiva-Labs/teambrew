@@ -264,6 +264,18 @@ test('revert with the later-change warning, the audit page and export', async ({
   await page.unroute('**/api/events/export**');
   await page.getByLabel('Made by AI').check();
   await expect(page.getByText('No events match these filters.')).toBeVisible();
+
+  // The project's Activity feed has the same filters: by field here.
+  await page.goto(`/p/RV${b}/activity`);
+  const feed = page.getByLabel(`Revert test ${b} activity`);
+  await expect(feed.locator('.event[data-action="created"]').first()).toBeVisible();
+  await page.getByLabel('Filter by field').selectOption('priority');
+  await expect(page).toHaveURL(/\/activity\?field=priority/);
+  await expect(feed.locator('.event')).toHaveCount(3); // created, set high, reverted
+  await expect(feed.locator('.event[data-action="updated"]')).toContainText('High');
+  await page.reload();
+  await expect(page.getByLabel('Filter by field')).toHaveValue('priority');
+  await expect(feed.locator('.event')).toHaveCount(3);
 });
 
 test('live updates reach other windows without a reload', async ({ page, context, browserName }, info) => {
