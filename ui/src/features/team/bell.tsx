@@ -34,13 +34,19 @@ export function notificationText(n: Notification): string {
 function Settings() {
   const { data } = useFetch<NotificationSetting[]>('/api/notifications/settings');
   const act = useAct();
+  // Shown at once; the server's answer replaces it on the next fetch.
+  const [local, setLocal] = useState<Record<string, boolean>>({});
   return (
     <fieldset className="notif-settings">
       <legend>Notify me when</legend>
       {(data ?? []).map((s) => (
         <label key={s.kind} className="check">
-          <input type="checkbox" checked={s.enabled}
-            onChange={(e) => act(() => api.post(`/api/notifications/settings`, { kind: s.kind, enabled: e.target.checked }))} />
+          <input type="checkbox" checked={local[s.kind] ?? s.enabled}
+            onChange={(e) => {
+              const on = e.target.checked;
+              setLocal((l) => ({ ...l, [s.kind]: on }));
+              act(() => api.post(`/api/notifications/settings`, { kind: s.kind, enabled: on }));
+            }} />
           {s.label}
         </label>
       ))}

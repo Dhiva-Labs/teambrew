@@ -1,0 +1,273 @@
+import { expect, test, type Page } from '@playwright/test';
+
+// The team slice: people, assigning, watchers, comments, notifications,
+// My Work, the Board, List filters, live updates, audit and revert. Each
+// browser makes its own projects and people.
+
+const B = (name: string) => ({ chromium: 'C', firefox: 'F', webkit: 'K' })[name] ?? 'X';
+
+function day(offset: number): string {
+  const d = new Date();
+  d.setDate(d.getDate() + offset);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+async function ensureSetup(page: Page) {
+  await page.goto('/');
+  const setup = page.getByRole('heading', { name: 'Welcome to Crewline' });
+  const shell = page.getByRole('navigation', { name: 'Workspace' });
+  await expect(setup.or(shell)).toBeVisible();
+  if (await setup.isVisible()) {
+    await page.getByLabel('Your name').fill('Asha Rao');
+    await page.getByLabel('Workspace name').fill('Northwind Studio');
+    await page.getByRole('button', { name: 'Create workspace' }).click();
+  }
+  await expect(shell).toBeVisible();
+}
+
+async function newProject(page: Page, name: string, key: string) {
+  await page.getByRole('button', { name: 'New project' }).first().click();
+  const dialog = page.getByRole('dialog', { name: 'New project' });
+  await dialog.getByLabel('Name').fill(name);
+  await dialog.getByLabel(/^Key/).fill(key);
+  await dialog.getByRole('button', { name: 'Create project' }).click();
+  await expect(page.getByRole('heading', { level: 1, name })).toBeVisible();
+}
+
+async function addTask(page: Page, title: string) {
+  await page.getByLabel('New task title').fill(title);
+  await page.getByLabel('New task title').press('Enter');
+  await expect(page.getByRole('link', { name: title, exact: true })).toBeVisible();
+}
+
+const tabs = (page: Page) => page.getByRole('navigation', { name: 'Project views' });
+const history = (page: Page) => page.getByLabel(/^History of /);
+
+test('people, assigning, watching and comments with mentions', async ({ page, browserName }) => {
+  const b = B(browserName);
+  await ensureSetup(page);
+
+  // People without sign-in.
+  await page.getByRole('navigation', { name: 'Workspace' }).getByRole('link', { name: 'People' }).click();
+  await expect(page.getByRole('heading', { level: 1, name: 'People' })).toBeVisible();
+  await page.getByRole('button', { name: 'Add person' }).click();
+  const form = page.getByRole('form', { name: 'Add a person' });
+  await form.getByLabel('Name').fill(`Mei Chen ${b}`);
+  await form.getByLabel('Email (optional)').fill(`mei-${b}@example.com`);
+  await form.getByRole('button', { name: 'Add person' }).click();
+  const list = page.getByRole('list', { name: 'People' });
+  await expect(list).toContainText(`Mei Chen ${b}`);
+  await expect(list).toContainText(`mei-${b}@example.com`);
+  await page.getByRole('button', { name: `Edit Mei Chen ${b}` }).click();
+  await page.getByRole('form', { name: `Edit Mei Chen ${b}` }).getByLabel('Name').fill(`Mei Chen-Li ${b}`);
+  await page.getByRole('button', { name: 'Save' }).click();
+  await expect(list).toContainText(`Mei Chen-Li ${b}`);
+  await expect(list).toContainText('No sign-in');
+
+  // Assign inline in the List.
+  await newProject(page, `Team test ${b}`, `TM${b}`);
+  await addTask(page, 'Wireframes');
+  await addTask(page, 'Sitemap');
+  await page.getByLabel(`Assignee of TM${b}-1`).selectOption({ label: `Mei Chen-Li ${b}` });
+  await page.getByLabel(`Assignee of TM${b}-2`).selectOption({ label: 'Asha Rao' });
+
+  // Filters live in the URL and survive a reload.
+  await page.getByLabel('Filter by assignee').selectOption('me');
+  await expect(page).toHaveURL(/assignee=me/);
+  await expect(page.getByRole('link', { name: 'Sitemap', exact: true })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Wireframes', exact: true })).toHaveCount(0);
+  await page.reload();
+  await expect(page.getByLabel('Filter by assignee')).toHaveValue('me');
+  await expect(page.getByRole('link', { name: 'Wireframes', exact: true })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Clear filters' }).click();
+  await page.getByLabel('Search tasks').fill('wire');
+  await expect(page).toHaveURL(/q=wire/);
+  await expect(page.getByRole('link', { name: 'Sitemap', exact: true })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Clear filters' }).click();
+
+  // The task page: assignee, watchers and History naming them.
+  await page.getByRole('link', { name: 'Wireframes', exact: true }).click();
+  await expect(page.getByLabel('Assignee', { exact: true })).toHaveValue(/.+/);
+  await page.getByRole('button', { name: 'Watch', exact: true }).click();
+  await expect(page.getByRole('list', { name: 'Watchers' })).toContainText('Asha Rao');
+  await page.getByLabel('Add a watcher').selectOption({ label: `Mei Chen-Li ${b}` });
+  await expect(page.getByRole('list', { name: 'Watchers' })).toContainText(`Mei Chen-Li ${b}`);
+  await expect(history(page).locator('.change', { hasText: 'Assignee' }).first()).toContainText(`Mei Chen-Li ${b}`);
+  await expect(history(page).locator('.change', { hasText: 'Watchers' }).first()).toContainText(`Mei Chen-Li ${b}`);
+
+  // A comment with markdown and a mention picked from the list.
+  const box = page.getByRole('combobox', { name: 'Add a comment' });
+  await box.fill('');
+  await box.pressSequentially(`@Mei`);
+  await expect(page.getByRole('listbox', { name: 'People to mention' }).getByRole('option', { name: `Mei Chen-Li ${b}` })).toBeVisible();
+  await box.press('Enter');
+  await box.pressSequentially('the **sitemap** is in, see [the brief](https://example.com/brief) <img src=x onerror=alert(1)>');
+  await page.getByRole('button', { name: 'Comment', exact: true }).click();
+  const comments = page.locator('.comment-list');
+  await expect(comments.locator('strong')).toHaveText('sitemap');
+  await expect(comments.locator('.mention')).toHaveText(`@Mei Chen-Li ${b}`);
+  const link = comments.getByRole('link', { name: 'the brief' });
+  await expect(link).toHaveAttribute('rel', 'noopener noreferrer nofollow');
+  await expect(link).toHaveAttribute('href', 'https://example.com/brief');
+  await expect(comments.locator('img')).toHaveCount(0);
+  await expect(comments).toContainText('<img src=x onerror=alert(1)>');
+  await expect(page.getByRole('heading', { name: /Comments/ })).toContainText('1');
+});
+
+test('notifications, My Work and the Board', async ({ page, browserName }) => {
+  const b = B(browserName);
+  await ensureSetup(page);
+  await newProject(page, `Board test ${b}`, `TB${b}`);
+  await addTask(page, 'Sign the lease');
+  await addTask(page, 'Book movers');
+  await addTask(page, 'Pack the studio');
+
+  // Due tomorrow, assigned to me: a reminder in the bell.
+  await page.getByRole('link', { name: 'Book movers', exact: true }).click();
+  await page.getByLabel('Assignee', { exact: true }).selectOption({ label: 'Asha Rao' });
+  await page.getByLabel('Deadline', { exact: true }).fill(day(1));
+  await page.getByLabel('Deadline', { exact: true }).blur();
+  const bell = page.getByRole('button', { name: /^Notifications/ });
+  await expect(bell).toHaveAccessibleName(/unread/);
+  await bell.click();
+  const panel = page.getByRole('region', { name: 'Notifications' });
+  await expect(panel).toContainText(`TB${b}-2 Book movers is due tomorrow`);
+  // Each kind can be turned off.
+  await panel.getByRole('button', { name: 'Choose which notifications you get' }).click();
+  const overdue = panel.getByLabel('A task of yours is overdue');
+  await expect(overdue).toBeChecked();
+  await overdue.uncheck();
+  await expect(overdue).not.toBeChecked();
+  await overdue.check();
+  await panel.getByRole('button', { name: 'Mark all read' }).click();
+  await expect(bell).toHaveAccessibleName('Notifications');
+  await page.keyboard.press('Escape');
+
+  // An overdue one too, then My Work groups them.
+  await page.goto(`/t/TB${b}-1`);
+  await page.getByLabel('Assignee', { exact: true }).selectOption({ label: 'Asha Rao' });
+  await page.getByLabel('Deadline', { exact: true }).fill(day(-2));
+  await page.getByLabel('Deadline', { exact: true }).blur();
+  await expect(history(page).locator('.change', { hasText: 'Deadline' }).first()).toBeVisible();
+  await page.getByRole('navigation', { name: 'Workspace' }).getByRole('link', { name: 'My Work' }).click();
+  const overdueGroup = page.getByRole('region', { name: 'Overdue' });
+  await expect(overdueGroup).toContainText('Sign the lease');
+  await expect(overdueGroup).toContainText('2 days overdue');
+  await expect(page.getByRole('region', { name: /^(This week|Later)$/ }).filter({ hasText: 'Book movers' })).toHaveCount(1);
+
+  // The Board: keyboard moves, then a drag.
+  await page.goto(`/p/TB${b}`);
+  await tabs(page).getByRole('link', { name: 'Board', exact: true }).click();
+  const col = (name: string) => page.getByRole('region', { name: new RegExp(`^${name}`) });
+  await expect(col('Planned')).toContainText('Pack the studio');
+  const card = page.getByRole('listitem', { name: new RegExp(`^TB${b}-3 Pack the studio`) });
+  await card.focus();
+  await page.keyboard.press('Shift+ArrowRight');
+  await expect(col('In progress')).toContainText('Pack the studio');
+  await expect(page.getByRole('status').filter({ hasText: 'Moved' })).toContainText(`Moved TB${b}-3 to In progress`);
+  await expect(page.getByRole('listitem', { name: new RegExp(`^TB${b}-3 Pack the studio`) })).toBeFocused();
+  // Reorder within Planned: Book movers (second) goes to the top.
+  const planned = col('Planned').getByRole('listitem');
+  await expect(planned.first()).toHaveAccessibleName(new RegExp(`^TB${b}-1 `));
+  await page.getByRole('listitem', { name: new RegExp(`^TB${b}-2 Book movers`) }).focus();
+  await page.keyboard.press('Shift+ArrowUp');
+  await expect(planned.first()).toHaveAccessibleName(new RegExp(`^TB${b}-2 `));
+  // Drag Sign the lease to Done.
+  await page.getByRole('listitem', { name: new RegExp(`^TB${b}-1 Sign the lease`) }).dragTo(col('Done').locator('ol'));
+  await expect(col('Done')).toContainText('Sign the lease');
+  // Done tasks leave My Work.
+  await page.goto('/my-work');
+  await expect(page.getByRole('main')).not.toContainText('Sign the lease');
+});
+
+test('revert with the later-change warning, the audit page and export', async ({ page, browserName }) => {
+  const b = B(browserName);
+  await ensureSetup(page);
+  await newProject(page, `Revert test ${b}`, `RV${b}`);
+  await addTask(page, 'Brand review');
+  await page.getByRole('link', { name: 'Brand review', exact: true }).click();
+
+  // One event reverted.
+  await page.getByRole('combobox', { name: /^Priority/ }).selectOption('high');
+  const prio = history(page).locator('.event', { hasText: 'Priority' }).first();
+  await expect(prio).toContainText('High');
+  await prio.getByRole('button', { name: /^Revert event \d+$/ }).click();
+  await expect(page.getByRole('combobox', { name: /^Priority/ })).toHaveValue('normal');
+  await expect(history(page).locator('.event[data-action="reverted"]')).toHaveCount(1);
+
+  // A later change: warned first, then "Revert anyway".
+  const title = page.getByLabel('Title', { exact: true });
+  await title.fill('Brand review, round 1');
+  await title.press('Enter');
+  await expect(history(page).locator('.change', { hasText: 'Brand review, round 1' })).toHaveCount(1);
+  await title.fill('Brand review, round 2');
+  await title.press('Enter');
+  await expect(history(page).locator('.change', { hasText: 'Brand review, round 2' })).toHaveCount(1);
+  const seq = await history(page).locator('.event', { hasText: 'Brand review, round 1' }).filter({ hasNotText: 'round 2' }).getAttribute('data-seq');
+  const first = history(page).locator(`.event[data-seq="${seq}"]`);
+  await first.getByRole('button', { name: /^Revert event/ }).click();
+  const warn = first.getByRole('alert');
+  await expect(warn).toContainText('Title has changed since this event');
+  await expect(warn).toContainText('Brand review, round 2');
+  await warn.getByRole('button', { name: 'Cancel' }).click();
+  await expect(title).toHaveValue('Brand review, round 2');
+  await first.getByRole('button', { name: /^Revert event/ }).click();
+  await first.getByRole('button', { name: 'Revert anyway' }).click();
+  await expect(title).toHaveValue('Brand review');
+
+  // Delete, then revert the delete from History.
+  await page.getByRole('button', { name: 'Delete task' }).click();
+  await expect(page.getByRole('button', { name: 'Restore task' })).toBeVisible();
+  await history(page).locator('.event[data-action="deleted"]').getByRole('button', { name: /^Revert event/ }).click();
+  await expect(page.getByRole('button', { name: 'Delete task' })).toBeVisible();
+
+  // The audit page, filtered, with reverts and export.
+  await page.getByRole('navigation', { name: 'Workspace' }).getByRole('link', { name: 'Audit' }).click();
+  await expect(page.getByRole('heading', { level: 1, name: 'Audit' })).toBeVisible();
+  await page.getByLabel('Filter by project').selectOption({ label: `RV${b} Revert test ${b}` });
+  await expect(page).toHaveURL(/project=/);
+  const log = page.getByLabel('Audit log');
+  await expect(log.locator('.event[data-action="reverted"]').first()).toBeVisible();
+  await expect(log.locator('.event[data-action="created"]')).toHaveCount(2); // the project and the task
+  await page.getByLabel('Filter by type').selectOption('task');
+  await expect(log.locator('.event[data-action="created"]')).toHaveCount(1);
+  const [csv] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Export CSV' }).click()]);
+  expect(csv.suggestedFilename()).toBe('crewline-log.csv');
+  const [jl] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Export JSON lines' }).click()]);
+  expect(jl.suggestedFilename()).toBe('crewline-log.jsonl');
+  const res = await page.request.get(`/api/events/export?format=csv&type=task`);
+  expect(res.headers()['content-type']).toContain('text/csv');
+  expect(await res.text()).toContain('"reverted"');
+  await page.getByLabel('Made by AI').check();
+  await expect(page.getByText('No events match these filters.')).toBeVisible();
+});
+
+test('live updates reach other windows without a reload', async ({ page, context, browserName }) => {
+  const b = B(browserName);
+  await ensureSetup(page);
+  await newProject(page, `Live test ${b}`, `LV${b}`);
+  const other = await context.newPage();
+  await other.goto(`/p/LV${b}`);
+  await expect(other.getByRole('heading', { level: 1, name: `Live test ${b}` })).toBeVisible();
+  await expect(other.getByText('No tasks yet.')).toBeVisible();
+  // A change in this window...
+  await addTask(page, 'Seen elsewhere');
+  await expect(other.getByRole('link', { name: 'Seen elsewhere', exact: true })).toBeVisible();
+  // ...and one from outside any window (the API, as another client would).
+  const project = await (await page.request.get(`/api/projects/LV${b}`)).json();
+  const origin = new URL(page.url()).origin;
+  const res = await page.request.post(`/api/projects/${project.id}/tasks`, { data: { title: 'From the API' }, headers: { Origin: origin } });
+  expect(res.ok()).toBeTruthy();
+  await expect(other.getByRole('link', { name: 'From the API', exact: true })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'From the API', exact: true })).toBeVisible();
+  // The stream says not to buffer it.
+  const head = await page.evaluate(async () => {
+    const ctl = new AbortController();
+    const r = await fetch('/api/events/live', { signal: ctl.signal });
+    const h = r.headers.get('x-accel-buffering');
+    ctl.abort();
+    return h;
+  });
+  expect(head).toBe('no');
+  await other.close();
+});

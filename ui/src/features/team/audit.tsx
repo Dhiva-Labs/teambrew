@@ -94,21 +94,21 @@ export function AuditPage() {
       <div role="group" aria-label="Filter the log" className="toolbar audit-filters">
         <label className="select">
           <span>Person</span>
-          <select value={f.person} onChange={(e) => set('person', e.target.value)}>
+          <select aria-label="Filter by person" value={f.person} onChange={(e) => set('person', e.target.value)}>
             <option value="">Everyone</option>
             {people.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
           </select>
         </label>
         <label className="select">
           <span>Project</span>
-          <select value={f.project} onChange={(e) => set('project', e.target.value)}>
+          <select aria-label="Filter by project" value={f.project} onChange={(e) => set('project', e.target.value)}>
             <option value="">Every project</option>
             {projects.map((p) => <option key={p.id} value={p.id}>{p.key} {p.name}</option>)}
           </select>
         </label>
         <label className="select">
           <span>Type</span>
-          <select value={f.type} onChange={(e) => set('type', e.target.value)}>
+          <select aria-label="Filter by type" value={f.type} onChange={(e) => set('type', e.target.value)}>
             <option value="">Anything</option>
             {TYPES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
           </select>
@@ -119,11 +119,11 @@ export function AuditPage() {
         </label>
         <label className="select">
           <span>From</span>
-          <input type="date" value={f.from} onChange={(e) => set('from', e.target.value)} />
+          <input type="date" aria-label="From date" value={f.from} onChange={(e) => set('from', e.target.value)} />
         </label>
         <label className="select">
           <span>To</span>
-          <input type="date" value={f.to} onChange={(e) => set('to', e.target.value)} />
+          <input type="date" aria-label="To date" value={f.to} onChange={(e) => set('to', e.target.value)} />
         </label>
         {qs && (
           <button type="button" className="link-btn" onClick={() => setF(Object.fromEntries(KEYS.map((k) => [k, ''])) as Filter)}>

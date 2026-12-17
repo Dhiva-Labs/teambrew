@@ -126,18 +126,18 @@ export function ListView({ project, newTaskSignal }: { project: Project; newTask
       <div role="group" aria-label="Filter tasks" className="filters">
         <label className="select">
           <span>Search</span>
-          <input type="search" value={f.q} onChange={(e) => setFilter('q', e.target.value)} placeholder="Title or key" />
+          <input type="search" aria-label="Search tasks" value={f.q} onChange={(e) => setFilter('q', e.target.value)} placeholder="Title or key" />
         </label>
         <label className="select">
           <span>Status</span>
-          <select value={f.status} onChange={(e) => setFilter('status', e.target.value)}>
+          <select aria-label="Filter by status" value={f.status} onChange={(e) => setFilter('status', e.target.value)}>
             <option value="">Any status</option>
             {project.statuses.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
           </select>
         </label>
         <label className="select">
           <span>Assignee</span>
-          <select value={f.assignee} onChange={(e) => setFilter('assignee', e.target.value)}>
+          <select aria-label="Filter by assignee" value={f.assignee} onChange={(e) => setFilter('assignee', e.target.value)}>
             <option value="">Anyone</option>
             <option value="me">Assigned to me</option>
             <option value="none">Unassigned</option>
@@ -146,25 +146,25 @@ export function ListView({ project, newTaskSignal }: { project: Project; newTask
         </label>
         <label className="select">
           <span>Label</span>
-          <select value={f.label} onChange={(e) => setFilter('label', e.target.value)}>
+          <select aria-label="Filter by label" value={f.label} onChange={(e) => setFilter('label', e.target.value)}>
             <option value="">Any label</option>
             {(labels ?? []).filter((l) => !l.deleted_at).map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
           </select>
         </label>
         <label className="select">
           <span>Priority</span>
-          <select value={f.priority} onChange={(e) => setFilter('priority', e.target.value)}>
+          <select aria-label="Filter by priority" value={f.priority} onChange={(e) => setFilter('priority', e.target.value)}>
             <option value="">Any priority</option>
             {Object.entries(PRIORITY_NAMES).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
           </select>
         </label>
         <label className="select">
           <span>Due from</span>
-          <input type="date" value={f.from} onChange={(e) => setFilter('from', e.target.value)} />
+          <input type="date" aria-label="Due from" value={f.from} onChange={(e) => setFilter('from', e.target.value)} />
         </label>
         <label className="select">
           <span>Due to</span>
-          <input type="date" value={f.to} onChange={(e) => setFilter('to', e.target.value)} />
+          <input type="date" aria-label="Due to" value={f.to} onChange={(e) => setFilter('to', e.target.value)} />
         </label>
         {filtering && <button type="button" className="btn small" onClick={() => setF(EMPTY)}>Clear filters</button>}
       </div>

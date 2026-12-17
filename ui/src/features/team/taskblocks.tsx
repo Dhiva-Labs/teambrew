@@ -1,6 +1,6 @@
 // The task page's team blocks: assignee and watchers under the fields, and
 // comments above History.
-import { useId, useRef, useState } from 'react';
+import { useId, useLayoutEffect, useRef, useState } from 'react';
 import { api, type Task } from '../../api';
 import { Avatar } from '../../components/bits';
 import { clock, dayHeading, localDay } from '../../format';
@@ -131,17 +131,22 @@ function MentionBox({ value, onChange, people, label, id, onSubmit }: {
     setQuery(mentionQuery(v, caret));
     setActive(0);
   };
+  // Where the caret goes once a picked name is in the text.
+  const caretAfter = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    if (caretAfter.current !== null && ref.current) {
+      ref.current.focus();
+      ref.current.setSelectionRange(caretAfter.current, caretAfter.current);
+      caretAfter.current = null;
+    }
+  }, [value]);
   const pick = (p: PersonRow) => {
     if (!query || !ref.current) return;
     const caret = ref.current.selectionStart;
     const next = `${value.slice(0, query.start)}@${p.name} ${value.slice(caret)}`;
+    caretAfter.current = query.start + p.name.length + 2;
     onChange(next);
     setQuery(null);
-    const pos = query.start + p.name.length + 2;
-    requestAnimationFrame(() => {
-      ref.current?.focus();
-      ref.current?.setSelectionRange(pos, pos);
-    });
   };
 
   return (
