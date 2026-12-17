@@ -32,6 +32,17 @@ use crate::service::{Actor, Via};
 
 pub type McpService = StreamableHttpService<CrewlineMcp, LocalSessionManager>;
 
+/// The caller's real address, for the failed-token limits. Hook for the
+/// server slice: behind a reverse proxy it sets this request extension from
+/// the header its trusted proxy writes (the socket peer is then the proxy).
+/// Without it, the socket peer from `ConnectInfo` is used.
+#[derive(Clone, Copy, Debug)]
+pub struct ClientAddr(pub std::net::IpAddr);
+
+fn client_addr(ext: &axum::http::Extensions) -> Option<std::net::IpAddr> {
+    ext.get::<ClientAddr>().map(|c| c.0).or_else(|| ext.get::<ConnectInfo<SocketAddr>>().map(|c| c.0.ip()))
+}
+
 pub fn routes() -> Router<Arc<App>> {
     Router::new()
         .route("/api/ai/tokens", get(list_tokens).post(create_token))
@@ -225,7 +236,7 @@ async fn mcp_gate(app: &Arc<App>, mut req: Request) -> Response {
     {
         return plain(StatusCode::FORBIDDEN, "Wrong Origin for /mcp.");
     }
-    let addr = req.extensions().get::<ConnectInfo<SocketAddr>>().map(|c| c.0.ip());
+    let addr = client_addr(req.extensions());
     let (_, hash) = match check_http_token(app, req.headers(), addr).await {
         Ok(x) => x,
         Err(r) => return r,
@@ -240,7 +251,7 @@ async fn mcp_gate(app: &Arc<App>, mut req: Request) -> Response {
 /// REST routes cannot all tell which project a request touches).
 pub async fn rest_actor(app: &Arc<App>, parts: &axum::http::request::Parts) -> Option<Result<Actor, Response>> {
     bearer(&parts.headers)?;
-    let addr = parts.extensions.get::<ConnectInfo<SocketAddr>>().map(|c| c.0.ip());
+    let addr = client_addr(&parts.extensions);
     Some(match check_http_token(app, &parts.headers, addr).await {
         Err(r) => Err(r),
         Ok((info, _)) => {

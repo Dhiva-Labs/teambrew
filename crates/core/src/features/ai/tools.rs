@@ -1438,7 +1438,7 @@ fn finish(ctx: &Ctx<'_>, w: &W<'_>, start: usize, done: Done) -> Result<Value> {
     for (k, x) in done.extra {
         v[k] = x;
     }
-    if all.is_empty() && done.direct.is_empty() {
+    if w.events.len() == start {
         v["done"] = json!(format!("{} (nothing needed changing)", done.message));
     }
     Ok(v)
@@ -1473,8 +1473,8 @@ fn task_w(w: &W<'_>, ctx: &Ctx<'_>, key: &str) -> Result<query::Task> {
     Ok(t)
 }
 
-/// Shifts one task's planned dates, then lets the push engine move what
-/// depends on it (schedule slice; counted in the same batch).
+/// Shifts one task's planned dates (and its deadline, if asked). The push
+/// engine is run by the caller, after every direct shift of the batch.
 fn shift_task(w: &mut W<'_>, t: &query::Task, days: i64, deadlines: bool) -> Result<bool> {
     let mut patch = Map::new();
     if let Some(d) = &t.planned_start {
@@ -1490,8 +1490,17 @@ fn shift_task(w: &mut W<'_>, t: &query::Task, days: i64, deadlines: bool) -> Res
         return Ok(false);
     }
     task::update(w, &t.id, &patch)?;
-    crate::features::schedule::push_from(w, &t.id)?;
     Ok(true)
+}
+
+/// Lets the push engine (schedule slice) move what depends on each shifted
+/// task, in the same batch. Run after all direct shifts, so a selected task
+/// that a push already moved is never shifted twice.
+fn push_all(w: &mut W<'_>, ids: &[String]) -> Result<()> {
+    for id in ids {
+        crate::features::schedule::push_from(w, id)?;
+    }
+    Ok(())
 }
 
 fn write_tool(ctx: &Ctx<'_>, name: &str, a: &Map<String, Value>) -> Result<Value> {
@@ -1652,7 +1661,9 @@ fn write_tool(ctx: &Ctx<'_>, name: &str, a: &Map<String, Value>) -> Result<Value
                         t.key
                     )));
                 }
-                shift_task(w, &fresh, d, b(a, "shift_deadline"))?;
+                if shift_task(w, &fresh, d, b(a, "shift_deadline"))? {
+                    push_all(w, std::slice::from_ref(&fresh.id))?;
+                }
                 msgs.push(format!("moved {} by {d} days", fresh.key));
             } else if ps.is_some() || pe.is_some() {
                 let mut patch = Map::new();
@@ -1726,6 +1737,7 @@ fn write_tool(ctx: &Ctx<'_>, name: &str, a: &Map<String, Value>) -> Result<Value
                     skipped.push(t.key.clone());
                 }
             }
+            push_all(w, &direct)?;
             if direct.is_empty() {
                 return Err(invalid(if hits.is_empty() {
                     "No tasks match that.".to_string()
@@ -1760,6 +1772,7 @@ fn write_tool(ctx: &Ctx<'_>, name: &str, a: &Map<String, Value>) -> Result<Value
                     direct.push(t.id.clone());
                 }
             }
+            push_all(w, &direct)?;
             if direct.is_empty() {
                 return Err(invalid(format!("No unfinished task in {} has planned dates to move.", p.key)));
             }

@@ -97,7 +97,11 @@ What `/mcp` does before rmcp sees a request:
    `Origin`, when sent, must be the public origin or a loopback origin;
    otherwise 403. Requests without `Origin` (Claude Code, connectors) pass.
    rmcp is given the same lists.
-4. Failed-token limits (section 10), by client address:
+4. Failed-token limits (section 10), by client address. The address is the
+   `ClientAddr` request extension when the server slice sets it (behind a
+   reverse proxy, from the header its trusted proxy writes), else the socket
+   peer. Without that hook behind a proxy, every caller would share the
+   proxy's address.
    - an address with 20 failed checks in 10 minutes gets 429 for the rest of
      that window, even with a good token;
    - Anthropic's connector addresses (160.79.104.0/21, 153.61.208.0/20,
@@ -197,7 +201,9 @@ fields with old and new values) and a `confirm_id`. Calling the tool again
 with only `{"confirm_id": "..."}` replays the stored arguments and applies
 them as one batch. A confirm id is bound to its token and tool, used once,
 and expires after 10 minutes; it is a row in `pending_confirmation`, so it
-works over both transports and without sessions.
+works over both transports and without sessions. The stored arguments are
+applied to the workspace as it is then: a filter that matches other tasks
+by then moves those, and the answer lists what actually changed.
 
 **Logging.** Every change is one `Service::command` with `via = mcp`, the
 token's person as the actor and the token's name as `agent`. History and
@@ -242,8 +248,14 @@ for verified cells (`ui/src/features/ai/reach.ts`).
   slice's live stream (`data_version` watcher).
 - **Revert**: `revert_batch` calls `features::team::revert`, a stub until
   the team slice lands.
-- **Dependency pushes**: moves call `features::schedule::push_from` and
-  count what it moves; a stub (moves nothing) until the schedule slice lands.
+- **Dependency pushes**: moves shift every selected task first, then call
+  `features::schedule::push_from` for each, and count what it moves; a stub
+  (moves nothing) until the schedule slice lands.
+- **Client address** behind a proxy: the server slice sets `ClientAddr`.
+- **Workspace lock**: `lock_message` reads the instance row's `lock` (or
+  `locked`, `read_only`) and `moved_to` columns if they exist, which is the
+  plan's shape; the moves slice may name them differently, so check it at
+  merge.
 - **Comments**: `add_comment` writes a plain comment row; at merge it should
   call the team slice's comment service so mentions and notifications follow.
 - **Roles**: a token never does more than its person may. Here that is the

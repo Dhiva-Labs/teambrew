@@ -160,8 +160,14 @@ fn every_tool_change_is_logged_and_described_exactly() {
         true,
     );
     run("create_task", json!({ "project": "WEB", "title": "Sub step", "parent": "WEB-8" }), true);
-    run("create_project", json!({ "key": "BRD", "name": "Brand refresh", "description": "Logo and colours" }), true);
-    run("add_comment", json!({ "task": "WEB-8", "body": "Looks good." }), true);
+    let r = run(
+        "create_project",
+        json!({ "key": "BRD", "name": "Brand refresh", "description": "Logo and colours" }),
+        true,
+    );
+    assert_eq!(r["done"], "Created project BRD");
+    let r = run("add_comment", json!({ "task": "WEB-8", "body": "Looks good." }), true);
+    assert_eq!(r["done"], "Commented on WEB-8");
     run(
         "update_task",
         json!({ "task": "WEB-8", "title": "Launch post v2", "labels": [], "progress": 40, "planned_end": "2027-01-14" }),
@@ -182,8 +188,9 @@ fn every_tool_change_is_logged_and_described_exactly() {
     run("shift_project", json!({ "confirm_id": p["confirm_id"] }), true);
     let p = run("delete_task", json!({ "task": "WEB-5" }), false);
     run("delete_task", json!({ "confirm_id": p["confirm_id"] }), true);
-    // A no-op change writes nothing.
-    run("assign_task", json!({ "task": "WEB-8", "assignee": null }), false);
+    // A no-op change writes nothing, and says so.
+    let r = run("assign_task", json!({ "task": "WEB-8", "assignee": null }), false);
+    assert_eq!(r["done"], "Unassigned WEB-8 (nothing needed changing)");
 }
 
 #[test]

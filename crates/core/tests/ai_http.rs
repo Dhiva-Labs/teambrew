@@ -358,4 +358,24 @@ async fn the_rest_bearer_hook_maps_a_token_to_its_person() {
     assert_eq!(r.status(), 403);
     let r = rest_actor(&s.app, &parts("GET", "/api/projects", Some("crw_nope"))).await.unwrap().unwrap_err();
     assert_eq!(r.status(), 401);
+    // Behind a proxy the server slice supplies the caller's address. Anthropic's
+    // connector addresses are never banned: past the failure cap their bad
+    // tokens get 429, and a valid token still works.
+    use crewline_core::features::ai::http::ClientAddr;
+    let from = |method: &str, t: &str, ip: &str| {
+        let mut p = parts(method, "/api/projects", Some(t));
+        p.extensions.insert(ClientAddr(ip.parse().unwrap()));
+        p
+    };
+    let bad = format!("crw_{}", "2".repeat(64));
+    let cap = crewline_core::features::ai::limits::FAIL_PER_ADDR as usize;
+    for _ in 0..cap + 5 {
+        rest_actor(&s.app, &from("GET", &bad, "160.79.104.7")).await.unwrap().unwrap_err();
+    }
+    assert!(rest_actor(&s.app, &from("GET", &rw, "160.79.105.9")).await.unwrap().is_ok());
+    for _ in 0..cap {
+        rest_actor(&s.app, &from("GET", &bad, "198.51.100.4")).await.unwrap().unwrap_err();
+    }
+    let r = rest_actor(&s.app, &from("GET", &rw, "198.51.100.4")).await.unwrap().unwrap_err();
+    assert_eq!(r.status(), 429, "another address is banned after its failures");
 }
