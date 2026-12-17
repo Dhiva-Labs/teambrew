@@ -1,0 +1,45 @@
+import { useState } from 'react';
+import { useStore } from '../store';
+import { getTheme, setTheme, type ThemeChoice } from '../theme';
+import { ShortcutList } from './Shortcuts';
+
+export function SettingsPage() {
+  const { app } = useStore();
+  const [theme, setChoice] = useState<ThemeChoice>(getTheme());
+  const pick = (t: ThemeChoice) => {
+    setChoice(t);
+    setTheme(t);
+  };
+  return (
+    <div className="view settings-view">
+      <header className="page-header"><h1>Settings</h1></header>
+      <section className="panel form" aria-labelledby="h-theme">
+        <h2 id="h-theme">Theme</h2>
+        <div role="radiogroup" aria-labelledby="h-theme" className="seg">
+          {(['system', 'light', 'dark'] as ThemeChoice[]).map((t) => (
+            <button key={t} type="button" role="radio" aria-checked={theme === t} className={theme === t ? 'on' : ''} onClick={() => pick(t)}>
+              {t === 'system' ? 'Same as this computer' : t === 'light' ? 'Light' : 'Dark'}
+            </button>
+          ))}
+        </div>
+      </section>
+      <section className="panel form" aria-labelledby="h-where">
+        <h2 id="h-where">Where this workspace lives</h2>
+        <dl className="facts">
+          <dt>Kept on</dt><dd>{app?.kept_on}</dd>
+          <dt>Workspace</dt><dd>{app?.workspace?.name}</dd>
+          <dt>Timezone</dt><dd className="mono">{app?.workspace?.timezone}</dd>
+          <dt>Data folder</dt><dd className="mono">{app?.data_dir}</dd>
+          <dt>Version</dt><dd className="mono">Crewline {app?.version}, schema {app?.schema}</dd>
+        </dl>
+        <p className="muted small">
+          Backups: run <code>crewline backup</code>. To check this install, run <code>crewline doctor</code>.
+        </p>
+      </section>
+      <section className="panel form" aria-labelledby="h-keys">
+        <h2 id="h-keys">Keyboard shortcuts</h2>
+        <ShortcutList />
+      </section>
+    </div>
+  );
+}

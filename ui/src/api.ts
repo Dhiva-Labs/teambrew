@@ -1,0 +1,120 @@
+// The API client. Every request goes to the app's own address; the desktop
+// window adds the launch secret header itself, so the page never sees it.
+
+export type Status = { id: string; name: string; category: 'todo' | 'active' | 'done' };
+
+export type Project = {
+  id: string;
+  key: string;
+  name: string;
+  colour: string;
+  status: string;
+  lead_id: string | null;
+  description: string;
+  statuses: Status[];
+  deleted_at: string | null;
+  open_tasks: number;
+  tasks: number;
+};
+
+export type Task = {
+  id: string;
+  key: string;
+  project_id: string;
+  project_key: string;
+  number: number;
+  parent_id: string | null;
+  title: string;
+  description: string;
+  status: string;
+  priority: string;
+  planned_start: string | null;
+  planned_end: string | null;
+  deadline: string | null;
+  actual_start: string | null;
+  completed_at: string | null;
+  estimate_hours: number | null;
+  progress: number;
+  milestone: boolean;
+  labels: string[];
+  sort_key: string;
+  created_at: string;
+  updated_at: string;
+  deleted_at: string | null;
+};
+
+export type Label = { id: string; project_id: string; name: string; colour: string; deleted_at: string | null };
+
+export type Change = { field: string; old: unknown; new: unknown };
+
+export type LogEvent = {
+  seq: number;
+  id: string;
+  at: string;
+  project_id: string | null;
+  actor_id: string | null;
+  actor_name: string | null;
+  via: string;
+  agent: string | null;
+  entity_type: string;
+  entity_id: string;
+  entity_key: string | null;
+  entity_title: string | null;
+  action: string;
+  changes: Change[];
+  batch_id: string | null;
+};
+
+export type Person = { id: string; name: string; colour: string; role: string };
+
+export type Snapshot = {
+  path: string;
+  kind: string;
+  taken_at: string;
+  info: { schema: number; head_seq: number; events: number; instance_id: string | null; mode: string | null };
+};
+
+export type AppState = {
+  state: 'setup' | 'ready' | 'recovery';
+  version: string;
+  kept_on: string;
+  data_dir: string;
+  storage_warning: string | null;
+  schema?: number;
+  workspace?: { id: string; name: string; timezone: string; working_days: string } | null;
+  me?: Person | null;
+  recovery?: { reason: string; file_schema: number; program_schema: number; offers: Snapshot[] };
+};
+
+export class ApiError extends Error {
+  status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
+async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+  const headers: Record<string, string> = { Accept: 'application/json' };
+  if (body !== undefined) headers['Content-Type'] = 'application/json';
+  // One id per change, so a retried request is never applied twice.
+  if (method !== 'GET') headers['X-Client-Op-Id'] = crypto.randomUUID();
+  const init: RequestInit = { method, headers, body: body === undefined ? undefined : JSON.stringify(body) };
+  let res: Response;
+  try {
+    res = await fetch(path, init);
+  } catch {
+    res = await fetch(path, init); // same op id: the server answers from its receipt
+  }
+  const text = await res.text();
+  const data = text ? JSON.parse(text) : null;
+  if (!res.ok) throw new ApiError(res.status, (data && data.error) || `Request failed (${res.status})`);
+  return data as T;
+}
+
+export const api = {
+  get: <T>(path: string) => request<T>('GET', path),
+  post: <T>(path: string, body?: unknown) => request<T>('POST', path, body ?? {}),
+  patch: <T>(path: string, body: unknown) => request<T>('PATCH', path, body),
+  del: <T>(path: string) => request<T>('DELETE', path),
+};

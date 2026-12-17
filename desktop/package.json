@@ -1,0 +1,19 @@
+{
+  "name": "crewline-desktop",
+  "productName": "Crewline",
+  "version": "0.0.1",
+  "description": "Crewline, a team project planner. Pre-release build.",
+  "private": true,
+  "main": "src/main.js",
+  "author": "Dhiva Labs <dhivakar1010@gmail.com>",
+  "homepage": "https://dhivalabs.com",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test test/",
+    "dist": "electron-builder --linux deb --config ../packaging/electron-builder.yml"
+  },
+  "devDependencies": {
+    "electron": "45.7.0",
+    "electron-builder": "26.18.0"
+  }
+}
