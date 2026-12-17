@@ -1,0 +1,104 @@
+# Release builds (plan, 9.7): every binary and package comes with a checksum
+# file and GitHub build attestations. Not run yet: nothing has been pushed.
+#
+# What it does on a tag like v1.2.3:
+#   1. builds the static crewline and the desktop .deb on x86_64 and arm64,
+#      as release builds (CREWLINE_CHANNEL=release, so the update check can
+#      run where the plan has it)
+#   2. writes SHA256SUMS (scripts/release-checksums.sh, without a key)
+#   3. attests each file's build provenance (actions/attest-build-provenance)
+#   4. puts everything on a draft release
+# What it never does: sign. The release key stays offline (plan, 9.7). The
+# owner downloads the draft's files, runs
+#   scripts/release-checksums.sh <folder> --key <key> --version 1.2.3
+# on the offline machine, uploads SHA256SUMS.sig and crewline-release.json to
+# the draft, and publishes it (docs/RELEASING.md). The Docker image (server
+# slice) gets its attestation where it is pushed, with push-to-registry.
+name: release
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: The tag to build (v1.2.3)
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: x86_64
+          - runner: ubuntu-24.04-arm
+            arch: aarch64
+    runs-on: ${{ matrix.runner }}
+    env:
+      CREWLINE_CHANNEL: release
+      TAG: ${{ inputs.tag || github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.arch }}-unknown-linux-musl
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: musl toolchain for the bundled SQLite
+        run: sudo apt-get update && sudo apt-get install -y musl-tools
+      - name: The tag matches the crate version
+        run: |
+          v=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
+          test "v$v" = "$TAG" || { echo "tag $TAG but Cargo.toml says $v"; exit 1; }
+      - name: Static crewline (a release build)
+        run: ./scripts/build-static.sh
+      - name: Desktop .deb
+        run: npm --prefix desktop ci && npm --prefix desktop test && npm --prefix desktop run dist
+      - name: Collect
+        run: |
+          mkdir -p out
+          cp desktop/resources/crewline "out/crewline-${TAG#v}-${{ matrix.arch }}-linux"
+          cp desktop/dist/*.deb out/
+          ls -l out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ matrix.arch }}
+          path: out/*
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write       # the draft release
+      id-token: write       # attestations
+      attestations: write
+    env:
+      TAG: ${{ inputs.tag || github.ref_name }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          path: dist
+          merge-multiple: true
+      - name: Checksums (no key here; signing happens offline)
+        run: ./scripts/release-checksums.sh dist
+      - uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: 'dist/*'
+      - name: Draft release
+        run: |
+          gh release create "$TAG" --draft --verify-tag --title "Crewline ${TAG#v}" \
+            --notes "Draft: sign SHA256SUMS and add crewline-release.json before publishing (docs/RELEASING.md). Flag security fixes in these notes." \
+            dist/*

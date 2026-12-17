@@ -136,3 +136,34 @@ fn no_workspace_is_an_error() {
     let d = tempfile::tempdir().unwrap();
     assert!(migrate_check::rehearse(d.path()).is_err());
 }
+
+/// Plan 9.5: "CI keeps a database from every release and upgrades each one."
+/// Every fixture in tests/fixtures (one per release, from the first public
+/// one on) is rehearsed and then upgraded for real.
+#[test]
+fn every_release_fixture_rehearses_and_upgrades() {
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures");
+    let mut seen = 0;
+    for e in fs::read_dir(&folder).unwrap() {
+        let p = e.unwrap().path();
+        if p.extension().is_none_or(|x| x != "db") {
+            continue;
+        }
+        seen += 1;
+        let d = tempfile::tempdir().unwrap();
+        crewline_core::config::prepare_data_dir(d.path()).unwrap();
+        fs::copy(&p, d.path().join("crewline.db")).unwrap();
+        let r = migrate_check::rehearse(d.path()).unwrap();
+        assert!(
+            matches!(r.verdict, Verdict::Upgrade | Verdict::UpToDate),
+            "{}: {:?} {:?}",
+            p.display(),
+            r.verdict,
+            r.error
+        );
+        assert_ne!(r.log_kept, Some(false), "{}", p.display());
+        let lock = DataLock::try_acquire(d.path()).unwrap();
+        assert!(matches!(upgrade::open_desktop(&lock).unwrap(), upgrade::Opened::Ready { .. }), "{}", p.display());
+    }
+    assert!(seen >= 1);
+}

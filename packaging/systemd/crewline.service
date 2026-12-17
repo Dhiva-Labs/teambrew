@@ -1,0 +1,72 @@
+# Crewline team server, as the package installs it (plan, 9.2 route 2, and
+# section 10: "systemd uses JobLedger's hardening"). The package's install
+# script creates the `crewline` system user; `crewline init` (server slice)
+# writes /etc/crewline/crewline.env from crewline.env.example.
+#
+# Run admin commands as the service user, so the data folder stays its own:
+#   sudo -u crewline crewline doctor --data-dir /var/lib/crewline
+#   sudo -u crewline crewline backup --data-dir /var/lib/crewline
+# Crewline refuses a data folder that belongs to another user, so a plain
+# `sudo crewline ...` (as root) is refused rather than leaving root-owned files.
+
+[Unit]
+Description=Crewline team server
+Documentation=https://github.com/Dhiva-Labs/crewline/blob/main/docs/INSTALL-server.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=crewline
+Group=crewline
+# CREWLINE_PUBLIC_URL (required), CREWLINE_BIND, CREWLINE_TRUSTED_PROXIES,
+# CREWLINE_BACKUP_HOUR, CREWLINE_UPDATE_CHECK ...
+EnvironmentFile=/etc/crewline/crewline.env
+ExecStart=/usr/bin/crewline serve --data-dir /var/lib/crewline
+Restart=on-failure
+RestartSec=5
+# Live streams are cut after this on stop; the database is safe at any point.
+TimeoutStopSec=20
+
+# The data folder /var/lib/crewline, made 700 and owned by the service user.
+# It is the only place the service can write.
+StateDirectory=crewline
+StateDirectoryMode=0700
+ConfigurationDirectory=crewline
+ConfigurationDirectoryMode=0750
+UMask=0077
+
+# Hardening (JobLedger's, plus a little).
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+DevicePolicy=closed
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+ProcSubset=pid
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RemoveIPC=yes
+KeyringMode=private
+CapabilityBoundingSet=
+AmbientCapabilities=
+# Outgoing connections stay possible: SMTP, the daily update check, Google
+# Calendar (M6). The listener is loopback by default (CREWLINE_BIND).
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+SystemCallErrorNumber=EPERM
+
+[Install]
+WantedBy=multi-user.target
