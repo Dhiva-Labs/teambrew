@@ -5,6 +5,7 @@
 pub mod ai;
 pub mod calendar;
 pub mod moves;
+pub mod oauth;
 pub mod schedule;
 pub mod server;
 pub mod team;
@@ -57,6 +58,7 @@ pub fn not_content_tables() -> Vec<&'static str> {
     [fields::NOT_CONTENT, server::NOT_CONTENT, moves::NOT_CONTENT, team::NOT_CONTENT, schedule::NOT_CONTENT]
         .into_iter()
         .chain([calendar::NOT_CONTENT, ai::NOT_CONTENT])
+        .chain([oauth::NOT_CONTENT])
         .flatten()
         .copied()
         .collect()

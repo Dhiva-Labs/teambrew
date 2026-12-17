@@ -31,6 +31,12 @@ pub const STEPS: &[Step] = &[
     Step { version: 7, name: "schedule", sql: include_str!("../../migrations/0007_schedule.sql") },
     Step { version: 8, name: "calendar", sql: include_str!("../../migrations/0008_calendar.sql") },
     Step { version: 9, name: "ai", sql: include_str!("../../migrations/0009_ai.sql") },
+    // Steps 10 and 11 belong to the LAN and sync branches; these comment-only
+    // placeholders keep the runner contiguous until the integration wave
+    // puts the real files in their place. Step 12 is OAuth for /mcp (M6).
+    Step { version: 10, name: "lan", sql: include_str!("../../migrations/0010_lan_placeholder.sql") },
+    Step { version: 11, name: "sync", sql: include_str!("../../migrations/0011_sync_placeholder.sql") },
+    Step { version: 12, name: "oauth", sql: include_str!("../../migrations/0012_oauth.sql") },
 ];
 
 pub const LATEST: i64 = STEPS.len() as i64;
