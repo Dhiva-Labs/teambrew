@@ -1,0 +1,264 @@
+// The schedule slice's blocks inside other pages: a task's dependencies,
+// the slippage report (Reports) and holidays with the working week (Settings).
+import { useEffect, useState } from 'react';
+import { api, type Task } from '../../api';
+import { linkProps } from '../../router';
+import { useAct, useFetch, useStore } from '../../store';
+import type { TaskSlotProps } from '../slots';
+import { type Dep, type Holiday, type MoveOutcome, WEEKDAYS, label, moveSentence, plural } from './lib';
+import { type ToastMsg, UndoToast } from './Toast';
+
+type Links = { predecessors: Dep[]; successors: Dep[] };
+
+export function Dependencies({ task, project }: TaskSlotProps) {
+  const act = useAct();
+  const { data } = useFetch<Links>(`/api/schedule/tasks/${task.id}/dependencies`);
+  const { data: all } = useFetch<Task[]>(`/api/projects/${project.id}/tasks`);
+  const [other, setOther] = useState('');
+  const [rel, setRel] = useState<'waits' | 'blocks'>('waits');
+  const [lag, setLag] = useState('0');
+  const [toast, setToast] = useState<ToastMsg | null>(null);
+  const preds = data?.predecessors ?? [];
+  const succs = data?.successors ?? [];
+  const linked = new Set([...preds.map((d) => d.predecessor_id), ...succs.map((d) => d.successor_id)]);
+  const options = (all ?? []).filter((t) => t.id !== task.id && !linked.has(t.id));
+  const keyOf = (id: string) => (all ?? []).find((t) => t.id === id)?.key ?? 'a task';
+  const row = (d: Dep, side: 'pred' | 'succ') => {
+    const k = side === 'pred' ? d.predecessor_key : d.successor_key;
+    const title = side === 'pred' ? d.predecessor_title : d.successor_title;
+    return (
+      <li key={d.id}>
+        <a className="mono" {...linkProps(`/t/${k}`)}>{k}</a>
+        <span className="grow">{title}{d.lag_days !== 0 && <span className="muted small"> · lag {plural(d.lag_days, 'working day')}</span>}</span>
+        {d.conflict && <span className="sched-bad-text small"><span className="sched-flag" aria-hidden="true">!</span> {side === 'pred' ? `starts before ${k} can finish` : `${k} starts too early`}</span>}
+        <button type="button" className="btn small" aria-label={`Remove the link between ${d.predecessor_key} and ${d.successor_key}`}
+          onClick={() => act(() => api.del(`/api/schedule/dependencies/${d.id}`))}>Remove</button>
+      </li>
+    );
+  };
+  if (task.deleted_at) return null;
+  return (
+    <section className="sched-taskdeps" aria-labelledby="h-deps">
+      <h2 id="h-deps">Dependencies</h2>
+      <UndoToast msg={toast} onDone={() => setToast(null)} />
+      <div className="sched-depcols">
+        <div>
+          <h3 className="sched-h3">Waits for</h3>
+          {preds.length ? <ul className="sched-deps">{preds.map((d) => row(d, 'pred'))}</ul> : <p className="muted small">Nothing: it can start any time.</p>}
+        </div>
+        <div>
+          <h3 className="sched-h3">Blocks</h3>
+          {succs.length ? <ul className="sched-deps">{succs.map((d) => row(d, 'succ'))}</ul> : <p className="muted small">No task waits for it.</p>}
+        </div>
+      </div>
+      {preds.some((d) => d.conflict) && (
+        <div className="sched-conflict">
+          {preds.filter((d) => d.conflict).map((d) => (
+            <p key={d.id} className="small">It starts {label(task.planned_start ?? task.planned_end)}, before {d.predecessor_key} lets it: the earliest is {label(d.earliest_start)}.{' '}
+              <button type="button" className="btn small" onClick={async () => {
+                const out = await act(() => api.post<MoveOutcome>(`/api/schedule/tasks/${d.predecessor_id}/push`));
+                if (out) setToast({ text: moveSentence(out, keyOf), eventId: out.event_id, id: Date.now() });
+              }}>Push the tasks after {d.predecessor_key}</button>
+            </p>
+          ))}
+        </div>
+      )}
+      <form className="sched-addlink" onSubmit={async (e) => {
+        e.preventDefault();
+        if (!other) return;
+        const body = rel === 'waits'
+          ? { predecessor_id: other, successor_id: task.id, lag_days: Number(lag) || 0 }
+          : { predecessor_id: task.id, successor_id: other, lag_days: Number(lag) || 0 };
+        const out = await act(() => api.post<MoveOutcome>('/api/schedule/dependencies', body));
+        if (out) {
+          setOther('');
+          setLag('0');
+          if (out.moved.length) setToast({ text: moveSentence(out, keyOf), eventId: out.event_id, id: Date.now() });
+        }
+      }}>
+        <label className="field"><span>Link</span>
+          <select value={rel} onChange={(e) => setRel(e.target.value as 'waits' | 'blocks')}>
+            <option value="waits">This task waits for</option>
+            <option value="blocks">This task blocks</option>
+          </select>
+        </label>
+        <label className="field"><span>Task</span>
+          <select value={other} onChange={(e) => setOther(e.target.value)}>
+            <option value="">Choose a task</option>
+            {options.map((t) => <option key={t.id} value={t.id}>{t.key} {t.title}</option>)}
+          </select>
+        </label>
+        <label className="field sched-lag"><span>Lag (working days)</span><input type="number" min={-60} max={365} value={lag} onChange={(e) => setLag(e.target.value)} /></label>
+        <button type="submit" className="btn small" disabled={!other}>Add link</button>
+      </form>
+      <p className="muted small">Finish to start: a task can start the working day after the one it waits for ends, plus the lag. Links that would make a loop are refused.</p>
+    </section>
+  );
+}
+
+type SlipRow = {
+  id: string;
+  key: string;
+  title: string;
+  milestone: boolean;
+  in_baseline: boolean;
+  baseline_start: string | null;
+  baseline_end: string | null;
+  planned_start: string | null;
+  planned_end: string | null;
+  completed_at: string | null;
+  drift_days: number | null;
+  finish_days: number | null;
+};
+type Slippage = {
+  project_id: string;
+  baselines: { id: string; name: string; taken_at: string }[];
+  baseline: { id: string; name: string; taken_at: string } | null;
+  rows: SlipRow[];
+  summary: { tasks: number; behind: number; ahead: number; finished_late: number; finished_early: number; finished_on_time: number };
+};
+
+export function Slippage() {
+  const { projects } = useStore();
+  const [pid, setPid] = useState('');
+  const [bid, setBid] = useState('');
+  const project = projects.find((p) => p.id === pid) ?? projects[0] ?? null;
+  useEffect(() => setBid(''), [project?.id]);
+  const { data, error } = useFetch<Slippage>(project ? `/api/schedule/projects/${project.id}/slippage${bid ? `?baseline=${bid}` : ''}` : null);
+  return (
+    <section className="panel form sched-slippage" aria-labelledby="h-slip">
+      <h2 id="h-slip">Slippage</h2>
+      <p className="muted small">Each task's planned end against a baseline (drift, in working days) and its finish against the planned end (in days, as the List shows it).</p>
+      {!project ? <p className="muted">No projects yet.</p> : (
+        <>
+          <div className="toolbar">
+            <label className="select"><span className="sr">Project</span>
+              <select aria-label="Slippage project" value={project.id} onChange={(e) => setPid(e.target.value)}>
+                {projects.map((p) => <option key={p.id} value={p.id}>{p.key} {p.name}</option>)}
+              </select>
+            </label>
+            {data && data.baselines.length > 0 && (
+              <label className="select"><span className="sr">Baseline</span>
+                <select aria-label="Slippage baseline" value={data.baseline?.id ?? ''} onChange={(e) => setBid(e.target.value)}>
+                  {data.baselines.map((b) => <option key={b.id} value={b.id}>{b.name} ({label(b.taken_at.slice(0, 10))})</option>)}
+                </select>
+              </label>
+            )}
+          </div>
+          {error && <p className="error-text">{error}</p>}
+          {data && !data.baseline && (
+            <p className="muted small">No baseline yet for {project.key}. Take one on its <a {...linkProps(`/p/${project.key}/timeline`)}>Timeline</a> to count drift; finishes against plan show below.</p>
+          )}
+          {data && data.rows.length === 0 && <p className="muted">{project.key} has no tasks yet.</p>}
+          {data && data.rows.length > 0 && (
+            <>
+              <p className="small" data-testid="slip-summary">
+                {data.baseline && <>{plural(data.summary.behind, 'task')} behind the baseline, {data.summary.ahead} ahead. </>}
+                Finished: {data.summary.finished_late} late, {data.summary.finished_early} early, {data.summary.finished_on_time} on time.
+              </p>
+              <div className="table-wrap">
+                <table className="sched-table">
+                  <thead>
+                    <tr>
+                      <th scope="col">Task</th>
+                      {data.baseline && <th scope="col">Baseline end</th>}
+                      <th scope="col">Planned end</th>
+                      {data.baseline && <th scope="col">Drift</th>}
+                      <th scope="col">Finished</th>
+                      <th scope="col">Against plan</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {data.rows.map((r) => (
+                      <tr key={r.id} data-task={r.key}>
+                        <th scope="row"><a className="mono" {...linkProps(`/t/${r.key}`)}>{r.key}</a> {r.title}</th>
+                        {data.baseline && <td className="date">{r.in_baseline ? label(r.baseline_end) || 'No dates' : <span className="muted small">Added since</span>}</td>}
+                        <td className="date">{label(r.planned_end ?? r.planned_start) || <span className="muted">None</span>}</td>
+                        {data.baseline && (
+                          <td>{r.drift_days === null ? <span className="muted">–</span> : r.drift_days === 0 ? 'On baseline'
+                            : <span className={r.drift_days > 0 ? 'ap ap-late' : 'ap ap-early'}>{plural(Math.abs(r.drift_days), 'day')} {r.drift_days > 0 ? 'late' : 'early'}</span>}</td>
+                        )}
+                        <td className="date">{r.completed_at ? label(r.completed_at) : <span className="muted">Not yet</span>}</td>
+                        <td>{r.finish_days === null ? <span className="muted">–</span> : r.finish_days === 0 ? <span className="ap ap-ontime">On time</span>
+                          : <span className={r.finish_days > 0 ? 'ap ap-late' : 'ap ap-early'}>Finished {plural(Math.abs(r.finish_days), 'day')} {r.finish_days > 0 ? 'late' : 'early'}</span>}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </>
+          )}
+        </>
+      )}
+    </section>
+  );
+}
+
+type WorkWeekData = { holidays: Holiday[]; working_days: string };
+
+export function Holidays() {
+  const act = useAct();
+  const { data, error } = useFetch<WorkWeekData>('/api/schedule/work-week');
+  const [days, setDays] = useState<Set<number>>(new Set());
+  const [date, setDate] = useState('');
+  const [name, setName] = useState('');
+  useEffect(() => {
+    if (data) setDays(new Set(data.working_days.split(',').map(Number)));
+  }, [data]);
+  const saved = data ? data.working_days : '';
+  const current = [...days].sort().join(',');
+  return (
+    <div className="sched-holidays">
+      {error && <p className="error-text">{error}</p>}
+      <form onSubmit={async (e) => {
+        e.preventDefault();
+        await act(() => api.post('/api/schedule/working-days', { days: [...days] }));
+      }}>
+        <fieldset className="field">
+          <legend>Working days</legend>
+          <div className="sched-weekdays">
+            {WEEKDAYS.map((d, i) => (
+              <label key={d} className="check">
+                <input type="checkbox" checked={days.has(i + 1)} onChange={(e) => {
+                  const next = new Set(days);
+                  if (e.target.checked) next.add(i + 1);
+                  else next.delete(i + 1);
+                  setDays(next);
+                }} />{d}
+              </label>
+            ))}
+          </div>
+        </fieldset>
+        <div className="row">
+          <button type="submit" className="btn small" disabled={!data || current === saved || days.size === 0}>Save working days</button>
+          {days.size === 0 && <span className="small sched-bad-text">Choose at least one day.</span>}
+        </div>
+      </form>
+      <p className="muted small">Shifts and dependency pushes count working days, skipping the other days of the week and these holidays. The Timeline and Calendar shade them, and Workload leaves them out of each week's capacity.</p>
+      <ul className="plain-list sched-holiday-list" aria-label="Holidays">
+        {(data?.holidays ?? []).map((h) => (
+          <li key={h.id}>
+            <span className="mono date">{label(h.date, true)}</span>
+            <span className="grow">{h.name}</span>
+            <button type="button" className="btn small" aria-label={`Remove ${h.name}`} onClick={() => act(() => api.del(`/api/schedule/holidays/${h.id}`))}>Remove</button>
+          </li>
+        ))}
+        {data && data.holidays.length === 0 && <li className="muted small">No holidays yet.</li>}
+      </ul>
+      <form className="add-task sched-addholiday" onSubmit={async (e) => {
+        e.preventDefault();
+        const h = await act(() => api.post('/api/schedule/holidays', { date, name }));
+        if (h) {
+          setDate('');
+          setName('');
+        }
+      }}>
+        <label className="sr" htmlFor="holiday-date">Holiday date</label>
+        <input id="holiday-date" type="date" required value={date} onChange={(e) => setDate(e.target.value)} style={{ flex: '0 0 170px' }} />
+        <label className="sr" htmlFor="holiday-name">Holiday name</label>
+        <input id="holiday-name" required maxLength={80} value={name} onChange={(e) => setName(e.target.value)} placeholder="Holiday name, e.g. Christmas Day" />
+        <button type="submit" className="btn">Add holiday</button>
+      </form>
+    </div>
+  );
+}
