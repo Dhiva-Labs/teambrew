@@ -255,8 +255,11 @@ export function CalendarView({ project }: ProjectViewProps) {
                 return (
                   <div key={d} role="gridcell" data-day={dayStr(d)} aria-label={`${label(d, true)}${hol ? `, holiday: ${hol}` : ''}`}
                     className={`cal-day${week.isWorking(d) ? '' : ' off'}${out ? ' out' : ''}${d === today ? ' today' : ''}`}>
-                    <span className="cal-num">{mode === 'month' ? parts(d).d : ''}{d === today && <span className="cal-today">Today</span>}</span>
-                    {hol && <span className="cal-hol" title={hol}>{hol}</span>}
+                    <span className="cal-num">
+                      {mode === 'month' ? parts(d).d : ''}
+                      {d === today && <span className="cal-today">Today</span>}
+                      {hol && <span className="cal-hol" title={hol}>{hol}</span>}
+                    </span>
                   </div>
                 );
               })}
