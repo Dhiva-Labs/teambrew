@@ -50,8 +50,7 @@ pub struct App {
     pub dir: PathBuf,
     pub lock: Arc<DataLock>,
     pub storage: Storage,
-    /// The newest seq committed by this process; the team slice's live
-    /// stream (/api/events/live) also watches the file for other writers.
+    /// The newest seq committed by this process, for the live probe.
     pub live: broadcast::Sender<i64>,
     pub log_requests: bool,
     served: AtomicU64,
