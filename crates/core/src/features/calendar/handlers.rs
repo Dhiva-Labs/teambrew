@@ -205,6 +205,11 @@ pub async fn export_ics(
     Ok(download("text/calendar; charset=utf-8", file, body))
 }
 
+/// The people of the workspace, for the export's assignee filter.
+pub async fn people(State(app): State<Arc<App>>) -> ApiResult {
+    to_json(read(&app, query::people).await?)
+}
+
 // ---- Reports ----
 
 #[derive(Deserialize)]

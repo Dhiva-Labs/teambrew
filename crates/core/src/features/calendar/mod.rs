@@ -32,6 +32,7 @@ pub fn routes() -> Router<Arc<App>> {
         .route("/api/calendar/feeds", get(h::list_feeds).post(h::create_feed))
         .route("/api/calendar/feeds/{id}", delete(h::revoke_feed))
         .route("/api/calendar/export.ics", get(h::export_ics))
+        .route("/api/calendar/people", get(h::people))
         .route("/api/calendar/report", get(h::done_report))
         .route("/api/calendar/report.csv", get(h::done_report_csv))
         .route("/api/calendar/export/tasks.csv", get(h::tasks_csv))
