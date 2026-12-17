@@ -253,9 +253,8 @@ pub fn add_dependency(w: &mut W<'_>, input: &NewDependency) -> Result<Dependency
         None | Some(Value::Null) => 0,
         Some(v) => check_lag(v)?,
     };
-    let pred = live_task(w, &input.predecessor_id)?;
+    live_task(w, &input.predecessor_id)?;
     let succ = live_task(w, &input.successor_id)?;
-    let _ = pred;
     if input.predecessor_id == input.successor_id {
         return Err(invalid("A task cannot wait for itself"));
     }
@@ -318,7 +317,7 @@ pub fn add_dependency(w: &mut W<'_>, input: &NewDependency) -> Result<Dependency
         }
     };
     let (cal, mut plan) = query::load_plan(w.tx)?;
-    plan.push(&cal, &[input.predecessor_id.clone()], false);
+    plan.push(&cal, std::slice::from_ref(&input.predecessor_id), false);
     let moves = plan.moves();
     write_moves(w, &moves)?;
     Ok(DependencyOutcome { id, moved: moves, batch: batch_ref(w)? })
