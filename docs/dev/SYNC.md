@@ -7,19 +7,21 @@ are the plan's (2.4, 2.5, 2.8, D15, D17, D19 to D22, 4, 5, 8, 9.5, 9.6, 10,
 11.3, 11.5 and the S1 and S2 milestones in 13). Where this page and the plan
 differ, the plan wins and this page is fixed.
 
-It is written against the groundwork commit `2a78e20` and the six slice
-branches as they stood on 2026-12-18. Facts from branches that are not merged
-yet are marked with the branch and commit:
+It is written against the groundwork commit `2a78e20` and the branches as
+they stood on 2026-12-18 at the commits below (re-checked that day against
+each branch's head). Facts from branches that are not merged yet are marked
+with the branch and commit:
 
 | Branch | Commit | What this page relies on |
 |---|---|---|
-| `feat/server` | `30fb17c` | `instance.epoch_counter` and `epoch_nonce` (step 4); `credential`, `session`; `server::crypto::{new_token, sha256_hex, verify_password, totp_check}`; the sign-in limiter and hash cap; setup Step 1 (`routes_setup::import_workspace`); `server::auth::lookup` for sessions |
-| `feat/moves` | `debf82a` | `instance.lock`, `moved_to`, `locked_at` (step 5); `<data>/teams.json` and `moves::teams::Team`; `moves::import_desktop`; the bundle writer used by "Move to a server" |
-| `feat/team` | `850534d` | the live `Hub` (`team::live`, with `Msg::Change` and `Msg::Reload`) and `team::live::epoch(c)`; `team::revert(w, event_id, batch, confirm) -> RevertOutcome`; the `notification` table |
-| `feat/schedule` | `d5fc50a` | `schedule::push_from(w, task_id) -> Vec<String>`; the move and shift commands and their preview |
-| `feat/ai` | `4fa4f62` | `ai::mcp::CrewlineMcp` (`stdio`, `http`), `ai::http::check_http_token`, the `task_fts` table and its triggers (step 9) |
-| `feat/calendar` | `69a755c` | the Google link tables (step 8); disconnecting every link before a move off the machine |
-| `feat/lan-engine` | `2a78e20` | nothing yet: L1's hello, instance key and pinned client are a contract here (below) |
+| `feat/server` | `2a5ddba` | `instance.epoch_counter` and `epoch_nonce` (step 4); `credential`, `session`; `server::crypto::{new_token, sha256_hex, token_shape_ok, verify_password, totp_check}` (`crypto.rs`); the sign-in limiter (`limiter.rs`) and hash cap; the server guard's open list, `server::guard::open_route`; setup Step 1 (`routes_setup::import_workspace`, setup token in `X-Setup-Token`); `server::auth::lookup` for sessions; `server::service::set_disabled(w, user_id, disabled)` |
+| `feat/moves` | `7cb9b5a` | `instance.lock`, `moved_to`, `locked_at` (step 5); `moves::lock_state` and `moves::check_write`, which refuse every write under any lock reason; `moves::service::{lock, unlock}`; `moves::bundle::export_bundle(svc, actor, dir, out, moved_to)`, which locks as `moved` unless the file is already locked; `<data>/teams.json` and `moves::teams::Team`; `moves::import_desktop(lock, bundle)`, which imports into the server's existing file |
+| `feat/team` | `e73ada8` | the live `Hub` at `app.slices.team.live` (`team::live`, with `Msg::Change` and `Msg::Reload`) and `team::live::epoch(c)`; `team::revert(w, event_id, batch, confirm) -> RevertOutcome`; `team::service::comments::add(w, task_id, body)`; `team::service::board::{place, set_watching}`; the `notification` table |
+| `feat/schedule` | `38e0c89` | `schedule::service::{push_from, set_dates, shift, add_dependency, update_dependency, remove_dependency, take_baseline}` with `ShiftInput`, `NewDependency`, `NewBaseline` (`service.rs`); the `/api/schedule/...` routes |
+| `feat/ai` | `bc54183` | `ai::mcp::CrewlineMcp` (`stdio`, `http`), `ai::http::check_http_token`, `ai::tools::call` and its tool names, the `task_fts` table and its triggers (step 9) |
+| `feat/calendar` | `2c6b406` | the Google tables (step 8); `calendar::google::push::disconnect(svc, &app.slices.calendar.google, kind, link_id, why)` |
+| `feat/lan-engine` | `c63095d` | step 10 (`0010_lan.sql`: `sealed_at`, `sealed_seq`, `highest_epoch_seen`, `lock_proof`, ...); `lan::identity` (the signed hello and moved-to notice, `verify_hello`, `verify_moved_to`, `Epoch::compare`); `lan::pin::{CaPin, PinnedVerifier}`; `lan::tls::TlsManager::leaf_spki_sha256`; `lan::LanState::answer(nonce)` (section 1.1) |
+| `feat/oauth` | `9055433` | step 12 is `0012_oauth.sql`, with comment-only placeholders for steps 10 and 11 (section 1); its HTTPS client is hyper with tokio-rustls and webpki-roots (section 7.3) |
 
 ## 1. Shape: a seventh slice
 
@@ -28,7 +30,7 @@ Sync is built as a seventh slice, `sync`, under the rules of
 
 | | |
 |---|---|
-| Schema steps | `crates/core/migrations/0011_sync.sql` (S1) and `0012_sync_edits.sql` (S2). Step 10 is L1's. |
+| Schema steps | `crates/core/migrations/0011_sync.sql` (S1) and `0012_sync_edits.sql` (S2). Step 10 is L1's (`0010_lan.sql`). See the note on step 12 below. |
 | Rust | `crates/core/src/features/sync/` (both sides), `crates/cli/src/slices/sync.rs` |
 | UI | `ui/src/features/sync/` (with its own `styles.css`) |
 | Desktop shell | `desktop/src/copies.js` (the copy windows), `desktop/test/copies.test.js` |
@@ -37,12 +39,31 @@ Sync is built as a seventh slice, `sync`, under the rules of
 | Route prefixes | `/api/sync/v1/...` on an authority; `/api/sync/local/...` on the desktop app's own listener; `/api/sync/view/...` on a copy-view listener |
 | `NOT_CONTENT` | `device`, `import_link` (S1); `sync_client`, `sync_hold` (S2) |
 
+**Step numbers, and the clash at 12.** `feat/oauth` (`9055433`) already
+registers step 12 as `0012_oauth.sql` (OAuth for `/mcp`, M6), with
+comment-only placeholders `0010_lan_placeholder.sql` and
+`0011_sync_placeholder.sql`, so `migrate::STEPS` stays contiguous on that
+branch.
+- **Step 11 is sync's.** S1 deletes `0011_sync_placeholder.sql` and adds
+  `0011_sync.sql` in its place, keeping `Step { version: 11, name: "sync" }`.
+  A database that ran the placeholder is at version 11 with nothing in it,
+  so the integration wave must merge S1 before any build that ran oauth's
+  placeholder ships. No release does that, because M6 and S1 ship in the
+  same 1.0 (D14).
+- **S2's step cannot also be 12.** Whichever of oauth and S2 lands second
+  renumbers. M6 lands before S2, so S2's file most likely becomes
+  `0013_sync_edits.sql`, `Step { version: 13, name: "sync_edits" }`. The SQL
+  in 4.2 does not depend on its number: it was checked to apply after
+  oauth's step 12 (4.1). This page keeps calling it step 12 and
+  `0012_sync_edits.sql`, as the brief does; read "the S2 step" wherever it
+  says so.
+
 Shared files sync touches, each additively and named in the slice's summary:
 
 | File | Change |
 |---|---|
 | `crates/core/src/features/mod.rs` | `pub mod sync;`, `sync::State` in `SliceState`, `.merge(sync::routes())`, `sync::is_open`, `sync::NOT_CONTENT` |
-| `crates/core/src/db/migrate.rs` | steps 11 and 12 |
+| `crates/core/src/db/migrate.rs` | step 11 (replacing oauth's placeholder line) and the S2 step |
 | `crates/core/src/service/fields.rs` | `BOOKKEEPING` gains `row_seq` and `access_version`; `WORKSPACE` gains `offline_copies` (Text) and `offline_max_days` (Int) |
 | `crates/core/src/service/mod.rs` | S2: `W` gains `origin_device_id`, `client_at` and `copy: CopyMode` (appended fields), `W::event` writes the two new columns, `prune_receipts` keeps receipts of live devices, and `Service::sync_command` (section 12.6) |
 | `crates/core/src/service/task.rs` | S2: `NewTask` gains `id: Option<String>`; `create` uses it when given, and in a working copy gives `number` a negative placeholder instead of calling `next_number` (section 12.8) |
@@ -51,59 +72,129 @@ Shared files sync touches, each additively and named in the slice's summary:
 | `crates/core/src/ops/backup.rs`, `restore.rs` | nothing new: a test proves `replicas/`, `outbox/` and `sync/` are never in an archive, and that a replica is refused |
 | `crates/cli/src/slices/server.rs` | `crewline admin list-devices` and `revoke-device <id>`, calling `sync::authority::device` |
 | `crates/cli/src/slices/ai.rs` | `crewline mcp --team <instance_id>`, calling `sync::client::bridge::run` |
-| server slice: its guard and `disable-user` | the guard passes `/api/sync/v1/` to sync's own extractors; disabling a person calls `sync::authority::device::revoke_for_user` |
+| server slice: `features/server/guard.rs` | `open_route` gains the four open sync paths (6.5); every other `/api/sync/v1/` path skips the session check and goes to sync's own extractors |
+| server slice: `features/server/service.rs` | `set_disabled(w, user_id, true)` calls `sync::authority::device::revoke_for_user(w, user_id, "disabled")` in the same transaction |
 | server slice: setup Step 1 | the "Send from the Crewline app" box: makes and shows the import link (section 10.1) |
+| `features/lan` (wave 2) | sync's hello reads the authority's `lan::LanState`; until wave 2 keeps one on `App`, sync makes its own (1.1) |
 | server slice: Admin page and My account | render `<DevicesPanel scope="all" />` and `<DevicesPanel scope="mine" />`; Admin → Workspace renders `<OfflineCopiesPolicy />` |
 | `ui/src/components/Shell.tsx` | the copy banner, the "Changes to review" badge (`<SyncHeader />`) and, in S2, `<PendingBadge>` on task rows |
 | `ui/src/components/SettingsPage.tsx` | Settings → This computer → `<OfflineCopiesPanel />` |
 | `desktop/src/main.js` (moves) | requires `copies.js` and hands it the core's `sync.*` messages |
 
-### 1.1 What sync needs from L1 (contract)
+### 1.1 What sync takes from L1, and the hello
 
-L1 builds the hello, the instance key and pinning. Sync calls them and does
-not reimplement them. If L1 has already fixed a detail below differently,
-L1's version wins and this page is updated.
+L1 (`feat/lan-engine` `c63095d`) built the instance key, the signed hello,
+the signed moved-to notice and CA pinning. Sync calls them and never
+rebuilds them. Where L1's code and this page differ, L1's code wins and this
+page is fixed.
 
-- `POST /api/sync/v1/hello`, open, registered by L1 (sync does not register
-  it). Request `{"nonce": "<32 bytes, base64url>"}`. Response:
+**What L1 built, and sync uses:**
+
+- **L1's hello** is `GET /api/instance?nonce=<32 bytes, base64url>`, open.
+  It answers L1's `lan::identity::InstanceAnswer`:
+
+  ```json
+  {"protocol": 1, "instance_id": "0193f1c2-...", "epoch": {"counter": 3, "nonce": "b5c1e2f04a9d"}, "public_key": "<Ed25519 public key, base64url>", "ca_display": "3F2A 91C0 ...", "hello": {"context": "crewline hello v1", "instance_id": "0193f1c2-...", "epoch": {"counter": 3, "nonce": "b5c1e2f04a9d"}, "nonce": "<the device's nonce>", "public_url": "https://team.example.com", "public_key": "<base64url>", "signature": "<Ed25519, base64url>"}}
+  ```
+
+  - In `hello`, `public_url` is present where the authority has one, and
+    `leaf_key_sha256` (base64url) where it has built-in TLS. Each is left
+    out otherwise.
+  - `protocol` is the hello's own version (`identity::PROTOCOL`), not the
+    sync protocol.
+- **The signed bytes** are `lan::identity::hello_message(HELLO_CONTEXT,
+  nonce, instance_id, epoch, binding)`. That is a u32 big-endian
+  length-prefixed context, then the 32-byte nonce, then length-prefixed
+  fields, with presence bytes for `public_url` and the leaf key (D17). Sync
+  never builds these bytes itself.
+- **`lan::identity::verify_hello(&SignedHello, &HelloCheck) ->
+  Result<VerifiedHello, IdentityError>`.** `HelloCheck` is `{nonce,
+  connected_url, seen_leaf_sha256, expected_key, expected_instance_id}`. It
+  checks the context, the stored key, the signature, the nonce, the instance
+  and the address binding:
+  - on a LAN, the signed leaf key must equal the leaf this connection saw
+  - elsewhere, the signed `public_url` must equal the connected origin
+    (`same_origin`)
+
+  It does **not** compare epochs. The engine does that with
+  `Epoch::compare(&max_epoch) -> EpochOrder {Higher, Lower, Same,
+  TwoClaims}` (9.1).
+- **`lan::identity::verify_moved_to(&MovedToNotice, &stored_key,
+  instance_id)`**, and `InstanceKey::sign_moved_to(instance_id, epoch,
+  new_address)` on the authority.
+- **Pinning:** `lan::pin::CaPin::{from_b64url, to_b64url}`,
+  `PinnedVerifier::new(pin)`, its `client_config() -> rustls::ClientConfig`
+  and `last_leaf()`, and `lan::pin::spki_sha256(&cert)`.
+- **`lan::LanState { key, info, tls }`** and `LanState::answer(&nonce) ->
+  InstanceAnswer`.
+- **Not used by sync:** `lan::client::{get, fetch_hello}`. They are GET only,
+  one request per connection, capped at 256 KiB and 5 s. That suits joining
+  and fencing, but not sync's POSTs, the NDJSON snapshot, the SSE poke or
+  the upload. Sync has its own transport (7.3).
+
+**What sync adds: `POST /api/sync/v1/hello`.** The plan names this route
+(2.8, and section 10's open routes), and has the authority state its sync
+protocol range in the hello (9.5). L1 did not register it, and no branch
+does, so sync registers it, in `authority/hello.rs`.
+
+- Request: `{"nonce": "<32 bytes, base64url>"}`, in the body, not the URL.
+- 200:
 
   ```json
   {
-    "instance_id": "0193f1c2-...",
-    "epoch": {"counter": 3, "nonce": "b5c1e2f04a9d"},
-    "public_url": "https://team.example.com",
-    "leaf_spki_sha256": null,
-    "moved_to": null,
-    "app_version": "1.0.0",
+    "instance": {"protocol": 1, "instance_id": "0193f1c2-...", "epoch": {"counter": 3, "nonce": "b5c1e2f04a9d"}, "public_key": "<base64url>", "hello": {"context": "crewline hello v1", "instance_id": "0193f1c2-...", "epoch": {"counter": 3, "nonce": "b5c1e2f04a9d"}, "nonce": "<the device's nonce>", "public_url": "https://team.example.com", "public_key": "<base64url>", "signature": "<base64url>"}},
     "sync_protocols": {"min": 1, "max": 2},
-    "signature": "<Ed25519, base64url>"
+    "app_version": "1.0.0",
+    "moved_to": null
   }
   ```
 
-  The signature covers, in order: the context string `crewline hello v1`,
-  the 32-byte nonce, then `instance_id`, the epoch counter (u64 big-endian),
-  the epoch nonce, `public_url` (empty on a desktop host) and the 32-byte
-  SHA-256 of the TLS leaf's public key (32 zero bytes when the host has no
-  built-in TLS). Strings carry a u16 big-endian length prefix (D17).
-  `sync_protocols` and `app_version` are not signed; TLS covers them.
-- `features::lan::hello::verify(team, &resp, nonce, connected_url, seen_leaf_spki) -> Result<Verified>`:
-  checks the signature against the key stored for `team`, the context
-  string, the address binding and the highest epoch seen. It refuses a lower
-  epoch ("This address is answering with an older copy of <team>") and
-  equal counters with another nonce ("Two computers claim <team>").
-- `features::lan::tls::client_for(team) -> reqwest::Client`: pinned to the
-  team's CA on a LAN, normal webpki checks otherwise (L1's spike: reqwest
-  taking a preconfigured rustls `ClientConfig`; fallback, hyper with
-  tokio-rustls behind the same function).
-- `moves::teams::Team` gains, with `#[serde(default)]`: `instance_id`,
-  `instance_key` (Ed25519 public key, base64url), `ca_sha256` (LAN only),
-  `max_epoch` `{counter, nonce}`, `addresses` (every address the team has
-  used) and `last_hello` (the latest signed hello, kept for fencing, 2.7).
-- A team joined before L1, or a public server joined through the moves
-  window, may have no `instance_key`. Turning on a copy then fetches a hello
-  over the existing TLS check and stores its key after the sign-in form has
-  shown the team's name and address. That is trust on first use over a valid
-  certificate, the same as a browser's.
+- `instance` is exactly `LanState::answer(&nonce)`, unchanged.
+- `sync_protocols` and `app_version` are not signed. TLS covers them, and a
+  wrong range can only stop sync.
+- `moved_to` is null or L1's signed `MovedToNotice`. It is present when the
+  `instance` row has `lock` `moved` or `relocated`, or `sealed_at` set, and
+  `moved_to` names an address. The device checks it with `verify_moved_to`
+  against its stored key before following it (9.1).
+- 400 `invalid` for a nonce that is not 32 bytes. No other error: the route
+  is open, takes no credential, and answers on a locked or sealed authority,
+  which is how devices learn where it went. A retired LAN listener (2.6),
+  which answers only the signed hello and one notice page, must pass this
+  route too (a contract with wave 2).
+- **Where the `LanState` comes from.** Wave 2 keeps one per authority for
+  L1's `/api/instance`, and sync uses it once it exists. Until then, and on
+  a standalone server where wave 2 made none, `sync::State` builds one on
+  first use and keeps it in a `OnceLock<Arc<LanState>>`:
+  - the key from `InstanceKey::load_or_create(&app.dir)`
+    (`<data>/lan/instance.key.pem`)
+  - `info` from the `instance` row (`instance_id`, `epoch_counter`,
+    `epoch_nonce`) and the server's `public_url`
+  - `tls: None`, because Caddy or nginx terminate TLS there
+
+  Before each answer the handler re-reads the `instance` row into
+  `info`, so a restore's new epoch is served at once.
+- The key must travel in backups (9.6 of the plan: the secrets part holds
+  the instance key). That is L1's and the server's to wire.
+
+**Teams on this computer.** `moves::teams::Team` gains these fields, each
+with `#[serde(default)]`. Wave 2 and sync add the same fields; whichever
+lands first adds them.
+- `instance_id`
+- `instance_key`: the Ed25519 public key, base64url
+- `ca_sha256`: `CaPin::to_b64url`, LAN only
+- `max_epoch`: `{counter, nonce}`
+- `addresses`: every address the team has used
+- `last_hello`: the latest verified `SignedHello`, kept as proof for
+  fencing (2.7)
+
+**Trust on first use.** A LAN team stores its key when it is joined (L1's
+invite carries the CA pin and the instance id). A team on a public server,
+joined through the moves window, has no `instance_key` yet. Turning on a
+copy then fetches `POST /api/sync/v1/hello` over normal webpki TLS, checks
+it with `expected_key: None`, and stores its key only after the sign-in
+form has shown the team's name and address. That is trust on first use
+over a valid certificate, as a browser does. From then on every hello must
+verify against the stored key.
 
 ## 2. Words
 
@@ -128,6 +219,7 @@ crates/core/src/features/sync/
   error.rs        SyncError { status, code, message, extra } -> the sync error body (section 6.2)
   authority/
     mod.rs        the /api/sync/v1 routes
+    hello.rs      POST /api/sync/v1/hello: lan_state(app), answer() (section 1.1)
     auth.rs       extractors: DeviceCaller (device token), SyncCaller (device token or session), ImportCaller, ApiTokenCaller
     level.rs      copy_level(c, user_id) -> Level; why_not(c, user_id) -> Option<Reason>
     feed.rs       FEED_TABLES, FEED_EVENT_TYPES, row_json(), event_json(); the copy filter (section 5)
@@ -145,7 +237,7 @@ crates/core/src/features/sync/
     engine.rs     Engine, TeamWorker: hello, snapshot, pull, poke, push, back-off, reachability
     settings.rs   sync/<instance_id>.json (section 7.2)
     keyring.rs    SecretStore, KeyringStore, SessionStore, FileStore, probe()
-    transport.rs  trait Transport; HttpTransport (L1's client); InProcess (tests: an axum Router)
+    transport.rs  trait Transport; HttpTransport (hyper + tokio-rustls, section 7.3); LeafBound; InProcess (tests: an axum Router)
     replica.rs    build_schema(), apply_snapshot(), apply_page(), swap(), open_read()
     validate.rs   checks every incoming line and page before it touches SQLite
     view.rs       start_view(), the copy-view guard, status, the S1 write refusal, the S2 write intercept
@@ -373,11 +465,25 @@ Why each part is built this way:
   - `moves::import_desktop` copies the content tables first, then the
     events in seq order, so the trigger stamps every imported row with its
     original seq.
-- Checked on 2026-12-18 with Python's sqlite3, on steps 1 to 3, the
-  branches' steps 4 to 9, then 11 and 12. Events stamp their rows. A plain
-  UPDATE still sets `updated_at`. A role change and membership changes bump
-  `access_version` without touching `updated_at`. The log stays
-  append-only, and VACUUM keeps the seqs.
+- Checked on 2026-12-18 with Python's sqlite3 (SQLite 3.46.1), in this
+  order:
+  - steps 1 to 3 from `2a78e20`
+  - steps 4 to 9 from the branch heads in the table at the top
+  - L1's step 10 (`c63095d`)
+  - this step 11
+  - `feat/oauth`'s step 12
+  - the S2 step
+
+  Every step applied, with these results:
+  - An event stamps its row's `row_seq` and leaves `updated_at` alone.
+  - A plain UPDATE still sets `updated_at`.
+  - A role change bumps `access_version` (the role UPDATE itself sets
+    `updated_at`, as any content change does).
+  - A membership insert and a membership role change each bump
+    `access_version`.
+  - A `user_access` event stamps the person's `row_seq`.
+  - The log stays append-only, and VACUUM keeps the seqs and all 18
+    triggers.
 
 ### 4.2 Step 12, `0012_sync_edits.sql` (S2)
 
@@ -500,10 +606,17 @@ not listed here never leaves the authority. Adding one is a protocol change
   judgment, in the open points).
 - **Left out of `workspace`:** `google_calendar` and `google_domain`.
 - **Never sent:** `credential`, `session`, `api_token`, `invite`,
-  `reset_link`, `feed_token`, `google_*`, `device`, `import_link`,
-  `notification*`, `op_receipt`, `sync_client`, `sync_hold`,
+  `reset_link`, `feed_token`, `google_client`, `google_link`,
+  `google_event`, `oauth_*` (step 12 of `feat/oauth`), `device`,
+  `import_link`, `notification`, `notification_setting`, `team_cursor`,
+  `revert_link`, `op_receipt`, `sync_client`, `sync_hold`,
   `pending_confirmation`, `server_setting` and `task_fts`. A copy therefore
   holds no token hash (plan, section 10).
+- **`revert_link`** is team's record of which batch reverted which event.
+  It is not content and not in the plan's allow-list, so it stays empty in
+  a copy. History there shows reverts as `reverted` events, without
+  team's "Reverted by" and "Reverts event N" links (`team::query`'s audit
+  join). That is a judgment, listed in section 15.
 - **Columns are listed by name in `FEED_TABLES`, never `SELECT *`.** "Every
   column" means the columns the build knows. A new column joins the feed only
   when it is added to the list, with the protocol rule in 6.4.
@@ -534,7 +647,9 @@ not listed here never leaves the authority. Adding one is a protocol change
 - **Hello first.** The engine sends no device token, password or session to
   an address until a hello from that address has verified (section 1.1).
   It checks once per connection: at start, after a network change, and
-  after any transport error.
+  after any transport error. On a LAN every later connection must present
+  the leaf the verified hello signed (`LeafBound`, 7.3); another leaf means
+  a new hello first.
 - **Headers.**
   - `Authorization: Bearer <device token>` on device calls.
   - `Crewline-Sync-Protocol: <n>` on every call.
@@ -647,7 +762,7 @@ An **event** has the fields listed in 5.2. `changes` is parsed JSON.
 
 | Method and path | Auth | Ships | Section |
 |---|---|---|---|
-| `POST /api/sync/v1/hello` | open | L1 | 1.1 |
+| `POST /api/sync/v1/hello` | open | S1 (wraps L1's `LanState::answer`) | 1.1 |
 | `POST /api/sync/v1/device/sign-in` | open (credentials in body) | S1 | 6.6 |
 | `GET /api/sync/v1/snapshot` | device | S1 | 6.7 |
 | `POST /api/sync/v1/pull` | device | S1 | 6.8 |
@@ -671,11 +786,20 @@ An **event** has the fields listed in 5.2. `changes` is parsed JSON.
   them.
 - **Open routes.** `sync::is_open` returns false for every path, because
   `features::is_open` opens paths on the desktop guard. Instead the server
-  slice's guard treats hello, device sign-in, `import/upload` and
-  `import/status` as open, and hands every other `/api/sync/v1/` path to
-  sync's extractors in `authority/auth.rs`. Those accept only the
-  credential the table names. A session never opens a device route, and a
-  device token never opens a session route.
+  slice's `server::guard::open_route` (`feat/server` `2a5ddba`) gains five
+  paths that carry no session: `POST` hello, `POST` device sign-in, `POST`
+  `import/link` (setup token), `POST` `import/upload` and `GET`
+  `import/status` (import token). Open routes pass the guard's setup mode
+  too, which the import routes need (10.1).
+  - Every other `/api/sync/v1/` path skips the guard's session lookup and
+    goes to sync's extractors in `authority/auth.rs`. The guard's Host,
+    Origin and secret-header checks still run first.
+  - The extractors accept only the credential the table names. A session
+    never opens a device route, and a device token never opens a session
+    route.
+  - `import/link` checks the setup token itself, as
+    `routes_setup::import_workspace` does (`X-Setup-Token`, the same
+    limiter), and answers only before an owner exists.
 - **On a desktop host** they are served on the LAN listener. The owner's
   loopback window never uses them.
 
@@ -846,7 +970,7 @@ event: reload
 data: {}
 ```
 
-- It subscribes to team's live `Hub` (`app.slices.team`'s hub), which
+- It subscribes to team's live `Hub` (`app.slices.team.live`: `ensure_running(&app)`, then `subscribe()`), which
   already sees every writer through `PRAGMA data_version` (section 7, rule
   7). Each `Msg::Change` becomes `head`, at most one per 250 ms. Each
   `Msg::Reload` (a file swap) becomes `reload`. A keep-alive comment goes
@@ -882,7 +1006,9 @@ data: {}
     4: "pruned when it is revoked"); the `sync_client` rows stay
   - writes the event
 - **`device::revoke_for_user(w, user_id, reason)`** revokes every live
-  device of one person. Server's `disable-user` calls it.
+  device of one person. The server's `server::service::set_disabled(w,
+  user_id, true)` calls it in the same transaction, so the admin page,
+  `crewline admin disable-user` and every other caller are covered.
 - From a shell, `crewline admin list-devices` and `crewline admin
   revoke-device <id>` log `via = cli`, with actor `server-admin`.
 
@@ -1068,9 +1194,16 @@ own `crewline serve --desktop`. It runs with or without a workspace of the
 app's own (2.8). It runs one `TeamWorker` task per team whose `choice` is
 not `off`. Each worker loops:
 
-1. **Connect:** hello and `lan::hello::verify`. A lower epoch, or two claims,
-   stops the worker with that message. A higher epoch is kept in
-   `max_epoch` (both files).
+1. **Connect:** `POST /api/sync/v1/hello` with a fresh nonce, then
+   `lan::identity::verify_hello` with the stored key, the instance id, the
+   connected origin and, on a LAN, the leaf this connection saw. Then
+   `verified.epoch.compare(&max_epoch)`:
+   - `Lower` or `TwoClaims` stops the worker with 9.1's message.
+   - `Higher` is kept in `max_epoch` (both files).
+   - `Same` goes on.
+   - A `moved_to` notice that verifies is handled as in 9.1.
+   - A sync protocol range that excludes this build's sets
+     `update_needed` (6.4).
 2. **Credential:** read the token from its `SecretStore` (8). With none, the
    state is `signin_needed`, and the copy stays readable.
 3. **Copy:** no replica, or the replica's `schema_tag` is not this build's:
@@ -1079,6 +1212,37 @@ not `off`. Each worker loops:
 5. **Pull** until `more` is false.
 6. **Wait** for a poke, the 60 s poll, an outbox submit (S2) or a network
    change.
+
+**The transport** is `client::transport::HttpTransport`, one per team,
+behind `trait Transport` (so tests swap in `InProcess`). L1's `lan::client`
+is too small for sync (1.1).
+- **TLS config:**
+  - on a LAN, `Arc::new(PinnedVerifier::new(CaPin::from_b64url(&team.ca_sha256)?)).client_config()`
+  - on a public server, rustls with `webpki-roots`, as `feat/oauth`'s
+    guarded client does
+- **The leaf binding.** The hello runs on its own connection, with its
+  own `PinnedVerifier`, so `last_leaf()` is that connection's leaf. Every
+  later connection to that team goes through `LeafBound`, a rustls
+  `ServerCertVerifier` in `transport.rs` that runs the pinned check, then
+  requires `spki_sha256(end_entity)` to equal the leaf key the hello
+  signed. A reissued leaf (a new address, 2.7) fails it, and the engine says
+  hello again. On a public server there is no leaf binding: the signed
+  `public_url` must equal the origin.
+- **The HTTP stack:** hyper 1 (`client::conn::http1`) over tokio-rustls,
+  with `http-body-util` for streamed bodies. All three are already pinned
+  in the tree (`feat/oauth`'s client, `feat/lan-engine`'s TLS), so sync adds
+  no crate.
+  - The plan's S1 spike, reqwest taking a preconfigured rustls
+    `ClientConfig`, becomes optional. Take reqwest only if that spike
+    passes and the integration wave wants one client for this and for
+    rmcp's reqwest-based MCP client (11).
+  - `feat/oauth` pins `rustls =0.23.37` and `tokio-rustls =0.26.4`;
+    `feat/lan-engine` pins `=0.23.49` and `=0.26.6`. The integration wave
+    picks one pair, and sync uses it.
+- **What it carries:** JSON bodies; the snapshot as a body stream read
+  line by line (no total cap; each line at most 1 MiB, 7.4); the poke as
+  an SSE stream; and the import upload as a streamed request body.
+- No redirects are followed, and no cookies are kept.
 
 Errors and timeouts:
 
@@ -1274,6 +1438,9 @@ app's own, and each team window's menu links to it.
 | `GET /api/sync/local/copies/{team_id}/export-pending` | 9.7 |
 | `GET /api/sync/local/copies/{team_id}/export-lost?archive=…` | 9.3 |
 | `POST /api/sync/local/copies/{team_id}/open` | starts the view if needed; answers `{url}` and emits `sync.view` to the shell |
+| `POST /api/sync/local/move` `{link}` | "Move and keep a synced copy" (10.1); answers at once with `{state: "moving"}` and runs in the background |
+| `GET /api/sync/local/move` | `{state, server, reason, owner_ready}`; `state` is `idle`, `disconnecting_google`, `writing`, `uploading`, `waiting` (answer lost, asking status), `imported`, `refused` or `forked` (unlocked while moving) |
+| `POST /api/sync/local/link` `{address}` | "Link this computer to the server" (10.2) |
 
 **Choices are greyed out with a reason** from `level::why_not`, which the
 device learns at sign-in and on each pull: "Your team's admin allows
@@ -1346,12 +1513,23 @@ pub fn probe() -> Result<(), KeyringUnavailable>; // set, get, delete a random e
 - The device keeps the highest epoch it has seen for each instance, in
   `teams.json` (L1) and in `sync/<id>.json`, and refuses a lower one
   (D17).
-- A hello or pull with a lower counter stops the worker with "This address
-  is answering with an older copy of <team>." The copy stays readable.
-  Nothing is pushed or pulled there, and the newer signed hello is shown to
-  that host as proof (L1's fencing, 2.7).
-- An equal counter with another nonce stops the worker with "Two computers
-  claim <team>; the owner picks one."
+- The engine compares with `Epoch::compare` (L1), since `verify_hello` does
+  not look at epochs (1.1).
+- A hello or pull with a lower counter (`Lower`) stops the worker with "This
+  address is answering with an older copy of <team>." The copy stays
+  readable. Nothing is pushed or pulled there. The device's newer
+  `last_hello` goes to L1's fencing on that host (wave 2's route, checked
+  there by `identity::check_proof`, 2.7).
+- An equal counter with another nonce (`TwoClaims`) stops the worker with
+  "Two computers claim <team>; the owner picks one."
+- **A moved-to notice** in the hello answer (1.1) that passes
+  `verify_moved_to` adds its address to `Team.addresses` and makes it the
+  team's address. The engine then accepts, at that address only, a hello
+  whose signed `public_url` equals it and whose epoch is higher (9.6 of the
+  plan). Device tokens are bound to the epoch, so the next call answers
+  `epoch_changed` and the reset in 9.2 runs. A copy whose cursor was at or
+  before the sealed head finds nothing lost there (9.3), so no "Export what
+  the server lost" is offered.
 
 ### 9.2 Reset
 
@@ -1479,7 +1657,9 @@ In S1 the outbox does not exist, and the export is empty.
 
 **On the new server** (setup Step 1, server slice's page):
 - Owners on an un-set-up server see "Send from the Crewline app". It calls
-  `POST /api/sync/v1/import/link` with the setup token, which answers:
+  `POST /api/sync/v1/import/link` with the setup token in `X-Setup-Token`,
+  checked as `routes_setup::import_workspace` checks it (shape, match, the
+  link limiter). It answers:
 
   ```json
   {"link": "https://team.example.com/setup/import#t=<token>&ca=<CA SHA-256, base64url>", "expires_at": "…"}
@@ -1498,15 +1678,20 @@ In S1 the outbox does not exist, and the export is empty.
   file import.
 - The first byte marks the link used: `used_at`, `state = uploading`,
   `status_expires_at = used_at + 7 days`. A second upload answers 410.
-- The server runs the import checks and `moves::import_desktop` (section 10
-  of the plan, hostile file). Then:
+- The server stages the body as `<data>/.import-<stamp>` (0600) and runs
+  `moves::import_desktop(&app.lock, &staged)` in `spawn_blocking`, exactly
+  as `routes_setup::import_workspace` does: the hostile-file checks, then
+  the import (section 10 of the plan). `state = importing` while it runs.
+  Then:
   - success: `state = imported`, and 200
-    `{"state": "imported", "instance_id": "…", "instance_key": "…", "owner_setup": "https://team.example.com/setup"}`
+    `{"state": "imported", "instance_id": "…", "instance_key": "…", "owner_setup": "https://team.example.com/setup"}`.
+    `instance_id` is the server's own (the import keeps it), and
+    `instance_key` is the public key of the hello's `LanState` (1.1).
   - refused: `state = refused` with `reason`, and 200
     `{"state": "refused", "reason": "…"}`
-- `import_desktop` imports into the existing file, so the `import_link`
-  row survives. If moves ever swaps the file there, it copies the row
-  across.
+- `import_desktop` imports into the server's existing file
+  (`bundle::open_server_target`), so the `import_link` row survives. If
+  moves ever swaps the file there, it copies the row across.
 
 **`GET /api/sync/v1/import/status`** uses the same token, and answers while
 `status_expires_at` has not passed:
@@ -1520,28 +1705,43 @@ In S1 the outbox does not exist, and the export is empty.
 unknown or expired token answers 410.
 
 **On the desktop**, Settings → "Where this workspace lives" → "Change…" →
-"Move and keep a synced copy" runs
-`client::moves::move_and_keep_synced_copy(link)`:
+"Move and keep a synced copy" calls `POST /api/sync/local/move {link}`
+(7.7), which runs `client::moves::move_and_keep_synced_copy(app, link)`:
 
 1. Parses the link. It pins `ca=` when present, otherwise uses webpki.
 2. From M6, disconnects every Google link first, while it still holds the
-   tokens (D23; the calendar slice's disconnect-before-move). The screen
-   says so.
-3. In one transaction on the desktop file, sets `instance.lock = 'moving'`,
-   `moved_to` (the link's origin) and `locked_at`, before the first byte is
-   sent. From then on, writes stop in the window and in `crewline mcp`,
-   which already honour `lock` (moves).
-4. Writes the bundle with moves' bundle writer, and uploads it.
+   tokens (D23). For each `google_link` row (a desktop has at most the
+   owner's) it calls `calendar::google::push::disconnect(&svc,
+   &app.slices.calendar.google, AppKind::Desktop, link_id, "move")`, and the
+   screen says so. If a disconnect fails, the move stops there with the
+   error, and offers "Move anyway (the Crewline calendar stays in Google
+   until you delete it)" or "Cancel". The bundle strips Google links
+   either way.
+3. Locks the file as `moving` before the first byte is sent:
+   `client::moves::lock_moving(w, origin)`, one command on the desktop file.
+   It sets `instance.lock = 'moving'`, `moved_to` and `locked_at`, and logs
+   an `instance` `updated` event (`lock: null → moving`, `moved_to`), the
+   same shape as `moves::service::lock`, which knows only `moved`. From then
+   on `moves::check_write` refuses every write, in the window and in
+   `crewline mcp`.
+4. Writes the bundle with `moves::bundle::export_bundle(&svc, &actor, dir,
+   Some(<data>/exports/.sync-move-<stamp>.tar), None)`. That function finds
+   the lock already set, so it leaves the lock alone and only writes the
+   stripped bundle. Then it uploads the bundle, and deletes the file when
+   the lock settles.
 5. Settles the lock:
 
    | Answer | Lock |
    |---|---|
-   | `imported` | `lock = 'moved'` |
-   | `refused` | lock cleared, and the reason shown |
+   | `imported` | `client::moves::settle_moved(w)`: `lock = 'moved'`, logged as `lock: moving → moved` |
+   | `refused` | `moves::service::unlock(w)`: lock and `moved_to` cleared, and the reason shown |
    | lost (transport error after the upload started, or no answer) | stays `moving`; `import/status` is asked every 30 s while the app is open, for up to 7 days |
 
-   "Unlock and keep editing here", with the fork warning, stays available
-   throughout (2.4).
+   "Unlock and keep editing here" (moves' `POST /api/moves/unlock`), with the
+   fork warning, stays available throughout (2.4). Once the lock is no
+   longer `moving`, the status polling stops. A later `imported` answer
+   then only shows "<server> imported this workspace, but this computer's
+   copy was unlocked first and is a separate fork now".
 6. Stores the `instance_id` and `instance_key` from the import answer in a
    new `teams.json` entry. The key is trusted because the single-use import
    token over pinned TLS vouches for it. From now on, hellos must verify
@@ -1558,8 +1758,9 @@ unknown or expired token answers 410.
 ### 10.2 "Link this computer to the server" (S1)
 
 The banner of a file locked after a move by file (`lock = 'moved'` and no
-synced copy) offers "Link this computer to the server".
-`client::moves::link_this_computer(address)` then:
+synced copy) offers "Link this computer to the server". It calls `POST
+/api/sync/local/link {address}` (7.7), which runs
+`client::moves::link_this_computer(app, address)`:
 
 1. Asks for the server's address, prefilled from `moved_to`.
 2. Joins it as Teams → "Join a team" does by typed address (moves and L1):
@@ -1591,9 +1792,19 @@ the authority (D18).
     `checked_at` in 7.2. Offline reads rely on the last successful check
     for the same token hash, so a revoke takes effect at the next contact.
 - **Online:** every call, reads included, is forwarded to `<origin>/mcp`
-  with rmcp's streamable-HTTP client. The transport is L1's
-  `tls::client_for(team)`, with `Authorization: Bearer <token>`. Answers
-  come back unchanged.
+  with rmcp's streamable-HTTP client, built with
+  `StreamableHttpClientTransport::with_client(client, config)`. Answers
+  come back unchanged. `Authorization: Bearer <token>` goes on every
+  request.
+  - `client` is `bridge::McpHttp`, sync's implementation of rmcp's
+    `StreamableHttpClient` trait (feature
+    `transport-streamable-http-client`, no reqwest), on the same hyper and
+    `LeafBound` TLS stack as the engine (7.3). rmcp's own hyper-based
+    `UnixSocketHttpClient` is the model for it.
+  - If the integration wave takes reqwest instead (7.3), `client` is a
+    `reqwest::Client` built with `use_preconfigured_tls(config)`, and the
+    feature is `transport-streamable-http-client-reqwest`. rmcp `=3.15.0`
+    uses reqwest 0.13.
 - **Offline:** "offline" means the forward fails to connect, or no answer
   comes within 10 s.
   - With a copy, the bridge serves the call from the replica through ai's
@@ -2075,8 +2286,11 @@ the authority's own UI. It has two sections:
     whose `TeamWorker::step()` runs one loop turn on demand, with no timers.
   - `Device::offline(true)`: the transport answers every call with a
     connect error.
-- **One test runs over real TLS** on 127.0.0.1, with L1's pinned client
-  (`sync_tls.rs`).
+- **One test file runs over real TLS** on 127.0.0.1 (`sync_tls.rs`):
+  - a LAN-profile authority whose leaf comes from L1's `TlsManager`
+  - sync's `HttpTransport` pinned with L1's `PinnedVerifier`
+  - the hello, a snapshot, a pull and a poke, end to end
+  - `LeafBound` refusing a second leaf
 - **Kill points** follow `tests/processes.rs`. The test re-runs its own
   binary as a child with `CREWLINE_SYNC_CHILD=<name>` and
   `CREWLINE_SYNC_FAULT=<point>`. The child calls `client::fault::hit(point)`
@@ -2101,8 +2315,8 @@ the authority's own UI. It has two sections:
 | 4 | Restoring the host makes every copy archive itself and rebuild, and offer "Export what the server lost" | `sync_s1_restore.rs::restore_archives_rebuilds_and_offers_lost_export`. Two devices; backup; more changes; restore (epoch up). Both get `epoch_changed`, sign in, archive and rebuild, and `export_lost` lists exactly the changes made after the backup. Also `power_cut_rollback_in_same_epoch_resets` and `lower_epoch_is_refused` |
 | 5 | A guest never gets the switch | `sync_s1_access.rs::guest_never_gets_the_switch`: sign-in answers 403 `copy_not_allowed` (`guest`); `/api/sync/local/copies` greys both choices with the reason; a guest's device row (planted by the test) gets 403 on snapshot and pull. Also e2e |
 | 6 | Claude reads the copy offline with an "as of" stamp, and its writes are refused | `sync_s1_bridge.rs::bridge_reads_copy_offline_with_stamp_and_refuses_writes`; also `bridge_forwards_every_call_online`, `bridge_refuses_another_persons_token` and `bridge_asks_to_rebuild_on_schema_tag_mismatch` |
-| 7 | A desktop moves to a fresh server, keeps a read-only copy, and no file is carried by hand | `sync_s1_move.rs::move_and_keep_synced_copy_needs_no_file_by_hand`; also `refused_import_unlocks`, `lost_answer_stays_moving_and_asks_status`, `import_link_is_single_use_and_expires`, `google_links_disconnect_before_upload` and `link_this_computer_after_move_by_file` |
-| 8 | A teammate finds the host under "Find teams on this network" without typing an address | L2's, not sync's: `tests/lan_discovery.rs` |
+| 7 | A desktop moves to a fresh server, keeps a read-only copy, and no file is carried by hand | `sync_s1_move.rs::move_and_keep_synced_copy_needs_no_file_by_hand`; also `refused_import_unlocks`, `lost_answer_stays_moving_and_asks_status`, `import_link_is_single_use_and_expires`, `google_links_disconnect_before_upload`, `moving_lock_refuses_writes_in_window_and_mcp`, `unlock_while_moving_stops_polling_and_reports_a_fork` and `link_this_computer_after_move_by_file` |
+| 8 | A teammate finds the host under "Find teams on this network" without typing an address | L2's, not sync's. L1 already has the units in `tests/lan_discovery.rs` (`txt_records_round_trip_and_bad_ones_are_dropped`, `sightings_are_classified`, `only_a_verified_higher_epoch_stops_sharing`). L2 adds the end-to-end `lan_discovery.rs::teammate_finds_host_without_typing_an_address`: advertise with mdns-sd on loopback, browse, join from the sighting, with no typed address |
 
 **S2**
 
@@ -2143,6 +2357,7 @@ All in `sync_crash.rs`, each at a named kill point:
 | `sync_row_seq.rs` | `row_seq_matches_log`, `stamping_row_seq_keeps_updated_at`, `backfill_matches_log_on_upgrade` (from the schema-9 fixture), `access_version_follows_role_membership_disable` |
 | `sync_feed.rs` | `snapshot_holds_no_credential_rows_or_events` (seeds one event of every credential and access type), `user_rows_carry_no_email`, `user_events_keep_only_public_changes`, `unlisted_table_never_leaves`, `pages_end_on_seq_boundaries_with_at_most_5000_rows`, `pull_across_concurrent_writes_ends_at_last_page_state`, `cursor_checks_give_each_reset_why` |
 | `sync_protocol.rs` | `every_json_example_in_sync_md_is_valid_json` (reads this file's `json` blocks; NDJSON blocks line by line), `protocol_types_round_trip` (fixtures in `tests/fixtures/sync/`, one per body on this page), `previous_protocol_is_served`, `outside_range_is_426_and_copy_stays_readable`, `cmd_v_current_and_previous_accepted_older_rejected` |
+| `sync_hello.rs` | `hello_is_lan_answer_plus_protocols` (the `instance` part verifies with `lan::identity::verify_hello`), `hello_needs_no_credential_and_passes_setup_mode`, `sealed_authority_hello_carries_a_verified_moved_to`, `moved_to_from_another_key_is_ignored`, `leaf_bound_refuses_a_second_leaf_under_the_same_ca`, `public_server_hello_binds_public_url`, `hello_epoch_follows_a_restore_without_restart` |
 | `sync_device.rs` | `sign_in_with_two_factor`, `sign_in_rate_limited`, `unknown_email_and_wrong_password_answer_alike`, `re_sign_in_keeps_device_row`, `only_token_hash_is_stored`, `expired_after_30_idle_days`, `epoch_changed_after_restore`, `device_events_never_hold_the_token`, `disable_user_revokes_devices` |
 | `sync_files.rs` | `backup_never_holds_replicas_outboxes_or_tokens`, `restore_and_import_refuse_replicas`, `snapshot_is_never_opened_as_sqlite`, `sync_folder_refuses_a_copy`, `files_are_0600_and_folders_0700` |
 | `sync_view.rs` | `view_guard_checks_host_origin_and_secret`, `s1_every_write_route_answers_read_only_copy`, `courtesy_lock_answers_423`, `swap_never_serves_half_a_file` |
@@ -2161,17 +2376,19 @@ All in `sync_crash.rs`, each at a named kill point:
 
 **S1**
 1. Step 11, the `fields.rs` lines, and `sync_row_seq.rs`.
-2. `level`, `feed` and `device`, with sign-in, check and revoke; the
+2. `authority/hello.rs` on L1's `LanState`, with `sync_hello.rs`.
+3. `level`, `feed` and `device`, with sign-in, check and revoke; the
    Devices pages and the admin CLI.
-3. `protocol.rs`, then snapshot, pull and poke on the authority.
-4. Spikes: keyring, and reqwest with rustls (L1's, if not already done).
-5. `client`: transport, settings, keyring, replica (build, validate,
-   apply, swap), then the engine.
-6. The copy view, `copies.js` and the Settings panel.
-7. Resets, archives, "Export what the server lost" and the wipe.
-8. `crewline mcp --team`, with its spike.
-9. The two moves.
-10. Section 13 for S1, green.
+4. `protocol.rs`, then snapshot, pull and poke on the authority.
+5. Spikes: keyring; and, only if the integration wave wants reqwest,
+   reqwest with a preconfigured rustls config (7.3).
+6. `client`: transport (`HttpTransport`, `LeafBound`), settings,
+   keyring, replica (build, validate, apply, swap), then the engine.
+7. The copy view, `copies.js` and the Settings panel.
+8. Resets, archives, "Export what the server lost" and the wipe.
+9. `crewline mcp --team`, with its spike.
+10. The two moves.
+11. Section 13 for S1, green.
 
 **S2**
 1. Step 12, the `W` fields and `Service::sync_command`.
@@ -2209,21 +2426,48 @@ All in `sync_crash.rs`, each at a named kill point:
 9. `row_seq` and `access_version` are kept by SQLite triggers rather than
    in `W::event`, so every writer is covered (4.1).
 10. Contracts that other slices must accept:
-    - L1's hello encoding, `verify`, `client_for` and the new `Team` fields
-      (1.1)
+    - wave 2: a `LanState` per authority (or sync's own), a retired
+      listener passing `POST /api/sync/v1/hello`, the instance key in
+      backups, and the new `Team` fields (1.1)
+    - server: the five paths in `open_route`, and `set_disabled` calling
+      `revoke_for_user` (1, 6.5)
     - optional client-chosen ids on team's comment create and schedule's
       dependency and baseline creates (12.1)
     - `team::notify` (12.7)
     - `ai::mcp::CrewlineMcp::copy` (11)
-    - the server guard passing `/api/sync/v1/` through, and the admin CLI
-      (1)
+    - the admin CLI's `list-devices` and `revoke-device` in server's
+      `slices/server.rs` (1)
     - `import_desktop` keeping the `import_link` row (10.1): it imports
-      into the existing file on `feat/moves` `debf82a`
+      into the server's existing file on `feat/moves` `7cb9b5a`
+      (`bundle::open_server_target`)
     - `schedule::service::move_tasks(w, ids, days)`, taken out of ai's
       `move_tasks` tool so the command and the tool share it (12.1)
-11. The hello's byte layout in 1.1 is written here, not taken from L1;
-    L1's, when it lands, wins.
-12. Step 10 is taken to be L1's, so sync's steps are 11 and 12.
+11. **Sync owns `POST /api/sync/v1/hello`.** L1 built its signed hello as
+    `GET /api/instance?nonce=` and registered no sync route. Sync's route
+    wraps `LanState::answer` unchanged and adds the unsigned
+    `sync_protocols`, `app_version` and the signed `moved_to` notice (1.1).
+    On a server where wave 2 keeps no `LanState`, sync makes one from
+    `InstanceKey::load_or_create`. If wave 2 adds the protocol range to
+    `/api/instance` instead, the device may use that, and this route stays
+    as the plan names it.
+12. **Step 12 clash.** `feat/oauth` already ships `0012_oauth.sql`, and
+    reserves 11 for sync with a placeholder. S1 keeps step 11. S2's step
+    most likely becomes 13 (section 1). Step 10 is L1's `0010_lan.sql`.
 13. Provisional keys use negative placeholder numbers in the working copy
     rather than a nullable column, so the replica keeps the workspace's
     `task` table and its search triggers (7.4, 12.8).
+14. **The HTTP client.** Sync uses hyper over tokio-rustls, which
+    `feat/oauth` and `feat/lan-engine` already pin, rather than L1's
+    GET-only `lan::client`. It adds no crate. The bridge implements rmcp's
+    `StreamableHttpClient` on that stack. The plan's reqwest spike stays
+    open as an alternative (7.3, 11).
+15. **`LeafBound`.** On a LAN every sync connection must present the very
+    leaf the last verified hello signed, not just any leaf under the pinned
+    CA (7.3). A reissued leaf costs one more hello.
+16. **The `moving` lock is written by sync**, in `client::moves`, with the
+    same `instance` event shape as moves' `lock`, which knows only `moved`.
+    Refusal clears it with moves' own `unlock` (10.1).
+17. **History in a copy has no revert links**, because `revert_link` is not
+    synced (5.2).
+18. **A failed Google disconnect** stops "Move and keep a synced copy" until
+    the person chooses "Move anyway" or "Cancel" (10.1).
