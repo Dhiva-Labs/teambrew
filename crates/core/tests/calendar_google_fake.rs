@@ -493,6 +493,25 @@ fn browse(auth_url: &str) -> String {
     body
 }
 
+/// The redirect address in Google's page address.
+fn listener_of(auth_url: &str) -> String {
+    let q = auth_url.split_once('?').unwrap().1;
+    let raw = q.split('&').find_map(|kv| kv.strip_prefix("redirect_uri=")).unwrap();
+    let mut out = Vec::new();
+    let b = raw.as_bytes();
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%' {
+            out.push(u8::from_str_radix(&raw[i + 1..i + 3], 16).unwrap());
+            i += 3;
+        } else {
+            out.push(b[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8(out).unwrap()
+}
+
 fn summaries(events: &[Value]) -> Vec<String> {
     let mut s: Vec<String> = events.iter().map(|e| e["summary"].as_str().unwrap().to_string()).collect();
     s.sort();
@@ -517,10 +536,14 @@ fn connect_push_check_now_and_disconnect() {
     for part in ["prompt=consent", "access_type=offline", "code_challenge_method=S256", "code_challenge="] {
         assert!(url.contains(part), "{part} in {url}");
     }
-    assert!(url.contains(&google::http::enc("http://127.0.0.1:47183/oauth/google")), "{url}");
+    // The reply goes to the one-time listener on 127.0.0.1 (47183, unless
+    // another program held that port and it took a free one).
+    let listener = listener_of(url);
+    assert!(listener.starts_with("http://127.0.0.1:") && listener.ends_with("/oauth/google"), "{listener}");
     // The one-time listener answers only its path with the expected state.
-    assert_eq!(fetch("http://127.0.0.1:47183/").unwrap().0, 404);
-    assert_eq!(fetch("http://127.0.0.1:47183/oauth/google?state=wrong&code=x").unwrap().0, 404);
+    let root = listener.trim_end_matches("/oauth/google");
+    assert_eq!(fetch(&format!("{root}/")).unwrap().0, 404);
+    assert_eq!(fetch(&format!("{listener}?state=wrong&code=x")).unwrap().0, 404);
     let (status, loc, _) = fetch(url).unwrap();
     assert_eq!(status, 302);
     let reply = loc.unwrap();

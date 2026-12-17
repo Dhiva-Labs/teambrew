@@ -155,21 +155,20 @@ pub async fn start(app: &Arc<App>, user_id: &str, selection: &str, projects: Vec
     Ok(Started { flow_id, auth_url })
 }
 
-/// Binds the one-time listener on 127.0.0.1. A fixed port (tests) may
-/// still be held for a moment by the listener of a flow that just ended.
+/// Binds the one-time listener on 127.0.0.1, on a free port. A fixed port
+/// (tests only) may be held for a while by another program's connection, so
+/// it is retried, then given up for a free one: the redirect address carries
+/// whichever port was bound.
 async fn bind(port: u16) -> Result<tokio::net::TcpListener> {
-    let mut tries = 0;
-    loop {
-        match tokio::net::TcpListener::bind(SocketAddr::from((Ipv4Addr::LOCALHOST, port))).await {
-            Ok(l) => return Ok(l),
-            Err(e) if port != 0 && tries < 40 => {
-                let _ = e;
-                tries += 1;
-                tokio::time::sleep(Duration::from_millis(50)).await;
+    if port != 0 {
+        for _ in 0..100 {
+            if let Ok(l) = tokio::net::TcpListener::bind(SocketAddr::from((Ipv4Addr::LOCALHOST, port))).await {
+                return Ok(l);
             }
-            Err(e) => return Err(e.into()),
+            tokio::time::sleep(Duration::from_millis(100)).await;
         }
     }
+    Ok(tokio::net::TcpListener::bind(SocketAddr::from((Ipv4Addr::LOCALHOST, 0))).await?)
 }
 
 /// Who may connect what, by the admin's policy. On just this computer there
