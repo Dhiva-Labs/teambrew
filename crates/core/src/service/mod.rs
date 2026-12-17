@@ -81,6 +81,9 @@ pub const ENTITY_TYPES: &[&str] = &[
     "device",
     "two_factor",
     "user_access",
+    // Where the workspace lives: its lock after a move, and an import's
+    // summary (moves slice). Not content: never synced, never reverted.
+    "instance",
 ];
 pub const ACTIONS: &[&str] = &[
     "created",
@@ -129,6 +132,8 @@ impl W<'_> {
     ) -> Result<i64> {
         assert!(ENTITY_TYPES.contains(&entity_type), "unknown entity type {entity_type}");
         assert!(ACTIONS.contains(&action), "unknown action {action}");
+        // A workspace that moved to a server takes no more writes here.
+        crate::features::moves::check_write(self.tx, self.via, entity_type)?;
         if matches!(entity_type, "task" | "user")
             && action == "updated"
             && let Some(c) = changes.iter().find(|c| fields::ACCESS_FIELDS.contains(&c.field.as_str()))

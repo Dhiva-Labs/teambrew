@@ -1,0 +1,349 @@
+//! Workspace files that leave or arrive: the export bundle written by "Move
+//! to a server" (`crewline export --bundle`), the checks an arriving file
+//! gets before it is imported or opened (plan, section 10: every file from
+//! outside is hostile), and the server-mode file an import goes into.
+//!
+//! A bundle is a tar with the same two entries as a backup archive
+//! (`manifest.json` and `crewline.db`), so `backup::extract` reads both.
+//! Its database has every table that is not content emptied (sessions,
+//! tokens, Google links, invites, receipts), and is vacuumed so nothing
+//! deleted stays readable in free pages.
+
+use std::fs::{self, File};
+use std::io::Read;
+use std::path::{Path, PathBuf};
+
+use rusqlite::{Connection, OptionalExtension};
+use serde::{Deserialize, Serialize};
+
+use super::{Lock, address, lock_state};
+use crate::clock;
+use crate::db::{self, Store, migrate};
+use crate::error::{Error, Result};
+use crate::ops::{self, DataLock, FileInfo, backup, restore, upgrade};
+use crate::service::{Actor, Service};
+
+pub const BUNDLE_PREFIX: &str = "crewline-move-";
+pub const STAGED: &str = "import-staged";
+
+/// The bundle's manifest. Its first four fields are a backup manifest's.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BundleManifest {
+    pub format: u32,
+    pub created_at: String,
+    pub crewline_version: String,
+    pub file: FileInfo,
+    /// "move": written by "Move to a server".
+    pub kind: String,
+    pub workspace_name: Option<String>,
+    pub moved_to: Option<String>,
+    /// The tables emptied before writing.
+    pub stripped: Vec<String>,
+}
+
+/// Tables a bundle or an import never carries: everything that is not
+/// content, apart from the instance row and the log (plan, section 10).
+pub fn tables_to_strip() -> Vec<&'static str> {
+    crate::features::not_content_tables().into_iter().filter(|t| !matches!(*t, "instance" | "activity_event")).collect()
+}
+
+fn table_exists(c: &Connection, t: &str) -> Result<bool> {
+    Ok(c.query_row("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = ?1", [t], |_| Ok(()))
+        .optional()?
+        .is_some())
+}
+
+/// Empties every table that is not content. Returns the tables emptied.
+pub fn strip(c: &Connection) -> Result<Vec<String>> {
+    let mut done = Vec::new();
+    for t in tables_to_strip() {
+        if table_exists(c, t)? {
+            c.execute(&format!("DELETE FROM \"{t}\""), [])?;
+            done.push(t.to_string());
+        }
+    }
+    Ok(done)
+}
+
+// ---------------------------------------------------------------------------
+// Export
+
+#[derive(Debug, Serialize)]
+pub struct ExportReport {
+    pub path: PathBuf,
+    pub file_name: String,
+    pub bytes: u64,
+    pub moved_to: Option<String>,
+    pub workspace_name: Option<String>,
+    pub events: i64,
+    /// True when this export locked the workspace; false when it was locked already.
+    pub locked_now: bool,
+}
+
+/// "Move to a server": locks the workspace, then writes the bundle from the
+/// locked state, so no edit can slip in between. If writing fails, the lock
+/// this call set is taken off again.
+pub fn export_bundle(
+    svc: &Service,
+    actor: &Actor,
+    dir: &Path,
+    out: Option<&Path>,
+    moved_to: Option<&str>,
+) -> Result<ExportReport> {
+    let moved_to = match moved_to.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(m) => Some(address::parse(m)?.origin),
+        None => None,
+    };
+    let mode: Option<String> =
+        svc.store().read(|c| Ok(c.query_row("SELECT mode FROM instance LIMIT 1", [], |r| r.get(0)).optional()?))?;
+    if mode.as_deref() != Some("desktop") {
+        return Err(Error::Refused("Only a workspace kept on this computer moves to a server this way.".into()));
+    }
+    let current = svc.store().read(lock_state)?;
+    let (locked_now, moved_to) = match current {
+        None => {
+            let m = moved_to.clone();
+            svc.command(actor, None, move |w| super::service::lock(w, m.as_deref()))?;
+            (true, moved_to)
+        }
+        Some(l) => (false, l.moved_to),
+    };
+    match write_bundle(svc.store().path(), dir, out, moved_to.as_deref()) {
+        Ok(mut r) => {
+            r.locked_now = locked_now;
+            Ok(r)
+        }
+        Err(e) => {
+            if locked_now {
+                let _ = svc.command(actor, None, super::service::unlock);
+            }
+            Err(e)
+        }
+    }
+}
+
+fn write_bundle(db_path: &Path, dir: &Path, out: Option<&Path>, moved_to: Option<&str>) -> Result<ExportReport> {
+    let stamp = clock::stamp();
+    let folder = match out {
+        Some(p) => p
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| PathBuf::from(".")),
+        None => dir.join("exports"),
+    };
+    fs::create_dir_all(&folder)?;
+    let dest = match out {
+        Some(p) => p.to_path_buf(),
+        None => folder.join(format!("{BUNDLE_PREFIX}{stamp}.tar")),
+    };
+    let tmpdb = folder.join(format!(".{BUNDLE_PREFIX}{stamp}.db.tmp"));
+    let result = (|| -> Result<ExportReport> {
+        let conn = db::connect(db_path)?;
+        ops::vacuum_into(&conn, &tmpdb)?;
+        drop(conn);
+        let c = Connection::open(&tmpdb)?;
+        c.pragma_update(None, "trusted_schema", "OFF")?;
+        let stripped = strip(&c)?;
+        c.execute_batch("VACUUM")?;
+        let _: String = c.query_row("PRAGMA journal_mode = DELETE", [], |r| r.get(0))?;
+        if !db::integrity_ok(&c, false)? {
+            return Err(Error::Refused("The workspace file failed its integrity check after writing.".into()));
+        }
+        let info = ops::file_info(&c)?;
+        let workspace_name: Option<String> =
+            c.query_row("SELECT name FROM workspace LIMIT 1", [], |r| r.get(0)).optional()?;
+        drop(c);
+        let manifest = BundleManifest {
+            format: 1,
+            created_at: clock::now(),
+            crewline_version: upgrade::VERSION.to_string(),
+            file: info.clone(),
+            kind: "move".into(),
+            workspace_name: workspace_name.clone(),
+            moved_to: moved_to.map(str::to_string),
+            stripped,
+        };
+        write_tar(&dest, &manifest, &tmpdb)?;
+        let bytes = fs::metadata(&dest)?.len();
+        Ok(ExportReport {
+            file_name: dest.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default(),
+            path: dest.clone(),
+            bytes,
+            moved_to: moved_to.map(str::to_string),
+            workspace_name,
+            events: info.events,
+            locked_now: false,
+        })
+    })();
+    let _ = fs::remove_file(&tmpdb);
+    for suffix in ["-wal", "-shm", "-journal"] {
+        let _ = fs::remove_file(PathBuf::from(format!("{}{suffix}", tmpdb.display())));
+    }
+    result
+}
+
+fn write_tar(dest: &Path, manifest: &BundleManifest, dbfile: &Path) -> Result<()> {
+    let tmp = dest.with_extension("tar.tmp");
+    {
+        let f = File::create(&tmp)?;
+        crate::config::tighten_file(&tmp)?;
+        let mut tar = tar::Builder::new(f);
+        let now = chrono::Utc::now().timestamp().max(0) as u64;
+        let body = serde_json::to_vec_pretty(manifest)?;
+        let mut h = tar::Header::new_gnu();
+        h.set_size(body.len() as u64);
+        h.set_mode(0o600);
+        h.set_mtime(now);
+        h.set_cksum();
+        tar.append_data(&mut h, backup::MANIFEST, body.as_slice())?;
+        let mut dbf = File::open(dbfile)?;
+        let mut h = tar::Header::new_gnu();
+        h.set_size(dbf.metadata()?.len());
+        h.set_mode(0o600);
+        h.set_mtime(now);
+        h.set_cksum();
+        tar.append_data(&mut h, backup::ARCHIVE_DB, &mut dbf)?;
+        tar.into_inner()?.sync_all()?;
+    }
+    fs::rename(&tmp, dest)?;
+    if let Some(parent) = dest.parent() {
+        ops::fsync_dir(parent);
+    }
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// Arriving files
+
+/// A file from outside that passed the checks, extracted into a scratch folder.
+#[derive(Debug)]
+pub struct Checked {
+    scratch: PathBuf,
+    /// The checked database copy, inside the scratch folder.
+    pub db: PathBuf,
+    pub info: FileInfo,
+    pub workspace_name: Option<String>,
+    /// The lock it carries: a "Move to a server" file is locked as moved.
+    pub lock: Option<Lock>,
+    /// When the backup or bundle was written, from its manifest.
+    pub written_at: Option<String>,
+}
+
+impl Checked {
+    pub fn discard(&self) {
+        let _ = fs::remove_dir_all(&self.scratch);
+    }
+}
+
+fn is_sqlite(path: &Path) -> Result<bool> {
+    let mut head = [0u8; 16];
+    let n = File::open(path)?.read(&mut head)?;
+    Ok(n == 16 && &head[..15] == b"SQLite format 3")
+}
+
+/// Extracts `file` (a bundle, a backup archive or a desktop database) into
+/// a scratch folder under `dir` and runs the hostile-file checks of
+/// `restore::check_hostile`: integrity with trusted_schema off, the whole
+/// schema against its version, the version guard (a newer file is
+/// refused) and the log's triggers, then the mode (desktop only; never a
+/// server, replica or snapshot dump of another kind).
+///
+/// With `for_import`, the scratch copy is also upgraded to this build's
+/// schema and stripped of everything that is not content.
+pub fn check_file(dir: &Path, file: &Path, for_import: bool) -> Result<Checked> {
+    if !file.is_file() {
+        return Err(Error::Refused(format!("{} is not a file", file.display())));
+    }
+    let scratch = dir.join(format!(".moves-{}-{}", clock::stamp(), &clock::new_id()[24..]));
+    fs::create_dir_all(&scratch)?;
+    let db = scratch.join("candidate.db");
+    let result = (|| -> Result<Checked> {
+        let written_at = if is_sqlite(file)? {
+            fs::copy(file, &db)?;
+            crate::config::tighten_file(&db)?;
+            None
+        } else {
+            let m = backup::extract(file, &db).map_err(|e| match e {
+                Error::Refused(m) => Error::Refused(format!("This is not a Crewline workspace file: {m}")),
+                other => Error::Refused(format!("This is not a Crewline workspace file: {other}")),
+            })?;
+            Some(m.created_at)
+        };
+        let mut info = restore::check_hostile(&db, "desktop")?;
+        if for_import {
+            let mut c = Connection::open(&db)?;
+            c.pragma_update(None, "trusted_schema", "OFF")?;
+            if info.schema < migrate::LATEST {
+                migrate::apply(&mut c, migrate::LATEST)?;
+                migrate::check_schema(&c)?;
+            }
+            strip(&c)?;
+            info = ops::file_info(&c)?;
+        }
+        let c = db::connect_untrusted(&db)?;
+        let workspace_name: Option<String> =
+            c.query_row("SELECT name FROM workspace LIMIT 1", [], |r| r.get(0)).optional()?;
+        let lock = lock_state(&c).unwrap_or(None);
+        Ok(Checked { scratch: scratch.clone(), db: db.clone(), info, workspace_name, lock, written_at })
+    })();
+    if result.is_err() {
+        let _ = fs::remove_dir_all(&scratch);
+    }
+    result
+}
+
+/// The checks an import runs on its file.
+pub fn check_import_file(dir: &Path, file: &Path) -> Result<Checked> {
+    check_file(dir, file, true)
+}
+
+/// The server-mode file in the locked data folder, made fresh when there is
+/// none. A desktop file there is refused, and so is a newer one.
+pub fn open_server_target(lock: &DataLock) -> Result<Store> {
+    let dir = lock.dir();
+    let path = ops::db_path(dir);
+    let mut conn = db::connect(&path)?;
+    crate::config::tighten_file(&path)?;
+    match migrate::plan(&conn)? {
+        migrate::Plan::Newer { file, .. } => return Err(migrate::newer(file)),
+        migrate::Plan::Empty => migrate::apply(&mut conn, migrate::LATEST)?,
+        migrate::Plan::Upgrade { from, to } => {
+            upgrade::snapshot_before_upgrade(dir, &conn, from, to)?;
+            migrate::apply(&mut conn, to)?;
+        }
+        migrate::Plan::UpToDate => {}
+    }
+    let has: Option<i64> = conn.query_row("SELECT id FROM instance LIMIT 1", [], |r| r.get(0)).optional()?;
+    if has.is_none() {
+        conn.execute(
+            "INSERT INTO instance (id, mode, instance_id, created_at, created_by_version) VALUES (1, 'server', ?1, ?2, ?3)",
+            rusqlite::params![clock::new_id(), clock::now(), upgrade::VERSION],
+        )?;
+    }
+    upgrade::check_open_file(&conn, "server").map_err(|e| match e {
+        Error::Refused(_) => Error::Refused(
+            "This data folder holds a workspace kept on a desktop, not a server's. Import into a server's data folder."
+                .into(),
+        ),
+        other => other,
+    })?;
+    drop(conn);
+    Store::open(&path)
+}
+
+pub fn staged_path(dir: &Path) -> PathBuf {
+    dir.join(STAGED)
+}
+
+/// Checks `file` and copies it into the data folder for the running server.
+pub fn stage(dir: &Path, file: &Path) -> Result<PathBuf> {
+    let checked = check_import_file(dir, file)?;
+    checked.discard();
+    let dest = staged_path(dir);
+    let tmp = dir.join(format!("{STAGED}.tmp"));
+    fs::copy(file, &tmp)?;
+    crate::config::tighten_file(&tmp)?;
+    fs::rename(&tmp, &dest)?;
+    Ok(dest)
+}

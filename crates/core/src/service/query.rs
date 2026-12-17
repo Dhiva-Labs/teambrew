@@ -85,6 +85,8 @@ pub struct Event {
     pub action: String,
     pub changes: Value,
     pub batch_id: Option<String>,
+    /// When an import brought this event in (moves slice); None for native events.
+    pub imported_at: Option<String>,
 }
 
 pub fn workspace(c: &Connection) -> Result<Option<Workspace>> {
@@ -234,7 +236,7 @@ const EVENT_SQL: &str = "SELECT e.seq, e.id, e.at, e.project_id, e.actor_id, u.n
     e.entity_id, CASE WHEN e.entity_type = 'task' THEN p.key || '-' || t.number END,
     CASE WHEN e.entity_type = 'task' THEN t.title WHEN e.entity_type = 'project' THEN pp.name
          WHEN e.entity_type = 'label' THEN l.name END,
-    e.action, e.changes, e.batch_id
+    e.action, e.changes, e.batch_id, e.imported_at
   FROM activity_event e
   LEFT JOIN user u ON u.id = e.actor_id
   LEFT JOIN task t ON e.entity_type = 'task' AND t.id = e.entity_id
@@ -265,6 +267,7 @@ fn event_row(r: &Row<'_>) -> rusqlite::Result<Event> {
         action: r.get(12)?,
         changes: serde_json::from_str(&changes).unwrap_or(Value::Null),
         batch_id: r.get(14)?,
+        imported_at: r.get(15)?,
     })
 }
 

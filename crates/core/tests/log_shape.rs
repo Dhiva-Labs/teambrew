@@ -44,8 +44,8 @@ fn add_column_index_and_vacuum_keep_triggers_and_seq() {
     assert_eq!(trig_before.len(), 2);
 
     c.execute_batch(
-        "ALTER TABLE activity_event ADD COLUMN imported_at TEXT;
-         CREATE INDEX activity_event_imported ON activity_event(imported_at);",
+        "ALTER TABLE activity_event ADD COLUMN shape_probe TEXT;
+         CREATE INDEX activity_event_shape_probe ON activity_event(shape_probe);",
     )
     .unwrap();
     c.execute_batch("VACUUM").unwrap();

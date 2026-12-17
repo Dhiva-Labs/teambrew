@@ -123,6 +123,8 @@ pub async fn state(State(app): State<Arc<App>>) -> ApiResult {
     let (ws, owner, schema) =
         read(&app, |c| Ok((query::workspace(c)?, query::owner(c)?, migrate::user_version(c)?))).await?;
     let mut v = base;
+    // Where the workspace lives now: this computer, or the server it moved to.
+    v["kept_on"] = json!(read(&app, crate::features::moves::kept_on).await?);
     v["state"] = json!(if ws.is_some() { "ready" } else { "setup" });
     v["workspace"] = serde_json::to_value(ws).map_err(Error::from)?;
     v["me"] = serde_json::to_value(owner).map_err(Error::from)?;
