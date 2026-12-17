@@ -35,8 +35,12 @@ use crate::api::App;
 /// This module's routes, with full paths.
 pub fn routes() -> Router<Arc<App>> {
     Router::new()
-        .route("/api/ops/update-check", get(handlers::update_status).put(handlers::set_update_check))
-        .route("/api/ops/reminders", get(handlers::my_prefs).put(handlers::set_my_prefs))
+        // PUT or POST: the UI's client has no PUT.
+        .route(
+            "/api/ops/update-check",
+            get(handlers::update_status).put(handlers::set_update_check).post(handlers::set_update_check),
+        )
+        .route("/api/ops/reminders", get(handlers::my_prefs).put(handlers::set_my_prefs).post(handlers::set_my_prefs))
 }
 
 /// Paths served on the desktop listener without the launch secret: none.
