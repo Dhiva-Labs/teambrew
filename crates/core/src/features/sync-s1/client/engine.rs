@@ -375,7 +375,14 @@ impl TeamWorker {
         let out = self.step_inner();
         match out {
             Ok(()) => {}
-            Err(StepError::Unreachable(_)) => {}
+            Err(StepError::Unreachable(_)) => {
+                // A copy another build made can't be served offline: it is
+                // rebuilt, never migrated, at the next contact (9.6).
+                if let Err(replica::OpenProblem::Rebuild(_)) = replica::open_read(&self.paths.replica()) {
+                    self.settings.state = CopyState::RebuildOffline;
+                    self.settings.message = Some("Connect once to rebuild your offline copy.".into());
+                }
+            }
             Err(StepError::Refused(r)) => self.refused(r),
             Err(StepError::Local(e)) => {
                 if !matches!(self.settings.state, CopyState::Stopped | CopyState::UpdateNeeded | CopyState::Off) {

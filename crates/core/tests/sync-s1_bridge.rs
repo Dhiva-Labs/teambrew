@@ -5,7 +5,7 @@
 mod support;
 
 use crewline_core::features::sync_s1::client::bridge::{self, Answer};
-use crewline_core::features::sync_s1::client::settings::Choice;
+use crewline_core::features::sync_s1::client::settings::{Choice, CopyState};
 use serde_json::{Map, Value, json};
 use support::{Authority, Device};
 
@@ -113,6 +113,16 @@ fn bridge_asks_to_rebuild_on_schema_tag_mismatch() {
     drop(c);
     let ans = bridge::call_offline(d.dir.path(), &id, Some(API_TOKEN), "list_projects", &Map::new());
     assert_eq!(ans, Answer::Refused("Open Crewline to rebuild the offline copy.".into()));
+
+    // The app says the same offline, and rebuilds at the next contact.
+    let mut d = d;
+    d.offline(true);
+    let st = d.step();
+    assert_eq!(st.state, CopyState::RebuildOffline);
+    assert_eq!(st.message.as_deref(), Some("Connect once to rebuild your offline copy."));
+    d.offline(false);
+    assert_eq!(d.step().state, CopyState::Ready);
+    assert_eq!(d.copy().1.schema_tag, crewline_core::features::sync_s1::client::replica::schema_tag(1));
 }
 
 #[test]
