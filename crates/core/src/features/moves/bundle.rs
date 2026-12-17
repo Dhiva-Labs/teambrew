@@ -370,7 +370,13 @@ pub fn staged_path(dir: &Path) -> PathBuf {
 }
 
 /// Checks `file` and copies it into the data folder for the running server.
+/// Refused, like the import itself, once the server holds a workspace: a
+/// staged file would otherwise be accepted now and fail later, unseen.
 pub fn stage(dir: &Path, file: &Path) -> Result<PathBuf> {
+    let target = ops::db_path(dir);
+    if target.exists() && super::service::import::has_content(&db::connect_untrusted(&target)?)? {
+        return Err(Error::Refused(super::service::import::ALREADY_HAS_WORKSPACE.into()));
+    }
     let checked = check_import_file(dir, file)?;
     checked.discard();
     let dest = staged_path(dir);

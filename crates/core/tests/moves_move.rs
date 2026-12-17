@@ -371,3 +371,82 @@ fn a_desktop_database_file_and_a_staged_file_import_too() {
     assert!(moves::stage_import(sd2.path(), &junk).is_err());
     let _ = Actor { user_id: None, via: Via::System, agent: None };
 }
+
+/// The server's setup Step 1 calls `import_desktop` while the server's own
+/// store is open on the same file. The import opens a second store on it;
+/// the server's store then reads the imported workspace and writes on.
+#[test]
+fn the_server_imports_while_its_own_store_is_open() {
+    let ws = desktop();
+    let r = export(&ws, Some("plan.example.com"));
+    let (_sd, slock) = server_dir();
+    let running =
+        crewline_core::service::Service::new(std::sync::Arc::new(bundle::open_server_target(&slock).unwrap()));
+    assert!(running.store().read(query::workspace).unwrap().is_none());
+
+    let rep = moves::import_desktop(&slock, &r.path).unwrap();
+    assert_eq!(rep.tasks, 12);
+
+    // The running server's own store sees it at once...
+    let seen = running.store().read(query::workspace).unwrap().unwrap();
+    assert_eq!(seen.name, "Northwind Studio");
+    assert_eq!(running.store().read(moves::kept_on).unwrap(), "This server");
+    // ...and its writer is not held up: the imported owner edits a task.
+    let owner = Actor { user_id: rep.owner_id.clone(), via: Via::Web, agent: None };
+    let t = running.store().read(|c| query::task(c, "WEB-2")).unwrap();
+    running.command(&owner, None, |w| task::update(w, &t.id, json!({"progress": 10}).as_object().unwrap())).unwrap();
+    let after = running.store().read(|c| query::task(c, "WEB-2")).unwrap();
+    assert_eq!(after.id, t.id);
+    let native: (Option<String>, Option<String>) = running
+        .store()
+        .read(|c| {
+            Ok(c.query_row(
+                "SELECT imported_at, import_batch_id FROM activity_event ORDER BY seq DESC LIMIT 1",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )?)
+        })
+        .unwrap();
+    assert_eq!(native, (None, None), "events written after the import are native");
+
+    // And a second import through the same open server is refused.
+    match moves::import_desktop(&slock, &r.path) {
+        Err(Error::Refused(m)) => assert!(m.contains("already has a workspace"), "{m}"),
+        other => panic!("{other:?}"),
+    }
+}
+
+/// `crewline import` against a running server stages the file; once the
+/// server has a workspace (an owner, or an earlier import), staging is
+/// refused at once instead of failing later where nobody sees it.
+#[test]
+fn staging_is_refused_once_the_server_has_a_workspace() {
+    let ws = desktop();
+    let r = export(&ws, None);
+    let (sd, slock) = server_dir();
+    moves::import_desktop(&slock, &r.path).unwrap();
+    match moves::stage_import(sd.path(), &r.path) {
+        Err(Error::Refused(m)) => assert!(m.contains("already has a workspace"), "{m}"),
+        other => panic!("{other:?}"),
+    }
+    assert!(!bundle::staged_path(sd.path()).exists(), "nothing is staged");
+
+    // A server that logged only its own bookkeeping (no content) still takes an import.
+    let (sd2, slock2) = server_dir();
+    let store = bundle::open_server_target(&slock2).unwrap();
+    store
+        .write(|tx| {
+            tx.execute(
+                "INSERT INTO activity_event (id, workspace_id, at, via, entity_type, entity_id, action, changes)
+                 VALUES ('e-1', '', '2026-12-18T00:00:00Z', 'cli', 'instance', 'x', 'updated', '[]')",
+                [],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    drop(store);
+    let staged = moves::stage_import(sd2.path(), &r.path).unwrap();
+    assert!(staged.exists());
+    let rep = moves::take_staged_import(&slock2).unwrap().unwrap();
+    assert_eq!(rep.projects, 1);
+}

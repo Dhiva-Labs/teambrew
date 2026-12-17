@@ -104,10 +104,16 @@ pub fn check_write(tx: &rusqlite::Transaction<'_>, via: Via, entity_type: &str) 
     }
 }
 
-/// The "Kept on" line: this computer, or where the workspace moved.
+/// The "Kept on" line: this computer, or where the workspace moved. A
+/// server-mode file says "This server": the server slice puts its public
+/// address there (its guard rewrites `kept_on` in /api/state), and the
+/// page falls back to its own address.
 pub fn kept_on(c: &Connection) -> Result<String> {
+    let mode: Option<String> =
+        c.query_row("SELECT mode FROM instance ORDER BY id LIMIT 1", [], |r| r.get(0)).optional()?;
     Ok(match lock_state(c)? {
         Some(l) if l.reason == LOCK_MOVED => moved_to_name(l.moved_to.as_deref()),
+        _ if mode.as_deref() == Some("server") => "This server".to_string(),
         _ => "This computer".to_string(),
     })
 }

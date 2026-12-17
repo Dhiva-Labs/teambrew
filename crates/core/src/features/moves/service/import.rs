@@ -112,6 +112,25 @@ pub(crate) fn check_source(src: &Connection) -> Result<(String, String, String)>
     Ok((ws_id.clone(), ws_name.clone(), owner_id.clone()))
 }
 
+/// The refusal both import routes give once the server holds a workspace.
+pub const ALREADY_HAS_WORKSPACE: &str =
+    "This server already has a workspace, so nothing was imported. Import into a fresh server.";
+
+/// Does the target hold any content (a workspace, a person, a project...)?
+/// Only content counts: a server may log its own settings or sign-in
+/// bookkeeping before setup, and those never make it "already set up".
+/// An owner always comes with a workspace and a user row, so this is also
+/// "an owner exists" (plan, 9.3).
+pub fn has_content(c: &Connection) -> Result<bool> {
+    for table in CONTENT_TABLES {
+        let found: bool = c.query_row(&format!("SELECT EXISTS (SELECT 1 FROM \"{table}\")"), [], |r| r.get(0))?;
+        if found {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 /// Imports the checked file into the service's empty workspace.
 pub fn import(svc: &Service, actor: &Actor, checked: &Checked) -> Result<ImportReport> {
     let src = db::connect_untrusted(&checked.db)?;
@@ -120,15 +139,8 @@ pub fn import(svc: &Service, actor: &Actor, checked: &Checked) -> Result<ImportR
     let source_moved = checked.lock.as_ref().is_some_and(|l| l.reason == crate::features::moves::LOCK_MOVED);
     svc.command(actor, None, move |w| {
         // Inside the write lock, so two imports can never both find it empty.
-        let existing: i64 = w.tx.query_row(
-            "SELECT (SELECT count(*) FROM workspace) + (SELECT count(*) FROM user) + (SELECT count(*) FROM activity_event)",
-            [],
-            |r| r.get(0),
-        )?;
-        if existing > 0 {
-            return Err(Error::Refused(
-                "This server already has a workspace, so nothing was imported. Import into a fresh server.".into(),
-            ));
+        if has_content(w.tx)? {
+            return Err(Error::Refused(ALREADY_HAS_WORKSPACE.into()));
         }
         // Rows refer to each other (subtasks, leads, labels); check at commit.
         w.tx.execute_batch("PRAGMA defer_foreign_keys = ON")?;
@@ -158,12 +170,12 @@ pub fn import(svc: &Service, actor: &Actor, checked: &Checked) -> Result<ImportR
                 Change { field: "events".into(), old: json!(null), new: json!(events) },
             ],
         )?;
-        let owner_name: Option<String> = w.tx.query_row("SELECT name FROM user WHERE id = ?1", [&owner_id], |r| r.get(0))?;
+        let owner_name: Option<String> =
+            w.tx.query_row("SELECT name FROM user WHERE id = ?1", [&owner_id], |r| r.get(0))?;
         let mut stmt = w.tx.prepare(
             "SELECT id FROM user WHERE can_sign_in = 0 AND deleted_at IS NULL AND role <> 'owner' ORDER BY created_at",
         )?;
-        let people_without_sign_in: Vec<String> =
-            stmt.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
+        let people_without_sign_in: Vec<String> = stmt.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
         Ok(ImportReport {
             people: counts.get("user").copied().unwrap_or(0),
             projects: counts.get("project").copied().unwrap_or(0),
