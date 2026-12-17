@@ -499,6 +499,19 @@ pub fn domain_ok(domain: Option<&str>, email: &str, hd: Option<&str>) -> bool {
     }
 }
 
+/// The address people open this workspace at, for the "Open in Crewline"
+/// link in event bodies: on a server, the public address its Web
+/// application client was set up with. A workspace kept on just this
+/// computer has no address, so its events carry no link (section 8).
+pub fn workspace_url(c: &Connection, kind: crate::api::AppKind) -> Result<Option<String>> {
+    if kind != crate::api::AppKind::Server {
+        return Ok(None);
+    }
+    Ok(c.query_row("SELECT public_url FROM google_client WHERE kind = 'web' LIMIT 1", [], |r| r.get(0))
+        .optional()?
+        .flatten())
+}
+
 /// The data folder of a store: the database's folder.
 pub fn data_dir(store: &crate::db::Store) -> PathBuf {
     store.path().parent().map(Path::to_path_buf).unwrap_or_else(|| PathBuf::from("."))

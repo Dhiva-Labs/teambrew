@@ -139,23 +139,40 @@ fn tasks_become_all_day_events_by_section_8s_rule() {
     assert!(ics.contains("SUMMARY:Due: WEB-2 Launch\r\n"));
 }
 
+/// Binds a fixed test port. The slice's ports sit inside Linux's ephemeral
+/// range, so another program's outgoing connection may hold one: retry for
+/// a while, then take any free port rather than fail.
+fn bind_port(port: u16) -> std::net::TcpListener {
+    for _ in 0..100 {
+        if let Ok(l) = std::net::TcpListener::bind(("127.0.0.1", port)) {
+            return l;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    eprintln!("port {port} stayed busy; using a free port instead");
+    std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap()
+}
+
+/// Serves the routes on `port` (or a free one if it stays busy) and
+/// answers the app and the port it got.
 fn serve(
     svc: Service,
     lock: crewline_core::ops::DataLock,
     dir: &std::path::Path,
     kind: AppKind,
     port: u16,
-) -> Arc<App> {
+) -> (Arc<App>, u16) {
+    let l = bind_port(port);
+    l.set_nonblocking(true).unwrap();
+    let port = l.local_addr().unwrap().port();
     let storage = crewline_core::config::Storage::inspect(dir);
     let app =
         Arc::new(App::new(Mode::Normal(Arc::new(svc)), port, "a".repeat(64), Arc::new(lock), storage).with_kind(kind));
     let app2 = app.clone();
-    let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
         rt.block_on(async move {
-            let l = tokio::net::TcpListener::bind(("127.0.0.1", port)).await.unwrap();
-            tx.send(()).unwrap();
+            let l = tokio::net::TcpListener::from_std(l).unwrap();
             let router = match app2.kind {
                 // A server puts the routes behind its own guard; here, none.
                 AppKind::Server => api::routes().with_state(app2.clone()),
@@ -164,8 +181,7 @@ fn serve(
             axum::serve(l, router).await.unwrap();
         });
     });
-    rx.recv().unwrap();
-    app
+    (app, port)
 }
 
 fn get(port: u16, path: &str, secret: Option<&str>) -> (u16, String, String) {
@@ -193,8 +209,7 @@ fn the_feed_answers_any_get_and_reset_ends_the_old_link() {
     let web = f.web.clone();
     svc.command(&owner, None, |w| cal::feed_create(w, &me, Some(&web), &phash)).unwrap();
 
-    let port = 47181;
-    let _app = serve(svc2, lock, dir.path(), AppKind::Server, port);
+    let (_app, port) = serve(svc2, lock, dir.path(), AppKind::Server, 47181);
     let (status, ct, body) = get(port, &format!("/feed/{token}.ics"), None);
     assert_eq!(status, 200);
     assert!(ct.starts_with("text/calendar"), "{ct}");
@@ -242,9 +257,8 @@ fn the_desktop_keeps_feeds_closed_and_exports_ics() {
     let token = util::new_secret().unwrap();
     let hash = util::sha256_hex(&token);
     svc.command(&common_owner(&svc), None, |w| cal::feed_create(w, &me, None, &hash)).unwrap();
-    let port = 47182;
     let secret = "a".repeat(64);
-    let _app = serve(Service::new(svc.store_arc()), lock, dir.path(), AppKind::Desktop, port);
+    let (_app, port) = serve(Service::new(svc.store_arc()), lock, dir.path(), AppKind::Desktop, 47182);
     // Without the launch secret, the desktop listener refuses the feed.
     let (status, _, _) = get(port, &format!("/feed/{token}.ics"), None);
     assert_eq!(status, 401);

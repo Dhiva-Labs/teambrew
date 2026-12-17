@@ -60,6 +60,7 @@ pub async fn feed(State(app): State<Arc<App>>, Path(file): Path<String>) -> Resp
         return ics_response(events::to_ics("Crewline", "", &[]));
     };
     let hash = util::sha256_hex(&token);
+    let kind = app.kind;
     let res = blocking(move || {
         let found = svc.store().read(|c| {
             use rusqlite::OptionalExtension;
@@ -84,7 +85,8 @@ pub async fn feed(State(app): State<Arc<App>>, Path(file): Path<String>) -> Resp
                     (format!("Crewline: {who}'s tasks ({ws})"), events::Set::Person(uid.clone()))
                 }
             };
-            let evs = events::events(c, &set, util::today(), None)?;
+            let base = google::workspace_url(c, kind)?;
+            let evs = events::events(c, &set, util::today(), base.as_deref())?;
             Ok(Some((id, events::to_ics(&name, &instance, &evs))))
         })?;
         if let Some((id, _)) = &found {
@@ -187,6 +189,7 @@ pub async fn export_ics(
 ) -> Result<Response, ApiError> {
     let uid = me(&actor)?;
     let project = q.project.filter(|p| !p.is_empty());
+    let kind = app.kind;
     let (name, file, body) = read(&app, move |c| {
         let ws = query::workspace(c)?.map(|w| w.name).unwrap_or_default();
         let instance = crate::ops::file_info(c)?.instance_id.unwrap_or_default();
@@ -197,7 +200,7 @@ pub async fn export_ics(
             }
             None => (events::Set::Person(uid.clone()), format!("crewline-{}-my-tasks.ics", slug(&ws))),
         };
-        let evs = events::events(c, &set, util::today(), None)?;
+        let evs = events::events(c, &set, util::today(), google::workspace_url(c, kind)?.as_deref())?;
         Ok(("Crewline".to_string(), file, events::to_ics(&format!("Crewline: {ws}"), &instance, &evs)))
     })
     .await?;

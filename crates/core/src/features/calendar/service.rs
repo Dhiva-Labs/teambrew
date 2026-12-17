@@ -89,6 +89,22 @@ pub fn feed_revoke(w: &mut W<'_>, user_id: &str, id: &str) -> Result<()> {
     }
 }
 
+/// Revokes every live subscribe link of one person (offboarding), or of
+/// everyone with `None` ("Revoke every API token and calendar link", the
+/// lost-or-stolen revoke). Answers how many it ended.
+pub fn feed_revoke_every(w: &mut W<'_>, user_id: Option<&str>) -> Result<usize> {
+    let ids: Vec<String> = {
+        let mut s = w.tx.prepare(
+            "SELECT id FROM feed_token WHERE revoked_at IS NULL AND (?1 IS NULL OR user_id = ?1) ORDER BY created_at, id",
+        )?;
+        s.query_map(params![user_id], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?
+    };
+    for id in &ids {
+        revoke_one(w, id)?;
+    }
+    Ok(ids.len())
+}
+
 /// Notes that a feed was read. Not a command: feed_token is not content and
 /// a read is not a change to the workspace.
 pub fn feed_used(tx: &rusqlite::Transaction<'_>, id: &str, at: &str) -> Result<()> {

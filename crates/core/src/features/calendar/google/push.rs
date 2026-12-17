@@ -178,6 +178,7 @@ struct Ctx<'a> {
     workspace: String,
     timezone: String,
     kind: AppKind,
+    base_url: Option<String>,
 }
 
 /// Push state (not content, not logged: section 5).
@@ -219,9 +220,14 @@ impl Ctx<'_> {
 
 fn ctx<'a>(svc: &'a Service, st: &'a GoogleState, kind: AppKind) -> Result<Option<Ctx<'a>>> {
     let dir = super::data_dir(svc.store());
-    let (client, info, ws) = svc
-        .store()
-        .read(|c| Ok((super::client(c, &dir)?, crate::ops::file_info(c)?, crate::service::query::workspace(c)?)))?;
+    let (client, info, ws, base_url) = svc.store().read(|c| {
+        Ok((
+            super::client(c, &dir)?,
+            crate::ops::file_info(c)?,
+            crate::service::query::workspace(c)?,
+            super::workspace_url(c, kind)?,
+        ))
+    })?;
     let (Some(client), Some(ws)) = (client, ws) else { return Ok(None) };
     Ok(Some(Ctx {
         svc,
@@ -233,6 +239,7 @@ fn ctx<'a>(svc: &'a Service, st: &'a GoogleState, kind: AppKind) -> Result<Optio
         workspace: ws.name,
         timezone: ws.timezone,
         kind,
+        base_url,
     }))
 }
 
@@ -382,6 +389,14 @@ fn push_link_locked(svc: &Service, st: &GoogleState, kind: AppKind, link_id: &st
         report.stopped = Some(format!("the link is {}", l.status));
         return Ok(report);
     }
+    // A person who was disabled or removed loses their link, as Disconnect
+    // does (section 8), even if the command that disabled them didn't call
+    // `features::calendar::disconnect_person`.
+    if svc.store().read(|c| person_gone(c, &l.user_id))? {
+        disconnect_locked(svc, st, kind, link_id, "person_disabled")?;
+        report.stopped = Some("the person was disabled or removed".into());
+        return Ok(report);
+    }
     let Some(cx) = ctx(svc, st, kind)? else {
         report.stopped = Some("Google is not set up".into());
         set_error(svc, link_id, Some("The Google client was removed. Set it up again in Settings."))?;
@@ -482,7 +497,7 @@ fn run(cx: &Ctx<'_>, l: &Link, force_full: bool, report: &mut PushReport) -> std
         .map_err(db)?;
     if full {
         let desired: Vec<events::CalEvent> = match &set {
-            Some(s) => cx.svc.store().read(|c| events::events(c, s, today, None)).map_err(db)?,
+            Some(s) => cx.svc.store().read(|c| events::events(c, s, today, cx.base_url.as_deref())).map_err(db)?,
             None => Vec::new(),
         };
         let remote = cx.g.list_tagged(&token, &cal_id, &cx.instance_id)?;
@@ -527,7 +542,11 @@ fn run(cx: &Ctx<'_>, l: &Link, force_full: bool, report: &mut PushReport) -> std
         }
     } else if let (Some(tasks), Some(s)) = (affected, &set) {
         for task_id in tasks {
-            let e = cx.svc.store().read(|c| events::event_for_task(c, s, &task_id, today, None)).map_err(db)?;
+            let e = cx
+                .svc
+                .store()
+                .read(|c| events::event_for_task(c, s, &task_id, today, cx.base_url.as_deref()))
+                .map_err(db)?;
             match (e, pushed.get(&task_id)) {
                 (Some(e), prev) => {
                     let body = events::google_body(&e, &cx.instance_id);
@@ -619,12 +638,17 @@ pub struct Disconnected {
 /// if Google already refuses the token, the events stay.
 pub fn disconnect(svc: &Service, st: &GoogleState, kind: AppKind, link_id: &str, why: &str) -> Result<Disconnected> {
     let _one = st.pushing.lock().unwrap_or_else(|e| e.into_inner());
+    disconnect_locked(svc, st, kind, link_id, why)
+}
+
+fn disconnect_locked(svc: &Service, st: &GoogleState, kind: AppKind, link_id: &str, why: &str) -> Result<Disconnected> {
     let Some(l) = svc.store().read(|c| link(c, link_id))? else {
         return Err(Error::NotFound("Google link"));
     };
     let mut out = Disconnected::default();
     let cx = ctx(svc, st, kind)?;
-    let other_copy = l.paused_reason.as_deref() == Some("other_copy");
+    // Another copy's fence on the calendar: only forget the token here.
+    let mut other_copy = l.paused_reason.as_deref() == Some("other_copy");
     if let (Some(cx), false) = (&cx, other_copy) {
         match cx.access(&l) {
             Ok(token) => {
@@ -654,6 +678,7 @@ pub fn disconnect(svc: &Service, st: &GoogleState, kind: AppKind, link_id: &str,
                 {
                     out.revoked = cx.g.revoke(&refresh).is_ok();
                 }
+                other_copy = !ours;
                 out.message = if !ours {
                     "Another copy of this workspace now updates that calendar, so Crewline only forgot its access here."
                         .into()
@@ -670,12 +695,79 @@ pub fn disconnect(svc: &Service, st: &GoogleState, kind: AppKind, link_id: &str,
                 out.message = "Google no longer accepts Crewline's access, so its events stay in your Google calendar; remove them there if you like.".into();
             }
         }
-    } else {
+    } else if other_copy {
         out.message = "Crewline forgot its access here. Another copy of this workspace updates that calendar.".into();
+    } else {
+        out.message =
+            "Crewline forgot its access here. Its events stay in your Google calendar; remove them there if you like."
+                .into();
     }
     st.access.lock().unwrap_or_else(|e| e.into_inner()).remove(link_id);
+    // Keep the calendar's id (never a token), so connecting the same Google
+    // account again adopts this calendar instead of making a second one.
+    if let (Some(cal_id), false) = (&l.calendar_id, other_copy) {
+        let (uid, email, cal_id) = (l.user_id.clone(), l.google_email.clone(), cal_id.clone());
+        record(svc, move |tx| {
+            tx.execute(
+                "INSERT INTO google_calendar_kept (user_id, google_email, calendar_id, kept_at) VALUES (?1, ?2, ?3, ?4)
+                 ON CONFLICT (user_id) DO UPDATE SET google_email = ?2, calendar_id = ?3, kept_at = ?4",
+                params![uid, email, cal_id, crate::clock::now()],
+            )?;
+            Ok(())
+        })?;
+    }
     svc.command(&system(), None, |w| cal::link_forget(w, link_id, why))?;
     Ok(out)
+}
+
+/// Is this person disabled or removed?
+fn person_gone(c: &Connection, user_id: &str) -> Result<bool> {
+    let row: Option<(Option<String>, i64)> = c
+        .query_row("SELECT deleted_at, disabled FROM user WHERE id = ?1", [user_id], |r| Ok((r.get(0)?, r.get(1)?)))
+        .optional()?;
+    Ok(match row {
+        Some((deleted, disabled)) => deleted.is_some() || disabled != 0,
+        None => true,
+    })
+}
+
+/// Disconnects one person's link, as Disconnect does: for offboarding
+/// (disabling or removing a person). None when they had no link.
+pub fn disconnect_person(
+    svc: &Service,
+    st: &GoogleState,
+    kind: AppKind,
+    user_id: &str,
+    why: &str,
+) -> Result<Option<Disconnected>> {
+    let _one = st.pushing.lock().unwrap_or_else(|e| e.into_inner());
+    match svc.store().read(|c| link_of_user(c, user_id))? {
+        Some(l) => disconnect_locked(svc, st, kind, &l.id, why).map(Some),
+        None => Ok(None),
+    }
+}
+
+/// Disconnects every link: "Revoke every API token and calendar link", the
+/// lost-or-stolen revoke (2.7), and before any move off this machine, while
+/// this copy still holds the tokens (D23).
+pub fn disconnect_all(svc: &Service, st: &GoogleState, kind: AppKind, why: &str) -> Result<Vec<Disconnected>> {
+    let _one = st.pushing.lock().unwrap_or_else(|e| e.into_inner());
+    let all = svc.store().read(links)?;
+    let mut out = Vec::new();
+    for l in all {
+        out.push(disconnect_locked(svc, st, kind, &l.id, why)?);
+    }
+    Ok(out)
+}
+
+/// After a restore: every link runs a full check at its next push, and
+/// takes its calendar over through the fence (section 8, 9.6).
+pub fn request_check_all(svc: &Service) -> Result<()> {
+    let ids: Vec<String> = svc.store().read(|c| Ok(links(c)?.into_iter().map(|l| l.id).collect()))?;
+    for id in ids {
+        request_check(svc, &id)?;
+    }
+    Ok(())
 }
 
 /// Re-reads the fence of links another copy paused, and resumes those this
@@ -764,7 +856,10 @@ pub fn save_confirmed(
         st.access
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .insert(saved.id.clone(), (token, Instant::now() + Duration::from_secs(exp)));
+            .insert(saved.id.clone(), (token.clone(), Instant::now() + Duration::from_secs(exp)));
+        if !saved.reconnected {
+            adopt_kept(svc, st, &saved.id, &user_id, &c.email, &token)?;
+        }
     }
     if let Some(prev) = saved.previous_token
         && let Ok(old) = super::open(&key, &prev, &user_id)
@@ -774,6 +869,41 @@ pub fn save_confirmed(
         let _ = g.revoke(&old);
     }
     Ok(saved.id)
+}
+
+/// A new link of a person who disconnected before takes the calendar their
+/// old link used, when it is still there in the same Google account and no
+/// other copy's fence is on it. The full check then puts its events back.
+fn adopt_kept(svc: &Service, st: &GoogleState, link_id: &str, user_id: &str, email: &str, token: &str) -> Result<()> {
+    let kept: Option<(String, String)> = svc.store().read(|c| {
+        Ok(c.query_row(
+            "SELECT google_email, calendar_id FROM google_calendar_kept WHERE user_id = ?1",
+            [user_id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?)
+    })?;
+    let Some((kept_email, cal_id)) = kept else { return Ok(()) };
+    if !kept_email.eq_ignore_ascii_case(email) {
+        return Ok(());
+    }
+    let (instance_id, mine) =
+        svc.store().read(|c| Ok((crate::ops::file_info(c)?.instance_id.unwrap_or_default(), epoch(c))))?;
+    let g = Google::new(st.endpoints(), st.timing());
+    let usable = match g.get_calendar(token, &cal_id) {
+        Ok(v) => judge_fence(v["description"].as_str().unwrap_or(""), &instance_id, &mine) != Fence::Other,
+        Err(_) => false,
+    };
+    record(svc, |tx| {
+        if usable {
+            tx.execute(
+                "UPDATE google_link SET calendar_id = ?1 WHERE id = ?2 AND calendar_id IS NULL",
+                params![cal_id, link_id],
+            )?;
+        }
+        tx.execute("DELETE FROM google_calendar_kept WHERE user_id = ?1", [user_id])?;
+        Ok(())
+    })
 }
 
 /// Asks for a full check of one link and wakes the worker.

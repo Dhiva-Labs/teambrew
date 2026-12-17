@@ -70,3 +70,13 @@ CREATE TABLE google_event (
   pushed_at    TEXT NOT NULL,
   PRIMARY KEY (link_id, task_id)
 );
+
+-- The calendar a person's link used, kept after Disconnect so that
+-- connecting the same Google account again adopts it instead of making a
+-- second "Crewline: <workspace>" calendar (section 8). Not a credential.
+CREATE TABLE google_calendar_kept (
+  user_id      TEXT PRIMARY KEY REFERENCES user(id),
+  google_email TEXT NOT NULL,
+  calendar_id  TEXT NOT NULL,
+  kept_at      TEXT NOT NULL
+);

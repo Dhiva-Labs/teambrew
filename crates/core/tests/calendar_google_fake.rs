@@ -52,6 +52,8 @@ struct Fake {
     rate_limit: u32,
     requests: u64,
     token_requests: Vec<String>,
+    /// The port the fake listens on.
+    port: u16,
 }
 
 #[derive(Default, Clone)]
@@ -295,6 +297,20 @@ async fn one_event(
     }
 }
 
+/// Binds a fixed test port. The slice's ports sit inside Linux's ephemeral
+/// range, so another program's outgoing connection may hold one: retry for
+/// a while, then take any free port rather than fail.
+async fn bind_port(port: u16) -> tokio::net::TcpListener {
+    for _ in 0..100 {
+        if let Ok(l) = tokio::net::TcpListener::bind(("127.0.0.1", port)).await {
+            return l;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    eprintln!("port {port} stayed busy; using a free port instead");
+    tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap()
+}
+
 fn start_fake(rt: &tokio::runtime::Runtime, port: u16) -> FakeState {
     let f: FakeState = Arc::new(Mutex::new(Fake {
         next_email: "asha@example.com".into(),
@@ -312,7 +328,8 @@ fn start_fake(rt: &tokio::runtime::Runtime, port: u16) -> FakeState {
         .route("/calendar/v3/calendars/{id}/events", get(events_of).post(events_of))
         .route("/calendar/v3/calendars/{id}/events/{eid}", get(one_event).put(one_event).delete(one_event))
         .with_state(f.clone());
-    let l = rt.block_on(tokio::net::TcpListener::bind(("127.0.0.1", port))).unwrap();
+    let l = rt.block_on(bind_port(port));
+    f.lock().unwrap().port = l.local_addr().unwrap().port();
     rt.spawn(async move { axum::serve(l, router).await.unwrap() });
     f
 }
@@ -370,6 +387,7 @@ fn env(kind: AppKind, fake_port: u16, listener_port: u16) -> Env {
     let storage = crewline_core::config::Storage::inspect(tmp.path());
     let app = Arc::new(App::new(Mode::Normal(svc.clone()), 1, "a".repeat(64), Arc::new(lock), storage).with_kind(kind));
     let st = &app.slices.calendar.google;
+    let fake_port = fake.lock().unwrap().port;
     *st.endpoints.write().unwrap() = Endpoints::at(&format!("http://127.0.0.1:{fake_port}"));
     *st.timing.write().unwrap() = Timing {
         gather: Duration::ZERO,
@@ -707,8 +725,16 @@ fn refusals_reconnect_and_backoff() {
     assert!(e.fake.lock().unwrap().refresh[&before[0]], "the previous token was revoked");
 }
 
+/// Tests that share a pair of ports take turns.
+static PORTS_47186: Mutex<()> = Mutex::new(());
+
+fn ports_47186() -> std::sync::MutexGuard<'static, ()> {
+    PORTS_47186.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 #[test]
 fn the_fence_and_a_calendar_deleted_in_google() {
+    let _ports = ports_47186();
     let e = env(AppKind::Desktop, 47186, 47187);
     e.set_desktop_client();
     let link = e.connect();
@@ -784,6 +810,9 @@ fn a_server_callback_the_policy_and_the_domain() {
         .unwrap_err();
         assert!(err.to_string().contains("Google"), "{bad}: {err}");
     }
+    // Serve the routes, so Google's reply lands on /api/calendar/google/callback.
+    let l = e.rt.block_on(bind_port(47189));
+    let address = format!("http://127.0.0.1:{}", l.local_addr().unwrap().port());
     google::set_client(
         &e.svc,
         &e.owner,
@@ -791,13 +820,11 @@ fn a_server_callback_the_policy_and_the_domain() {
         &google::ClientInput {
             kind: "web".into(),
             json: Some(json!({"web": {"client_id": CLIENT_ID, "client_secret": CLIENT_SECRET}}).to_string()),
-            public_url: Some("http://127.0.0.1:47189".into()),
+            public_url: Some(address.clone()),
             ..Default::default()
         },
     )
     .unwrap();
-    // Serve the routes, so Google's reply lands on /api/calendar/google/callback.
-    let l = e.rt.block_on(tokio::net::TcpListener::bind(("127.0.0.1", 47189))).unwrap();
     let router = api::routes().with_state(e.app.clone());
     e.rt.spawn(async move { axum::serve(l, router).await.unwrap() });
 
@@ -809,7 +836,7 @@ fn a_server_callback_the_policy_and_the_domain() {
     // An account outside the domain is refused, and nothing is kept.
     e.fake.lock().unwrap().next_email = "asha@gmail.com".into();
     let started = e.rt.block_on(oauth::start(&e.app, &e.me, "projects", vec![e.web.clone()])).unwrap();
-    assert!(started.auth_url.contains(&google::http::enc("http://127.0.0.1:47189/api/calendar/google/callback")));
+    assert!(started.auth_url.contains(&google::http::enc(&format!("{address}/api/calendar/google/callback"))));
     let (_, loc, _) = fetch(&started.auth_url).unwrap();
     let (_, _, page) = fetch(&loc.clone().unwrap()).unwrap();
     assert!(page.contains("only Google accounts at example.com"), "{page}");
@@ -827,6 +854,12 @@ fn a_server_callback_the_policy_and_the_domain() {
     let link = e.confirm(&flow);
     e.push_full(&link);
     assert_eq!(e.live_events(&link).len(), 3, "all tasks in the project");
+    // On a server, each event links to its task at the server's address.
+    let audit = e.live_events(&link).into_iter().find(|x| x["summary"] == "WEB-1 Content audit").unwrap();
+    assert!(
+        audit["description"].as_str().unwrap().ends_with(&format!("Open in Crewline: {address}/t/WEB-1")),
+        "{audit}"
+    );
 
     // Narrowed to "My tasks only": the project's other tasks leave Google.
     e.svc.command(&e.owner, None, |w| cal::set_policy(w, "my_tasks", Some("example.com"))).unwrap();
@@ -842,4 +875,106 @@ fn a_server_callback_the_policy_and_the_domain() {
     assert!(e.svc.store().read(|c| push::link(c, &link)).unwrap().is_none());
     let err = e.rt.block_on(oauth::start(&e.app, &e.me, "mine", vec![])).err().unwrap();
     assert!(err.to_string().contains("turned Google Calendar off"), "{err}");
+}
+
+fn count(e: &Env, sql: &str) -> i64 {
+    e.svc.store().read(|c| Ok(c.query_row(sql, [], |r| r.get(0))?)).unwrap()
+}
+
+#[test]
+fn a_kept_calendar_offboarding_and_moves() {
+    let _ports = ports_47186();
+    let e = env(AppKind::Desktop, 47186, 47187);
+    e.set_desktop_client();
+    let link = e.connect();
+    e.push_full(&link);
+    let cal_id = e.link(&link).calendar_id.unwrap();
+    e.fake
+        .lock()
+        .unwrap()
+        .calendars
+        .get_mut(&cal_id)
+        .unwrap()
+        .events
+        .insert("handmade2".into(), json!({"id": "handmade2", "summary": "Team lunch", "status": "confirmed"}));
+
+    // Disconnect keeps the calendar, and connecting the same account again
+    // adopts it rather than making a second "Crewline: <workspace>".
+    let out = push::disconnect(&e.svc, e.st(), e.kind(), &link, "disconnected").unwrap();
+    assert_eq!(out.events_removed, 2);
+    assert_eq!(count(&e, "SELECT count(*) FROM google_calendar_kept"), 1);
+    let again = e.connect();
+    assert_ne!(again, link, "a new link");
+    assert_eq!(e.link(&again).calendar_id.as_deref(), Some(cal_id.as_str()), "the kept calendar is adopted");
+    assert_eq!(count(&e, "SELECT count(*) FROM google_calendar_kept"), 0);
+    let r = e.push_due();
+    assert_eq!((r[0].full, r[0].inserted), (true, 2), "{r:?}");
+    assert_eq!(e.fake.lock().unwrap().calendars.len(), 1, "no second calendar");
+    assert_eq!(summaries(&e.live_events(&again)), ["Due: WEB-2 Launch", "Team lunch", "WEB-1 Content audit"]);
+
+    // Another Google account never adopts it.
+    push::disconnect(&e.svc, e.st(), e.kind(), &again, "disconnected").unwrap();
+    e.fake.lock().unwrap().next_email = "asha.personal@example.org".into();
+    let other = e.connect();
+    assert!(e.link(&other).calendar_id.is_none());
+    e.push_due();
+    assert_ne!(e.link(&other).calendar_id.unwrap(), cal_id);
+    assert_eq!(e.fake.lock().unwrap().calendars.len(), 2);
+
+    // Offboarding: subscribe links end in the caller's command, logged; a
+    // disabled person's Google link goes at the next push, as Disconnect does.
+    let me = e.me.clone();
+    e.svc
+        .command(&e.owner, None, |w| {
+            cal::feed_create(w, &me, None, &util::sha256_hex("feed-secret-1"))?;
+            cal::feed_create(w, &me, Some(&e.web), &util::sha256_hex("feed-secret-2"))
+        })
+        .unwrap();
+    let ended =
+        e.svc.command(&e.owner, None, |w| crewline_core::features::calendar::revoke_person_feeds(w, &me)).unwrap();
+    assert_eq!(ended, 2);
+    assert_eq!(count(&e, "SELECT count(*) FROM feed_token WHERE revoked_at IS NULL"), 0);
+    assert_eq!(
+        count(&e, "SELECT count(*) FROM activity_event WHERE entity_type = 'feed_token' AND action = 'deleted'"),
+        2
+    );
+    let other_cal = e.link(&other).calendar_id.unwrap();
+    e.svc.store().write(|tx| Ok(tx.execute("UPDATE user SET disabled = 1 WHERE id = ?1", [&me])?)).unwrap();
+    let r = push::push_link(&e.svc, e.st(), e.kind(), &other, false).unwrap();
+    assert!(r.stopped.as_deref().unwrap().contains("disabled"), "{r:?}");
+    assert!(e.svc.store().read(|c| push::link(c, &other)).unwrap().is_none());
+    let live =
+        e.fake.lock().unwrap().calendars[&other_cal].events.values().filter(|x| x["status"] != "cancelled").count();
+    assert_eq!(live, 0, "their events left Google");
+    assert!(e.fake.lock().unwrap().refresh.values().all(|revoked| *revoked), "every token was revoked");
+    e.svc.store().write(|tx| Ok(tx.execute("UPDATE user SET disabled = 0 WHERE id = ?1", [&me])?)).unwrap();
+
+    // After a restore, every link runs a full check.
+    e.fake.lock().unwrap().next_email = "asha@example.com".into();
+    let link = e.connect();
+    e.push_due();
+    assert!(e.push_due().is_empty());
+    crewline_core::features::calendar::after_restore(&e.app).unwrap();
+    let r = e.push_due();
+    assert!(r[0].full, "{r:?}");
+
+    // Before a move off this machine, every link is disconnected while this
+    // copy still holds the tokens.
+    let removed = crewline_core::features::calendar::disconnect_all(&e.app, "moved").unwrap();
+    assert_eq!(removed, 1);
+    assert!(e.svc.store().read(push::links).unwrap().is_empty());
+    let reasons: Vec<String> = e
+        .svc
+        .store()
+        .read(|c| {
+            let mut s = c.prepare(
+                "SELECT json_extract(value, '$.new') FROM activity_event, json_each(changes)
+                  WHERE entity_type = 'google_link' AND action = 'deleted' AND json_extract(value, '$.field') = 'reason'
+                  ORDER BY seq",
+            )?;
+            Ok(s.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?)
+        })
+        .unwrap();
+    assert_eq!(reasons, ["disconnected", "disconnected", "person_disabled", "moved"]);
+    let _ = link;
 }

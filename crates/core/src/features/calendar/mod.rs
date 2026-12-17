@@ -61,7 +61,8 @@ pub fn is_open(_method: &Method, _path: &str) -> bool {
 }
 
 /// Tables this slice adds that are not content tables (never logged).
-pub const NOT_CONTENT: &[&str] = &["feed_token", "google_client", "google_link", "google_event"];
+pub const NOT_CONTENT: &[&str] =
+    &["feed_token", "google_client", "google_link", "google_event", "google_calendar_kept"];
 
 /// This slice's state on `App` (`app.slices.calendar`), made with Default.
 #[derive(Default)]
@@ -73,4 +74,53 @@ pub struct State {
 /// catches up at launch. Safe to call more than once.
 pub fn start(app: &Arc<App>) {
     google::worker::start(app);
+}
+
+// ---- Hooks for the other slices ----
+//
+// Section 8: disabling a person, "Revoke every API token and calendar
+// link" (9.6), the lost-or-stolen revoke (2.7) and every move off this
+// machine end calendar links. Feed links end inside the caller's command, so
+// they share its batch; Google links end after it, because Disconnect talks
+// to Google. The Google calls block: from async code, run them in
+// `spawn_blocking`.
+
+/// Offboarding, inside the command that disables or removes a person (team,
+/// server): ends their subscribe links in the same batch.
+pub fn revoke_person_feeds(w: &mut crate::service::W<'_>, user_id: &str) -> crate::Result<usize> {
+    service::feed_revoke_every(w, Some(user_id))
+}
+
+/// Offboarding, after that command: removes the person's events from Google
+/// and forgets their link, as Disconnect does. The pusher also does this on
+/// its own at its next run for anyone disabled or removed.
+pub fn disconnect_person(app: &App, user_id: &str) -> crate::Result<bool> {
+    let Some(svc) = app.service() else { return Ok(false) };
+    let st = &app.slices.calendar.google;
+    Ok(google::push::disconnect_person(&svc, st, app.kind, user_id, "person_disabled")?.is_some())
+}
+
+/// "Revoke every API token and calendar link" and the lost-or-stolen
+/// revoke, inside their command: ends every subscribe link.
+pub fn revoke_all_feeds(w: &mut crate::service::W<'_>) -> crate::Result<usize> {
+    service::feed_revoke_every(w, None)
+}
+
+/// After that command, and before any move off this machine ("Move to a
+/// server", "Move and keep a synced copy", "Move this team to a server")
+/// while this copy still holds the tokens: disconnects every Google link.
+/// `why` is logged on each google_link event ("revoked", "moved").
+pub fn disconnect_all(app: &App, why: &str) -> crate::Result<usize> {
+    let Some(svc) = app.service() else { return Ok(0) };
+    let st = &app.slices.calendar.google;
+    Ok(google::push::disconnect_all(&svc, st, app.kind, why)?.len())
+}
+
+/// After a restore of the same instance: links are kept, and each runs a
+/// full check at its next push, taking its calendar over through the fence.
+pub fn after_restore(app: &App) -> crate::Result<()> {
+    let Some(svc) = app.service() else { return Ok(()) };
+    google::push::request_check_all(&svc)?;
+    app.slices.calendar.google.kick.notify_one();
+    Ok(())
 }
