@@ -54,7 +54,11 @@ fn the_desktop_listener_answers_only_its_window_and_stops_with_it() {
     assert_eq!(get(port, "GET", "/", &[host.clone()]), 401, "no secret, page");
     let wrong = ("X-Crewline-Launch", SECRET.replace('0', "1"));
     assert_eq!(get(port, "GET", "/api/state", &[host.clone(), wrong]), 401, "wrong secret");
-    assert_eq!(get(port, "GET", "/api/state", &[("Host", format!("localhost:{port}")), secret.clone()]), 421, "rebinding");
+    assert_eq!(
+        get(port, "GET", "/api/state", &[("Host", format!("localhost:{port}")), secret.clone()]),
+        421,
+        "rebinding"
+    );
     assert_eq!(
         get(port, "GET", "/api/state", &[host.clone(), secret.clone(), ("Origin", "http://evil.example".into())]),
         403,

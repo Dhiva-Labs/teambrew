@@ -1,0 +1,85 @@
+# M0 CI (plan, section 13): the Rust suite (log shape, two processes,
+# upgrades), static binaries and the desktop .deb on native x86_64 and arm64
+# runners, and the UI in Chromium, Firefox and WebKit.
+# Not run yet: nothing has been pushed (docs/spikes/3-static-sqlite.md).
+name: ci
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  rust:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Build the UI (embedded in the binary)
+        run: npm --prefix ui ci && npm --prefix ui run build
+      - run: cargo fmt --all --check
+      - run: cargo clippy --all-targets --locked -- -D warnings
+      # Includes the migration-survival test on the bundled SQLite, the
+      # seq-order test with two processes, and the kill-mid-write test.
+      - run: cargo test --locked -- --nocapture
+
+  static-and-deb:
+    needs: rust
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: x86_64
+          - runner: ubuntu-24.04-arm
+            arch: aarch64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.arch }}-unknown-linux-musl
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: musl toolchain for the bundled SQLite
+        run: sudo apt-get update && sudo apt-get install -y musl-tools
+      - name: Static crewline (spike 3)
+        run: ./scripts/build-static.sh
+      - name: The static binary opens a WAL database
+        run: |
+          d=$(mktemp -d)
+          echo "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef" | timeout 5 desktop/resources/crewline serve --desktop --data-dir "$d" | head -1 | grep '"ready"'
+          desktop/resources/crewline doctor --data-dir "$d"
+      - name: Desktop .deb
+        run: npm --prefix desktop ci && npm --prefix desktop test && npm --prefix desktop run dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: crewline-${{ matrix.arch }}
+          path: |
+            desktop/resources/crewline
+            desktop/dist/*.deb
+
+  ui-browsers:
+    needs: rust
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm --prefix ui ci && npm --prefix ui run build
+      - run: cargo build --locked -p crewline
+      - run: npx --prefix ui playwright install --with-deps chromium firefox webkit
+      - run: npm --prefix ui run test:e2e
