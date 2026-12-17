@@ -30,6 +30,7 @@ pub fn routes() -> Router<Arc<App>> {
         .route("/api/schedule/projects/{id}/slippage", get(h::slippage))
         .route("/api/schedule/baselines/{id}", patch(h::rename_baseline).delete(h::remove_baseline))
         .route("/api/schedule/tasks/{id}/dates", post(h::set_dates))
+        .route("/api/schedule/tasks/{id}/dates/preview", post(h::preview_dates))
         .route("/api/schedule/tasks/{id}/push", post(h::push_after))
         .route("/api/schedule/tasks/{id}/dependencies", get(h::task_links))
         .route("/api/schedule/dependencies", post(h::add_dependency))

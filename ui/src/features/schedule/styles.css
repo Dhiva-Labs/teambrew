@@ -109,6 +109,7 @@
 }
 .sched-diamond { width: 14px; height: 14px; background: var(--ink); transform: rotate(45deg); }
 .sched-milestone.done { opacity: 0.55; }
+.sched-bar.pushing, .sched-milestone.pushing .sched-diamond { outline: 2px dashed var(--ink); outline-offset: 2px; opacity: 0.8; }
 .sched-milestone.bad .sched-diamond { background: var(--deadline); }
 .sched-flag.on-bar { position: absolute; z-index: 5; }
 .sched-deadline { position: absolute; z-index: 4; width: 2px; height: 36px; background: var(--deadline); pointer-events: none; }

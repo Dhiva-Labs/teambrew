@@ -66,8 +66,8 @@ async function openTimeline(page: Page, key: string) {
   await page.getByRole('group', { name: 'Zoom' }).getByRole('button', { name: 'Day' }).click();
 }
 
-/** Drags `el` by `days` whole days at the timeline's day width. */
-async function dragBy(page: Page, el: Locator, days: number, at: 'middle' | 'end' = 'middle') {
+/** Drags `el` by `days` whole days at the timeline's day width, and holds it there. */
+async function dragHold(page: Page, el: Locator, days: number, at: 'middle' | 'end' = 'middle') {
   const dw = Number(await page.locator('.sched-grid').getAttribute('data-day-width'));
   await el.scrollIntoViewIfNeeded();
   const box = (await el.boundingBox())!;
@@ -76,6 +76,11 @@ async function dragBy(page: Page, el: Locator, days: number, at: 'middle' | 'end
   await page.mouse.move(x, y);
   await page.mouse.down();
   for (let i = 1; i <= 4; i++) await page.mouse.move(x + (days * dw * i) / 4, y);
+}
+
+/** Drags `el` by `days` whole days and drops it. */
+async function dragBy(page: Page, el: Locator, days: number, at: 'middle' | 'end' = 'middle') {
+  await dragHold(page, el, days, at);
   await page.mouse.up();
 }
 
@@ -112,7 +117,14 @@ test('dragging a predecessor two days later pushes its three successors in one b
   await expect(page.locator('.sched-dep')).toHaveCount(3);
   await expect(page.getByRole('checkbox', { name: 'Auto-schedule' })).toBeChecked();
   const bar = page.locator(`[data-task="${a.key}"]`);
-  await dragBy(page, bar, 2);
+  // While the bar is held two days later, its three successors already show where they will land.
+  await dragHold(page, bar, 2);
+  await expect(page.locator('.sched-hint')).toContainText('Drop here and 3 tasks after it move too');
+  await expect(page.locator(`[data-task="${b.key}"]`)).toHaveAttribute('data-start', '2027-03-08');
+  await expect(page.locator(`[data-task="${d.key}"]`)).toHaveAttribute('data-end', '2027-03-15');
+  await expect(page.locator('.sched-bar.pushing')).toHaveCount(3);
+  expect(await dates(page, b)).toEqual(['2027-03-04', '2027-03-05']);
+  await page.mouse.up();
 
   await expect(page.getByRole('status').filter({ hasText: 'pushed later' })).toContainText(`${b.key}, ${c.key}, ${d.key}`);
   await expect(page.getByRole('status').filter({ hasText: 'pushed later' }).getByRole('button', { name: 'Undo' })).toBeVisible();
@@ -153,7 +165,12 @@ test('stretch, keyboard shift, links by drag and the red flag', async ({ page, b
   await expect(page.locator('.sched-dep')).toHaveCount(1);
 
   // Stretch a's end by one day: auto-schedule is off, so b gets the red flag instead of moving.
-  await dragBy(page, page.locator(`[data-task="${a.key}"]`), 1, 'end');
+  // The flag shows while the end is still held.
+  await dragHold(page, page.locator(`[data-task="${a.key}"]`), 1, 'end');
+  await expect(page.locator('.sched-hint')).toContainText('Drop here and 1 task will start before the task it waits for');
+  await expect(page.locator('.sched-dep.bad')).toHaveCount(1);
+  await expect(page.locator('.sched-bar.pushing')).toHaveCount(0);
+  await page.mouse.up();
   await expect(page.locator(`[data-task="${a.key}"]`)).toHaveAttribute('data-end', '2027-03-03');
   expect(await dates(page, b)).toEqual(['2027-03-03', '2027-03-04']);
   await expect(page.locator(`[data-task="${b.key}"]`)).toHaveAttribute('aria-label', /starts too early/);

@@ -42,6 +42,9 @@ export type Move = {
   pushed: boolean;
 };
 
+/** What a drag would move if dropped now, planned by the server; nothing is written. */
+export type DatesPreview = { moved: Move[]; conflicts: string[] };
+
 /** Where a change's batch starts, for the one-step undo. */
 export type BatchRef = { batch_id: string; event_id: string | null; event_seq: number | null };
 export type MoveOutcome = BatchRef & { moved: Move[] };

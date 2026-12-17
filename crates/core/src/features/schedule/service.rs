@@ -94,10 +94,8 @@ pub struct MoveOutcome {
     pub batch: BatchRef,
 }
 
-/// New planned dates for one task (a drag, a stretch, a keyboard shift or
-/// a calendar drop), and the pushes that follow, as one batch.
-pub fn set_dates(w: &mut W<'_>, task_id: &str, patch: &Map<String, Value>) -> Result<MoveOutcome> {
-    require_workspace(w)?;
+/// A date change's patch: planned_start, planned_end or both, nothing else.
+pub(crate) fn only_dates(patch: &Map<String, Value>) -> Result<Map<String, Value>> {
     let mut only = Map::new();
     for (k, v) in patch {
         if k != "planned_start" && k != "planned_end" {
@@ -108,6 +106,15 @@ pub fn set_dates(w: &mut W<'_>, task_id: &str, patch: &Map<String, Value>) -> Re
     if only.is_empty() {
         return Err(invalid("Give planned_start, planned_end or both"));
     }
+    Ok(only)
+}
+
+/// New planned dates for one task (a drag, a stretch, a keyboard shift or
+/// a calendar drop), and the pushes that follow, as one batch.
+/// `query::preview_dates` with the same patch shows these moves beforehand.
+pub fn set_dates(w: &mut W<'_>, task_id: &str, patch: &Map<String, Value>) -> Result<MoveOutcome> {
+    require_workspace(w)?;
+    let only = only_dates(patch)?;
     let before = fields::read(w.tx, "task", fields::TASK, task_id)?.ok_or(Error::NotFound("task"))?;
     task::update(w, task_id, &only)?;
     let after = fields::read(w.tx, "task", fields::TASK, task_id)?.ok_or(Error::NotFound("task"))?;

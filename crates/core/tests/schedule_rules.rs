@@ -295,3 +295,50 @@ fn the_calendar_finds_tasks_by_dates_and_deadlines() {
     assert_eq!(all.projects.len(), 1);
     assert_eq!(cal.working_days, "1,2,3,4,5");
 }
+
+#[test]
+fn a_drag_preview_shows_exactly_what_the_drop_writes() {
+    let fx = Fx::new(true);
+    let a = fx.task("A", json!({"planned_start": "2027-03-01", "planned_end": "2027-03-03"}));
+    let b = fx.task("B", json!({"planned_start": "2027-03-04", "planned_end": "2027-03-05"}));
+    let c = fx.task("C", json!({"planned_start": "2027-03-08", "planned_end": "2027-03-09"}));
+    fx.link(&a, &b, 0).unwrap();
+    fx.link(&b, &c, 1).unwrap();
+    let preview = |patch: Value| fx.ws.svc.store().read(|c| query::preview_dates(c, &a, &obj(patch)));
+    let events = || fx.ws.svc.store().read(|c| Ok(c.query_row("SELECT count(*) FROM activity_event", [], |r| r.get::<_, i64>(0))?)).unwrap();
+
+    let before = events();
+    let p = preview(json!({"planned_start": "2027-03-03", "planned_end": "2027-03-05"})).unwrap();
+    assert_eq!(events(), before, "a preview writes nothing");
+    assert_eq!(fx.dates(&b), ("2027-03-04".into(), "2027-03-05".into()));
+    let ids: Vec<&str> = p.moved.iter().map(|m| m.id.as_str()).collect();
+    assert_eq!(ids, vec![a.as_str(), b.as_str(), c.as_str()]);
+    assert!(!p.moved[0].pushed && p.moved[1].pushed && p.moved[2].pushed);
+    assert!(p.conflicts.is_empty());
+
+    // The drop writes the same moves.
+    let out = fx.move_to(&a, "2027-03-03", "2027-03-05");
+    assert_eq!(out.moved, p.moved);
+    // B ends Tue 9; C waits one working day more: Thu 11 to Fri 12.
+    assert_eq!(fx.dates(&c), ("2027-03-11".into(), "2027-03-12".into()));
+
+    // Unchanged dates move nothing; bad patches are refused as the drop would be.
+    assert!(preview(json!({"planned_end": "2027-03-05"})).unwrap().moved.is_empty());
+    assert!(matches!(preview(json!({"planned_end": "2027-03-01"})), Err(Error::Invalid(_))));
+    assert!(matches!(preview(json!({"title": "Sneaky"})), Err(Error::Invalid(_))));
+    assert!(matches!(preview(json!({"planned_end": "soon"})), Err(Error::Invalid(_))));
+    assert!(matches!(preview(json!({})), Err(Error::Invalid(_))));
+
+    // With auto-schedule off, the preview names the red flags instead.
+    let web = fx.web.clone();
+    fx.ws.svc.command(&fx.ws.owner, None, |w| project::update(w, &web, &obj(json!({"auto_schedule": false})))).unwrap();
+    let p = preview(json!({"planned_start": "2027-03-04", "planned_end": "2027-03-08"})).unwrap();
+    assert_eq!(p.moved.len(), 1);
+    assert_eq!(p.conflicts.len(), 1);
+    let flagged = &fx.timeline().dependencies;
+    assert!(flagged.iter().all(|d| !d.conflict), "nothing is flagged until the drop");
+    let ab = flagged.iter().find(|d| d.predecessor_id == a).unwrap();
+    assert_eq!(p.conflicts, vec![ab.id.clone()]);
+    fx.move_to(&a, "2027-03-04", "2027-03-08");
+    assert!(fx.timeline().dependencies.iter().find(|d| d.id == ab.id).unwrap().conflict);
+}

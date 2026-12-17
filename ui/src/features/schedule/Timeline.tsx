@@ -10,6 +10,7 @@ import { useAct, useFetch, useStore } from '../../store';
 import type { ProjectViewProps } from '../slots';
 import {
   type Baseline,
+  type DatesPreview,
   type Dep,
   type MoveOutcome,
   type ShiftOutcome,
@@ -39,6 +40,8 @@ const LETTERS = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
 
 type Drag = { kind: 'move' | 'start' | 'end'; id: string; x0: number; s: number; e: number; delta: number };
 type LinkDrag = { from: string; x: number; y: number; over: string | null };
+/** What the bar being dragged would push, as the server plans it. */
+type Live = { spans: Map<string, [number, number]>; conflicts: Set<string> };
 
 /** Parents before their subtasks, in list order. */
 function ordered(tasks: Task[]): { task: Task; depth: number }[] {
@@ -88,6 +91,9 @@ export function TimelineView({ project }: ProjectViewProps) {
   const [link, setLink] = useState<LinkDrag | null>(null);
   const linkRef = useRef<LinkDrag | null>(null);
   const [pending, setPending] = useState<Map<string, [number, number]>>(new Map());
+  const [live, setLive] = useState<Live | null>(null);
+  const liveRef = useRef<Live | null>(null);
+  const liveSeq = useRef(0);
   const [toast, setToast] = useState<ToastMsg | null>(null);
   const [dialog, setDialog] = useState<'baseline' | 'shift' | null>(null);
   const scroller = useRef<HTMLDivElement>(null);
@@ -114,10 +120,44 @@ export function TimelineView({ project }: ProjectViewProps) {
   const spanOf = useCallback(
     (t: Task): [number, number] | null => {
       if (drag && drag.id === t.id) return dragged(drag);
-      return pending.get(t.id) ?? span(t);
+      const pushed = drag ? live?.spans.get(t.id) : undefined;
+      return pushed ?? pending.get(t.id) ?? span(t);
     },
-    [drag, pending],
+    [drag, pending, live],
   );
+
+  // While a bar is dragged, the server plans the drop at each new day: the
+  // tasks it would push show where they would land, and the red flags it
+  // would raise show at once (plan, section 7.5). Late answers are dropped.
+  const dragKey = drag && drag.delta !== 0 ? `${drag.id} ${drag.kind} ${drag.delta}` : '';
+  useEffect(() => {
+    const seq = ++liveSeq.current;
+    const d = dragRef.current;
+    const t = d ? byId.get(d.id) : undefined;
+    if (!dragKey || !d || !t) {
+      liveRef.current = null;
+      setLive(null);
+      return;
+    }
+    const [s, e] = dragged(d);
+    api.post<DatesPreview>(`/api/schedule/tasks/${t.id}/dates/preview`, patchFor(t, d.kind, s, e)).then(
+      (p) => {
+        if (seq !== liveSeq.current) return;
+        const spans = new Map<string, [number, number]>();
+        for (const m of p.moved) {
+          const sp = m.pushed ? span({ planned_start: m.new_start, planned_end: m.new_end }) : null;
+          if (sp) spans.set(m.id, sp);
+        }
+        liveRef.current = { spans, conflicts: new Set(p.conflicts) };
+        setLive(liveRef.current);
+      },
+      () => {
+        if (seq !== liveSeq.current) return;
+        liveRef.current = null;
+        setLive(null);
+      },
+    );
+  }, [dragKey, byId]);
 
   // The days shown: every date in view, padded, from a Monday.
   const [lo, hi] = useMemo(() => {
@@ -195,6 +235,15 @@ export function TimelineView({ project }: ProjectViewProps) {
         return;
       }
       const [s, e] = dragged(d);
+      // The pushed bars stay where the preview put them until the new plan loads.
+      const l = liveRef.current;
+      if (l && l.spans.size > 0) {
+        setPending((p) => {
+          const n = new Map(p);
+          for (const [id, sp] of l.spans) n.set(id, sp);
+          return n;
+        });
+      }
       void save(t, patchFor(t, d.kind, s, e), [s, e]);
     };
     window.addEventListener('pointermove', move);
@@ -307,8 +356,12 @@ export function TimelineView({ project }: ProjectViewProps) {
   const sel = selected ? byId.get(selected) ?? null : null;
   const selDep = selectedDep ? data.dependencies.find((d) => d.id === selectedDep) ?? null : null;
   const conflicts = data.dependencies.filter((d) => d.conflict);
+  // While dragging, the flags are the ones the drop would leave.
+  const bad = (d: Dep) => (drag && live ? live.conflicts.has(d.id) : d.conflict);
   const conflictBySucc = new Map<string, Dep[]>();
-  for (const d of conflicts) conflictBySucc.set(d.successor_id, [...(conflictBySucc.get(d.successor_id) ?? []), d]);
+  for (const d of data.dependencies.filter(bad)) conflictBySucc.set(d.successor_id, [...(conflictBySucc.get(d.successor_id) ?? []), d]);
+  const livePushed = drag && live ? live.spans.size : 0;
+  const liveFlags = drag && live ? data.dependencies.filter((d) => bad(d) && !d.conflict).length : 0;
 
   // Shading: weekends and holidays, merged into runs.
   const shades: [number, number, boolean][] = [];
@@ -390,9 +443,13 @@ export function TimelineView({ project }: ProjectViewProps) {
           Auto-schedule
         </label>
         <span className="muted small push sched-hint">
-          {auto
-            ? 'Drag a bar to move it, or its ends to stretch it; the tasks after it move too, as one undoable change.'
-            : 'Drag a bar to move it, or its ends to stretch it. Auto-schedule is off: tasks after it that start too early get a red flag.'}
+          {livePushed > 0
+            ? `Drop here and ${plural(livePushed, 'task')} after it ${livePushed === 1 ? 'moves' : 'move'} too, shown with dashed edges.`
+            : liveFlags > 0
+              ? `Drop here and ${plural(liveFlags, 'task')} will start before the task ${liveFlags === 1 ? 'it waits' : 'they wait'} for: a red flag.`
+              : auto
+                ? 'Drag a bar to move it, or its ends to stretch it; the tasks after it move too, as one undoable change.'
+                : 'Drag a bar to move it, or its ends to stretch it. Auto-schedule is off: tasks after it that start too early get a red flag.'}
         </span>
       </div>
       {conflicts.length > 0 && (
@@ -461,8 +518,8 @@ export function TimelineView({ project }: ProjectViewProps) {
                       </marker>
                     </defs>
                     {arrows.map(({ d, path }) => (
-                      <g key={d.id} data-dep={d.id} className={`sched-dep${d.conflict ? ' bad' : ''}${selectedDep === d.id ? ' on' : ''}`}>
-                        <path d={path} className="line" markerEnd={`url(#${d.conflict ? 'sched-arrow-bad' : 'sched-arrow'})`} />
+                      <g key={d.id} data-dep={d.id} className={`sched-dep${bad(d) ? ' bad' : ''}${selectedDep === d.id ? ' on' : ''}`}>
+                        <path d={path} className="line" markerEnd={`url(#${bad(d) ? 'sched-arrow-bad' : 'sched-arrow'})`} />
                         <path d={path} className="hit" onPointerDown={(e) => { e.stopPropagation(); setSelectedDep(d.id); setSelected(null); }} />
                       </g>
                     ))}
@@ -487,6 +544,7 @@ export function TimelineView({ project }: ProjectViewProps) {
                     const fin = t.completed_at ? dayNum(t.completed_at) : null;
                     const note = finishNote(t);
                     const isLinkTarget = link?.over === t.id;
+                    const isPushed = !!drag && drag.id !== t.id && !!live?.spans.has(t.id);
                     if (!sp) {
                       return (
                         <button key={t.id} type="button" className="btn small sched-adddates" style={{ top: i * RH + 4, left: Math.max(0, x(today) - 40) }}
@@ -512,13 +570,13 @@ export function TimelineView({ project }: ProjectViewProps) {
                     return (
                       <div key={t.id}>
                         {t.milestone ? (
-                          <div {...common} className={`sched-milestone${isDone ? ' done' : ''}${flags.length ? ' bad' : ''}${isLinkTarget ? ' target' : ''}`}
+                          <div {...common} className={`sched-milestone${isDone ? ' done' : ''}${flags.length ? ' bad' : ''}${isLinkTarget ? ' target' : ''}${isPushed ? ' pushing' : ''}`}
                             style={{ top: barY(i) + 1, left: x(e) + dw / 2 - 11 }} onPointerDown={(ev) => startDrag(ev, 'move', t)}>
                             <span className="sched-diamond" />
                           </div>
                         ) : (
                           <div {...common}
-                            className={`sched-bar${isDone ? ' done' : ''}${flags.length ? ' bad' : ''}${selected === t.id ? ' on' : ''}${isLinkTarget ? ' target' : ''}${drag?.id === t.id ? ' dragging' : ''}`}
+                            className={`sched-bar${isDone ? ' done' : ''}${flags.length ? ' bad' : ''}${selected === t.id ? ' on' : ''}${isLinkTarget ? ' target' : ''}${drag?.id === t.id ? ' dragging' : ''}${isPushed ? ' pushing' : ''}`}
                             style={{ top: barY(i), left: x(s) + 1, width: Math.max((e - s + 1) * dw - 2, 6), background: project.colour }}
                             onPointerDown={(ev) => startDrag(ev, 'move', t)}>
                             {t.progress > 0 && t.progress < 100 && !isDone && <span className="sched-progress" style={{ width: `${t.progress}%` }} aria-hidden="true" />}

@@ -47,6 +47,16 @@ pub async fn set_dates(
     to_json(command(&app, &actor, &headers, move |w| service::set_dates(w, &id, &patch)).await?)
 }
 
+/// What a drag would move, before the drop: read-only.
+pub async fn preview_dates(
+    State(app): State<Arc<App>>,
+    Path(id): Path<String>,
+    Json(patch): Json<Map<String, Value>>,
+) -> ApiResult {
+    let id = task_id(&app, id).await?;
+    to_json(read(&app, move |c| query::preview_dates(c, &id, &patch)).await?)
+}
+
 pub async fn push_after(
     State(app): State<Arc<App>>,
     CurrentActor(actor): CurrentActor,

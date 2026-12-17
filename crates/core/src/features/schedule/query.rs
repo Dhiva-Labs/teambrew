@@ -7,11 +7,11 @@ use std::collections::{BTreeMap, HashMap};
 use chrono::{Duration, NaiveDate};
 use rusqlite::{Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Map, Value};
 
 use super::engine::{self, Move, PDep, PTask, Plan, WorkCal, parse};
-use super::service::{BatchRef, ShiftInput, ShiftOutcome, check_shift};
-use crate::error::{Error, Result};
+use super::service::{BatchRef, ShiftInput, ShiftOutcome, check_shift, only_dates};
+use crate::error::{Error, Result, invalid};
 use crate::service::query as core;
 
 /// Hours in a working day, for capacity.
@@ -210,6 +210,52 @@ pub fn task_links(c: &Connection, task_id: &str) -> Result<TaskLinks> {
     let all = dep_views(c, "d.predecessor_id = ?1 OR d.successor_id = ?1", &t.id)?;
     let (predecessors, successors) = all.into_iter().partition(|d| d.successor_id == t.id);
     Ok(TaskLinks { predecessors, successors })
+}
+
+/// What new planned dates for one task would do, written nowhere: the live
+/// preview while a bar is dragged (plan, section 7.5).
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct DatesPreview {
+    /// Every task whose dates would change, the moved one first, then the
+    /// tasks its links push (with auto-schedule on).
+    pub moved: Vec<Move>,
+    /// The links whose successor would then start too early: the red flags.
+    pub conflicts: Vec<String>,
+}
+
+/// The planner's answer to new planned dates for `task_id`, without writing.
+/// `service::set_dates` with the same patch writes exactly these moves.
+pub fn preview_dates(c: &Connection, task_id: &str, patch: &Map<String, Value>) -> Result<DatesPreview> {
+    let only = only_dates(patch)?;
+    let t = core::task(c, task_id)?;
+    if t.deleted_at.is_some() {
+        return Err(Error::Refused("Restore the task before editing it".into()));
+    }
+    let pick = |k: &str, cur: &Option<String>| -> Result<Option<String>> {
+        match only.get(k) {
+            None => Ok(cur.clone()),
+            Some(Value::Null) => Ok(None),
+            Some(Value::String(s)) if s.is_empty() => Ok(None),
+            Some(Value::String(s)) if crate::clock::is_date(s) => Ok(Some(s.clone())),
+            _ => Err(invalid(format!("{k} must be a date, YYYY-MM-DD"))),
+        }
+    };
+    let start = pick("planned_start", &t.planned_start)?;
+    let end = pick("planned_end", &t.planned_end)?;
+    if let (Some(s), Some(e)) = (&start, &end)
+        && e < s
+    {
+        return Err(invalid("The planned end is before the planned start"));
+    }
+    let (cal, mut plan) = load_plan(c)?;
+    if (start == t.planned_start && end == t.planned_end) || plan.task(&t.id).is_none() {
+        // Nothing changes (set_dates then pushes nothing), or the project
+        // is in the trash (nothing there is planned).
+        return Ok(DatesPreview { moved: Vec::new(), conflicts: plan.conflicts(&cal) });
+    }
+    plan.set(&t.id, start.as_deref().and_then(parse), end.as_deref().and_then(parse));
+    plan.push(&cal, std::slice::from_ref(&t.id), false);
+    Ok(DatesPreview { moved: plan.moves(), conflicts: plan.conflicts(&cal) })
 }
 
 /// A task in a shift's list, named.
