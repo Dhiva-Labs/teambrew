@@ -1,4 +1,4 @@
-import { spawn, type ChildProcess } from 'node:child_process';
+import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import { createHmac } from 'node:crypto';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -15,16 +15,16 @@ const PORT = Number(process.env.CREWLINE_E2E_PORT ?? 47100) + 1;
 const BASE = `http://127.0.0.1:${PORT}`;
 const PASSWORD = 'correct horse battery';
 
+const BIN = process.env.CREWLINE_BIN ?? resolve(dirname(fileURLToPath(import.meta.url)), '../../target/debug/crewline');
+
 let child: ChildProcess;
 let dataDir: string;
 
 test.use({ baseURL: BASE, extraHTTPHeaders: {} });
 test.describe.configure({ mode: 'serial' });
 
-test.beforeAll(async () => {
-  const bin = process.env.CREWLINE_BIN ?? resolve(dirname(fileURLToPath(import.meta.url)), '../../target/debug/crewline');
-  dataDir = mkdtempSync(join(tmpdir(), 'crewline-e2e-server-'));
-  child = spawn(bin, ['serve', '--data-dir', dataDir, '--public-url', BASE, '--bind', `127.0.0.1:${PORT}`], {
+async function startServer() {
+  child = spawn(BIN, ['serve', '--data-dir', dataDir, '--public-url', BASE, '--bind', `127.0.0.1:${PORT}`], {
     stdio: ['ignore', 'inherit', 'inherit'],
   });
   for (let i = 0; i < 100; i++) {
@@ -36,11 +36,22 @@ test.beforeAll(async () => {
     await new Promise((r) => setTimeout(r, 100));
   }
   throw new Error('the team server did not start');
+}
+
+async function stopServer() {
+  if (!child || child.exitCode !== null) return;
+  const exited = new Promise((r) => child.once('exit', r));
+  child.kill('SIGTERM');
+  await exited;
+}
+
+test.beforeAll(async () => {
+  dataDir = mkdtempSync(join(tmpdir(), 'crewline-e2e-server-'));
+  await startServer();
 });
 
 test.afterAll(async () => {
-  child?.kill('SIGTERM');
-  await new Promise((r) => setTimeout(r, 300));
+  await stopServer();
   rmSync(dataDir, { recursive: true, force: true });
 });
 
@@ -170,6 +181,8 @@ test('the owner invites a teammate, who joins with the link once', async ({ brow
   await m.getByLabel('Type it again').fill(PASSWORD);
   await m.getByRole('button', { name: 'Join' }).click();
   await expect(shell(m)).toBeVisible();
+  // A new teammate lands on My Work (plan, 2.3).
+  await expect(m).toHaveURL(/\/my-work$/);
   await expect(m.getByRole('link', { name: 'My account' })).toBeVisible();
   await expect(m.getByRole('link', { name: 'Admin', exact: true })).toHaveCount(0);
 
@@ -323,4 +336,42 @@ test('a window refuses an older copy of the workspace (a lower epoch)', async ()
   await expect(signin.getByRole('heading', { name: 'This is an older copy of the workspace' })).toBeVisible();
   await expect(signin.getByLabel('Password', { exact: true })).toHaveCount(0);
   await page.evaluate((id) => localStorage.removeItem(`crewline.epoch.${id}`), status.instance_id);
+});
+
+test('a restore reloads open windows, warns the admin, and "Sign everyone out now" ends every session', async () => {
+  const page = await only(owner);
+  page.on('dialog', (d) => d.accept());
+  await page.goto('/');
+  await expect(shell(page)).toBeVisible();
+  const before = await (await page.request.get('/api/server/status')).json();
+  // The window remembers the epoch it has seen.
+  await expect
+    .poll(() => page.evaluate((id) => localStorage.getItem(`crewline.epoch.${id}`), before.instance_id))
+    .toContain(before.epoch.nonce);
+  const m = await only(member);
+  await m.goto('/p/WEB');
+  await expect(shell(m)).toBeVisible();
+  const backup = await (await page.request.post('/api/admin/backups/run', { headers: { Origin: BASE } })).json();
+  expect(backup.path).toContain('crewline-backup-');
+
+  // The admin restores it from the shell, with the server stopped.
+  await stopServer();
+  execFileSync(BIN, ['restore', backup.path, '--yes', '--data-dir', dataDir], { stdio: 'ignore' });
+  await startServer();
+
+  // The open window sees the newer epoch and reloads, instead of going on
+  // with history the server may no longer have.
+  const reloaded = page.waitForEvent('load');
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await reloaded;
+  const after = await (await page.request.get('/api/server/status')).json();
+  expect(after.epoch.counter).toBeGreaterThan(before.epoch.counter);
+  await expect(page.getByText('This server was restored from a backup taken')).toBeVisible();
+
+  await page.getByRole('link', { name: 'Review' }).click();
+  await expect(page.getByRole('heading', { name: 'This server was restored from a backup' })).toBeVisible();
+  await page.getByRole('button', { name: 'Sign everyone out now' }).click();
+  await expect(page.getByRole('button', { name: 'Sign in' })).toBeVisible();
+  // The teammate's session ended too.
+  expect((await m.request.get('/api/auth/me')).status()).toBe(401);
 });

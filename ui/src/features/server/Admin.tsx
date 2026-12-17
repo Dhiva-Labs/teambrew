@@ -370,7 +370,7 @@ function People({ me }: { me: Me }) {
   if (!users) return <p className="muted">Loading…</p>;
   return (
     <section className="panel" aria-labelledby="h-people">
-      <div className="srv-panel-head"><h2 id="h-people">People and roles</h2><span className="muted small">{users.length} people</span></div>
+      <div className="srv-panel-head"><h2 id="h-people">People and roles</h2><span className="muted small">{users.length === 1 ? '1 person' : `${users.length} people`}</span></div>
       <div className="table-wrap">
         <table className="srv-table">
           <thead><tr><th>Name</th><th>Email</th><th>Role</th><th>State</th><th>Two-factor</th><th>Last seen</th><th><span className="sr">Actions</span></th></tr></thead>

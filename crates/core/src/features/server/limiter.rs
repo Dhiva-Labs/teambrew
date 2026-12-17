@@ -13,6 +13,11 @@ pub const PER_ACCOUNT: usize = 10;
 pub const PER_ADDRESS: usize = 30;
 /// Failed link checks from one address before it waits.
 pub const LINKS_PER_ADDRESS: usize = 20;
+/// Failed link checks from every address together (plan, section 10: a
+/// global budget), so many addresses guessing at once still stop.
+pub const LINKS_GLOBAL: usize = 500;
+/// The key of the global budget for failed link checks.
+pub const LINKS_GLOBAL_KEY: &str = "link:*";
 
 #[derive(Default)]
 pub struct Limiter {

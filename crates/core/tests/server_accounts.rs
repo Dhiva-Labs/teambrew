@@ -66,6 +66,29 @@ async fn the_limiter_stops_guessing() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn failed_link_checks_have_a_global_budget() {
+    use crewline_core::features::server::limiter::{LINKS_GLOBAL, LINKS_PER_ADDRESS};
+    let s = server();
+    s.owner().await;
+    let check = |peer: String| {
+        let o = Opts { peer: Some(peer.parse().unwrap()), ..Default::default() };
+        let s = &s;
+        async move { s.send(Method::POST, "/api/auth/invite/check", Some(json!({ "token": "guess" })), &o).await.status }
+    };
+    // Many addresses, each under its own limit, guessing together.
+    let per = LINKS_PER_ADDRESS - 1;
+    let addresses = LINKS_GLOBAL.div_ceil(per);
+    for a in 0..addresses {
+        for _ in 0..per {
+            let st = check(format!("10.9.{}.{}:4000", a / 200, a % 200 + 1)).await;
+            assert!(st == StatusCode::NOT_FOUND || st == StatusCode::TOO_MANY_REQUESTS, "{st}");
+        }
+    }
+    // A fresh address now waits too.
+    assert_eq!(check("10.10.0.1:4000".into()).await, StatusCode::TOO_MANY_REQUESTS);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn two_factor_with_recovery_codes() {
     let s = server();
     let owner = s.owner().await;

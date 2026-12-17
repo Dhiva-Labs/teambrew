@@ -90,14 +90,21 @@ pub(super) fn ip_of(client: &Option<Extension<Client>>) -> Option<std::net::IpAd
 /// failed too often.
 pub(super) fn link_limit(rt: &Runtime, ip: Option<std::net::IpAddr>) -> Result<(), Response> {
     let now = Utc::now().timestamp();
-    if let Some(wait) = rt.limiter().wait(&limiter::links_key(ip), limiter::LINKS_PER_ADDRESS, now) {
+    let mut l = rt.limiter();
+    let wait = l
+        .wait(&limiter::links_key(ip), limiter::LINKS_PER_ADDRESS, now)
+        .or_else(|| l.wait(limiter::LINKS_GLOBAL_KEY, limiter::LINKS_GLOBAL, now));
+    if let Some(wait) = wait {
         return Err(fail(StatusCode::TOO_MANY_REQUESTS, limiter::wait_message(wait)));
     }
     Ok(())
 }
 
 pub(super) fn link_failed(rt: &Runtime, ip: Option<std::net::IpAddr>) {
-    rt.limiter().fail(&limiter::links_key(ip), Utc::now().timestamp());
+    let now = Utc::now().timestamp();
+    let mut l = rt.limiter();
+    l.fail(&limiter::links_key(ip), now);
+    l.fail(limiter::LINKS_GLOBAL_KEY, now);
 }
 
 /// A new session's token and row, for a full session or one waiting for

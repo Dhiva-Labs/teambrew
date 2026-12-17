@@ -179,7 +179,8 @@ function InviteForm({ token }: { token: string }) {
       await raw('POST', '/api/auth/invite/accept', { token, name, email, password: pw });
       history.replaceState(null, '', '/signin');
       sessionStorage.setItem('crewline.signin.email', email);
-      location.assign(info.role === 'admin' ? '/admin#account' : '/');
+      // Plan 2.3: a new teammate lands on My Work; an admin first sees two-factor.
+      location.assign(info.role === 'admin' ? '/admin#account' : '/my-work');
     } catch (err) {
       setError(errorText(err));
       setBusy(false);
