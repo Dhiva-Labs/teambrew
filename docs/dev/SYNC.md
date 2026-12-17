@@ -458,13 +458,23 @@ Why each part is built this way:
   with `entity_type` equal to the row's table (`user_access` for a
   person's access fields) and `entity_id` equal to its id. Checked on
   2026-12-18 by reading every `w.event(` in the team, schedule, server,
-  moves, calendar and ai branches:
-  - Each content write follows the rule.
+  moves, calendar and ai branches at their earlier commits (`850534d`,
+  `d5fc50a`, `30fb17c`, `debf82a`, `69a755c`, `4fa4f62`). Then every
+  `w.event(` added since, up to the heads in the table at the top, and on
+  `feat/lan-engine` and `feat/oauth`, was read too:
+  - Each content write follows the rule, writing the row before its event:
+    moves' first-launch working days, and team's Board followers and
+    comment edit and delete.
+  - The new non-content events (server's `credential` restore notice,
+    oauth's `api_token` grants) name no content row.
   - Moves logs its lock and import under `instance`, which names no content
     row and never reaches a copy.
-  - `moves::import_desktop` copies the content tables first, then the
-    events in seq order, so the trigger stamps every imported row with its
-    original seq.
+  - `moves::import_desktop` (`service/import.rs`, `copy_table`) copies the
+    content tables first, then the events in seq order, dropping `seq`, so
+    the server gives each event a new seq. `row_seq` is one of
+    `copy_table`'s shared columns, so a row first arrives with the
+    desktop's value. Each imported event then stamps its row with the
+    server's new seq. A row that no event names has 0 on both sides.
 - Checked on 2026-12-18 with Python's sqlite3 (SQLite 3.46.1), in this
   order:
   - steps 1 to 3 from `2a78e20`
@@ -657,8 +667,10 @@ not listed here never leaves the authority. Adding one is a protocol change
   - Tokens never go in a URL (plan, section 10).
 - **Device token.** `crwd_` followed by 43 base64url characters (32 random
   bytes). The authority stores only `sha256_hex(token)` and looks it up
-  through `device_token`. `server::crypto::token_shape_ok` rejects bad
-  shapes before any lookup. A failed check counts against the server's
+  through `device_token`. `server::crypto::token_shape_ok` (20 to 128
+  characters of `[A-Za-z0-9_-]`, so it accepts the prefix) rejects bad
+  shapes before any lookup. `device::check` also requires the `crwd_`
+  prefix, so a session id or API token never reaches the device lookup. A failed check counts against the server's
   failed-token budget, global and per address (plan, section 10).
 - **Every device call** runs `device::check(c, token, now)` in this order:
   1. token shape
@@ -700,8 +712,10 @@ through its own `SyncError`.
 | 401 | `bad_code` | | sign-in: wrong or reused code | the form shows it |
 | 403 | `copy_not_allowed` | `reason`: `guest`, `disabled`, `no_sign_in` or `policy` | `copy_level` is none | as `revoked`, with the reason in words |
 | 403 | `insecure_transport` | | plain-http server | "Offline copies need HTTPS on <team>" |
+| 403 | `forbidden` | | a session asks for all devices, or revokes another person's device, without being an owner or admin | shown |
 | 404 | `not_found` | | hold, device or import link not found | shown |
 | 409 | `locked` | `lock`, `moved_to` | push to a locked or sealed authority | sync stops; banner "<team> moved to <url>" or "<team> is read-only" |
+| 409 | `already_set_up` | | import link asked for on a server that has an owner or a workspace | "Start a fresh server to move into" |
 | 409 | `out_of_order` | `last_device_seq` | push skipped ahead | resend from `last_device_seq + 1` (12.6) |
 | 409 | `client_state_mismatch` | `device_seq`, `last_device_seq` | push: a device_seq at or below the last one, with another client_op_id | new client_id, resend (12.6) |
 | 409 | `needs_confirmation` | `preview`, `preview_hash` | resolving a hold whose push set changed or is large | asks the person, resends with `confirm` |
@@ -998,7 +1012,8 @@ data: {}
 
 - `POST /api/sync/v1/devices/{id}/revoke`, session. Anyone may revoke their
   own device; owners and admins may revoke any. It answers 200 with the
-  device, or 404, or 403 `invalid`.
+  device, or 404 `not_found`, or 403 `forbidden` for someone else's device
+  when the caller is not an owner or admin.
 - **`device::revoke(w, id, by, reason)`** does all of this in one
   transaction, and is the only way a device is revoked:
   - sets `revoked_at`, `revoked_by` and `revoked_reason`
@@ -1669,8 +1684,8 @@ In S1 the outbox does not exist, and the export is empty.
   (9.3 of the plan).
 - The token is 32 random bytes; only its hash is kept, in `import_link`.
   A new link replaces any waiting one.
-- Once an owner exists, the route answers 409 `invalid` "This server
-  already has a workspace".
+- Once an owner exists, or the file holds a workspace, the route answers
+  409 `already_set_up` "This server already has a workspace".
 
 **`POST /api/sync/v1/import/upload`**:
 - Auth is `Authorization: Bearer <import token>`. The body is the desktop
@@ -1733,12 +1748,20 @@ unknown or expired token answers 410.
 
    | Answer | Lock |
    |---|---|
+   | failed before the first byte was sent (the bundle write, or no connection to the server) | `moves::service::unlock(w)`: nothing reached the server, so the file takes edits again, and the error is shown |
    | `imported` | `client::moves::settle_moved(w)`: `lock = 'moved'`, logged as `lock: moving → moved` |
    | `refused` | `moves::service::unlock(w)`: lock and `moved_to` cleared, and the reason shown |
    | lost (transport error after the upload started, or no answer) | stays `moving`; `import/status` is asked every 30 s while the app is open, for up to 7 days |
 
    "Unlock and keep editing here" (moves' `POST /api/moves/unlock`), with the
-   fork warning, stays available throughout (2.4). Once the lock is no
+   fork warning, stays available throughout (2.4).
+
+   **On the import side**, the bundle's `instance` row says `moving`.
+   Moves' importer sets `ImportReport.source_moved` only for `moved`
+   (`service/import.rs`, `feat/moves` `7cb9b5a`), and would then print "this
+   file was not written by Move to a server". So moves gains
+   `LOCK_MOVING = "moving"`, and `source_moved` is true for either reason (a
+   contract, 15). Once the lock is no
    longer `moving`, the status polling stops. A later `imported` answer
    then only shows "<server> imported this workspace, but this computer's
    copy was unlocked first and is a separate fork now".
@@ -1804,7 +1827,9 @@ the authority (D18).
   - If the integration wave takes reqwest instead (7.3), `client` is a
     `reqwest::Client` built with `use_preconfigured_tls(config)`, and the
     feature is `transport-streamable-http-client-reqwest`. rmcp `=3.15.0`
-    uses reqwest 0.13.
+    uses reqwest 0.13. That reqwest 0.13's `use_preconfigured_tls` still
+    takes a rustls `ClientConfig` is **unverified**: it was read only in
+    reqwest 0.12.28's source. Checking it is the plan's spike.
 - **Offline:** "offline" means the forward fails to connect, or no answer
   comes within 10 s.
   - With a copy, the bridge serves the call from the replica through ai's
@@ -1821,9 +1846,11 @@ the authority (D18).
   - Without a copy, every call answers "Can't reach <team>".
   - A replica whose `schema_tag` is not this build's answers "Open Crewline
     to rebuild the offline copy".
-- **`include_pending`** (S2) is an optional boolean on `search_tasks`,
-  `get_task`, `my_work`, `get_timeline` and `list_projects`, used only when
-  answering from a copy.
+- **`include_pending`** (S2) is an optional boolean on every read tool
+  (plan, 11.5): `list_projects`, `get_project`, `search_tasks`, `get_task`,
+  `my_work`, `get_timeline`, `get_workload` and `get_activity`. It is used
+  only when answering from a copy. With it, `get_activity` adds the working
+  copy's pending events, each marked `"pending": true`.
   - `false` (the default) reads the confirmed copy.
   - `true` reads the working copy, when one exists. Rows a pending command
     touched carry `"pending_sync": true`, and tasks made offline come back
@@ -2354,7 +2381,7 @@ All in `sync_crash.rs`, each at a named kill point:
 
 | File | Tests |
 |---|---|
-| `sync_row_seq.rs` | `row_seq_matches_log`, `stamping_row_seq_keeps_updated_at`, `backfill_matches_log_on_upgrade` (from the schema-9 fixture), `access_version_follows_role_membership_disable` |
+| `sync_row_seq.rs` | `row_seq_matches_log`, `stamping_row_seq_keeps_updated_at`, `backfill_matches_log_on_upgrade` (from the schema-9 fixture), `access_version_follows_role_membership_disable`, `import_desktop_restamps_rows_with_server_seqs` |
 | `sync_feed.rs` | `snapshot_holds_no_credential_rows_or_events` (seeds one event of every credential and access type), `user_rows_carry_no_email`, `user_events_keep_only_public_changes`, `unlisted_table_never_leaves`, `pages_end_on_seq_boundaries_with_at_most_5000_rows`, `pull_across_concurrent_writes_ends_at_last_page_state`, `cursor_checks_give_each_reset_why` |
 | `sync_protocol.rs` | `every_json_example_in_sync_md_is_valid_json` (reads this file's `json` blocks; NDJSON blocks line by line), `protocol_types_round_trip` (fixtures in `tests/fixtures/sync/`, one per body on this page), `previous_protocol_is_served`, `outside_range_is_426_and_copy_stays_readable`, `cmd_v_current_and_previous_accepted_older_rejected` |
 | `sync_hello.rs` | `hello_is_lan_answer_plus_protocols` (the `instance` part verifies with `lan::identity::verify_hello`), `hello_needs_no_credential_and_passes_setup_mode`, `sealed_authority_hello_carries_a_verified_moved_to`, `moved_to_from_another_key_is_ignored`, `leaf_bound_refuses_a_second_leaf_under_the_same_ca`, `public_server_hello_binds_public_url`, `hello_epoch_follows_a_restore_without_restart` |
@@ -2440,6 +2467,8 @@ All in `sync_crash.rs`, each at a named kill point:
     - `import_desktop` keeping the `import_link` row (10.1): it imports
       into the server's existing file on `feat/moves` `7cb9b5a`
       (`bundle::open_server_target`)
+    - moves: `LOCK_MOVING`, and `source_moved` true for `moving` as for
+      `moved` (10.1)
     - `schedule::service::move_tasks(w, ids, days)`, taken out of ai's
       `move_tasks` tool so the command and the tool share it (12.1)
 11. **Sync owns `POST /api/sync/v1/hello`.** L1 built its signed hello as
