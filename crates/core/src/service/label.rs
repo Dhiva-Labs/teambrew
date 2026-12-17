@@ -66,10 +66,8 @@ pub fn create(w: &mut W<'_>, project_id: &str, input: &NewLabel) -> Result<Strin
     let colour = input.colour.clone().unwrap_or_else(|| LABEL_COLOURS[n as usize % LABEL_COLOURS.len()].to_string());
     check_colour(&colour)?;
     let id = clock::new_id();
-    let row: Map<String, Value> = json!({ "project_id": project_id, "name": name, "colour": colour })
-        .as_object()
-        .cloned()
-        .expect("object");
+    let row: Map<String, Value> =
+        json!({ "project_id": project_id, "name": name, "colour": colour }).as_object().cloned().expect("object");
     fields::insert(
         w.tx,
         "label",
@@ -129,9 +127,8 @@ pub fn delete(w: &mut W<'_>, id: &str) -> Result<()> {
     }
     let project_id = old["project_id"].as_str().unwrap_or_default().to_string();
     let tagged: Vec<String> = {
-        let mut stmt = w.tx.prepare(
-            "SELECT t.id FROM task t, json_each(t.labels) j WHERE t.project_id = ?1 AND j.value = ?2",
-        )?;
+        let mut stmt =
+            w.tx.prepare("SELECT t.id FROM task t, json_each(t.labels) j WHERE t.project_id = ?1 AND j.value = ?2")?;
         stmt.query_map([&project_id, id], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?
     };
     for tid in tagged {
@@ -154,9 +151,8 @@ pub(crate) fn check_task_labels(w: &W<'_>, project_id: &str, v: &Value) -> Resul
     let mut out: Vec<Value> = Vec::new();
     for item in arr {
         let id = item.as_str().ok_or_else(|| invalid("labels is a list of label ids"))?;
-        let ok: Option<String> = w
-            .tx
-            .query_row(
+        let ok: Option<String> =
+            w.tx.query_row(
                 "SELECT id FROM label WHERE id = ?1 AND project_id = ?2 AND deleted_at IS NULL",
                 [id, project_id],
                 |r| r.get(0),

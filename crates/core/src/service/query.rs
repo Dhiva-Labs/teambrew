@@ -102,11 +102,13 @@ pub fn owner(c: &Connection) -> Result<Option<Person>> {
 
 pub fn people(c: &Connection) -> Result<Vec<Person>> {
     let mut stmt = c.prepare("SELECT id, name, colour, role FROM user WHERE deleted_at IS NULL ORDER BY name")?;
-    let rows = stmt.query_map([], |r| Ok(Person { id: r.get(0)?, name: r.get(1)?, colour: r.get(2)?, role: r.get(3)? }))?;
+    let rows =
+        stmt.query_map([], |r| Ok(Person { id: r.get(0)?, name: r.get(1)?, colour: r.get(2)?, role: r.get(3)? }))?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
-const PROJECT_SQL: &str = "SELECT p.id, p.key, p.name, p.colour, p.status, p.lead_id, p.description, p.statuses, p.deleted_at,
+const PROJECT_SQL: &str =
+    "SELECT p.id, p.key, p.name, p.colour, p.status, p.lead_id, p.description, p.statuses, p.deleted_at,
     (SELECT count(*) FROM task t WHERE t.project_id = p.id AND t.deleted_at IS NULL AND t.completed_at IS NULL),
     (SELECT count(*) FROM task t WHERE t.project_id = p.id AND t.deleted_at IS NULL)
   FROM project p";
@@ -203,7 +205,11 @@ pub fn task(c: &Connection, id_or_key: &str) -> Result<Task> {
         .filter(|(k, _)| !k.is_empty() && k.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit()));
     let found = match by_key {
         Some((key, n)) => c
-            .query_row(&format!("{} WHERE p.key = ?1 AND t.number = ?2", task_sql()), rusqlite::params![key, n], task_row)
+            .query_row(
+                &format!("{} WHERE p.key = ?1 AND t.number = ?2", task_sql()),
+                rusqlite::params![key, n],
+                task_row,
+            )
             .optional()?,
         None => None,
     };
@@ -256,19 +262,18 @@ fn event_row(r: &Row<'_>) -> rusqlite::Result<Event> {
 
 /// One task's History, newest first.
 pub fn task_history(c: &Connection, task_id: &str) -> Result<Vec<Event>> {
-    let mut stmt = c.prepare(&format!(
-        "{EVENT_SQL} WHERE e.entity_type = 'task' AND e.entity_id = ?1 ORDER BY e.seq DESC"
-    ))?;
+    let mut stmt =
+        c.prepare(&format!("{EVENT_SQL} WHERE e.entity_type = 'task' AND e.entity_id = ?1 ORDER BY e.seq DESC"))?;
     let rows = stmt.query_map([task_id], event_row)?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
 /// A project's Activity feed, newest first, `limit` events before `before`.
 pub fn project_activity(c: &Connection, project_id: &str, before: Option<i64>, limit: i64) -> Result<Vec<Event>> {
-    let mut stmt = c.prepare(&format!(
-        "{EVENT_SQL} WHERE e.project_id = ?1 AND e.seq < ?2 ORDER BY e.seq DESC LIMIT ?3"
-    ))?;
-    let rows = stmt.query_map(rusqlite::params![project_id, before.unwrap_or(i64::MAX), limit.clamp(1, 500)], event_row)?;
+    let mut stmt =
+        c.prepare(&format!("{EVENT_SQL} WHERE e.project_id = ?1 AND e.seq < ?2 ORDER BY e.seq DESC LIMIT ?3"))?;
+    let rows =
+        stmt.query_map(rusqlite::params![project_id, before.unwrap_or(i64::MAX), limit.clamp(1, 500)], event_row)?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 

@@ -9,12 +9,12 @@ mod common;
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use crewline_core::Error;
 use crewline_core::service::fields::{self, BOOKKEEPING, CONTENT_TABLES};
 use crewline_core::service::label::{self, NewLabel};
 use crewline_core::service::project::{self, NewProject};
 use crewline_core::service::task::{self, NewTask};
 use crewline_core::service::{Actor, Service, Via, query};
-use crewline_core::Error;
 use rusqlite::Connection;
 use serde_json::{Map, Value, json};
 
@@ -122,7 +122,11 @@ struct Checker<'a> {
 
 impl Checker<'_> {
     /// Runs one command and checks its events against the table diff.
-    fn run<T>(&mut self, name: &str, f: impl FnOnce(&mut crewline_core::service::W<'_>) -> crewline_core::Result<T>) -> T
+    fn run<T>(
+        &mut self,
+        name: &str,
+        f: impl FnOnce(&mut crewline_core::service::W<'_>) -> crewline_core::Result<T>,
+    ) -> T
     where
         T: serde::Serialize + serde::de::DeserializeOwned,
     {
@@ -139,7 +143,11 @@ impl Checker<'_> {
         let batches: BTreeSet<String> = out
             .events
             .iter()
-            .map(|s| self.conn.query_row("SELECT batch_id || at FROM activity_event WHERE seq = ?1", [s], |r| r.get(0)).unwrap())
+            .map(|s| {
+                self.conn
+                    .query_row("SELECT batch_id || at FROM activity_event WHERE seq = ?1", [s], |r| r.get(0))
+                    .unwrap()
+            })
             .collect();
         assert!(batches.len() <= 1, "{name}: one command, one batch");
         self.commands += 1;
@@ -154,23 +162,59 @@ fn every_write_is_logged_and_described_exactly() {
     let mut ck = Checker { svc: &ws.svc, actor: ws.owner.clone(), conn, commands: 0 };
 
     let web = ck.run("create project", |w| {
-        project::create(w, &NewProject { key: "WEB".into(), name: "Website relaunch".into(), colour: None, description: None, status: None })
+        project::create(
+            w,
+            &NewProject {
+                key: "WEB".into(),
+                name: "Website relaunch".into(),
+                colour: None,
+                description: None,
+                status: None,
+            },
+        )
     });
     let ops = ck.run("create second project", |w| {
-        project::create(w, &NewProject { key: "OPS".into(), name: "Office move".into(), colour: Some("#23756B".into()), description: Some("Move by March".into()), status: Some("planned".into()) })
+        project::create(
+            w,
+            &NewProject {
+                key: "OPS".into(),
+                name: "Office move".into(),
+                colour: Some("#23756B".into()),
+                description: Some("Move by March".into()),
+                status: Some("planned".into()),
+            },
+        )
     });
     ck.run("edit project", |w| {
-        project::update(w, &web, json!({"name": "Website relaunch 2027", "colour": "#B3261E", "status": "on_hold"}).as_object().unwrap())
+        project::update(
+            w,
+            &web,
+            json!({"name": "Website relaunch 2027", "colour": "#B3261E", "status": "on_hold"}).as_object().unwrap(),
+        )
     });
     ck.run("rename project key", |w| project::update(w, &web, json!({"key": "WWW"}).as_object().unwrap()));
     let t1 = ck.run("create task", |w| {
         task::create(w, &web, &NewTask { title: "Content audit".into(), rest: json!({"planned_start": "2026-12-07", "planned_end": "2026-12-11", "deadline": "2026-12-15", "estimate_hours": 6.5, "priority": "high"}).as_object().unwrap().clone() })
     });
     let t2 = ck.run("create subtask", |w| {
-        task::create(w, &web, &NewTask { title: "List every page".into(), rest: json!({"parent_id": t1}).as_object().unwrap().clone() })
+        task::create(
+            w,
+            &web,
+            &NewTask { title: "List every page".into(), rest: json!({"parent_id": t1}).as_object().unwrap().clone() },
+        )
     });
     let t3 = ck.run("create milestone", |w| {
-        task::create(w, &web, &NewTask { title: "Launch".into(), rest: json!({"milestone": true, "planned_start": "2027-01-29", "planned_end": "2027-01-29"}).as_object().unwrap().clone() })
+        task::create(
+            w,
+            &web,
+            &NewTask {
+                title: "Launch".into(),
+                rest: json!({"milestone": true, "planned_start": "2027-01-29", "planned_end": "2027-01-29"})
+                    .as_object()
+                    .unwrap()
+                    .clone(),
+            },
+        )
     });
     for (name, patch) in [
         ("title", json!({"title": "Content audit, all pages"})),
@@ -186,10 +230,14 @@ fn every_write_is_logged_and_described_exactly() {
         ck.run(name, |w| task::update(w, &t1, patch.as_object().unwrap()));
     }
     let urgent = ck.run("create label", |w| label::create(w, &web, &NewLabel { name: "Urgent".into(), colour: None }));
-    let copy = ck.run("create second label", |w| label::create(w, &web, &NewLabel { name: "Copy".into(), colour: Some("#CBDDF0".into()) }));
+    let copy = ck.run("create second label", |w| {
+        label::create(w, &web, &NewLabel { name: "Copy".into(), colour: Some("#CBDDF0".into()) })
+    });
     ck.run("label a task", |w| task::update(w, &t1, json!({"labels": [urgent, copy]}).as_object().unwrap()));
     ck.run("label a subtask", |w| task::update(w, &t2, json!({"labels": [copy]}).as_object().unwrap()));
-    ck.run("rename label", |w| label::update(w, &copy, json!({"name": "Copywriting", "colour": "#F1D4C2"}).as_object().unwrap()));
+    ck.run("rename label", |w| {
+        label::update(w, &copy, json!({"name": "Copywriting", "colour": "#F1D4C2"}).as_object().unwrap())
+    });
     ck.run("delete label takes it off tasks", |w| label::delete(w, &urgent));
     ck.run("unparent", |w| task::update(w, &t2, json!({"parent_id": null}).as_object().unwrap()));
     ck.run("reparent", |w| task::update(w, &t2, json!({"parent_id": t1}).as_object().unwrap()));
@@ -216,7 +264,11 @@ fn every_write_is_logged_and_described_exactly() {
     // The owner's role went in through a user_access event, not a user event.
     let n: i64 = ck
         .conn
-        .query_row("SELECT count(*) FROM activity_event WHERE entity_type = 'user_access' AND changes LIKE '%\"role\"%'", [], |r| r.get(0))
+        .query_row(
+            "SELECT count(*) FROM activity_event WHERE entity_type = 'user_access' AND changes LIKE '%\"role\"%'",
+            [],
+            |r| r.get(0),
+        )
         .unwrap();
     assert_eq!(n, 1);
 }
@@ -243,8 +295,26 @@ fn a_cross_project_move_shows_in_both_feeds() {
     let (web, app) = ws
         .svc
         .command(&ws.owner, None, |w| {
-            let a = project::create(w, &NewProject { key: "WEB".into(), name: "Website".into(), colour: None, description: None, status: None })?;
-            let b = project::create(w, &NewProject { key: "APP".into(), name: "Mobile app".into(), colour: None, description: None, status: None })?;
+            let a = project::create(
+                w,
+                &NewProject {
+                    key: "WEB".into(),
+                    name: "Website".into(),
+                    colour: None,
+                    description: None,
+                    status: None,
+                },
+            )?;
+            let b = project::create(
+                w,
+                &NewProject {
+                    key: "APP".into(),
+                    name: "Mobile app".into(),
+                    colour: None,
+                    description: None,
+                    status: None,
+                },
+            )?;
             Ok((a, b))
         })
         .unwrap();
@@ -252,7 +322,11 @@ fn a_cross_project_move_shows_in_both_feeds() {
         .svc
         .command(&ws.owner, None, |w| {
             let t = task::create(w, &web, &NewTask { title: "Store listing".into(), rest: Map::new() })?;
-            let s = task::create(w, &web, &NewTask { title: "Screenshots".into(), rest: json!({"parent_id": t}).as_object().unwrap().clone() })?;
+            let s = task::create(
+                w,
+                &web,
+                &NewTask { title: "Screenshots".into(), rest: json!({"parent_id": t}).as_object().unwrap().clone() },
+            )?;
             // APP already has a task, so the moved ones get new numbers.
             task::create(w, &app, &NewTask { title: "Beta build".into(), rest: Map::new() })?;
             Ok((t, s))
@@ -281,7 +355,8 @@ fn a_cross_project_move_shows_in_both_feeds() {
     assert!(store.read(|c| query::task(c, "WEB-1")).is_err());
     // The change lists project and key number, old and new.
     let parent_left = left.iter().find(|e| e.entity_id == t).unwrap();
-    let fields_named: Vec<String> = parent_left.changes.as_array().unwrap().iter().map(|c| c["field"].as_str().unwrap().to_string()).collect();
+    let fields_named: Vec<String> =
+        parent_left.changes.as_array().unwrap().iter().map(|c| c["field"].as_str().unwrap().to_string()).collect();
     assert!(fields_named.contains(&"project_id".to_string()) && fields_named.contains(&"number".to_string()));
 }
 
@@ -289,7 +364,16 @@ fn a_cross_project_move_shows_in_both_feeds() {
 fn a_retried_request_is_applied_once() {
     let ws = common::workspace();
     let make = |w: &mut crewline_core::service::W<'_>| {
-        project::create(w, &NewProject { key: "BRD".into(), name: "Brand refresh".into(), colour: None, description: None, status: None })
+        project::create(
+            w,
+            &NewProject {
+                key: "BRD".into(),
+                name: "Brand refresh".into(),
+                colour: None,
+                description: None,
+                status: None,
+            },
+        )
     };
     let a = ws.svc.command_outcome(&ws.owner, Some("op-1"), make).unwrap();
     let b = ws.svc.command_outcome(&ws.owner, Some("op-1"), make).unwrap();
@@ -307,10 +391,17 @@ fn a_retried_request_is_applied_once() {
 #[test]
 fn a_failed_command_leaves_nothing() {
     let ws = common::workspace();
-    let before: i64 = ws.svc.store().read(|c| Ok(c.query_row("SELECT count(*) FROM activity_event", [], |r| r.get(0))?)).unwrap();
+    let before: i64 =
+        ws.svc.store().read(|c| Ok(c.query_row("SELECT count(*) FROM activity_event", [], |r| r.get(0))?)).unwrap();
     let r = ws.svc.command(&ws.owner, Some("op-x"), |w| {
-        project::create(w, &NewProject { key: "WEB".into(), name: "Website".into(), colour: None, description: None, status: None })?;
-        project::create(w, &NewProject { key: "WEB".into(), name: "Duplicate".into(), colour: None, description: None, status: None })
+        project::create(
+            w,
+            &NewProject { key: "WEB".into(), name: "Website".into(), colour: None, description: None, status: None },
+        )?;
+        project::create(
+            w,
+            &NewProject { key: "WEB".into(), name: "Duplicate".into(), colour: None, description: None, status: None },
+        )
     });
     assert!(matches!(r, Err(Error::Conflict(_))));
     let (events, projects, receipts): (i64, i64, i64) = ws

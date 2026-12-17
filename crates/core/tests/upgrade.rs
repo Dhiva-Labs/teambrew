@@ -54,22 +54,28 @@ fn the_previous_builds_database_upgrades_and_leaves_a_snapshot() {
     assert_eq!(snaps[0].info.head_seq, before.last().unwrap().0);
 
     // The log came through untouched, and the data reads at the new schema.
-    store.read(|c| {
-        assert_eq!(migrate::user_version(c)?, migrate::LATEST);
-        assert_eq!(events(c), before);
-        let tasks = query::tasks(c, &query::project(c, "WEB")?.id, true)?;
-        assert!(tasks.iter().all(|t| t.labels == serde_json::json!([])));
-        Ok(())
-    })
-    .unwrap();
+    store
+        .read(|c| {
+            assert_eq!(migrate::user_version(c)?, migrate::LATEST);
+            assert_eq!(events(c), before);
+            let tasks = query::tasks(c, &query::project(c, "WEB")?.id, true)?;
+            assert!(tasks.iter().all(|t| t.labels == serde_json::json!([])));
+            Ok(())
+        })
+        .unwrap();
     // New events go after the old head.
     let svc = Service::new(std::sync::Arc::new(store));
     let owner = svc.store().read(|c| Ok(query::owner(c)?.unwrap().id)).unwrap();
-    let actor = crewline_core::service::Actor { user_id: Some(owner), via: crewline_core::service::Via::App, agent: None };
+    let actor =
+        crewline_core::service::Actor { user_id: Some(owner), via: crewline_core::service::Via::App, agent: None };
     let web = svc.store().read(|c| Ok(query::project(c, "WEB")?.id)).unwrap();
     let out = svc
         .command_outcome(&actor, None, |w| {
-            crewline_core::service::label::create(w, &web, &crewline_core::service::label::NewLabel { name: "Launch".into(), colour: None })
+            crewline_core::service::label::create(
+                w,
+                &web,
+                &crewline_core::service::label::NewLabel { name: "Launch".into(), colour: None },
+            )
         })
         .unwrap();
     assert!(out.events[0] > before.last().unwrap().0);
@@ -124,13 +130,16 @@ fn a_backup_restores_and_says_what_is_lost() {
     // Two more changes after the backup.
     ws.svc
         .command(&ws.owner, None, |w| {
-            crewline_core::service::project::create(w, &crewline_core::service::project::NewProject {
-                key: "LATE".into(),
-                name: "After the backup".into(),
-                colour: None,
-                description: None,
-                status: None,
-            })
+            crewline_core::service::project::create(
+                w,
+                &crewline_core::service::project::NewProject {
+                    key: "LATE".into(),
+                    name: "After the backup".into(),
+                    colour: None,
+                    description: None,
+                    status: None,
+                },
+            )
         })
         .unwrap();
     let path = ws.path();
@@ -142,7 +151,10 @@ fn a_backup_restores_and_says_what_is_lost() {
     restore::commit(&lock, prepared).unwrap();
     let c = db::connect(&path).unwrap();
     assert_eq!(ops::file_info(&c).unwrap().head_seq, head);
-    assert!(!dir.path().join("crewline.db-wal").exists() || fs::metadata(dir.path().join("crewline.db-wal")).unwrap().len() == 0);
+    assert!(
+        !dir.path().join("crewline.db-wal").exists()
+            || fs::metadata(dir.path().join("crewline.db-wal")).unwrap().len() == 0
+    );
 }
 
 #[test]

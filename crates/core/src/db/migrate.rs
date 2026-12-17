@@ -32,9 +32,15 @@ pub enum Plan {
     /// A file with no schema yet.
     Empty,
     UpToDate,
-    Upgrade { from: i64, to: i64 },
+    Upgrade {
+        from: i64,
+        to: i64,
+    },
     /// Written by a newer Crewline; this program must not touch it.
-    Newer { file: i64, program: i64 },
+    Newer {
+        file: i64,
+        program: i64,
+    },
 }
 
 pub fn user_version(conn: &Connection) -> Result<i64> {
@@ -112,14 +118,8 @@ pub fn actual_schema(conn: &Connection) -> Result<Vec<SchemaObject>> {
         "SELECT type, name, tbl_name, sql FROM sqlite_schema
          WHERE name NOT LIKE 'sqlite_stat%' ORDER BY type, name",
     )?;
-    let rows = stmt.query_map([], |r| {
-        Ok(SchemaObject {
-            kind: r.get(0)?,
-            name: r.get(1)?,
-            table: r.get(2)?,
-            sql: r.get(3)?,
-        })
-    })?;
+    let rows = stmt
+        .query_map([], |r| Ok(SchemaObject { kind: r.get(0)?, name: r.get(1)?, table: r.get(2)?, sql: r.get(3)? }))?;
     let mut out = rows.collect::<rusqlite::Result<Vec<_>>>()?;
     out.sort();
     Ok(out)
@@ -150,10 +150,7 @@ pub fn check_schema(conn: &Connection) -> Result<()> {
             problems.push(format!("missing {} {}", w.kind, w.name));
         }
     }
-    Err(Error::Refused(format!(
-        "the database schema does not match schema {version}: {}",
-        problems.join(", ")
-    )))
+    Err(Error::Refused(format!("the database schema does not match schema {version}: {}", problems.join(", "))))
 }
 
 /// The log's append-only triggers exist and still block writes. Checked at
@@ -170,9 +167,7 @@ pub fn check_log_triggers(conn: &Connection) -> Result<()> {
         match sql {
             Some(sql) if sql.contains("RAISE(ABORT") => {}
             _ => {
-                return Err(Error::Refused(format!(
-                    "the activity log's append-only trigger {name} is missing"
-                )));
+                return Err(Error::Refused(format!("the activity log's append-only trigger {name} is missing")));
             }
         }
     }
@@ -194,7 +189,8 @@ mod tests {
     fn no_step_rebuilds_the_log() {
         for s in STEPS.iter().skip(1) {
             let sql = s.sql.to_ascii_lowercase();
-            for bad in ["drop table activity_event", "alter table activity_event rename", "create table activity_event"] {
+            for bad in ["drop table activity_event", "alter table activity_event rename", "create table activity_event"]
+            {
                 assert!(!sql.contains(bad), "step {} must not {bad}", s.name);
             }
         }

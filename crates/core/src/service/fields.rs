@@ -38,13 +38,8 @@ pub const WORKSPACE: &[Col] = &[c("name", Text), c("timezone", Text), c("working
 
 /// The public fields of a person. Role and sign-in are access fields and are
 /// written only through `user_access` events (plan, section 5).
-pub const USER: &[Col] = &[
-    c("name", Text),
-    c("colour", Text),
-    c("timezone", Text),
-    c("email", Text),
-    c("deleted_at", Text),
-];
+pub const USER: &[Col] =
+    &[c("name", Text), c("colour", Text), c("timezone", Text), c("email", Text), c("deleted_at", Text)];
 pub const USER_ACCESS: &[Col] = &[c("role", Text), c("can_sign_in", Bool)];
 
 /// Fields that may never appear in a task or user "updated" event.

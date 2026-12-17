@@ -35,7 +35,14 @@ pub fn workspace() -> Ws {
     let system = Actor { user_id: None, via: Via::App, agent: None };
     let res = svc
         .command(&system, None, |w| {
-            setup(w, &SetupInput { your_name: "Asha Rao".into(), workspace_name: "Northwind Studio".into(), timezone: Some("Europe/London".into()) })
+            setup(
+                w,
+                &SetupInput {
+                    your_name: "Asha Rao".into(),
+                    workspace_name: "Northwind Studio".into(),
+                    timezone: Some("Europe/London".into()),
+                },
+            )
         })
         .unwrap();
     let owner = Actor { user_id: Some(res.owner_id), via: Via::App, agent: None };

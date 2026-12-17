@@ -261,6 +261,7 @@ dependencies = [
  "crewline-core",
  "libc",
  "serde_json",
+ "tempfile",
  "tokio",
 ]
 

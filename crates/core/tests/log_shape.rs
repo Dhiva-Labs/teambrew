@@ -12,7 +12,9 @@ fn seqs(c: &Connection) -> Vec<(i64, String)> {
 
 fn triggers(c: &Connection) -> Vec<(String, String)> {
     let mut s = c
-        .prepare("SELECT name, sql FROM sqlite_schema WHERE type = 'trigger' AND tbl_name = 'activity_event' ORDER BY name")
+        .prepare(
+            "SELECT name, sql FROM sqlite_schema WHERE type = 'trigger' AND tbl_name = 'activity_event' ORDER BY name",
+        )
         .unwrap();
     s.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).unwrap().map(Result::unwrap).collect()
 }

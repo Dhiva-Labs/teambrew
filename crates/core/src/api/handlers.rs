@@ -128,7 +128,8 @@ pub async fn state(State(app): State<Arc<App>>) -> ApiResult {
         v["recovery"] = serde_json::to_value(r).map_err(Error::from)?;
         return Ok(Json(v));
     }
-    let (ws, owner, schema) = read(&app, |c| Ok((query::workspace(c)?, query::owner(c)?, migrate::user_version(c)?))).await?;
+    let (ws, owner, schema) =
+        read(&app, |c| Ok((query::workspace(c)?, query::owner(c)?, migrate::user_version(c)?))).await?;
     let mut v = base;
     v["state"] = json!(if ws.is_some() { "ready" } else { "setup" });
     v["workspace"] = serde_json::to_value(ws).map_err(Error::from)?;
@@ -151,7 +152,10 @@ pub async fn setup(State(app): State<Arc<App>>, headers: HeaderMap, Json(b): Jso
     let res = blocking(move || {
         let actor = Actor { user_id: None, via: Via::App, agent: None };
         svc.command(&actor, op.as_deref(), |w| {
-            setup::setup(w, &SetupInput { your_name: b.your_name, workspace_name: b.workspace_name, timezone: b.timezone })
+            setup::setup(
+                w,
+                &SetupInput { your_name: b.your_name, workspace_name: b.workspace_name, timezone: b.timezone },
+            )
         })
     })
     .await?;
@@ -350,7 +354,9 @@ pub async fn live(State(app): State<Arc<App>>) -> Result<Response, ApiError> {
     let rest = futures_util::stream::unfold(rx, |mut rx| async move {
         loop {
             match rx.recv().await {
-                Ok(seq) => return Some((Ok::<_, Infallible>(SseEvent::default().event("head").data(seq.to_string())), rx)),
+                Ok(seq) => {
+                    return Some((Ok::<_, Infallible>(SseEvent::default().event("head").data(seq.to_string())), rx));
+                }
                 Err(RecvError::Lagged(_)) => continue,
                 Err(RecvError::Closed) => return None,
             }
@@ -384,7 +390,8 @@ pub async fn recovery_restore(State(app): State<Arc<App>>, Json(b): Json<Recover
     .await?;
     match opened {
         upgrade::Opened::Ready { store, .. } => {
-            *app.mode.write().unwrap_or_else(|e| e.into_inner()) = Mode::Normal(Arc::new(Service::new(Arc::new(store))));
+            *app.mode.write().unwrap_or_else(|e| e.into_inner()) =
+                Mode::Normal(Arc::new(Service::new(Arc::new(store))));
             Ok(Json(json!({ "ok": true })))
         }
         upgrade::Opened::Newer { .. } => Err(ApiError(Error::Refused("The restored file is still too new.".into()))),

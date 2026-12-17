@@ -104,7 +104,9 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
     match cli.cmd {
         Cmd::Serve { desktop: is_desktop, dir, port, network_fs } => {
             if !is_desktop {
-                anyhow::bail!("this pre-release runs only as `crewline serve --desktop`; the team server comes with M1");
+                anyhow::bail!(
+                    "this pre-release runs only as `crewline serve --desktop`; the team server comes with M1"
+                );
             }
             let data_dir = dir.resolve()?;
             let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build()?;

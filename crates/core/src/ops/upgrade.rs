@@ -14,10 +14,17 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 const KEEP_UPGRADE_SNAPSHOTS: usize = 3;
 
 pub enum Opened {
-    Ready { store: Store, upgraded: Option<(i64, i64)> },
+    Ready {
+        store: Store,
+        upgraded: Option<(i64, i64)>,
+    },
     /// The file is from a newer Crewline. Nothing was changed; the offer is
     /// to restore one of these (newest first).
-    Newer { file: i64, program: i64, offers: Vec<Snapshot> },
+    Newer {
+        file: i64,
+        program: i64,
+        offers: Vec<Snapshot>,
+    },
 }
 
 /// Opens (creating if needed) the desktop workspace under `lock`.
@@ -30,10 +37,8 @@ pub fn open_desktop(lock: &DataLock) -> Result<Opened> {
     match migrate::plan(&conn)? {
         migrate::Plan::Newer { file, program } => {
             drop(conn);
-            let offers = list_snapshots(dir)
-                .into_iter()
-                .filter(|s| s.info.schema <= program && s.info.schema >= 1)
-                .collect();
+            let offers =
+                list_snapshots(dir).into_iter().filter(|s| s.info.schema <= program && s.info.schema >= 1).collect();
             return Ok(Opened::Newer { file, program, offers });
         }
         migrate::Plan::Empty => {
@@ -58,14 +63,14 @@ pub fn snapshot_before_upgrade(dir: &Path, conn: &rusqlite::Connection, from: i6
     let size = std::fs::metadata(db_path(dir)).map(|m| m.len()).unwrap_or(0)
         + std::fs::metadata(dir.join(format!("{}-wal", db::DB_FILE))).map(|m| m.len()).unwrap_or(0);
     let need = size * 2 + 64 * 1024 * 1024;
-    if let Some(free) = free_bytes(dir) {
-        if free < need {
-            return Err(Error::Refused(format!(
-                "Not enough free space to upgrade safely: {} MB free, {} MB needed for the snapshot.",
-                free / 1_048_576,
-                need / 1_048_576
-            )));
-        }
+    if let Some(free) = free_bytes(dir)
+        && free < need
+    {
+        return Err(Error::Refused(format!(
+            "Not enough free space to upgrade safely: {} MB free, {} MB needed for the snapshot.",
+            free / 1_048_576,
+            need / 1_048_576
+        )));
     }
     let snapdir = dir.join("snapshots");
     std::fs::create_dir_all(&snapdir)?;

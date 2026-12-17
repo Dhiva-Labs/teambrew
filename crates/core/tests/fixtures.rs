@@ -22,24 +22,69 @@ fn write_fixture_for_this_build() {
     let s = &ws.svc;
     let o = &ws.owner;
     let web = s
-        .command(o, None, |w| project::create(w, &NewProject { key: "WEB".into(), name: "Website relaunch".into(), colour: Some("#3A63C9".into()), description: None, status: None }))
+        .command(o, None, |w| {
+            project::create(
+                w,
+                &NewProject {
+                    key: "WEB".into(),
+                    name: "Website relaunch".into(),
+                    colour: Some("#3A63C9".into()),
+                    description: None,
+                    status: None,
+                },
+            )
+        })
         .unwrap();
     let ops = s
-        .command(o, None, |w| project::create(w, &NewProject { key: "OPS".into(), name: "Office move".into(), colour: Some("#23756B".into()), description: None, status: None }))
+        .command(o, None, |w| {
+            project::create(
+                w,
+                &NewProject {
+                    key: "OPS".into(),
+                    name: "Office move".into(),
+                    colour: Some("#23756B".into()),
+                    description: None,
+                    status: None,
+                },
+            )
+        })
         .unwrap();
     let audit = s
-        .command(o, None, |w| task::create(w, &web, &NewTask { title: "Content audit".into(), rest: obj(json!({"planned_start": "2026-12-07", "planned_end": "2026-12-11"})) }))
+        .command(o, None, |w| {
+            task::create(
+                w,
+                &web,
+                &NewTask {
+                    title: "Content audit".into(),
+                    rest: obj(json!({"planned_start": "2026-12-07", "planned_end": "2026-12-11"})),
+                },
+            )
+        })
         .unwrap();
-    s.command(o, None, |w| task::create(w, &web, &NewTask { title: "List every page".into(), rest: obj(json!({"parent_id": audit})) })).unwrap();
-    s.command(o, None, |w| task::update(w, &audit, &obj(json!({"status": "done", "completed_at": "2026-12-11"})))).unwrap();
+    s.command(o, None, |w| {
+        task::create(w, &web, &NewTask { title: "List every page".into(), rest: obj(json!({"parent_id": audit})) })
+    })
+    .unwrap();
+    s.command(o, None, |w| task::update(w, &audit, &obj(json!({"status": "done", "completed_at": "2026-12-11"}))))
+        .unwrap();
     let wire = s
         .command(o, None, |w| task::create(w, &web, &NewTask { title: "Wireframes".into(), rest: obj(json!({"planned_start": "2026-12-14", "planned_end": "2026-12-23", "progress": 60, "status": "in_progress"})) }))
         .unwrap();
     s.command(o, None, |w| task::update(w, &wire, &obj(json!({"planned_end": "2026-12-21"})))).unwrap();
     s.command(o, None, |w| task::create(w, &web, &NewTask { title: "Launch".into(), rest: obj(json!({"milestone": true, "planned_start": "2027-01-29", "planned_end": "2027-01-29", "deadline": "2027-01-29"})) })).unwrap();
-    let lease = s.command(o, None, |w| task::create(w, &web, &NewTask { title: "Sign the lease".into(), rest: obj(json!({"deadline": "2026-12-15"})) })).unwrap();
+    let lease = s
+        .command(o, None, |w| {
+            task::create(
+                w,
+                &web,
+                &NewTask { title: "Sign the lease".into(), rest: obj(json!({"deadline": "2026-12-15"})) },
+            )
+        })
+        .unwrap();
     s.command(o, None, |w| task::move_to_project(w, &lease, &ops)).unwrap();
-    let dup = s.command(o, None, |w| task::create(w, &ops, &NewTask { title: "Duplicate entry".into(), rest: Map::new() })).unwrap();
+    let dup = s
+        .command(o, None, |w| task::create(w, &ops, &NewTask { title: "Duplicate entry".into(), rest: Map::new() }))
+        .unwrap();
     s.command(o, None, |w| task::delete(w, &dup)).unwrap();
 
     let out = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))

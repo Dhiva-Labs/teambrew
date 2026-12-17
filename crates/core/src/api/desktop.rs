@@ -73,7 +73,10 @@ pub async fn run(opts: Options) -> Result<()> {
         }
         upgrade::Opened::Newer { file, program, offers } => {
             eprintln!("crewline: the workspace is from a newer Crewline (schema {file}); serving the restore offer");
-            (Mode::Recovery(Recovery { reason: "newer_schema", file_schema: file, program_schema: program, offers }), "recovery")
+            (
+                Mode::Recovery(Recovery { reason: "newer_schema", file_schema: file, program_schema: program, offers }),
+                "recovery",
+            )
         }
     };
 

@@ -30,10 +30,7 @@ pub fn connect(path: &Path) -> Result<Connection> {
 
 /// Opens a file from outside read-only, with nothing in its schema trusted.
 pub fn connect_untrusted(path: &Path) -> Result<Connection> {
-    let conn = Connection::open_with_flags(
-        path,
-        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
-    )?;
+    let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX)?;
     conn.pragma_update(None, "trusted_schema", "OFF")?;
     Ok(conn)
 }

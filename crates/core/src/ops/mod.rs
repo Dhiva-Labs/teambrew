@@ -29,9 +29,7 @@ impl DataLock {
         let file = OpenOptions::new().create(true).truncate(false).read(true).write(true).open(&path)?;
         let rc = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
         if rc != 0 {
-            return Err(Error::Refused(
-                "Crewline is already running with this data folder. Close it first.".into(),
-            ));
+            return Err(Error::Refused("Crewline is already running with this data folder. Close it first.".into()));
         }
         Ok(DataLock { _file: file, dir: dir.to_path_buf() })
     }
@@ -94,13 +92,7 @@ pub fn file_info(conn: &rusqlite::Connection) -> Result<FileInfo> {
     let (head_seq, events): (i64, i64) = conn
         .query_row("SELECT coalesce(max(seq), 0), count(*) FROM activity_event", [], |r| Ok((r.get(0)?, r.get(1)?)))
         .unwrap_or((0, 0));
-    Ok(FileInfo {
-        schema,
-        mode: inst.as_ref().map(|i| i.0.clone()),
-        instance_id: inst.map(|i| i.1),
-        head_seq,
-        events,
-    })
+    Ok(FileInfo { schema, mode: inst.as_ref().map(|i| i.0.clone()), instance_id: inst.map(|i| i.1), head_seq, events })
 }
 
 /// A snapshot kept in `snapshots/`: before an upgrade or before a restore.

@@ -65,11 +65,7 @@ fn check_text(v: &str, what: &str, max: usize, required: bool) -> Result<()> {
 fn key_taken(w: &W<'_>, key: &str, except: Option<&str>) -> Result<bool> {
     let other: Option<String> = w
         .tx
-        .query_row(
-            "SELECT id FROM project WHERE workspace_id = ?1 AND key = ?2",
-            [&w.workspace_id, key],
-            |r| r.get(0),
-        )
+        .query_row("SELECT id FROM project WHERE workspace_id = ?1 AND key = ?2", [&w.workspace_id, key], |r| r.get(0))
         .optional()?;
     Ok(matches!(other, Some(id) if Some(id.as_str()) != except))
 }
@@ -90,13 +86,8 @@ pub fn create(w: &mut W<'_>, input: &NewProject) -> Result<String> {
     }
     let description = input.description.clone().unwrap_or_default();
     check_text(&description, "Description", 20_000, false)?;
-    let last: Option<String> = w
-        .tx
-        .query_row(
-            "SELECT max(sort_key) FROM project WHERE workspace_id = ?1",
-            [&w.workspace_id],
-            |r| r.get(0),
-        )?;
+    let last: Option<String> =
+        w.tx.query_row("SELECT max(sort_key) FROM project WHERE workspace_id = ?1", [&w.workspace_id], |r| r.get(0))?;
     let id = clock::new_id();
     let row: Map<String, Value> = json!({
         "key": key,
@@ -178,10 +169,9 @@ pub fn update(w: &mut W<'_>, id: &str, patch: &Map<String, Value>) -> Result<()>
             }
             "lead_id" => {
                 if let Some(uid) = v.as_str() {
-                    let found: Option<String> = w
-                        .tx
-                        .query_row("SELECT id FROM user WHERE id = ?1 AND deleted_at IS NULL", [uid], |r| r.get(0))
-                        .optional()?;
+                    let found: Option<String> =
+                        w.tx.query_row("SELECT id FROM user WHERE id = ?1 AND deleted_at IS NULL", [uid], |r| r.get(0))
+                            .optional()?;
                     if found.is_none() {
                         return Err(invalid("the lead must be a person in this workspace"));
                     }
@@ -222,9 +212,7 @@ pub(crate) fn statuses(project: &Map<String, Value>) -> Vec<(String, String)> {
         .as_array()
         .map(|a| {
             a.iter()
-                .filter_map(|s| {
-                    Some((s.get("id")?.as_str()?.to_string(), s.get("category")?.as_str()?.to_string()))
-                })
+                .filter_map(|s| Some((s.get("id")?.as_str()?.to_string(), s.get("category")?.as_str()?.to_string())))
                 .collect()
         })
         .unwrap_or_default()

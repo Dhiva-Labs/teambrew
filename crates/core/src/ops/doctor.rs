@@ -101,7 +101,11 @@ pub fn run(dir: &Path) -> Vec<Check> {
                             info.schema,
                             migrate::LATEST
                         ),
-                        Level::Warn => format!("schema {}; the app upgrades it to {} on its next start", info.schema, migrate::LATEST),
+                        Level::Warn => format!(
+                            "schema {}; the app upgrades it to {} on its next start",
+                            info.schema,
+                            migrate::LATEST
+                        ),
                         Level::Ok => format!("schema {}", info.schema),
                     };
                     out.push(check("schema version", schema_level, detail));
@@ -112,7 +116,11 @@ pub fn run(dir: &Path) -> Vec<Check> {
                         }
                     }
                     match migrate::check_log_triggers(&conn) {
-                        Ok(()) => out.push(check("activity log", Level::Ok, format!("append-only; {} events, head seq {}", info.events, info.head_seq))),
+                        Ok(()) => out.push(check(
+                            "activity log",
+                            Level::Ok,
+                            format!("append-only; {} events, head seq {}", info.events, info.head_seq),
+                        )),
                         Err(e) => out.push(check("activity log", Level::Fail, e.to_string())),
                     }
                     out.push(match info.mode.as_deref() {

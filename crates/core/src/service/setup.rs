@@ -55,10 +55,8 @@ pub fn setup(w: &mut W<'_>, input: &SetupInput) -> Result<SetupResult> {
     // The person setting up is the actor of their own creation.
     w.actor_id = Some(owner_id.clone());
 
-    let ws: Map<String, Value> = json!({ "name": ws_name, "timezone": tz, "working_days": "1,2,3,4,5" })
-        .as_object()
-        .cloned()
-        .expect("object");
+    let ws: Map<String, Value> =
+        json!({ "name": ws_name, "timezone": tz, "working_days": "1,2,3,4,5" }).as_object().cloned().expect("object");
     fields::insert(
         w.tx,
         "workspace",
@@ -72,10 +70,8 @@ pub fn setup(w: &mut W<'_>, input: &SetupInput) -> Result<SetupResult> {
     )?;
     w.event("workspace", &workspace_id, None, "created", &fields::created(fields::WORKSPACE, &ws))?;
 
-    let user: Map<String, Value> = json!({ "name": name, "colour": PERSON_COLOURS[0], "timezone": tz })
-        .as_object()
-        .cloned()
-        .expect("object");
+    let user: Map<String, Value> =
+        json!({ "name": name, "colour": PERSON_COLOURS[0], "timezone": tz }).as_object().cloned().expect("object");
     let access: Map<String, Value> =
         json!({ "role": "owner", "can_sign_in": false }).as_object().cloned().expect("object");
     let mut row = user.clone();

@@ -2,6 +2,7 @@
 //! upgrades, backups, and the HTTP API the desktop window and (from M1)
 //! browsers use.
 
+pub mod api;
 pub mod clock;
 pub mod config;
 pub mod db;
@@ -9,6 +10,5 @@ pub mod error;
 pub mod health;
 pub mod ops;
 pub mod service;
-pub mod api;
 
 pub use error::{Error, Result};

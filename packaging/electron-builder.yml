@@ -1,0 +1,43 @@
+# The Linux desktop .deb (plan, section 14: packaging/). Run from desktop/:
+#   npm run dist        (after scripts/build-static.sh)
+appId: com.dhivalabs.crewline
+productName: Crewline
+artifactName: crewline-desktop_${version}-m0-dev_${arch}.${ext}
+directories:
+  output: dist
+files:
+  - src/**/*
+  - package.json
+extraResources:
+  # The static crewline binary, copied here by scripts/build-static.sh.
+  - from: resources/crewline
+    to: crewline
+electronFuses:
+  runAsNode: false
+  enableNodeOptionsEnvironmentVariable: false
+  enableNodeCliInspectArguments: false
+  enableCookieEncryption: true
+  enableEmbeddedAsarIntegrityValidation: true
+  onlyLoadAppFromAsar: true
+  grantFileProtocolExtraPrivileges: false
+linux:
+  syncDesktopName: true
+  target: [deb]
+  category: Office
+  icon: ../packaging/icons
+  executableName: crewline-desktop
+  synopsis: A team project planner. Pre-release (M0) build.
+  description: >-
+    Crewline plans projects with dates, subtasks and labels, and logs every
+    change. This pre-release keeps the workspace on this computer.
+  desktop:
+    entry:
+      Name: Crewline
+      GenericName: Project planner
+      StartupWMClass: crewline-desktop
+      Categories: Office;ProjectManagement;
+      Keywords: plan;project;tasks;timeline;gantt;
+deb:
+  priority: optional
+  afterInstall: ../packaging/deb/after-install.tpl
+  afterRemove: ../packaging/deb/after-remove.tpl

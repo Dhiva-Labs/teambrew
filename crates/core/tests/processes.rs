@@ -37,15 +37,11 @@ fn child_writer() {
     let Some((mode, db_path, tag, count, out)) = child_env() else { return };
     let store = common::open_store(Path::new(&db_path));
     let svc = Service::new(Arc::new(store));
-    let owner: String = svc
-        .store()
-        .read(|c| Ok(c.query_row("SELECT id FROM user WHERE role = 'owner'", [], |r| r.get(0))?))
-        .unwrap();
+    let owner: String =
+        svc.store().read(|c| Ok(c.query_row("SELECT id FROM user WHERE role = 'owner'", [], |r| r.get(0))?)).unwrap();
     let actor = Actor { user_id: Some(owner), via: Via::Cli, agent: None };
-    let project_id: String = svc
-        .store()
-        .read(|c| Ok(c.query_row("SELECT id FROM project WHERE key = 'WEB'", [], |r| r.get(0))?))
-        .unwrap();
+    let project_id: String =
+        svc.store().read(|c| Ok(c.query_row("SELECT id FROM project WHERE key = 'WEB'", [], |r| r.get(0))?)).unwrap();
     // Start together: wait for the parent's go file.
     let go = Path::new(&db_path).with_file_name("go");
     while !go.exists() {
@@ -63,7 +59,11 @@ fn child_writer() {
                 // Taken while this process holds SQLite's write lock.
                 t_in = common::mono_ns();
                 let id = task::create(w, &project_id, &NewTask { title: format!("{tag} {i}"), rest: Map::new() })?;
-                task::update(w, &id, json!({"progress": (i % 99) as i64 + 1, "description": "x".repeat(i % 50)}).as_object().unwrap())?;
+                task::update(
+                    w,
+                    &id,
+                    json!({"progress": (i % 99) as i64 + 1, "description": "x".repeat(i % 50)}).as_object().unwrap(),
+                )?;
                 Ok(id)
             })
             .unwrap();
@@ -94,7 +94,16 @@ fn with_project() -> common::Ws {
     let ws = common::workspace();
     ws.svc
         .command(&ws.owner, None, |w| {
-            project::create(w, &NewProject { key: "WEB".into(), name: "Website".into(), colour: None, description: None, status: None })
+            project::create(
+                w,
+                &NewProject {
+                    key: "WEB".into(),
+                    name: "Website".into(),
+                    colour: None,
+                    description: None,
+                    status: None,
+                },
+            )
         })
         .unwrap();
     ws
@@ -136,7 +145,9 @@ fn two_processes_writing_interleaved_get_seq_in_commit_order() {
     // The log has no gaps and every event is accounted for.
     let c = db::connect(&db).unwrap();
     let (min, max, n): (i64, i64, i64) = c
-        .query_row("SELECT min(seq), max(seq), count(*) FROM activity_event", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+        .query_row("SELECT min(seq), max(seq), count(*) FROM activity_event", [], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+        })
         .unwrap();
     assert_eq!(max - min + 1, n);
     println!("{} events from two processes, {switches} switches between them, seq in commit order", rows.len());

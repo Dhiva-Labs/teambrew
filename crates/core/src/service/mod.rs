@@ -62,11 +62,37 @@ pub const SERVER_ADMIN: &str = "server-admin";
 /// Every entity type an event may name. Credential and access events use
 /// only the second group, and are never mixed into task or user updates.
 pub const ENTITY_TYPES: &[&str] = &[
-    "workspace", "user", "project", "task", "label", "membership", "dependency", "comment", "baseline", "holiday",
-    "credential", "session", "api_token", "invite", "reset_link", "feed_token", "device", "two_factor", "user_access",
+    "workspace",
+    "user",
+    "project",
+    "task",
+    "label",
+    "membership",
+    "dependency",
+    "comment",
+    "baseline",
+    "holiday",
+    "credential",
+    "session",
+    "api_token",
+    "invite",
+    "reset_link",
+    "feed_token",
+    "device",
+    "two_factor",
+    "user_access",
 ];
 pub const ACTIONS: &[&str] = &[
-    "created", "updated", "moved", "left_project", "assigned", "commented", "deleted", "restored", "reverted", "imported",
+    "created",
+    "updated",
+    "moved",
+    "left_project",
+    "assigned",
+    "commented",
+    "deleted",
+    "restored",
+    "reverted",
+    "imported",
 ];
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -103,10 +129,11 @@ impl W<'_> {
     ) -> Result<i64> {
         assert!(ENTITY_TYPES.contains(&entity_type), "unknown entity type {entity_type}");
         assert!(ACTIONS.contains(&action), "unknown action {action}");
-        if matches!(entity_type, "task" | "user") && action == "updated" {
-            if let Some(c) = changes.iter().find(|c| fields::ACCESS_FIELDS.contains(&c.field.as_str())) {
-                panic!("{entity_type} updated events never carry the access field {}", c.field);
-            }
+        if matches!(entity_type, "task" | "user")
+            && action == "updated"
+            && let Some(c) = changes.iter().find(|c| fields::ACCESS_FIELDS.contains(&c.field.as_str()))
+        {
+            panic!("{entity_type} updated events never carry the access field {}", c.field);
         }
         if matches!(entity_type, "project" | "task" | "label") && project_id.is_none() {
             panic!("{entity_type} events always carry project_id");
@@ -176,10 +203,12 @@ impl Service {
         T: Serialize + DeserializeOwned,
         F: FnOnce(&mut W<'_>) -> Result<T>,
     {
-        if let Some(op) = client_op_id {
-            if op.is_empty() || op.len() > 80 || !op.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
-                return Err(Error::Invalid("client_op_id must be 1 to 80 letters, digits, - or _".into()));
-            }
+        if let Some(op) = client_op_id
+            && (op.is_empty()
+                || op.len() > 80
+                || !op.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'))
+        {
+            return Err(Error::Invalid("client_op_id must be 1 to 80 letters, digits, - or _".into()));
         }
         self.store.write(|tx| {
             if let Some(op) = client_op_id {
@@ -223,8 +252,8 @@ impl Service {
 
     /// Drops op receipts older than 30 days (plan, section 4).
     pub fn prune_receipts(&self) -> Result<usize> {
-        let cutoff = (chrono::Utc::now() - chrono::Duration::days(30))
-            .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+        let cutoff =
+            (chrono::Utc::now() - chrono::Duration::days(30)).to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
         self.store.write(|tx| Ok(tx.execute("DELETE FROM op_receipt WHERE created_at < ?1", [cutoff])?))
     }
 }

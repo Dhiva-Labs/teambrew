@@ -104,7 +104,8 @@ fn set_field(w: &W<'_>, row: &mut Map<String, Value>, statuses: &[(String, Strin
         "parent_id" => match v {
             Value::Null => Value::Null,
             Value::String(pid) => {
-                let parent = fields::read(w.tx, "task", fields::TASK, pid)?.ok_or_else(|| invalid("no such parent task"))?;
+                let parent =
+                    fields::read(w.tx, "task", fields::TASK, pid)?.ok_or_else(|| invalid("no such parent task"))?;
                 if parent["project_id"] != row["project_id"] {
                     return Err(invalid("A subtask must be in the same project as its parent"));
                 }
@@ -137,20 +138,16 @@ fn check_no_cycle(w: &W<'_>, id: &str, parent: &Value) -> Result<()> {
         if steps > 1000 {
             return Err(invalid("subtasks are nested too deeply"));
         }
-        cur = w
-            .tx
-            .query_row("SELECT parent_id FROM task WHERE id = ?1", [&p], |r| r.get(0))
-            .optional()?
-            .flatten();
+        cur = w.tx.query_row("SELECT parent_id FROM task WHERE id = ?1", [&p], |r| r.get(0)).optional()?.flatten();
     }
     Ok(())
 }
 
 fn check_dates(row: &Map<String, Value>) -> Result<()> {
-    if let (Some(s), Some(e)) = (row["planned_start"].as_str(), row["planned_end"].as_str()) {
-        if e < s {
-            return Err(invalid("The planned end is before the planned start"));
-        }
+    if let (Some(s), Some(e)) = (row["planned_start"].as_str(), row["planned_end"].as_str())
+        && e < s
+    {
+        return Err(invalid("The planned end is before the planned start"));
     }
     Ok(())
 }
@@ -317,10 +314,10 @@ pub fn restore(w: &mut W<'_>, id: &str) -> Result<()> {
     let Some(when) = root["deleted_at"].as_str().map(str::to_string) else {
         return Ok(());
     };
-    if let Some(p) = root["parent_id"].as_str() {
-        if !load(w, p)?["deleted_at"].is_null() {
-            return Err(Error::Refused("Restore its parent task first".into()));
-        }
+    if let Some(p) = root["parent_id"].as_str()
+        && !load(w, p)?["deleted_at"].is_null()
+    {
+        return Err(Error::Refused("Restore its parent task first".into()));
     }
     for tid in with_descendants(w, id)? {
         let old = load(w, &tid)?;

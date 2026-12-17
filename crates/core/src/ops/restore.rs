@@ -112,7 +112,9 @@ pub fn prepare(dir: &Path, source: Source) -> Result<Prepared> {
             snapshot.as_ref().map(|s| s.taken_at.clone()).unwrap_or_else(|| {
                 fs::metadata(&path)
                     .and_then(|m| m.modified())
-                    .map(|t| chrono::DateTime::<chrono::Utc>::from(t).to_rfc3339_opts(chrono::SecondsFormat::Millis, true))
+                    .map(|t| {
+                        chrono::DateTime::<chrono::Utc>::from(t).to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+                    })
                     .unwrap_or_default()
             })
         } else {
@@ -132,7 +134,15 @@ pub fn prepare(dir: &Path, source: Source) -> Result<Prepared> {
         } else {
             (None, None)
         };
-        Ok(Prepared { scratch: scratch.clone(), candidate: candidate.clone(), source: path.clone(), taken_at, info, current, events_lost })
+        Ok(Prepared {
+            scratch: scratch.clone(),
+            candidate: candidate.clone(),
+            source: path.clone(),
+            taken_at,
+            info,
+            current,
+            events_lost,
+        })
     })();
     if result.is_err() {
         let _ = fs::remove_dir_all(&scratch);
@@ -177,7 +187,8 @@ pub fn commit(lock: &DataLock, prepared: Prepared) -> Result<RestoreReport> {
     }
     fs::rename(&staged, &current)?;
     super::fsync_dir(dir);
-    let report = RestoreReport { restored_from: prepared.source.clone(), previous_kept_as: kept, schema: prepared.info.schema };
+    let report =
+        RestoreReport { restored_from: prepared.source.clone(), previous_kept_as: kept, schema: prepared.info.schema };
     prepared.discard();
     Ok(report)
 }

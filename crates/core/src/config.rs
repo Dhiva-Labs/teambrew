@@ -15,9 +15,9 @@ pub fn default_data_dir() -> Result<PathBuf> {
             return Ok(p.join("crewline"));
         }
     }
-    let home = std::env::var_os("HOME").filter(|v| !v.is_empty()).ok_or_else(|| {
-        Error::Refused("HOME is not set; pass --data-dir".into())
-    })?;
+    let home = std::env::var_os("HOME")
+        .filter(|v| !v.is_empty())
+        .ok_or_else(|| Error::Refused("HOME is not set; pass --data-dir".into()))?;
     Ok(PathBuf::from(home).join(".local/share/crewline"))
 }
 
@@ -86,9 +86,29 @@ fn unescape(s: &str) -> String {
 /// Network filesystems, where SQLite's WAL mode does not work.
 pub fn is_network_fs(fstype: &str) -> bool {
     const NET: &[&str] = &[
-        "nfs", "nfs4", "cifs", "smb3", "smbfs", "9p", "afs", "ceph", "glusterfs", "lustre", "gpfs", "ncpfs", "coda",
-        "davfs", "fuse.sshfs", "fuse.rclone", "fuse.s3fs", "fuse.gcsfuse", "fuse.davfs2", "fuse.glusterfs",
-        "fuse.cephfs", "fuse.smbnetfs", "fuse.gvfsd-fuse",
+        "nfs",
+        "nfs4",
+        "cifs",
+        "smb3",
+        "smbfs",
+        "9p",
+        "afs",
+        "ceph",
+        "glusterfs",
+        "lustre",
+        "gpfs",
+        "ncpfs",
+        "coda",
+        "davfs",
+        "fuse.sshfs",
+        "fuse.rclone",
+        "fuse.s3fs",
+        "fuse.gcsfuse",
+        "fuse.davfs2",
+        "fuse.glusterfs",
+        "fuse.cephfs",
+        "fuse.smbnetfs",
+        "fuse.gvfsd-fuse",
     ];
     NET.contains(&fstype)
 }
@@ -127,11 +147,7 @@ pub struct Storage {
 impl Storage {
     pub fn inspect(dir: &Path) -> Storage {
         let fs_type = fs_type(dir);
-        Storage {
-            network: fs_type.as_deref().is_some_and(is_network_fs),
-            fs_type,
-            sync_tool: sync_folder(dir),
-        }
+        Storage { network: fs_type.as_deref().is_some_and(is_network_fs), fs_type, sync_tool: sync_folder(dir) }
     }
 
     pub fn refuse_network(&self, dir: &Path, override_ok: bool) -> Result<()> {

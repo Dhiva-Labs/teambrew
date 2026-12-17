@@ -55,10 +55,8 @@ pub async fn check(State(app): State<Arc<App>>, req: Request<Body>, next: Next) 
         app.note_refused("cross-site", &method, &path);
         return refuse(StatusCode::FORBIDDEN, "Cross-site request.");
     }
-    let has_secret = headers
-        .get(SECRET_HEADER)
-        .map(|v| bool::from(v.as_bytes().ct_eq(app.secret.as_bytes())))
-        .unwrap_or(false);
+    let has_secret =
+        headers.get(SECRET_HEADER).map(|v| bool::from(v.as_bytes().ct_eq(app.secret.as_bytes()))).unwrap_or(false);
     if !is_open(&method, &path) && !has_secret {
         app.note_refused("no-secret", &method, &path);
         return refuse(
