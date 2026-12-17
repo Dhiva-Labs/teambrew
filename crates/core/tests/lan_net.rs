@@ -130,7 +130,7 @@ fn another_network_shares_nothing() {
     let s = snapshot();
     // Same gateway address, another router (a café that also uses .0.1).
     let cafe = ApprovedNetwork { gateway_mac: "02:99:99:99:99:99".into(), ..home() };
-    assert!(s.approved(&[cafe.clone()]).is_none());
+    assert!(s.approved(std::slice::from_ref(&cafe)).is_none());
     assert!(s.shareable(&[cafe], &ShareOptions::default()).is_empty());
     assert!(s.shareable(&[], &ShareOptions::default()).is_empty());
     let out = s.left_out(&[], &ShareOptions::default());
