@@ -125,7 +125,8 @@ export function DoneReportBody() {
   const [kind, setKind] = useState<PeriodKind>('this_week');
   const [custom, setCustom] = useState(() => range('this_month'));
   const [by, setBy] = useState<'project' | 'person'>('project');
-  const period = kind === 'custom' ? custom : range(kind);
+  // "Today" is the viewer's day, so Overdue and Due soon match their calendar.
+  const period = { ...(kind === 'custom' ? custom : range(kind)), today: isoDay(new Date()) };
   const valid = Boolean(period.from && period.to && period.from <= period.to);
   const { data, error } = useFetch<DoneReportData>(valid ? `/api/calendar/report${qs(period)}` : null);
   useEffect(() => {
