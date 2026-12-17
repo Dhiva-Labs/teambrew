@@ -27,6 +27,15 @@ tempfile = "=3.27.0"
 thiserror = "=2.0.21"
 tokio = { version = "=1.54.2", features = ["rt-multi-thread", "macros", "net", "io-util", "signal", "sync", "time"] }
 uuid = { version = "=1.29.3", features = ["v7"] }
+# LAN sharing engine (L1): built-in TLS, the instance key, discovery, QR.
+data-encoding = "=2.11.1"
+mdns-sd = { version = "=0.22.0", default-features = false, features = ["logging"] }
+qrcodegen = "=1.8.0"
+rcgen = { version = "=0.14.10", default-features = false, features = ["crypto", "pem", "ring"] }
+ring = "=0.17.14"
+rustls = { version = "=0.23.49", default-features = false, features = ["ring", "std", "tls12", "logging"] }
+rustls-webpki = { version = "=0.103.17", default-features = false, features = ["std", "ring"] }
+tokio-rustls = { version = "=0.26.6", default-features = false, features = ["ring", "tls12", "logging"] }
 
 [profile.release]
 opt-level = 3

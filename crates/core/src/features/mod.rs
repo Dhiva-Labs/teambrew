@@ -4,6 +4,9 @@
 
 pub mod ai;
 pub mod calendar;
+/// The local-network sharing engine (L1). Its routes join the LAN listener
+/// in wave 2, not `routes()` below.
+pub mod lan;
 pub mod moves;
 pub mod schedule;
 pub mod server;
