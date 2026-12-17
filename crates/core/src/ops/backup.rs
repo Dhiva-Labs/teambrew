@@ -1,0 +1,150 @@
+//! `crewline backup`: one archive with a consistent, checked database copy
+//! and a manifest (plan, 9.6). A desktop workspace kept on this computer has
+//! no config or secrets file yet; those join the archive when they exist.
+
+use std::fs::{self, File};
+use std::io::Read;
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+use super::{FileInfo, db_path, file_info, prune, vacuum_into};
+use crate::clock;
+use crate::db;
+use crate::error::{Error, Result};
+
+pub const KEEP_BACKUPS: usize = 14;
+pub const MANIFEST: &str = "manifest.json";
+pub const ARCHIVE_DB: &str = "crewline.db";
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Manifest {
+    pub format: u32,
+    pub created_at: String,
+    pub crewline_version: String,
+    pub file: FileInfo,
+}
+
+#[derive(Debug, Serialize)]
+pub struct BackupReport {
+    pub path: PathBuf,
+    pub manifest: Manifest,
+    pub bytes: u64,
+}
+
+/// Writes a backup archive to `out`, or to `backups/` (keeping the last 14).
+pub fn backup(dir: &Path, out: Option<&Path>) -> Result<BackupReport> {
+    let src = db_path(dir);
+    if !src.exists() {
+        return Err(Error::NotFound("workspace file"));
+    }
+    let conn = db::connect(&src)?;
+    let info = file_info(&conn)?;
+    if info.schema > db::migrate::LATEST {
+        return Err(db::migrate::newer(info.schema));
+    }
+    let stamp = clock::stamp();
+    let folder = match out {
+        Some(p) => p.parent().map(Path::to_path_buf).unwrap_or_else(|| PathBuf::from(".")),
+        None => dir.join("backups"),
+    };
+    fs::create_dir_all(&folder)?;
+    let copy = folder.join(format!(".crewline-backup-{stamp}.db.tmp"));
+    vacuum_into(&conn, &copy)?;
+    drop(conn);
+
+    let manifest = Manifest {
+        format: 1,
+        created_at: clock::now(),
+        crewline_version: super::upgrade::VERSION.to_string(),
+        file: info,
+    };
+    let dest = match out {
+        Some(p) => p.to_path_buf(),
+        None => folder.join(format!("crewline-backup-{stamp}.tar")),
+    };
+    let tmp = dest.with_extension("tar.tmp");
+    {
+        let f = File::create(&tmp)?;
+        crate::config::tighten_file(&tmp)?;
+        let mut tar = tar::Builder::new(f);
+        let body = serde_json::to_vec_pretty(&manifest)?;
+        let mut h = tar::Header::new_gnu();
+        h.set_size(body.len() as u64);
+        h.set_mode(0o600);
+        h.set_mtime(chrono::Utc::now().timestamp().max(0) as u64);
+        h.set_cksum();
+        tar.append_data(&mut h, MANIFEST, body.as_slice())?;
+        let mut dbf = File::open(&copy)?;
+        let mut h = tar::Header::new_gnu();
+        h.set_size(dbf.metadata()?.len());
+        h.set_mode(0o600);
+        h.set_mtime(chrono::Utc::now().timestamp().max(0) as u64);
+        h.set_cksum();
+        tar.append_data(&mut h, ARCHIVE_DB, &mut dbf)?;
+        let f = tar.into_inner()?;
+        f.sync_all()?;
+    }
+    fs::remove_file(&copy)?;
+    fs::rename(&tmp, &dest)?;
+    super::fsync_dir(&folder);
+    if out.is_none() {
+        prune(&folder, "crewline-backup-", KEEP_BACKUPS)?;
+    }
+    let bytes = fs::metadata(&dest)?.len();
+    Ok(BackupReport { path: dest, manifest, bytes })
+}
+
+/// Reads a backup archive's manifest and extracts its database to `dest`.
+/// Only the two expected entries are accepted, and nothing is written
+/// anywhere but `dest`.
+pub fn extract(archive: &Path, dest: &Path) -> Result<Manifest> {
+    let mut tar = tar::Archive::new(File::open(archive)?);
+    let mut manifest: Option<Manifest> = None;
+    let mut got_db = false;
+    for entry in tar.entries()? {
+        let mut entry = entry?;
+        if !entry.header().entry_type().is_file() {
+            return Err(Error::Refused("the archive holds something other than plain files".into()));
+        }
+        let name = entry.path()?.to_string_lossy().to_string();
+        match name.as_str() {
+            MANIFEST if manifest.is_none() => {
+                let mut s = String::new();
+                entry.by_ref().take(1 << 20).read_to_string(&mut s)?;
+                manifest = Some(serde_json::from_str(&s).map_err(|e| Error::Refused(format!("bad manifest: {e}")))?);
+            }
+            ARCHIVE_DB if !got_db => {
+                let mut f = File::create(dest)?;
+                crate::config::tighten_file(dest)?;
+                std::io::copy(&mut entry, &mut f)?;
+                f.sync_all()?;
+                got_db = true;
+            }
+            other => return Err(Error::Refused(format!("unexpected entry in the archive: {other}"))),
+        }
+    }
+    match (manifest, got_db) {
+        (Some(m), true) => Ok(m),
+        _ => Err(Error::Refused("not a Crewline backup archive".into())),
+    }
+}
+
+/// The newest backup archive in `backups/`, by name.
+pub fn last_backup(dir: &Path) -> Option<PathBuf> {
+    let mut names: Vec<PathBuf> = fs::read_dir(dir.join("backups"))
+        .ok()?
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| {
+            p.file_name()
+                .map(|n| {
+                    let n = n.to_string_lossy();
+                    n.starts_with("crewline-backup-") && n.ends_with(".tar")
+                })
+                .unwrap_or(false)
+        })
+        .collect();
+    names.sort();
+    names.pop()
+}

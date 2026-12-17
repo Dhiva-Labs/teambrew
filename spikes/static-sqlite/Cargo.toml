@@ -1,0 +1,10 @@
+[package]
+name = "spike-static-sqlite"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+rusqlite = { version = "=0.44.0", features = ["bundled"] }

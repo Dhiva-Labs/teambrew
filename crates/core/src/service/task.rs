@@ -1,0 +1,384 @@
+//! Tasks and subtasks: create, edit, delete (soft), restore, and the
+//! cross-project move, which is written as two events (plan, D15).
+
+use rusqlite::OptionalExtension;
+use serde::Deserialize;
+use serde_json::{Map, Value, json};
+
+use super::{Change, W, fields, project, require_workspace, sortkey};
+use crate::clock;
+use crate::error::{Error, Result, invalid};
+
+pub const PRIORITIES: &[&str] = &["low", "normal", "high", "urgent"];
+const DATE_FIELDS: &[&str] = &["planned_start", "planned_end", "deadline", "actual_start", "completed_at"];
+
+/// Fields a person may set on create or edit.
+pub const EDITABLE: &[&str] = &[
+    "title",
+    "description",
+    "status",
+    "priority",
+    "planned_start",
+    "planned_end",
+    "deadline",
+    "actual_start",
+    "completed_at",
+    "estimate_hours",
+    "progress",
+    "milestone",
+    "parent_id",
+];
+
+#[derive(Debug, Deserialize)]
+pub struct NewTask {
+    pub title: String,
+    #[serde(flatten)]
+    pub rest: Map<String, Value>,
+}
+
+pub(crate) fn load(w: &W<'_>, id: &str) -> Result<Map<String, Value>> {
+    fields::read(w.tx, "task", fields::TASK, id)?.ok_or(Error::NotFound("task"))
+}
+
+fn category(statuses: &[(String, String)], status: &str) -> Option<String> {
+    statuses.iter().find(|(id, _)| id == status).map(|(_, c)| c.clone())
+}
+
+/// Today's date where this computer is. A desktop workspace's timezone is
+/// the computer's; server workspaces get their own zone with M1.
+fn today() -> String {
+    chrono::Local::now().date_naive().format("%Y-%m-%d").to_string()
+}
+
+/// Checks and normalises one editable field into `row`.
+fn set_field(w: &W<'_>, row: &mut Map<String, Value>, statuses: &[(String, String)], k: &str, v: &Value) -> Result<()> {
+    let value = match k {
+        "title" => {
+            let s = v.as_str().ok_or_else(|| invalid("title must be text"))?.trim();
+            if s.is_empty() {
+                return Err(invalid("A task needs a title"));
+            }
+            if s.chars().count() > 500 {
+                return Err(invalid("A title is at most 500 characters"));
+            }
+            Value::String(s.to_string())
+        }
+        "description" => {
+            let s = v.as_str().ok_or_else(|| invalid("description must be text"))?;
+            if s.chars().count() > 50_000 {
+                return Err(invalid("A description is at most 50,000 characters"));
+            }
+            Value::String(s.to_string())
+        }
+        "status" => {
+            let s = v.as_str().ok_or_else(|| invalid("status must be text"))?;
+            if category(statuses, s).is_none() {
+                return Err(invalid(format!("{s} is not a status of this project")));
+            }
+            v.clone()
+        }
+        "priority" => {
+            let s = v.as_str().ok_or_else(|| invalid("priority must be text"))?;
+            if !PRIORITIES.contains(&s) {
+                return Err(invalid("priority is low, normal, high or urgent"));
+            }
+            v.clone()
+        }
+        d if DATE_FIELDS.contains(&d) => match v {
+            Value::Null => Value::Null,
+            Value::String(s) if s.is_empty() => Value::Null,
+            Value::String(s) if clock::is_date(s) => v.clone(),
+            _ => return Err(invalid(format!("{d} must be a date, YYYY-MM-DD"))),
+        },
+        "estimate_hours" => match v {
+            Value::Null => Value::Null,
+            Value::Number(n) if n.as_f64().is_some_and(|f| (0.0..=100_000.0).contains(&f)) => v.clone(),
+            _ => return Err(invalid("estimate_hours must be a number of hours, 0 or more")),
+        },
+        "progress" => match v.as_i64() {
+            Some(p) if (0..=100).contains(&p) => Value::from(p),
+            _ => return Err(invalid("progress is a whole number from 0 to 100")),
+        },
+        "milestone" => Value::Bool(v.as_bool().ok_or_else(|| invalid("milestone is true or false"))?),
+        "parent_id" => match v {
+            Value::Null => Value::Null,
+            Value::String(pid) => {
+                let parent = fields::read(w.tx, "task", fields::TASK, pid)?.ok_or_else(|| invalid("no such parent task"))?;
+                if parent["project_id"] != row["project_id"] {
+                    return Err(invalid("A subtask must be in the same project as its parent"));
+                }
+                if !parent["deleted_at"].is_null() {
+                    return Err(invalid("The parent task is deleted"));
+                }
+                v.clone()
+            }
+            _ => return Err(invalid("parent_id must be text or null")),
+        },
+        other => return Err(invalid(format!("{other} cannot be set here"))),
+    };
+    row.insert(k.to_string(), value);
+    Ok(())
+}
+
+/// No task may be its own ancestor.
+fn check_no_cycle(w: &W<'_>, id: &str, parent: &Value) -> Result<()> {
+    let mut cur = parent.as_str().map(str::to_string);
+    let mut steps = 0;
+    while let Some(p) = cur {
+        if p == id {
+            return Err(invalid("A task cannot be a subtask of itself or of its own subtasks"));
+        }
+        steps += 1;
+        if steps > 1000 {
+            return Err(invalid("subtasks are nested too deeply"));
+        }
+        cur = w
+            .tx
+            .query_row("SELECT parent_id FROM task WHERE id = ?1", [&p], |r| r.get(0))
+            .optional()?
+            .flatten();
+    }
+    Ok(())
+}
+
+fn check_dates(row: &Map<String, Value>) -> Result<()> {
+    if let (Some(s), Some(e)) = (row["planned_start"].as_str(), row["planned_end"].as_str()) {
+        if e < s {
+            return Err(invalid("The planned end is before the planned start"));
+        }
+    }
+    Ok(())
+}
+
+/// The result date follows the status: entering a done status sets it to
+/// today, leaving one clears it, unless the same edit sets it.
+fn follow_status(old_cat: Option<&str>, new_cat: Option<&str>, row: &mut Map<String, Value>, explicit: bool) {
+    if explicit || old_cat == new_cat {
+        return;
+    }
+    if new_cat == Some("done") && row["completed_at"].is_null() {
+        row.insert("completed_at".into(), Value::String(today()));
+    } else if old_cat == Some("done") && new_cat != Some("done") {
+        row.insert("completed_at".into(), Value::Null);
+    }
+}
+
+fn next_number(w: &W<'_>, project_id: &str) -> Result<i64> {
+    let n: i64 = w.tx.query_row(
+        "UPDATE project SET next_task_number = next_task_number + 1 WHERE id = ?1 RETURNING next_task_number - 1",
+        [project_id],
+        |r| r.get(0),
+    )?;
+    Ok(n)
+}
+
+fn last_sibling_key(w: &W<'_>, project_id: &str, parent: &Value) -> Result<Option<String>> {
+    Ok(match parent.as_str() {
+        Some(p) => w.tx.query_row(
+            "SELECT max(sort_key) FROM task WHERE project_id = ?1 AND parent_id = ?2",
+            [project_id, p],
+            |r| r.get(0),
+        )?,
+        None => w.tx.query_row(
+            "SELECT max(sort_key) FROM task WHERE project_id = ?1 AND parent_id IS NULL",
+            [project_id],
+            |r| r.get(0),
+        )?,
+    })
+}
+
+pub fn create(w: &mut W<'_>, project_id: &str, input: &NewTask) -> Result<String> {
+    require_workspace(w)?;
+    let proj = project::load(w, project_id)?;
+    if !proj["deleted_at"].is_null() {
+        return Err(Error::Refused("Restore the project before adding tasks".into()));
+    }
+    let statuses = project::statuses(&proj);
+    let first_status = statuses.first().map(|s| s.0.clone()).ok_or_else(|| invalid("the project has no statuses"))?;
+    let mut row: Map<String, Value> = json!({
+        "project_id": project_id,
+        "description": "",
+        "status": first_status,
+        "priority": "normal",
+        "progress": 0,
+        "milestone": false,
+    })
+    .as_object()
+    .cloned()
+    .expect("object");
+    for col in fields::TASK {
+        row.entry(col.name.to_string()).or_insert(Value::Null);
+    }
+    set_field(w, &mut row, &statuses, "title", &Value::String(input.title.clone()))?;
+    for (k, v) in &input.rest {
+        set_field(w, &mut row, &statuses, k, v)?;
+    }
+    check_dates(&row)?;
+    let cat = category(&statuses, row["status"].as_str().unwrap_or_default());
+    follow_status(None, cat.as_deref(), &mut row, input.rest.contains_key("completed_at"));
+    row.insert("number".into(), Value::from(next_number(w, project_id)?));
+    let last = last_sibling_key(w, project_id, &row["parent_id"])?;
+    row.insert("sort_key".into(), Value::String(sortkey::between(last.as_deref(), None)));
+    let row: Map<String, Value> = row.into_iter().filter(|(_, v)| !v.is_null()).collect();
+
+    let id = clock::new_id();
+    fields::insert(
+        w.tx,
+        "task",
+        fields::TASK,
+        &row,
+        &[
+            ("id", id.clone().into()),
+            ("workspace_id", w.workspace_id.clone().into()),
+            ("created_at", w.at.clone().into()),
+            ("updated_at", w.at.clone().into()),
+        ],
+    )?;
+    w.event("task", &id, Some(project_id), "created", &fields::created(fields::TASK, &row))?;
+    Ok(id)
+}
+
+pub fn update(w: &mut W<'_>, id: &str, patch: &Map<String, Value>) -> Result<()> {
+    require_workspace(w)?;
+    let old = load(w, id)?;
+    if !old["deleted_at"].is_null() {
+        return Err(Error::Refused("Restore the task before editing it".into()));
+    }
+    let project_id = old["project_id"].as_str().unwrap_or_default().to_string();
+    let proj = project::load(w, &project_id)?;
+    let statuses = project::statuses(&proj);
+    let mut new = old.clone();
+    for (k, v) in patch {
+        if !EDITABLE.contains(&k.as_str()) {
+            return Err(invalid(format!("{k} cannot be changed here")));
+        }
+        set_field(w, &mut new, &statuses, k, v)?;
+    }
+    if patch.contains_key("parent_id") {
+        check_no_cycle(w, id, &new["parent_id"])?;
+        if new["parent_id"] != old["parent_id"] {
+            let last = last_sibling_key(w, &project_id, &new["parent_id"])?;
+            new.insert("sort_key".into(), Value::String(sortkey::between(last.as_deref(), None)));
+        }
+    }
+    check_dates(&new)?;
+    let old_cat = category(&statuses, old["status"].as_str().unwrap_or_default());
+    let new_cat = category(&statuses, new["status"].as_str().unwrap_or_default());
+    follow_status(old_cat.as_deref(), new_cat.as_deref(), &mut new, patch.contains_key("completed_at"));
+
+    let changes = fields::diff(fields::TASK, &old, &new);
+    if changes.is_empty() {
+        return Ok(());
+    }
+    fields::apply(w.tx, "task", fields::TASK, id, &changes, &w.at)?;
+    w.event("task", id, Some(&project_id), "updated", &changes)?;
+    Ok(())
+}
+
+/// The task and all its subtasks, parents first.
+fn with_descendants(w: &W<'_>, id: &str) -> Result<Vec<String>> {
+    let mut stmt = w.tx.prepare(
+        "WITH RECURSIVE sub(id, depth) AS (
+           SELECT id, 0 FROM task WHERE id = ?1
+           UNION ALL SELECT t.id, sub.depth + 1 FROM task t JOIN sub ON t.parent_id = sub.id
+         ) SELECT id FROM sub ORDER BY depth",
+    )?;
+    let ids = stmt.query_map([id], |r| r.get(0))?.collect::<rusqlite::Result<Vec<String>>>()?;
+    Ok(ids)
+}
+
+/// Deletes the task and its subtasks (soft), as one batch.
+pub fn delete(w: &mut W<'_>, id: &str) -> Result<()> {
+    require_workspace(w)?;
+    load(w, id)?;
+    for tid in with_descendants(w, id)? {
+        let old = load(w, &tid)?;
+        if !old["deleted_at"].is_null() {
+            continue;
+        }
+        let changes = vec![Change { field: "deleted_at".into(), old: Value::Null, new: Value::String(w.at.clone()) }];
+        fields::apply(w.tx, "task", fields::TASK, &tid, &changes, &w.at)?;
+        let pid = old["project_id"].as_str().unwrap_or_default().to_string();
+        w.event("task", &tid, Some(&pid), "deleted", &changes)?;
+    }
+    Ok(())
+}
+
+/// Restores the task and the subtasks deleted with it.
+pub fn restore(w: &mut W<'_>, id: &str) -> Result<()> {
+    require_workspace(w)?;
+    let root = load(w, id)?;
+    let Some(when) = root["deleted_at"].as_str().map(str::to_string) else {
+        return Ok(());
+    };
+    if let Some(p) = root["parent_id"].as_str() {
+        if !load(w, p)?["deleted_at"].is_null() {
+            return Err(Error::Refused("Restore its parent task first".into()));
+        }
+    }
+    for tid in with_descendants(w, id)? {
+        let old = load(w, &tid)?;
+        if old["deleted_at"].as_str() != Some(when.as_str()) {
+            continue;
+        }
+        let changes = vec![Change { field: "deleted_at".into(), old: old["deleted_at"].clone(), new: Value::Null }];
+        fields::apply(w.tx, "task", fields::TASK, &tid, &changes, &w.at)?;
+        let pid = old["project_id"].as_str().unwrap_or_default().to_string();
+        w.event("task", &tid, Some(&pid), "restored", &changes)?;
+    }
+    Ok(())
+}
+
+/// Moves a task, with its subtasks, to another project. Each moved task gets
+/// a new key there and two events in one batch: `left_project` under the old
+/// project and `moved` under the new one, so both Activity feeds show it.
+pub fn move_to_project(w: &mut W<'_>, id: &str, to_project: &str) -> Result<()> {
+    require_workspace(w)?;
+    let root = load(w, id)?;
+    if !root["deleted_at"].is_null() {
+        return Err(Error::Refused("Restore the task before moving it".into()));
+    }
+    let from_project = root["project_id"].as_str().unwrap_or_default().to_string();
+    if from_project == to_project {
+        return Err(invalid("The task is already in that project"));
+    }
+    let target = project::load(w, to_project)?;
+    if !target["deleted_at"].is_null() {
+        return Err(Error::Refused("That project is deleted".into()));
+    }
+    let target_statuses = project::statuses(&target);
+    let source_statuses = project::statuses(&project::load(w, &from_project)?);
+
+    for tid in with_descendants(w, id)? {
+        let old = load(w, &tid)?;
+        if !old["deleted_at"].is_null() {
+            continue; // deleted subtasks stay behind
+        }
+        let mut new = old.clone();
+        new.insert("project_id".into(), Value::String(to_project.to_string()));
+        new.insert("number".into(), Value::from(next_number(w, to_project)?));
+        // Keep the status if the target has it; else the first of the same kind.
+        let status = old["status"].as_str().unwrap_or_default();
+        if category(&target_statuses, status).is_none() {
+            let cat = category(&source_statuses, status);
+            let mapped = target_statuses
+                .iter()
+                .find(|(_, c)| Some(c) == cat.as_ref())
+                .or(target_statuses.first())
+                .map(|(s, _)| s.clone())
+                .ok_or_else(|| invalid("the target project has no statuses"))?;
+            new.insert("status".into(), Value::String(mapped));
+        }
+        if tid == id {
+            // The moved task becomes a top-level task at the end of the list.
+            new.insert("parent_id".into(), Value::Null);
+            let last = last_sibling_key(w, to_project, &Value::Null)?;
+            new.insert("sort_key".into(), Value::String(sortkey::between(last.as_deref(), None)));
+        }
+        let changes = fields::diff(fields::TASK, &old, &new);
+        fields::apply(w.tx, "task", fields::TASK, &tid, &changes, &w.at)?;
+        w.event("task", &tid, Some(&from_project), "left_project", &changes)?;
+        w.event("task", &tid, Some(to_project), "moved", &changes)?;
+    }
+    Ok(())
+}

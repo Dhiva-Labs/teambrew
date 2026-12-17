@@ -1,0 +1,10 @@
+/target
+node_modules/
+/ui/dist/
+/desktop/dist/
+/desktop/out/
+*.db-wal
+*.db-shm
+/scratch/
+/spikes/*/target
+/spikes/*/Cargo.lock

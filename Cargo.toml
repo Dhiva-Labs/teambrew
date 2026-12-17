@@ -1,0 +1,34 @@
+[workspace]
+resolver = "3"
+members = ["crates/core", "crates/cli"]
+
+[workspace.package]
+version = "0.0.1"
+edition = "2024"
+rust-version = "1.90"
+publish = false
+
+# Key crates are pinned exactly (plan, section 14).
+[workspace.dependencies]
+anyhow = "=1.0.105"
+axum = "=0.8.9"
+chrono = { version = "=0.4.45", default-features = false, features = ["clock", "std"] }
+clap = { version = "=4.6.10", features = ["derive"] }
+libc = "=0.2.191"
+mime_guess = "=2.0.5"
+rusqlite = { version = "=0.44.0", features = ["bundled"] }
+rust-embed = "=8.13.0"
+serde = { version = "1", features = ["derive"] }
+serde_json = "=1.0.157"
+subtle = "=2.6.1"
+tar = "=0.4.46"
+tempfile = "=3.27.0"
+thiserror = "=2.0.21"
+tokio = { version = "=1.54.2", features = ["rt-multi-thread", "macros", "net", "io-util", "signal", "sync", "time"] }
+uuid = { version = "=1.29.3", features = ["v7"] }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 4
+strip = "symbols"
