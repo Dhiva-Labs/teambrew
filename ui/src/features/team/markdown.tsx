@@ -13,7 +13,7 @@ export function safeUrl(url: string): string | null {
   return SAFE_URL.test(u) ? u : null;
 }
 
-type Ctx = { mention: (id: string) => string; key: { n: number } };
+type Ctx = { mention: (id: string) => string; key: { n: number }; inLink?: boolean };
 
 function link(href: string, children: ReactNode, ctx: Ctx): ReactNode {
   return (
@@ -39,12 +39,13 @@ function inline(text: string, ctx: Ctx): ReactNode[] {
     if (m[1]) out.push(<code key={k}>{m[1].slice(1, -1)}</code>);
     else if (m[2]) out.push(<span key={k} className="mention">@{ctx.mention(m[2])}</span>);
     else if (m[3] !== undefined) {
-      const href = safeUrl(m[4]);
-      out.push(href ? link(href, inline(m[3], ctx), ctx) : m[0]);
+      const href = ctx.inLink ? null : safeUrl(m[4]);
+      // A link's text never holds another link.
+      out.push(href ? link(href, inline(m[3], { ...ctx, inLink: true }), ctx) : m[0]);
     } else if (m[5]) out.push(<strong key={k}>{inline(m[5], ctx)}</strong>);
     else if (m[6] || m[7]) out.push(<em key={k}>{inline(m[6] ?? m[7], ctx)}</em>);
     else if (m[8]) {
-      const href = safeUrl(m[8]);
+      const href = ctx.inLink ? null : safeUrl(m[8]);
       out.push(href ? link(href, m[8], ctx) : m[8]);
     }
   }

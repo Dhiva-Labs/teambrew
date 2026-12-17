@@ -107,7 +107,7 @@ test('people, assigning, watching and comments with mentions', async ({ page, br
   await box.pressSequentially(`@Mei Chen-Li ${b}`);
   await expect(page.getByRole('listbox', { name: 'People to mention' }).getByRole('option', { name: `Mei Chen-Li ${b}` })).toBeVisible();
   await box.press('Enter');
-  await box.pressSequentially('the **sitemap** is in, see [the brief](https://example.com/brief) <img src=x onerror=alert(1)> [x](javascript:alert(1)) [d](data:text/html,hi)');
+  await box.pressSequentially('the **sitemap** is in, see [the brief](https://example.com/brief) <img src=x onerror=alert(1)> [x](javascript:alert(1)) [d](data:text/html,hi) [https://inner.example](https://example.com/outer)');
   await page.getByRole('button', { name: 'Comment', exact: true }).click();
   const comments = page.locator('.comment-list');
   await expect(comments.locator('strong')).toHaveText('sitemap');
@@ -117,8 +117,11 @@ test('people, assigning, watching and comments with mentions', async ({ page, br
   await expect(link).toHaveAttribute('href', 'https://example.com/brief');
   await expect(comments.locator('img')).toHaveCount(0);
   await expect(comments).toContainText('<img src=x onerror=alert(1)>');
-  // Only http, https and mailto links: other schemes stay plain text.
-  await expect(comments.locator('a')).toHaveCount(1);
+  // Only http, https and mailto links: other schemes stay plain text, and a
+  // link's text never holds another link.
+  await expect(comments.locator('a')).toHaveCount(2);
+  await expect(comments.locator('a a')).toHaveCount(0);
+  await expect(comments.getByRole('link', { name: 'https://inner.example' })).toHaveAttribute('href', 'https://example.com/outer');
   await expect(comments).toContainText('[x](javascript:alert(1))');
   await expect(comments).toContainText('[d](data:text/html,hi)');
   await expect(page.getByRole('heading', { name: /Comments/ })).toContainText('1');
