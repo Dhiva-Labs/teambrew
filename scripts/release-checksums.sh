@@ -40,27 +40,29 @@ if [ -n "$key" ]; then
   [ -r "$key" ] || { echo "release-checksums: cannot read $key" >&2; exit 1; }
   key=$(cd "$(dirname "$key")" && pwd)/$(basename "$key")
 fi
+# Signed files must parse exactly as written, so the inputs are checked
+# before anything is written.
+if [ -n "$key" ]; then
+  [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] \
+    || { echo "release-checksums: --version must look like 1.2.3 or 1.2.3-rc.1" >&2; exit 1; }
+  notes=${notes:-https://github.com/Dhiva-Labs/crewline/releases/tag/v$version}
+  [[ $notes =~ ^https://[A-Za-z0-9._~:/?#@!\$\&\'\(\)*+,\;=%-]+$ ]] \
+    || { echo "release-checksums: --notes-url must be a plain https address" >&2; exit 1; }
+  published=${published:-$(date -u +%Y-%m-%dT%H:%M:%SZ)}
+  [[ $published =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+(Z|[+-][0-9:]+)$ ]] \
+    || { echo "release-checksums: --published-at must be an ISO 8601 time" >&2; exit 1; }
+fi
+
 cd "$dir"
 # Every regular file except what this script writes, in a fixed order.
 files=$(find . -maxdepth 1 -type f ! -name 'SHA256SUMS*' ! -name 'crewline-release.json' ! -name '.*' \
   -printf '%f\n' | LC_ALL=C sort)
 [ -n "$files" ] || { echo "release-checksums: no files in $dir" >&2; exit 1; }
-# shellcheck disable=SC2086
-printf '%s\n' $files | xargs -d '\n' sha256sum -- > SHA256SUMS.tmp
+printf '%s\n' "$files" | xargs -d '\n' sha256sum -- > SHA256SUMS.tmp
 mv SHA256SUMS.tmp SHA256SUMS
 echo "Wrote SHA256SUMS ($(wc -l < SHA256SUMS) files)"
 
 [ -n "$key" ] || exit 0
-
-# Signed files must parse exactly as written, so the inputs are checked.
-[[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] \
-  || { echo "release-checksums: --version must look like 1.2.3 or 1.2.3-rc.1" >&2; exit 1; }
-notes=${notes:-https://github.com/Dhiva-Labs/crewline/releases/tag/v$version}
-[[ $notes =~ ^https://[A-Za-z0-9._~:/?#@!\$\&\'\(\)*+,\;=%-]+$ ]] \
-  || { echo "release-checksums: --notes-url must be a plain https address" >&2; exit 1; }
-published=${published:-$(date -u +%Y-%m-%dT%H:%M:%SZ)}
-[[ $published =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+(Z|[+-][0-9:]+)$ ]] \
-  || { echo "release-checksums: --published-at must be an ISO 8601 time" >&2; exit 1; }
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
