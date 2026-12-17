@@ -238,6 +238,31 @@ test('shift with preview, baselines as ghost bars, slippage and finish against p
   await expect(slip.getByTestId('slip-summary')).toContainText('2 tasks behind the baseline');
 });
 
+test('a shift refuses a stale preview and shows the new one', async ({ page, browserName }) => {
+  await ensureSetup(page);
+  const p = await project(page, 'SP', browserName, true);
+  const a = await task(page, p.id, 'Draft', { planned_start: '2027-04-05', planned_end: '2027-04-06' });
+  const b = await task(page, p.id, 'Review', { planned_start: '2027-04-07', planned_end: '2027-04-07' });
+  await link(page, a, b);
+  await openTimeline(page, p.key);
+  await page.getByRole('button', { name: 'Shift tasks' }).click();
+  const sd = page.getByRole('dialog', { name: `Shift tasks in ${p.key}` });
+  await sd.getByLabel('Working days').fill('2');
+  await sd.getByLabel('Only tasks starting on or after').fill('2027-04-05');
+  await sd.getByRole('button', { name: 'Preview' }).click();
+  await expect(sd).toContainText('2 tasks will move');
+  // Someone adds and links a third task before Apply: the shift would now move it too.
+  const c = await task(page, p.id, 'Publish', { planned_start: '2027-04-08', planned_end: '2027-04-08' });
+  await link(page, b, c);
+  await sd.getByRole('button', { name: 'Shift 2 tasks' }).click();
+  await expect(sd.getByRole('alert')).toContainText('changed since the preview');
+  await expect(sd).toContainText('3 tasks will move');
+  expect(await dates(page, a)).toEqual(['2027-04-05', '2027-04-06']);
+  await sd.getByRole('button', { name: 'Shift 3 tasks' }).click();
+  await expect(sd).toBeHidden();
+  expect(await dates(page, c)).toEqual(['2027-04-12', '2027-04-12']);
+});
+
 test('calendar: week and month, drag to another day, deadlines, all projects', async ({ page, browserName }) => {
   await ensureSetup(page);
   const p = await project(page, 'CA', browserName, false);

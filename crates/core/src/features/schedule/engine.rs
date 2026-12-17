@@ -158,6 +158,13 @@ impl WorkCal {
     pub fn earliest_start(&self, pred_end: NaiveDate, lag: i64) -> NaiveDate {
         self.add(pred_end, 1 + lag)
     }
+
+    /// Does a task starting on `start` start before `earliest`? A start on
+    /// a weekend or holiday counts from the next working day, so a task set
+    /// for the Saturday after its predecessor's Friday finish is on time.
+    pub fn starts_too_early(&self, start: NaiveDate, earliest: NaiveDate) -> bool {
+        start < earliest && self.on_or_after(start) < earliest
+    }
 }
 
 /// One task as the planner sees it.
@@ -286,7 +293,7 @@ impl Plan {
                     continue;
                 }
                 let Some((s, e)) = succ.span() else { continue };
-                if s >= earliest {
+                if !cal.starts_too_early(s, earliest) {
                     continue;
                 }
                 let new_end = cal.keep_length(s, e, earliest);
@@ -336,7 +343,7 @@ impl Plan {
             .filter(|d| {
                 let Some(earliest) = self.earliest(cal, d) else { return false };
                 let Some(succ) = self.tasks.get(&d.succ) else { return false };
-                !succ.done && succ.span().is_some_and(|(s, _)| s < earliest)
+                !succ.done && succ.span().is_some_and(|(s, _)| cal.starts_too_early(s, earliest))
             })
             .map(|d| d.id.clone())
             .collect()
@@ -494,6 +501,35 @@ mod tests {
         p.push(&cal, &["a".into()], true);
         assert_eq!(p.moves().len(), 2);
         assert!(p.conflicts(&cal).is_empty());
+    }
+
+    #[test]
+    fn a_start_on_a_day_off_after_the_finish_is_on_time() {
+        // A runs Mon 4 to Fri 8 Jan 2027; B is set for Sat 9 to Sun 10.
+        let cal = WorkCal::new("1,2,3,4,5", [d("2027-01-11")]);
+        let tasks = [task("a", "2027-01-04", "2027-01-08"), task("b", "2027-01-09", "2027-01-10")];
+        let mut p = Plan::new(tasks.clone(), [dep("a", "b", 0)]);
+        assert!(p.conflicts(&cal).is_empty(), "B starts on the first working day after A");
+        // A's start moves but its end stays Friday: B stays where it is.
+        p.set("a", Some(d("2027-01-05")), Some(d("2027-01-08")));
+        p.push(&cal, &["a".into()], true);
+        assert_eq!(p.moves().len(), 1);
+        // A holiday right after the finish counts the same as a weekend.
+        let mut h = Plan::new(
+            [task("a", "2027-01-04", "2027-01-08"), task("b", "2027-01-11", "2027-01-12")],
+            [dep("a", "b", 0)],
+        );
+        assert!(h.conflicts(&cal).is_empty());
+        h.push(&cal, &["a".into()], true);
+        assert!(h.moves().is_empty());
+        // Starting on A's last day is still too early, and pushes to the next working day.
+        let mut q = Plan::new([task("a", "2027-01-04", "2027-01-08"), task("b", "2027-01-08", "2027-01-08")], [dep("a", "b", 0)]);
+        assert_eq!(q.conflicts(&cal), vec!["a>b".to_string()]);
+        q.push(&cal, &["a".into()], true);
+        assert_eq!(q.moves()[0].new_start.as_deref(), Some("2027-01-12"));
+        // A start on a day off before A finishes is still too early.
+        let early = Plan::new([task("a", "2027-01-04", "2027-01-08"), task("b", "2027-01-02", "2027-01-03")], [dep("a", "b", 0)]);
+        assert_eq!(early.conflicts(&cal), vec!["a>b".to_string()]);
     }
 
     #[test]

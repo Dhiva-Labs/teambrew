@@ -52,12 +52,14 @@ pub fn live_deps(c: &Connection) -> Result<Vec<PDep>> {
 }
 
 /// The planner's view: the working calendar, every live task's dates and
-/// every live dependency between live tasks.
+/// every live dependency between live tasks. Tasks in a trashed project are
+/// left out, so nothing pushes them and links to them raise no flag.
 pub fn load_plan(c: &Connection) -> Result<(WorkCal, Plan)> {
     let cal = work_cal(c)?;
     let mut stmt = c.prepare(
         "SELECT t.id, t.planned_start, t.planned_end, t.completed_at IS NOT NULL, p.auto_schedule
-         FROM task t JOIN project p ON p.id = t.project_id WHERE t.deleted_at IS NULL",
+         FROM task t JOIN project p ON p.id = t.project_id
+         WHERE t.deleted_at IS NULL AND p.deleted_at IS NULL",
     )?;
     let tasks = stmt
         .query_map([], |r| {
@@ -104,7 +106,8 @@ fn dep_views(c: &Connection, filter: &str, arg: &str) -> Result<Vec<DepView>> {
          FROM dependency d
          JOIN task a ON a.id = d.predecessor_id JOIN project pa ON pa.id = a.project_id
          JOIN task b ON b.id = d.successor_id JOIN project pb ON pb.id = b.project_id
-         WHERE d.deleted_at IS NULL AND a.deleted_at IS NULL AND b.deleted_at IS NULL AND ({filter})
+         WHERE d.deleted_at IS NULL AND a.deleted_at IS NULL AND b.deleted_at IS NULL
+           AND pa.deleted_at IS NULL AND pb.deleted_at IS NULL AND ({filter})
          ORDER BY d.created_at"
     );
     let mut stmt = c.prepare(&sql)?;
@@ -244,7 +247,8 @@ fn key_and_title(c: &Connection, id: &str) -> Result<(String, String)> {
 }
 
 /// What a shift would move: the filtered tasks and every dependency push
-/// after them. The shift command applies exactly this list.
+/// after them. The shift command plans again when it applies; given the
+/// previewed list (`expect`), it refuses when the two differ.
 pub fn plan_shift(c: &Connection, project_id: &str, input: &ShiftInput) -> Result<ShiftOutcome> {
     check_shift(input)?;
     let project = core::project(c, project_id)?;
@@ -567,6 +571,9 @@ pub struct Cell {
 pub struct PersonLoad {
     /// None for the unassigned row.
     pub id: Option<String>,
+    /// A disabled or deleted member who still has open work here: it needs
+    /// someone else.
+    pub inactive: bool,
     pub name: String,
     pub colour: String,
     pub weeks: Vec<Cell>,
@@ -610,14 +617,20 @@ pub fn workload(c: &Connection, from: NaiveDate, weeks: i64) -> Result<Workload>
     let last = *starts.last().expect("a week") + Duration::days(6);
     let mut people: Vec<PersonLoad> = Vec::new();
     let mut index: BTreeMap<String, usize> = BTreeMap::new();
+    // Disabled and deleted members get a row too, kept only when they still
+    // hold open work, so it never hides under "Not assigned".
     let mut stmt = c.prepare(
-        "SELECT id, name, colour FROM user WHERE deleted_at IS NULL AND disabled = 0 ORDER BY name",
+        "SELECT id, name, colour, deleted_at IS NOT NULL OR disabled != 0 FROM user ORDER BY name",
     )?;
-    for row in stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?)))? {
-        let (id, name, colour) = row?;
+    let users = stmt.query_map([], |r| {
+        Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, i64>(3)? != 0))
+    })?;
+    for row in users {
+        let (id, name, colour, inactive) = row?;
         index.insert(id.clone(), people.len());
         people.push(PersonLoad {
             id: Some(id),
+            inactive,
             name,
             colour,
             weeks: vec![Cell::default(); starts.len()],
@@ -627,6 +640,7 @@ pub fn workload(c: &Connection, from: NaiveDate, weeks: i64) -> Result<Workload>
     }
     let mut unassigned = PersonLoad {
         id: None,
+        inactive: false,
         name: "Not assigned".into(),
         colour: "#ECE8E0".into(),
         weeks: vec![Cell::default(); starts.len()],
@@ -705,6 +719,7 @@ pub fn workload(c: &Connection, from: NaiveDate, weeks: i64) -> Result<Workload>
         p.total_hours = round1(p.weeks.iter().map(|c| c.hours).sum());
         p.over_weeks = p.weeks.iter().filter(|c| c.over).count() as i64;
     }
+    people.retain(|p| !p.inactive || p.weeks.iter().any(|c| !c.tasks.is_empty()));
     Ok(Workload { weeks: week_info, people, unassigned, undated, hours_per_day: HOURS_PER_DAY })
 }
 

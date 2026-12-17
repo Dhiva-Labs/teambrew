@@ -3,7 +3,7 @@
 // line, baselines as ghost bars, and weekends and holidays shaded. Drag and
 // stretch use pointer events (plan, D4); every bar also moves by keyboard.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { api, type Label, type Project, type Task } from '../../api';
+import { api, ApiError, type Label, type Project, type Task } from '../../api';
 import { Avatar, StatusChip } from '../../components/bits';
 import { linkProps } from '../../router';
 import { useAct, useFetch, useStore } from '../../store';
@@ -779,8 +779,7 @@ function ShiftDialog({ open, project, labels, data, onClose, onDone }: {
   onDone: (out: ShiftOutcome) => void;
 }) {
   const ref = useDialog(open);
-  const act = useAct();
-  const { setError } = useStore();
+  const { refresh, setError } = useStore();
   const [days, setDays] = useState('5');
   const [dir, setDir] = useState<'later' | 'earlier'>('later');
   const [from, setFrom] = useState('');
@@ -819,12 +818,24 @@ function ShiftDialog({ open, project, labels, data, onClose, onDone }: {
           await runPreview();
           return;
         }
-        const out = await act(() => api.post<ShiftOutcome>(`/api/schedule/projects/${project.id}/shift`, body()));
-        if (out) {
-          setError(null);
-          onDone(out);
-          onClose();
+        // Send the previewed list: if the plan changed since, the server
+        // refuses and the dialog shows the new preview instead.
+        const expect = preview.moved.map((m) => ({ id: m.id, new_start: m.new_start, new_end: m.new_end }));
+        let out: ShiftOutcome;
+        try {
+          out = await api.post<ShiftOutcome>(`/api/schedule/projects/${project.id}/shift`, { ...body(), expect });
+        } catch (e) {
+          const msg = e instanceof Error ? e.message : String(e);
+          if (e instanceof ApiError && e.status === 409) {
+            await runPreview();
+          }
+          setErr(msg);
+          return;
         }
+        setError(null);
+        refresh();
+        onDone(out);
+        onClose();
       }}>
         <h2 id="h-shift">Shift tasks in {project.key}</h2>
         <p className="muted small">Moves the open tasks you pick by working days, skipping weekends and holidays. You see the full list, with the tasks their links push, before anything changes. It applies as one change with one undo.</p>
@@ -857,7 +868,9 @@ function ShiftDialog({ open, project, labels, data, onClose, onDone }: {
         {preview && (
           <div className="sched-preview" aria-live="polite">
             <p><strong>{plural(preview.moved.length, 'task')} will move:</strong> {plural(preview.shifted, 'picked task')}, {plural(preview.pushed, 'pushed by a dependency', 'pushed by dependencies')}.
-              {!preview.auto_schedule && ' Auto-schedule is off, so tasks after these are not pushed.'}
+              {!preview.auto_schedule && (preview.pushed > 0
+                ? ` Auto-schedule is off in ${project.key}, so its tasks are not pushed; the pushed tasks are in projects with auto-schedule on.`
+                : ` Auto-schedule is off in ${project.key}, so its tasks are not pushed.`)}
               {preview.conflicts_after > 0 && ` Afterwards ${plural(preview.conflicts_after, 'task')} will start before the task it waits for.`}
             </p>
             {preview.moved.length > 0 ? (

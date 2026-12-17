@@ -265,6 +265,19 @@ fn workload_spreads_estimates_over_working_days() {
         .unwrap();
     let wl = fx.ws.svc.store().read(|c| query::workload(c, d("2026-12-14"), 2)).unwrap();
     assert_eq!(wl.weeks[1].capacity_hours, 32.0);
+    assert!(wl.people.iter().all(|p| !p.inactive));
+    // A disabled member keeps their row, marked, while they still hold work.
+    let conn = rusqlite::Connection::open(fx.ws.path()).unwrap();
+    conn.execute("UPDATE user SET disabled = 1 WHERE id = ?1", [&me]).unwrap();
+    let wl = fx.ws.svc.store().read(|c| query::workload(c, d("2026-12-16"), 3)).unwrap();
+    let gone = wl.people.iter().find(|p| p.id.as_deref() == Some(me.as_str())).expect("still listed");
+    assert!(gone.inactive);
+    assert_eq!(gone.weeks[0].hours, 52.2, "the holiday above spreads the 40 h over 9 days");
+    assert!(gone.weeks[0].over);
+    assert_eq!(wl.unassigned.weeks[0].hours, 0.0, "their work is not counted as unassigned");
+    // With no work in these weeks, they drop out.
+    let wl = fx.ws.svc.store().read(|c| query::workload(c, d("2027-03-01"), 2)).unwrap();
+    assert!(wl.people.iter().all(|p| p.id.as_deref() != Some(me.as_str())));
 }
 
 #[test]

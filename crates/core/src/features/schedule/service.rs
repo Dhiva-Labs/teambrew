@@ -162,6 +162,21 @@ pub struct ShiftInput {
     /// Finished tasks too (off by default: they keep their dates).
     #[serde(default)]
     pub include_done: bool,
+    /// The list the preview showed. When given, the shift is refused if the
+    /// plan now moves other tasks or to other dates (something changed in
+    /// between), so what applies is what the user saw.
+    #[serde(default)]
+    pub expect: Option<Vec<ExpectedMove>>,
+}
+
+/// One row of a previewed shift: a task and where it would land.
+#[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct ExpectedMove {
+    pub id: String,
+    #[serde(default)]
+    pub new_start: Option<String>,
+    #[serde(default)]
+    pub new_end: Option<String>,
 }
 
 /// A shift's result or preview: every task it moves, pushes included.
@@ -196,10 +211,26 @@ pub(crate) fn check_shift(input: &ShiftInput) -> Result<()> {
 }
 
 /// Shifts a project's open tasks (or a filtered set) by N working days,
-/// with the pushes that follow, as one batch with one undo.
+/// with the pushes that follow, as one batch with one undo. With `expect`,
+/// refuses (and writes nothing) when the plan no longer matches the preview.
 pub fn shift(w: &mut W<'_>, project_id: &str, input: &ShiftInput) -> Result<ShiftOutcome> {
     require_workspace(w)?;
     let mut out = query::plan_shift(w.tx, project_id, input)?;
+    if let Some(expect) = &input.expect {
+        let mut want = expect.clone();
+        want.sort();
+        let mut have: Vec<ExpectedMove> = out
+            .moved
+            .iter()
+            .map(|m| ExpectedMove { id: m.id.clone(), new_start: m.new_start.clone(), new_end: m.new_end.clone() })
+            .collect();
+        have.sort();
+        if want != have {
+            return Err(Error::Conflict(
+                "The plan changed since the preview: tasks, links or holidays were edited. Check the new preview.".into(),
+            ));
+        }
+    }
     let moves: Vec<Move> = out.moved.iter().map(|m| m.to_move()).collect();
     write_moves(w, &moves)?;
     out.batch = batch_ref(w)?;

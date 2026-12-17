@@ -120,7 +120,7 @@ export function Portfolio() {
 
 type CellTask = { id: string; key: string; title: string; project_id: string; hours: number };
 type Cell = { hours: number; tasks: CellTask[]; over: boolean };
-type PersonLoad = { id: string | null; name: string; colour: string; weeks: Cell[]; total_hours: number; over_weeks: number };
+type PersonLoad = { id: string | null; inactive: boolean; name: string; colour: string; weeks: Cell[]; total_hours: number; over_weeks: number };
 type WorkloadData = {
   weeks: { start: string; end: string; working_days: number; capacity_hours: number }[];
   people: PersonLoad[];
@@ -177,6 +177,7 @@ export function Workload() {
                 <tr key={p.id ?? 'none'} data-person={p.name}>
                   <th scope="row"><span className="sched-person">{p.id ? <Avatar name={p.name} colour={p.colour} size={24} /> : null}{p.name}</span>
                     <div className="muted small">{p.total_hours} h in these weeks</div>
+                    {p.inactive && <div className="small sched-bad-text">No longer active: give these tasks to someone else.</div>}
                   </th>
                   {p.weeks.map((c, i) => {
                     const cap = data.weeks[i].capacity_hours;

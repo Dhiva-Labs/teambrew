@@ -11,6 +11,7 @@ use crewline_core::features::schedule::{self, service};
 use crewline_core::service::fields::{self, BOOKKEEPING, CONTENT_TABLES};
 use crewline_core::service::project::{self, NewProject};
 use crewline_core::service::task::{self, NewTask};
+use crewline_core::Error;
 use crewline_core::service::{Actor, Service, W};
 use rusqlite::Connection;
 use serde_json::{Map, Value, json};
@@ -314,8 +315,9 @@ fn a_shift_applies_exactly_its_preview_as_one_batch() {
             &service::NewDependency { predecessor_id: a.clone(), successor_id: x.clone(), lag_days: None, kind: None },
         )
     });
-    let input = service::ShiftInput { days: 3, from: None, assignee_id: None, label_id: None, include_done: false };
+    let mut input = service::ShiftInput { days: 3, ..Default::default() };
     let preview = ws.svc.store().read(|c| schedule::query::plan_shift(c, &web, &input)).unwrap();
+    input.expect = Some(expected(&preview.moved));
     assert_eq!(preview.shifted, 2, "the finished task keeps its dates");
     assert_eq!(preview.pushed, 1, "the APP task is pushed: auto-schedule is on there");
     let (out, events) = ck.run("shift", |w| service::shift(w, &web, &input));
@@ -342,4 +344,67 @@ fn a_shift_applies_exactly_its_preview_as_one_batch() {
     let (out, _) = ck.run("filtered shift", |w| service::shift(w, &web, &only_late));
     assert_eq!(out.moved.len(), 1);
     assert_eq!(out.moved[0].id, b);
+
+    // A preview gone stale: a holiday lands on b's new start before Apply.
+    let mut again = service::ShiftInput { days: 1, from: Some("2026-12-20".into()), ..Default::default() };
+    let stale = ws.svc.store().read(|c| schedule::query::plan_shift(c, &web, &again)).unwrap();
+    assert_eq!(stale.moved[0].new_start.as_deref(), Some("2026-12-28"));
+    again.expect = Some(expected(&stale.moved));
+    ck.run("holiday", |w| {
+        service::add_holiday(w, &service::NewHoliday { date: "2026-12-28".into(), name: "Bank holiday".into() })
+    });
+    let b_before = dates(&ck.conn, &b);
+    let seq_before: i64 = ck.conn.query_row("SELECT MAX(seq) FROM activity_event", [], |r| r.get(0)).unwrap();
+    let refused = ws.svc.command(&ws.owner, None, |w| service::shift(w, &web, &again));
+    assert!(matches!(refused, Err(Error::Conflict(m)) if m.contains("preview")), "a stale preview is refused");
+    assert_eq!(dates(&ck.conn, &b), b_before, "nothing moved");
+    let seq_after: i64 = ck.conn.query_row("SELECT MAX(seq) FROM activity_event", [], |r| r.get(0)).unwrap();
+    assert_eq!(seq_after, seq_before, "nothing logged");
+    // With the fresh preview it applies.
+    let fresh = ws.svc.store().read(|c| schedule::query::plan_shift(c, &web, &again)).unwrap();
+    again.expect = Some(expected(&fresh.moved));
+    let (out, _) = ck.run("shift after a fresh preview", |w| service::shift(w, &web, &again));
+    assert_eq!(out.moved[0].new_start.as_deref(), Some("2026-12-29"));
+}
+
+fn expected(moved: &[schedule::query::MoveView]) -> Vec<service::ExpectedMove> {
+    moved
+        .iter()
+        .map(|m| service::ExpectedMove { id: m.id.clone(), new_start: m.new_start.clone(), new_end: m.new_end.clone() })
+        .collect()
+}
+
+#[test]
+fn a_trashed_project_is_never_pushed_or_listed() {
+    let ws = common::workspace();
+    let conn = Connection::open(ws.path()).unwrap();
+    let mut ck = Checker { svc: &ws.svc, actor: ws.owner.clone(), conn, commands: 0 };
+    let (aa, _) = ck.run("AA", |w| project::create(w, &new_project("AA")));
+    let (bb, _) = ck.run("BB", |w| project::create(w, &new_project("BB")));
+    ck.run("auto on in BB", |w| project::update(w, &bb, &obj(json!({"auto_schedule": true}))));
+    let (a, _) = ck.run("a", |w| task::create(w, &aa, &new_task("Audit", "2027-01-04", "2027-01-08")));
+    let (x, _) = ck.run("x", |w| task::create(w, &bb, &new_task("Launch", "2027-01-11", "2027-01-12")));
+    ck.run("link", |w| {
+        service::add_dependency(
+            w,
+            &service::NewDependency { predecessor_id: a.clone(), successor_id: x.clone(), lag_days: None, kind: None },
+        )
+    });
+    assert_eq!(ws.svc.store().read(|c| schedule::query::timeline(c, &aa)).unwrap().dependencies.len(), 1);
+    ck.run("trash BB", |w| project::set_deleted(w, &bb, true));
+    let (out, events) = ck.run("a ends later", |w| {
+        service::set_dates(w, &a, &obj(json!({"planned_start": "2027-01-04", "planned_end": "2027-01-13"})))
+    });
+    assert_eq!(out.moved.len(), 1, "only the dragged task moves");
+    assert_eq!(events.len(), 1);
+    assert_eq!(dates(&ck.conn, &x), (Some("2027-01-11".into()), Some("2027-01-12".into())));
+    let in_bb: i64 = ck
+        .conn
+        .query_row("SELECT COUNT(*) FROM activity_event WHERE batch_id = ?1 AND project_id = ?2", [&out.batch.batch_id, &bb], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert_eq!(in_bb, 0, "nothing is logged in the trashed project");
+    assert!(ws.svc.store().read(|c| schedule::query::timeline(c, &aa)).unwrap().dependencies.is_empty());
+    assert!(ws.svc.store().read(|c| schedule::query::task_links(c, &a)).unwrap().successors.is_empty());
 }
