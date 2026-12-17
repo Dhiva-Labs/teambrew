@@ -50,7 +50,8 @@ pub struct App {
     pub dir: PathBuf,
     pub lock: Arc<DataLock>,
     pub storage: Storage,
-    /// The newest seq committed by this process, for the live probe.
+    /// The newest seq committed by this process; the team slice's live
+    /// stream (/api/events/live) also watches the file for other writers.
     pub live: broadcast::Sender<i64>,
     pub log_requests: bool,
     served: AtomicU64,
@@ -121,7 +122,6 @@ pub fn routes() -> Router<Arc<App>> {
         .route("/api/tasks/{id}/restore", post(h::restore_task))
         .route("/api/tasks/{id}/move", post(h::move_task))
         .route("/api/tasks/{id}/history", get(h::task_history))
-        .route("/api/live", get(h::live))
         .route("/api/recovery/restore", post(h::recovery_restore))
         .route("/healthz", get(h::healthz))
         // Each slice registers its own full paths (docs/dev/SLICES.md).

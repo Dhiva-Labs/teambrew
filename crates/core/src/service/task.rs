@@ -36,15 +36,31 @@ pub const EDITABLE: &[&str] = &[
 const MAX_WATCHERS: usize = 100;
 
 /// A person who can be assigned to or watch a task: in this workspace, not
-/// deleted and not disabled. Project membership rules come with the team slice.
-fn check_person(w: &W<'_>, uid: &str) -> Result<()> {
-    let found: Option<i64> =
-        w.tx.query_row("SELECT 1 FROM user WHERE id = ?1 AND deleted_at IS NULL AND disabled = 0", [uid], |r| r.get(0))
-            .optional()?;
-    if found.is_none() {
-        return Err(invalid("that person is not in this workspace"));
+/// deleted and not disabled. Owners, admins and members see every project;
+/// a guest only the projects they are a member of (plan, section 8).
+fn check_person(w: &W<'_>, uid: &str, project_id: &str) -> Result<()> {
+    let role: Option<String> = w
+        .tx
+        .query_row("SELECT role FROM user WHERE id = ?1 AND deleted_at IS NULL AND disabled = 0", [uid], |r| r.get(0))
+        .optional()?;
+    match role.as_deref() {
+        None => Err(invalid("that person is not in this workspace")),
+        Some("guest") => {
+            let member: Option<i64> = w
+                .tx
+                .query_row(
+                    "SELECT 1 FROM membership WHERE user_id = ?1 AND project_id = ?2 AND deleted_at IS NULL",
+                    [uid, project_id],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            if member.is_none() {
+                return Err(invalid("that guest is not a member of this project"));
+            }
+            Ok(())
+        }
+        Some(_) => Ok(()),
     }
-    Ok(())
 }
 
 #[derive(Debug, Deserialize)]
@@ -140,7 +156,7 @@ fn set_field(w: &W<'_>, row: &mut Map<String, Value>, statuses: &[(String, Strin
         "assignee_id" => match v {
             Value::Null => Value::Null,
             Value::String(uid) => {
-                check_person(w, uid)?;
+                check_person(w, uid, row["project_id"].as_str().unwrap_or_default())?;
                 v.clone()
             }
             _ => return Err(invalid("assignee_id must be text or null")),
@@ -150,7 +166,7 @@ fn set_field(w: &W<'_>, row: &mut Map<String, Value>, statuses: &[(String, Strin
             let mut out: Vec<Value> = Vec::new();
             for x in list {
                 let uid = x.as_str().ok_or_else(|| invalid("watchers must be a list of person ids"))?;
-                check_person(w, uid)?;
+                check_person(w, uid, row["project_id"].as_str().unwrap_or_default())?;
                 if !out.contains(x) {
                     out.push(x.clone());
                 }
