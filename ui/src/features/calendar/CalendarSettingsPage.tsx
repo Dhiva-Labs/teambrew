@@ -414,7 +414,7 @@ function ConnectFlow({ status, reconnect, onDone }: { status: GoogleStatus; reco
   );
 }
 
-function Connected({ status }: { status: GoogleStatus }) {
+function Connected({ status, onDisconnected }: { status: GoogleStatus; onDisconnected: (d: Disconnected) => void }) {
   const link = status.link!;
   const act = useAct();
   const { projects, refresh } = useStore();
@@ -422,7 +422,6 @@ function Connected({ status }: { status: GoogleStatus }) {
   const [selection, setSelection] = useState<'mine' | 'projects'>(link.selection);
   const [chosen, setChosen] = useState<string[]>(link.projects);
   const [asking, setAsking] = useState(false);
-  const [done, setDone] = useState<Disconnected | null>(null);
   const [busy, setBusy] = useState(false);
   const names = link.projects.map((id) => projects.find((p) => p.id === id)?.key ?? 'a removed project');
   const run = async (f: () => Promise<unknown>) => {
@@ -433,12 +432,14 @@ function Connected({ status }: { status: GoogleStatus }) {
   const { setError } = useStore();
   const disconnect = async () => {
     // Not through useAct: its refresh would replace this panel before the
-    // message shows. The panel refreshes when the person chooses OK.
+    // message shows. The message is the Google panel's, so a live refresh
+    // (the link is gone) keeps it; the panel refreshes when the person
+    // chooses OK.
     setBusy(true);
     try {
       const r = await api.post<Disconnected>('/api/calendar/google/disconnect');
       setError(null);
-      setDone(r);
+      onDisconnected(r);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -446,13 +447,6 @@ function Connected({ status }: { status: GoogleStatus }) {
       setAsking(false);
     }
   };
-  if (done)
-    return (
-      <div role="status" className="cal-done">
-        <p>{done.pending ? done.message : `Google Calendar is disconnected. ${done.message}`}</p>
-        <button type="button" className="btn small" onClick={() => { setDone(null); refresh(); }}>OK</button>
-      </div>
-    );
   if (link.status === 'disconnecting')
     return (
       <div className="cal-connected">
@@ -584,17 +578,23 @@ function GooglePanel() {
   const act = useAct();
   const { data: status, error } = useFetch<GoogleStatus>('/api/calendar/google');
   const [editing, setEditing] = useState(false);
+  const [done, setDone] = useState<Disconnected | null>(null);
   const { refresh } = useStore();
   return (
     <section className="panel form cal-panel" aria-labelledby="h-google">
       <h2 id="h-google">Google Calendar</h2>
       {error && <p className="error-text">{error}</p>}
-      {!status ? (
+      {done ? (
+        <div role="status" className="cal-done">
+          <p>{done.pending ? done.message : `Google Calendar is disconnected. ${done.message}`}</p>
+          <button type="button" className="btn small" onClick={() => { setDone(null); refresh(); }}>OK</button>
+        </div>
+      ) : !status ? (
         <p className="muted">Loading…</p>
       ) : !status.client || editing ? (
         <ClientSetup status={status} onDone={() => { setEditing(false); refresh(); }} />
       ) : status.link ? (
-        <Connected status={status} />
+        <Connected status={status} onDisconnected={setDone} />
       ) : (
         <ConnectFlow status={status} onDone={refresh} />
       )}

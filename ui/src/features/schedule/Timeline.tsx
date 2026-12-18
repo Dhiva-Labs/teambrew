@@ -105,8 +105,13 @@ export function TimelineView({ project }: ProjectViewProps) {
   const dw = ZOOMS[zoom];
   const today = todayNum();
 
-  // New data replaces what a drop showed while it was saving.
-  useEffect(() => setPending(new Map()), [data]);
+  // New data replaces what a drop showed while it was saving, once no save
+  // is in flight: the live stream refetches whenever anything changes, and
+  // an answer to a request sent before a save committed must not undo it.
+  const saving = useRef(0);
+  useEffect(() => {
+    if (saving.current === 0) setPending(new Map());
+  }, [data]);
 
   const rows = useMemo(() => ordered(data?.tasks ?? []), [data]);
   const rowOf = useMemo(() => new Map(rows.map((r, i) => [r.task.id, i])), [rows]);
@@ -260,7 +265,10 @@ export function TimelineView({ project }: ProjectViewProps) {
   const save = useCallback(
     async (t: Task, patch: { planned_start?: string | null; planned_end?: string | null }, show?: [number, number]) => {
       if (show) setPending((p) => new Map(p).set(t.id, show));
-      const out = await act(() => setDates(t.id, patch));
+      saving.current += 1;
+      const out = await act(() => setDates(t.id, patch)).finally(() => {
+        saving.current -= 1;
+      });
       if (!out) {
         setPending(new Map());
         return;

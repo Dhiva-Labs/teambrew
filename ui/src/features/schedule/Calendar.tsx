@@ -118,7 +118,12 @@ export function CalendarView({ project }: ProjectViewProps) {
   const last = first + weeks * 7 - 1;
   const path = `/api/schedule/calendar?from=${dayStr(first)}&to=${dayStr(last)}${scope === 'project' ? `&project=${project.id}` : ''}`;
   const { data, error } = useFetch<CalData>(path);
-  useEffect(() => setPending(new Map()), [data]);
+  // Kept while a save is in flight: a live refetch sent before it
+  // committed must not undo it (see the Timeline).
+  const saving = useRef(0);
+  useEffect(() => {
+    if (saving.current === 0) setPending(new Map());
+  }, [data]);
 
   const week = useMemo(() => new WorkWeek(data?.working_days, data?.holidays ?? []), [data]);
   const projects = useMemo(() => new Map((data?.projects ?? []).map((p) => [p.id, p])), [data]);
@@ -176,7 +181,10 @@ export function CalendarView({ project }: ProjectViewProps) {
   const save = useCallback(
     async (t: CalTask, kind: Drag['kind'], s: number, e: number) => {
       setPending((p) => new Map(p).set(t.id, [s, e]));
-      const out = await act(() => setDates(t.id, patchOf(t, kind, s, e)));
+      saving.current += 1;
+      const out = await act(() => setDates(t.id, patchOf(t, kind, s, e))).finally(() => {
+        saving.current -= 1;
+      });
       if (!out) setPending(new Map());
       else setToast({ text: moveSentence(out, keyOf), eventId: out.event_id, id: Date.now() });
     },
