@@ -298,17 +298,45 @@ test('one far-off date does not push today and current work off the timeline', a
   const p = await project(page, 'OD', browserName, false);
   const mon = thisMonday();
   const now = await task(page, p.id, 'Current work', { planned_start: ymd(mon), planned_end: ymd(plusDays(mon, 2)) });
+  // More old dates than current ones: today and the current work still win.
   const old = await task(page, p.id, 'Typo year', { planned_start: '2016-01-04', planned_end: '2016-01-05' });
+  await task(page, p.id, 'Old step', { planned_start: '2016-02-01', planned_end: '2016-02-02' });
+  await task(page, p.id, 'Older step', { planned_start: '2016-03-01', planned_end: '2016-03-02' });
+  // An end year typo leaves the bar in view, cut at the grid's end, and
+  // neither it nor its deadline stretches the grid.
+  const long = await task(page, p.id, 'Ends in 2036', { planned_start: ymd(plusDays(mon, 1)), planned_end: '2036-01-04', deadline: '2036-01-04' });
   await openTimeline(page, p.key);
   await expect(page.locator('.sched-today')).toHaveCount(1);
   const first = (await page.locator('.sched-grid').getAttribute('data-first-day'))!;
-  expect(first >= ymd(plusDays(mon, -400))).toBe(true);
+  expect(first >= ymd(plusDays(mon, -800))).toBe(true);
   await expect(page.locator(`[data-task="${now.key}"]`)).toBeVisible();
-  // The task left out is named, and selecting it opens its dates.
+  const grid = (await page.locator('.sched-grid').boundingBox())!;
+  const bar = (await page.locator(`[data-task="${long.key}"]`).boundingBox())!;
+  expect(bar.x + bar.width).toBeLessThanOrEqual(grid.x + grid.width);
+  await expect(page.locator(`[data-task="${long.key}"]`)).toHaveAttribute('data-end', '2036-01-04');
+  await expect(page.locator(`[data-task="${long.key}"] .sched-grip.right`)).toHaveCount(0);
+  const scroll = page.locator('.sched-scroll');
+  expect(await scroll.evaluate((el) => el.scrollWidth)).toBeLessThanOrEqual(Math.ceil(grid.width) + 1);
+  // The tasks left out are named, and selecting one opens its dates.
   const outside = page.locator('.sched-outside');
+  await expect(outside).toContainText('3 tasks have dates outside');
   await expect(outside).toContainText(old.key);
   await outside.getByRole('button', { name: old.key }).click();
   await expect(page.getByRole('complementary', { name: 'Task details' }).getByLabel('Planned start')).toHaveValue('2016-01-04');
+});
+
+test('a project wholly in the past shows its own years, not today', async ({ page, browserName }) => {
+  await ensureSetup(page);
+  const p = await project(page, 'PA', browserName, false);
+  const a = await task(page, p.id, 'Old launch', { planned_start: '2018-03-05', planned_end: '2018-03-09' });
+  const b = await task(page, p.id, 'Old review', { planned_start: '2019-06-03', planned_end: '2019-06-04' });
+  await openTimeline(page, p.key);
+  await expect(page.locator(`[data-task="${a.key}"]`)).toBeVisible();
+  await expect(page.locator(`[data-task="${b.key}"]`)).toHaveCount(1);
+  await expect(page.locator('.sched-outside')).toHaveCount(0);
+  await expect(page.locator('.sched-grid')).toHaveAttribute('data-first-day', '2018-02-26');
+  await expect(page.locator('.sched-today')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Today', exact: true })).toBeDisabled();
 });
 
 test('a shift refuses a stale preview and shows the new one', async ({ page, browserName }) => {

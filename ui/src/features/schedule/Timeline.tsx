@@ -163,34 +163,56 @@ export function TimelineView({ project }: ProjectViewProps) {
     );
   }, [dragKey, byId]);
 
-  // The days shown: every date in view, padded, from a Monday. Past about
-  // three years, the three years holding the most dates (today breaks a
-  // tie), so one far-off date, such as a typo year, cannot push today and
-  // the current work off the grid. Tasks left out are named above it.
+  // The days shown: every date in view and today, padded, from a Monday.
+  // Past about three years, a window of three years: while any work falls
+  // within a year of today, the one holding today and the most dates;
+  // otherwise the one holding the most dates. So one far-off date, such as
+  // a typo year, cannot push today and the current work off the grid, and a
+  // project wholly in the past still shows its own years. Bars running past
+  // either end are cut at it; tasks left wholly outside are named above it.
   const [lo, hi] = useMemo(() => {
-    const ns: number[] = [today];
+    const ns: number[] = [];
+    let near = false;
+    const add = (s: number, e = s) => {
+      ns.push(s);
+      if (e !== s) ns.push(e);
+      if (s <= today + 365 && e >= today - 365) near = true;
+    };
     for (const t of data?.tasks ?? []) {
       const sp = span(t);
-      if (sp) ns.push(sp[0], sp[1]);
-      if (t.deadline) ns.push(dayNum(t.deadline));
-      if (t.completed_at) ns.push(dayNum(t.completed_at));
+      if (sp) add(sp[0], sp[1]);
+      if (t.deadline) add(dayNum(t.deadline));
+      if (t.completed_at) add(dayNum(t.completed_at));
     }
     for (const b of baseline?.tasks ?? []) {
-      if (b.planned_start) ns.push(dayNum(b.planned_start));
-      if (b.planned_end) ns.push(dayNum(b.planned_end));
+      const bs = span(b);
+      if (bs) add(bs[0], bs[1]);
     }
     ns.sort((p, q) => p - q);
-    let a = ns[0];
-    let z = ns[ns.length - 1];
+    let a = Math.min(today, ns[0] ?? today);
+    let z = Math.max(today, ns[ns.length - 1] ?? today);
     if (z - a > SPAN_CAP) {
+      // The first index whose date is at least n.
+      const from = (n: number) => {
+        let l = 0;
+        let r = ns.length;
+        while (l < r) {
+          const m = (l + r) >> 1;
+          if (ns[m] < n) l = m + 1;
+          else r = m;
+        }
+        return l;
+      };
+      const starts = near ? [today, ...ns.filter((n) => n >= today - SPAN_CAP && n < today)] : ns;
       let best = -1;
-      for (let i = 0, j = 0; i < ns.length; i++) {
-        while (j < ns.length && ns[j] - ns[i] <= SPAN_CAP) j++;
-        const score = (j - i) * 2 + (today >= ns[i] && today <= ns[i] + SPAN_CAP ? 1 : 0);
-        if (score > best) {
-          best = score;
-          a = ns[i];
-          z = ns[j - 1];
+      for (const s0 of starts) {
+        const i = from(s0);
+        const j = from(s0 + SPAN_CAP + 1);
+        if (j - i > best) {
+          best = j - i;
+          a = s0;
+          z = j > i ? ns[j - 1] : s0;
+          if (near) z = Math.max(z, today);
         }
       }
     }
@@ -213,13 +235,19 @@ export function TimelineView({ project }: ProjectViewProps) {
   const isOutside = useMemo(() => new Set(outside.map((t) => t.id)), [outside]);
   const days = hi - lo + 1;
   const x = (n: number) => (n - lo) * dw;
+  /** Like x, held to the grid's edges (for the end of a bar cut at one). */
+  const cx = (n: number) => x(Math.min(Math.max(n, lo), hi + 1));
+  /** The part of a span inside the range; a span wholly past an edge keeps one day at it. */
+  const clip = (s: number, e: number): [number, number] => [Math.min(Math.max(s, lo), hi), Math.max(Math.min(e, hi), lo)];
+  const inRange = (n: number) => n >= lo && n <= hi;
   const width = days * dw;
   const height = Math.max(rows.length, 1) * RH;
 
   const scrollToToday = useCallback(() => {
     const el = scroller.current;
-    if (el) el.scrollLeft = Math.max(0, (today - lo) * dw - 160);
-  }, [today, lo, dw]);
+    // A project wholly in the past or future opens at its own start.
+    if (el) el.scrollLeft = today >= lo && today <= hi ? Math.max(0, (today - lo) * dw - 160) : 0;
+  }, [today, lo, hi, dw]);
   const scrolledOnce = useRef(false);
   useEffect(() => {
     if (data && !scrolledOnce.current) {
@@ -447,9 +475,9 @@ export function TimelineView({ project }: ProjectViewProps) {
     const ps = spanOf(rows[pi].task);
     const ss = spanOf(rows[si].task);
     if (!ps || !ss) return [];
-    const x1 = x(ps[1] + 1) + (rows[pi].task.milestone ? -dw / 2 + 9 : 0);
+    const x1 = cx(ps[1] + 1) + (rows[pi].task.milestone ? -dw / 2 + 9 : 0);
     const y1 = pi * RH + RH / 2;
-    const x2 = x(ss[0]) + (rows[si].task.milestone ? dw / 2 - 9 : 0);
+    const x2 = cx(ss[0]) + (rows[si].task.milestone ? dw / 2 - 9 : 0);
     const y2 = si * RH + RH / 2;
     const xm = x1 + 8;
     let path: string;
@@ -474,7 +502,8 @@ export function TimelineView({ project }: ProjectViewProps) {
             <button key={z} type="button" aria-pressed={zoom === z} className={zoom === z ? 'on' : ''} onClick={() => setZoom(z)}>{ZOOM_NAMES[z]}</button>
           ))}
         </div>
-        <button type="button" className="btn" onClick={scrollToToday}>Today</button>
+        <button type="button" className="btn" onClick={scrollToToday} disabled={!inRange(today)}
+          title={inRange(today) ? undefined : 'Today is outside the dates this project covers'}>Today</button>
         <label className="select">
           <span className="sr">Baseline</span>
           <select aria-label="Baseline" value={baseline?.id ?? ''} onChange={(e) => setBaselineId(e.target.value)}>
@@ -589,7 +618,7 @@ export function TimelineView({ project }: ProjectViewProps) {
                       </g>
                     ))}
                     {link && linkFrom !== undefined && linkFromSpan && (
-                      <line x1={x(linkFromSpan[1] + 1) + 6} y1={linkFrom * RH + RH / 2} x2={link.x} y2={link.y} className="sched-linkline" />
+                      <line x1={cx(linkFromSpan[1] + 1) + 6} y1={linkFrom * RH + RH / 2} x2={link.x} y2={link.y} className="sched-linkline" />
                     )}
                   </svg>
                   {rows.map(({ task: t }, i) => {
@@ -598,8 +627,9 @@ export function TimelineView({ project }: ProjectViewProps) {
                     const sp = spanOf(t);
                     if (!bs || bs[1] < lo || bs[0] > hi) return null;
                     if (sp && sp[0] === bs[0] && sp[1] === bs[1]) return null;
+                    const [gs, ge] = clip(bs[0], bs[1]);
                     return <div key={`b-${t.id}`} className="sched-ghost" title={`Baseline: ${label(bs[0])} to ${label(bs[1])}`}
-                      style={{ top: i * RH + RH - 9, left: x(bs[0]), width: Math.max((bs[1] - bs[0] + 1) * dw, 4) }} data-baseline={t.key} />;
+                      style={{ top: i * RH + RH - 9, left: x(gs), width: Math.max((ge - gs + 1) * dw, 4) }} data-baseline={t.key} />;
                   })}
                   {rows.map(({ task: t }, i) => {
                     const sp = spanOf(t);
@@ -620,8 +650,12 @@ export function TimelineView({ project }: ProjectViewProps) {
                       );
                     }
                     const [s, e] = sp;
+                    // Drawn cut at the range's edges; an end cut off has no stretch handle.
+                    const [ds, de] = clip(s, e);
+                    const cutL = s < lo;
+                    const cutR = e > hi;
                     // A short bar has no stretch handles, so pressing anywhere on it moves it.
-                    const bw = Math.max((e - s + 1) * dw - 2, 6);
+                    const bw = Math.max((de - ds + 1) * dw - 2, 6);
                     const grips = bw >= GRIP_MIN;
                     const name = `${t.key} ${t.title}, ${t.milestone ? `milestone, ${label(e)}` : `${label(s)} to ${label(e)}`}${isDone ? ', finished' : ''}${flags.length ? ', starts too early' : ''}`;
                     const common = {
@@ -640,40 +674,40 @@ export function TimelineView({ project }: ProjectViewProps) {
                       <div key={t.id}>
                         {t.milestone ? (
                           <div {...common} className={`sched-milestone${isDone ? ' done' : ''}${flags.length ? ' bad' : ''}${isLinkTarget ? ' target' : ''}${isPushed ? ' pushing' : ''}`}
-                            style={{ top: barY(i) + 1, left: x(e) + dw / 2 - 11 }} onPointerDown={(ev) => startDrag(ev, 'move', t)}>
+                            style={{ top: barY(i) + 1, left: x(de) + dw / 2 - 11 }} onPointerDown={(ev) => startDrag(ev, 'move', t)}>
                             <span className="sched-diamond" />
                           </div>
                         ) : (
                           <div {...common}
-                            className={`sched-bar${isDone ? ' done' : ''}${flags.length ? ' bad' : ''}${selected === t.id ? ' on' : ''}${isLinkTarget ? ' target' : ''}${drag?.id === t.id ? ' dragging' : ''}${isPushed ? ' pushing' : ''}`}
-                            style={{ top: barY(i), left: x(s) + 1, width: bw, background: project.colour }}
-                            title={grips ? undefined : 'Drag to move it. Zoom in to stretch it, or use Shift with Left or Right.'}
+                            className={`sched-bar${isDone ? ' done' : ''}${flags.length ? ' bad' : ''}${selected === t.id ? ' on' : ''}${isLinkTarget ? ' target' : ''}${drag?.id === t.id ? ' dragging' : ''}${isPushed ? ' pushing' : ''}${cutL ? ' cut-l' : ''}${cutR ? ' cut-r' : ''}`}
+                            style={{ top: barY(i), left: x(ds) + 1, width: bw, background: project.colour }}
+                            title={[
+                              grips ? '' : 'Drag to move it. Zoom in to stretch it, or use Shift with Left or Right.',
+                              cutL ? `Starts ${label(s, true)}, before the dates shown.` : '',
+                              cutR ? `Ends ${label(e, true)}, after the dates shown.` : '',
+                            ].filter(Boolean).join(' ') || undefined}
                             onPointerDown={(ev) => startDrag(ev, 'move', t)}>
                             {t.progress > 0 && t.progress < 100 && !isDone && <span className="sched-progress" style={{ width: `${t.progress}%` }} aria-hidden="true" />}
-                            {(e - s + 1) * dw > 44 && (
+                            {(de - ds + 1) * dw > 44 && (
                               <span className="sched-bartext" aria-hidden="true">
                                 {isDone ? '✓' : t.progress > 0 ? `${t.progress}%` : ''}
                               </span>
                             )}
-                            {grips && (
-                              <>
-                                <span className="sched-grip left" aria-hidden="true" onPointerDown={(ev) => startDrag(ev, 'start', t)} />
-                                <span className="sched-grip right" aria-hidden="true" onPointerDown={(ev) => startDrag(ev, 'end', t)} />
-                              </>
-                            )}
+                            {grips && !cutL && <span className="sched-grip left" aria-hidden="true" onPointerDown={(ev) => startDrag(ev, 'start', t)} />}
+                            {grips && !cutR && <span className="sched-grip right" aria-hidden="true" onPointerDown={(ev) => startDrag(ev, 'end', t)} />}
                           </div>
                         )}
                         <span className="sched-linkdot" aria-hidden="true" title={`Drag onto another task to make it wait for ${t.key}`}
-                          style={{ top: barY(i) + 7, left: t.milestone ? x(e + 1) - dw / 2 + 12 : x(s) + 1 + bw + 4 }}
+                          style={{ top: barY(i) + 7, left: t.milestone ? x(de + 1) - dw / 2 + 12 : x(ds) + 1 + bw + (cutR ? -16 : 4) }}
                           onPointerDown={(ev) => startLink(ev, t)} data-link-from={t.key} />
                         {flags.length > 0 && (
-                          <span className="sched-flag on-bar" style={{ top: barY(i) - 6, left: x(s) - 8 }}
+                          <span className="sched-flag on-bar" style={{ top: barY(i) - 6, left: x(ds) - 8 }}
                             title={`Starts before ${flags.map((f) => f.predecessor_key).join(', ')} can finish`} aria-hidden="true">!</span>
                         )}
-                        {dl !== null && !t.milestone && (
+                        {dl !== null && inRange(dl) && !t.milestone && (
                           <span className="sched-deadline" style={{ top: barY(i) - 6, left: x(dl + 1) - 1 }} title={`Deadline ${label(dl)}`} aria-hidden="true" />
                         )}
-                        {fin !== null && (
+                        {fin !== null && inRange(fin) && (
                           <>
                             <span className="sched-finish" style={{ top: barY(i) + 1, left: x(fin + 1) - 11 }} title={`Finished ${label(fin)}`} aria-hidden="true">✓</span>
                             {note && note.tone !== 'ontime' && (

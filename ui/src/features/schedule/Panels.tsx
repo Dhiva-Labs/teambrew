@@ -290,7 +290,7 @@ function HolidayRow({ h }: { h: Holiday }) {
         e.preventDefault();
         const patch: { date?: string; name?: string } = {};
         if (date !== h.date) patch.date = date;
-        if (name.trim() !== h.name) patch.name = name;
+        if (name.trim() !== h.name) patch.name = name.trim();
         if (!patch.date && !patch.name) {
           setEditing(false);
           return;

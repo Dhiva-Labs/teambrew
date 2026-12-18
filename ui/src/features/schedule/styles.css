@@ -99,6 +99,8 @@
 .sched-bar.target, .sched-milestone.target { box-shadow: 0 0 0 2px var(--panel), 0 0 0 4px var(--action); }
 .sched-progress { position: absolute; left: 0; top: 0; bottom: 0; background: rgba(0, 0, 0, 0.28); border-radius: 5px 0 0 5px; }
 .sched-bartext { position: relative; padding: 0 8px; font-size: 11px; font-weight: 600; pointer-events: none; }
+.sched-bar.cut-l { border-top-left-radius: 0; border-bottom-left-radius: 0; }
+.sched-bar.cut-r { border-top-right-radius: 0; border-bottom-right-radius: 0; }
 .sched-grip { position: absolute; top: 0; bottom: 0; width: 9px; cursor: ew-resize; border-radius: 5px; }
 .sched-grip.left { left: -2px; }
 .sched-grip.right { right: -2px; }
