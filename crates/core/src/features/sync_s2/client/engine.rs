@@ -472,8 +472,12 @@ impl TeamCopy {
                             }
                         }
                     }
-                    if resp.results.iter().any(|r| matches!(r.status, Status::Held | Status::Rejected)) {
-                        self.working.mark_stale()?;
+                    // The working copy is disposable: one that can't be
+                    // marked goes, and is built again from the outbox.
+                    if resp.results.iter().any(|r| matches!(r.status, Status::Held | Status::Rejected))
+                        && self.working.mark_stale().is_err()
+                    {
+                        self.working.discard()?;
                     }
                     self.record(&resp.results, connected_ms)?;
                     for r in &rows {
