@@ -216,7 +216,9 @@ async fn a_restore_can_revoke_every_api_token_and_calendar_link() {
         .await;
     let owner = r.cookie().unwrap();
     s.project(&owner, "WEB").await;
-    let t = s.post("/api/ai/tokens", Some(&owner), json!({ "name": "Claude", "access": "read_write", "channel": "http" })).await;
+    let t = s
+        .post("/api/ai/tokens", Some(&owner), json!({ "name": "Claude", "access": "read_write", "channel": "http" }))
+        .await;
     assert_eq!(t.status, StatusCode::OK, "{:?}", t.body);
     let secret = t.body["secret"].as_str().unwrap().to_string();
     let f = s.post("/api/calendar/feeds", Some(&owner), json!({})).await;
