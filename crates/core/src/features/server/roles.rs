@@ -339,6 +339,16 @@ fn project_of_event(c: &Connection, id: &str) -> Result<Option<String>> {
     .ok_or(Error::NotFound("event"))
 }
 
+/// The project a comment's task is in now: a comment keeps the project it
+/// was made in when its task moves.
+fn project_of_comment(c: &Connection, id: &str) -> Result<String> {
+    c.query_row("SELECT t.project_id FROM comment m JOIN task t ON t.id = m.task_id WHERE m.id = ?1", [id], |r| {
+        r.get(0)
+    })
+    .optional()?
+    .ok_or(Error::NotFound("comment"))
+}
+
 fn project_of_label(c: &Connection, id: &str) -> Result<String> {
     c.query_row("SELECT project_id FROM label WHERE id = ?1", [id], |r| r.get(0))
         .optional()?
@@ -468,11 +478,11 @@ pub fn authorize(
             require_in(c, who, &pid, ProjectRole::Editor, "task")
         }
         (Some("team"), Some("comments"), Some(cm)) => {
-            let pid = project_of_row(c, "comment", "comment", cm)?;
+            let pid = project_of_comment(c, cm)?;
             require_in(c, who, &pid, ProjectRole::Commenter, "comment")
         }
         // Reverting an event: editor in its project (the handler checks every
-        // project of a whole batch); an event of no project (a person, the
+        // project the revert touches); an event of no project (a person, the
         // workspace) is the admins'.
         (Some("events"), Some(e), Some("revert")) => match project_of_event(c, e)? {
             Some(pid) => require_in(c, who, &pid, ProjectRole::Editor, "event"),

@@ -106,6 +106,59 @@ async fn setup_imports_a_desktop_workspace_and_its_owner_claims_it() {
     assert_eq!(r.body["reverted"], json!(true), "{:?}", r.body);
     let t = s.get("/api/tasks/WEB-5", Some(&owner)).await;
     assert_eq!(t.body["title"], json!(old_title));
+    // Search finds the imported tasks (the index was filled on import).
+    let found = s.get("/api/ai/search?q=homepage", Some(&owner)).await;
+    assert_eq!(found.status, StatusCode::OK, "{:?}", found.body);
+    assert!(found.body["tasks"].as_array().is_some_and(|t| !t.is_empty()), "{:?}", found.body);
+    // Imported history notifies nobody: only what happens here does.
+    let n = s.get("/api/notifications/count", Some(&owner)).await;
+    assert_eq!(n.status, StatusCode::OK, "{:?}", n.body);
+    let made: i64 = s.db().query_row("SELECT count(*) FROM notification", [], |r| r.get(0)).unwrap();
+    assert_eq!(made, 0);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn new_dates_on_the_task_page_push_its_successors_in_the_same_batch() {
+    let s = server();
+    let owner = s.owner().await;
+    let web = s.project(&owner, "WEB").await;
+    let r = s
+        .call(Method::PATCH, &format!("/api/projects/{web}"), Some(&owner), Some(json!({ "auto_schedule": true })))
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
+    let mk =
+        |title: &str, start: &str, end: &str| json!({ "title": title, "planned_start": start, "planned_end": end });
+    let a = s.post(&format!("/api/projects/{web}/tasks"), Some(&owner), mk("Brief", "2026-12-07", "2026-12-08")).await;
+    let b = s.post(&format!("/api/projects/{web}/tasks"), Some(&owner), mk("Review", "2026-12-09", "2026-12-09")).await;
+    let (a, b) = (a.body["id"].as_str().unwrap().to_string(), b.body["id"].as_str().unwrap().to_string());
+    let d = s.post("/api/schedule/dependencies", Some(&owner), json!({ "predecessor_id": a, "successor_id": b })).await;
+    assert_eq!(d.status, StatusCode::OK, "{:?}", d.body);
+    // The task page saves new dates with PATCH.
+    let r = s
+        .call(
+            Method::PATCH,
+            &format!("/api/tasks/{a}"),
+            Some(&owner),
+            Some(json!({ "planned_start": "2026-12-10", "planned_end": "2026-12-11" })),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
+    let c = s.db();
+    let (start, batch_b): (String, String) = c
+        .query_row(
+            "SELECT t.planned_start, (SELECT batch_id FROM activity_event WHERE entity_id = t.id ORDER BY seq DESC LIMIT 1)
+               FROM task t WHERE t.id = ?1",
+            [&b],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(start, "2026-12-14", "pushed to the next working day after the new end");
+    let batch_a: String = c
+        .query_row("SELECT batch_id FROM activity_event WHERE entity_id = ?1 ORDER BY seq DESC LIMIT 1", [&a], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert_eq!(batch_a, batch_b, "one batch, one undo");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

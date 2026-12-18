@@ -390,31 +390,72 @@ pub async fn revert_event(
     headers: HeaderMap,
     Json(b): Json<RevertBody>,
 ) -> ApiResult {
-    if b.batch {
-        // A whole batch can reach into several projects (a dependency push):
-        // editor in each, and admin for anything of no project.
-        let (a, e) = (actor.clone(), event_id.clone());
-        read(&app, move |c| may_revert_batch(c, &a, &e)).await?;
-    }
+    // A revert can reach into several projects (a batch with a dependency
+    // push, a task moved between projects): editor in each, and admin for
+    // anything of no project.
+    let (a, e) = (actor.clone(), event_id.clone());
+    read(&app, move |c| may_revert(c, &a, &e, b.batch)).await?;
     let out = command(&app, &actor, &headers, move |w| super::revert(w, &event_id, b.batch, b.confirm)).await?;
     to_json(out)
 }
 
-fn may_revert_batch(c: &rusqlite::Connection, actor: &crate::service::Actor, event_id: &str) -> crate::Result<()> {
+/// Every project a revert of `event_id` (or of its whole batch) touches:
+/// each event's own project, the project a task is in now, and any project
+/// a change names (a move's from and to).
+fn may_revert(
+    c: &rusqlite::Connection,
+    actor: &crate::service::Actor,
+    event_id: &str,
+    batch: bool,
+) -> crate::Result<()> {
     use crate::features::server::roles::{ProjectRole, WsRole, check_project, check_workspace};
     let seq = event_id.parse::<i64>().ok();
-    let mut st = c.prepare(
-        "SELECT DISTINCT b.project_id FROM activity_event e JOIN activity_event b ON b.batch_id = e.batch_id
-          WHERE e.id = ?1 OR (?2 IS NOT NULL AND e.seq = ?2)",
-    )?;
-    let projects = st
-        .query_map(rusqlite::params![event_id, seq], |r| r.get::<_, Option<String>>(0))?
+    let sql = if batch {
+        "SELECT b.project_id, b.entity_type, b.entity_id, b.changes FROM activity_event e
+           JOIN activity_event b ON b.batch_id = e.batch_id
+          WHERE e.id = ?1 OR (?2 IS NOT NULL AND e.seq = ?2)"
+    } else {
+        "SELECT project_id, entity_type, entity_id, changes FROM activity_event
+          WHERE id = ?1 OR (?2 IS NOT NULL AND seq = ?2)"
+    };
+    let mut st = c.prepare(sql)?;
+    let rows = st
+        .query_map(rusqlite::params![event_id, seq], |r| {
+            Ok((r.get::<_, Option<String>>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?))
+        })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
-    for p in projects {
-        match p {
-            Some(p) => check_project(c, actor, &p, ProjectRole::Editor)?,
-            None => check_workspace(c, actor, WsRole::Admin)?,
+    let mut projects = std::collections::BTreeSet::new();
+    let mut no_project = false;
+    for (pid, kind, entity, changes) in rows {
+        match pid {
+            Some(p) => {
+                projects.insert(p);
+            }
+            None => no_project = true,
         }
+        if kind == "task"
+            && let Some(now) = rusqlite::OptionalExtension::optional(c.query_row(
+                "SELECT project_id FROM task WHERE id = ?1",
+                [&entity],
+                |r| r.get::<_, String>(0),
+            ))?
+        {
+            projects.insert(now);
+        }
+        let changes: Vec<Value> = serde_json::from_str(&changes).unwrap_or_default();
+        for ch in changes.iter().filter(|ch| ch["field"] == "project_id") {
+            for v in [&ch["old"], &ch["new"]] {
+                if let Some(p) = v.as_str() {
+                    projects.insert(p.to_string());
+                }
+            }
+        }
+    }
+    if no_project {
+        check_workspace(c, actor, WsRole::Admin)?;
+    }
+    for p in projects {
+        check_project(c, actor, &p, ProjectRole::Editor)?;
     }
     Ok(())
 }

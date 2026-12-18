@@ -650,3 +650,100 @@ async fn a_guest_reads_nothing_of_a_project_they_are_not_in() {
     assert!(got.contains(&ids.task), "the guest's project's change arrives: {got}");
     assert!(!got.contains(&hidden_task) && !got.contains(&hidden), "nothing of the hidden project: {got}");
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_revert_is_checked_against_every_project_it_touches() {
+    let s = server();
+    let (owner, ids) = world(&s).await;
+    let ops = s.project(&owner, "OPS").await;
+    // Editor in WEB (a member's default), only a viewer in OPS.
+    let member = s.join(&owner, "mo@example.com", "member", json!([{ "project_id": ops, "role": "viewer" }])).await;
+    // The owner moves WEB's task, with its comment, into OPS.
+    let r = s.post(&format!("/api/tasks/{}/move", ids.task), Some(&owner), json!({ "project_id": ops })).await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
+    let (event, filed_under): (String, String) = s
+        .db()
+        .query_row(
+            "SELECT id, project_id FROM activity_event WHERE entity_type = 'task' AND entity_id = ?1 AND project_id = ?2
+              ORDER BY seq DESC LIMIT 1",
+            [&ids.task, &ids.project],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(filed_under, ids.project, "the move left an event in WEB's feed");
+    // Reverting the event in WEB's feed would move the task out of OPS,
+    // where the member only views: refused, alone or with its batch.
+    for batch in [false, true] {
+        let r = s
+            .post(&format!("/api/events/{event}/revert"), Some(&member), json!({ "batch": batch, "confirm": true }))
+            .await;
+        assert_eq!(r.status, StatusCode::FORBIDDEN, "batch {batch}: {:?}", r.body);
+    }
+    let at: String = s.db().query_row("SELECT project_id FROM task WHERE id = ?1", [&ids.task], |r| r.get(0)).unwrap();
+    assert_eq!(at, ops, "the task stays in OPS");
+    // The comment went with its task: its project is OPS's now.
+    let r = s
+        .call(
+            Method::PATCH,
+            &format!("/api/team/comments/{}", ids.comment),
+            Some(&member),
+            Some(json!({ "body": "x" })),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN, "{:?}", r.body);
+    // The owner may.
+    let r =
+        s.post(&format!("/api/events/{event}/revert"), Some(&owner), json!({ "batch": false, "confirm": true })).await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
+    assert_eq!(r.body["reverted"], json!(true), "{:?}", r.body);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_guest_editors_drag_names_nothing_of_projects_they_cannot_see() {
+    let s = server();
+    let (owner, ids) = world(&s).await;
+    let hidden = s.project(&owner, "ZQX").await;
+    for p in [&ids.project, &hidden] {
+        let r = s
+            .call(Method::PATCH, &format!("/api/projects/{p}"), Some(&owner), Some(json!({ "auto_schedule": true })))
+            .await;
+        assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
+    }
+    // WEB's Sitemap (7-8 Dec) has a task in the hidden project waiting for it.
+    let h = s
+        .post(
+            &format!("/api/projects/{hidden}/tasks"),
+            Some(&owner),
+            json!({ "title": "ZQXMARK follow-up", "planned_start": "2026-12-09", "planned_end": "2026-12-09" }),
+        )
+        .await;
+    let hidden_task = h.body["id"].as_str().unwrap().to_string();
+    let d = s
+        .post(
+            "/api/schedule/dependencies",
+            Some(&owner),
+            json!({ "predecessor_id": ids.other_task, "successor_id": hidden_task }),
+        )
+        .await;
+    assert_eq!(d.status, StatusCode::OK, "{:?}", d.body);
+    let guest =
+        s.join(&owner, "client@example.com", "guest", json!([{ "project_id": ids.project, "role": "editor" }])).await;
+    let later = json!({ "planned_start": "2026-12-14", "planned_end": "2026-12-15" });
+    let preview = format!("/api/schedule/tasks/{}/dates/preview", ids.other_task);
+    // The owner's preview names the hidden task it pushes; the guest's does not.
+    let o = s.post(&preview, Some(&owner), later.clone()).await;
+    assert_eq!(o.status, StatusCode::OK, "{:?}", o.body);
+    assert!(o.body.to_string().contains(&hidden_task), "{:?}", o.body);
+    let g = s.post(&preview, Some(&guest), later.clone()).await;
+    assert_eq!(g.status, StatusCode::OK, "{:?}", g.body);
+    assert!(!g.body.to_string().contains(&hidden_task), "{:?}", g.body);
+    let shift = format!("/api/schedule/projects/{}/shift/preview", ids.project);
+    let g = s.post(&shift, Some(&guest), json!({ "days": 3 })).await;
+    assert_eq!(g.status, StatusCode::OK, "{:?}", g.body);
+    assert!(!g.body.to_string().contains(&hidden_task) && !g.body.to_string().contains("ZQX"), "{:?}", g.body);
+    // The drop itself: the answer's moved list keeps to WEB too.
+    let g = s.post(&format!("/api/schedule/tasks/{}/dates", ids.other_task), Some(&guest), later).await;
+    assert_eq!(g.status, StatusCode::OK, "{:?}", g.body);
+    assert!(!g.body.to_string().contains(&hidden_task), "{:?}", g.body);
+    assert!(g.body["moved"].as_array().unwrap().iter().any(|m| m["id"] == json!(ids.other_task)));
+}

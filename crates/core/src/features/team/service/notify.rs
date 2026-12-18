@@ -41,6 +41,9 @@ struct Ev {
     entity_id: String,
     action: String,
     changes: Vec<Value>,
+    /// Set on events an import brought in (the moves slice): history, which
+    /// never notifies anyone.
+    imported: bool,
 }
 
 impl Ev {
@@ -223,7 +226,8 @@ fn process_page(store: &Store) -> Result<(usize, usize)> {
         }
         let evs: Vec<Ev> = {
             let mut stmt = tx.prepare(
-                "SELECT seq, id, at, project_id, actor_id, via, agent, entity_type, entity_id, action, changes
+                "SELECT seq, id, at, project_id, actor_id, via, agent, entity_type, entity_id, action, changes,
+                        imported_at IS NOT NULL
                  FROM activity_event WHERE seq > ?1 ORDER BY seq LIMIT ?2",
             )?;
             stmt.query_map([seq, PAGE as i64], |r| {
@@ -240,12 +244,13 @@ fn process_page(store: &Store) -> Result<(usize, usize)> {
                     entity_id: r.get(8)?,
                     action: r.get(9)?,
                     changes: serde_json::from_str(&changes).unwrap_or_default(),
+                    imported: r.get(11)?,
                 })
             })?
             .collect::<rusqlite::Result<_>>()?
         };
         let mut n = 0;
-        for e in &evs {
+        for e in evs.iter().filter(|e| !e.imported) {
             n += notify_event(tx, e)?;
         }
         if let Some(last) = evs.last() {
