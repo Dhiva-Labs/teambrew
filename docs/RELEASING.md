@@ -43,7 +43,7 @@ signing keys, and it never touches GitHub, CI or a build machine.
 2. **Fixture.** When the schema changed, write this release's database
    fixture: `cargo test -p crewline-core --test fixtures -- --ignored`, and
    commit `tests/fixtures/schema<N>.db`. CI upgrades every fixture there
-   (`release_ops_migrate_check.rs`).
+   (`crates/core/tests/release-ops_migrate_check.rs`).
 3. **Tag.** `git tag -s v1.2.3 && git push origin v1.2.3`. The release
    workflow (`.github/workflows/release.yml`) builds the static binaries and
    the desktop `.deb` on x86_64 and arm64 as release builds

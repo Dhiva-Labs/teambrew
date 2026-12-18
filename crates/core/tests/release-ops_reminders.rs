@@ -98,8 +98,8 @@ fn add_person(path: &Path, name: &str, tz: &str, email: Option<&str>) -> String 
     let id = crewline_core::clock::new_id();
     c.execute(
         "INSERT INTO user (id, workspace_id, name, colour, timezone, email, role, can_sign_in, disabled, created_at, updated_at)
-         VALUES (?1, ?2, ?3, '#CFE0D8', ?4, ?5, 'member', 0, 0, '2026-12-01T00:00:00.000Z', '2026-12-01T00:00:00.000Z')",
-        rusqlite::params![id, ws, name, tz, email],
+         VALUES (?1, ?2, ?3, '#CFE0D8', ?4, ?5, 'member', ?6, 0, '2026-12-01T00:00:00.000Z', '2026-12-01T00:00:00.000Z')",
+        rusqlite::params![id, ws, name, tz, email, email.is_some()],
     )
     .unwrap();
     id
@@ -231,7 +231,7 @@ fn nothing_is_sent_twice_across_restarts() {
     let ws = common::workspace();
     let path = ws.path();
     let asha = ws.owner.user_id.clone().unwrap();
-    sql(&path, "UPDATE user SET email = 'asha@example.com' WHERE id = ?1", [&asha]);
+    sql(&path, "UPDATE user SET email = 'asha@example.com', can_sign_in = 1 WHERE id = ?1", [&asha]);
     let web = project(&ws, "WEB");
     task_for(&ws, &web, "Due tomorrow", json!({"deadline": "2026-12-19", "assignee_id": asha}));
     task_for(&ws, &web, "Late", json!({"deadline": "2026-12-10", "assignee_id": asha}));
@@ -349,8 +349,11 @@ fn the_digest_goes_once_a_day_and_retries_a_failing_server() {
     let ws = common::workspace();
     let path = ws.path();
     let asha = ws.owner.user_id.clone().unwrap();
-    sql(&path, "UPDATE user SET email = 'asha@example.com' WHERE id = ?1", [&asha]);
+    sql(&path, "UPDATE user SET email = 'asha@example.com', can_sign_in = 1 WHERE id = ?1", [&asha]);
     let quiet = add_person(&path, "Quiet", "Europe/London", Some("quiet@example.com"));
+    // An email from a moved desktop workspace, but no sign-in yet: no mail.
+    let unjoined = add_person(&path, "Unjoined", "Europe/London", Some("unjoined@example.com"));
+    sql(&path, "UPDATE user SET can_sign_in = 0 WHERE id = ?1", [&unjoined]);
     let web = project(&ws, "WEB");
     task_for(&ws, &web, "Sign the lease", json!({"deadline": "2026-12-19", "assignee_id": asha}));
     task_for(&ws, &web, "Content audit", json!({"planned_end": "2026-12-15", "assignee_id": asha}));
@@ -363,14 +366,16 @@ fn the_digest_goes_once_a_day_and_retries_a_failing_server() {
     let store = ws.svc.store();
     let dir = ws.dir.path();
 
-    // Before 8:00 the latest slot is the 17th's: the audit was overdue
-    // then. Its digest fails (try 1).
+    // Before 8:00 no digest goes, not even yesterday's: it would arrive at
+    // whatever hour this is.
     tick(&s, store, dir, "2026-12-18T07:59:00Z");
-    assert!(m.sent.lock().unwrap().is_empty());
-    // At 8:00 the 18th's slot starts: its digest fails too (try 2), and is
-    // tried again on the next tick (try 3), which works.
+    assert_eq!(*m.tries.lock().unwrap(), 0);
+    // At 8:00 the 18th's digest fails (try 1), fails again on the next tick
+    // (try 2), and goes on the third.
     tick(&s, store, dir, "2026-12-18T08:00:00Z");
     tick(&s, store, dir, "2026-12-18T08:05:00Z");
+    assert!(m.sent.lock().unwrap().is_empty());
+    tick(&s, store, dir, "2026-12-18T08:10:00Z");
     let sent = m.sent.lock().unwrap().clone();
     assert_eq!(sent.len(), 1, "{sent:?}");
     let (to, subject, body) = &sent[0];
@@ -381,28 +386,22 @@ fn the_digest_goes_once_a_day_and_retries_a_failing_server() {
     assert!(body.contains("WEB-1  Sign the lease  https://plan.example.com/t/WEB-1"), "{body}");
     assert!(body.contains("Maya assigned you WEB-9 Fix the footer (since ever)"), "{body}");
 
-    // Quiet switched the digest off; Asha gets nothing more today.
+    // Quiet switched the digest off, Unjoined has not joined, and Asha
+    // gets nothing more today.
     tick(&s, store, dir, "2026-12-18T20:00:00Z");
     assert_eq!(m.sent.lock().unwrap().len(), 1);
-    assert!(sent.iter().all(|(to, _, _)| to != "quiet@example.com"));
+    assert!(sent.iter().all(|(to, _, _)| to == "asha@example.com"));
 
-    // The 17th's failed digest is never tried again: only the latest slot
-    // counts, so a day that has passed is not caught up later.
-    let (status, attempts): (String, i64) = store
-        .read(|c| {
-            Ok(c.query_row(
-                "SELECT status, attempts FROM reminder_sent WHERE kind = 'digest' AND ref = '2026-12-17'",
-                [],
-                |r| Ok((r.get(0)?, r.get(1)?)),
-            )?)
-        })
+    // Nothing was ever claimed for the 17th.
+    let old: i64 = store
+        .read(|c| Ok(c.query_row("SELECT count(*) FROM reminder_sent WHERE ref = '2026-12-17'", [], |r| r.get(0))?))
         .unwrap();
-    assert_eq!((status.as_str(), attempts), ("failed", 1));
+    assert_eq!(old, 0);
     // The next morning's digest lists what happened since this one.
     tick(&s, store, dir, "2026-12-19T08:00:00Z");
     let sent = m.sent.lock().unwrap().clone();
     assert_eq!(sent.len(), 2);
-    assert!(sent[1].2.contains("since 2026-12-18T08:05:00.000Z"), "{}", sent[1].2);
+    assert!(sent[1].2.contains("since 2026-12-18T08:10:00.000Z"), "{}", sent[1].2);
     assert_eq!(*m.tries.lock().unwrap(), 4);
 }
 
@@ -411,7 +410,7 @@ fn a_failing_server_is_given_up_after_three_tries() {
     let ws = common::workspace();
     let path = ws.path();
     let asha = ws.owner.user_id.clone().unwrap();
-    sql(&path, "UPDATE user SET email = 'asha@example.com' WHERE id = ?1", [&asha]);
+    sql(&path, "UPDATE user SET email = 'asha@example.com', can_sign_in = 1 WHERE id = ?1", [&asha]);
     let web = project(&ws, "WEB");
     task_for(&ws, &web, "Late", json!({"deadline": "2026-12-10", "assignee_id": asha}));
     let n = Arc::new(FakeNotifier::default());
@@ -425,4 +424,24 @@ fn a_failing_server_is_given_up_after_three_tries() {
     }
     assert_eq!(*m.tries.lock().unwrap(), 3);
     assert!(m.sent.lock().unwrap().is_empty());
+}
+
+#[test]
+fn a_task_is_never_due_tomorrow_on_its_due_date() {
+    // Closed all of the 18th, opened at 07:30 on the 19th, the day the task
+    // is due: yesterday's slot would have called it "due tomorrow".
+    let ws = common::workspace();
+    let asha = ws.owner.user_id.clone().unwrap();
+    let web = project(&ws, "WEB");
+    task_for(&ws, &web, "Sign the lease", json!({"deadline": "2026-12-19", "assignee_id": asha}));
+    let n = Arc::new(FakeNotifier::default());
+    let s = sched(&n, None);
+    for at in ["2026-12-19T07:30:00Z", "2026-12-19T08:00:00Z", "2026-12-19T23:00:00Z"] {
+        tick(&s, ws.svc.store(), ws.dir.path(), at);
+    }
+    assert_eq!(n.count(), 0, "{:?}", n.shown.lock().unwrap());
+    tick(&s, ws.svc.store(), ws.dir.path(), "2026-12-20T07:59:00Z");
+    assert_eq!(n.count(), 0, "not overdue before the 20th's slot");
+    tick(&s, ws.svc.store(), ws.dir.path(), "2026-12-20T08:00:00Z");
+    assert_eq!(n.of(&asha), vec![("overdue".to_string(), "WEB-1".to_string())]);
 }

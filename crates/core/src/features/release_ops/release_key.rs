@@ -5,7 +5,7 @@
 //! published with every release. Until the owner makes the real key and
 //! puts its public half here, builds have no key and the update check stays
 //! off: it never falls back to the development key the tests use
-//! (`crates/core/tests/data/release-dev.pub`), whose private half is in the
+//! (`crates/core/tests/data/release-dev/`), whose private half is in the
 //! repository.
 //!
 //! To make the real key (docs/RELEASING.md), on an offline machine:

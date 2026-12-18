@@ -29,11 +29,10 @@ RestartSec=5
 TimeoutStopSec=20
 
 # The data folder /var/lib/crewline, made 700 and owned by the service user.
-# It is the only place the service can write.
+# It is the only place the service can write. /etc/crewline belongs to the
+# package (root:crewline, 750), not to systemd.
 StateDirectory=crewline
 StateDirectoryMode=0700
-ConfigurationDirectory=crewline
-ConfigurationDirectoryMode=0750
 UMask=0077
 
 # Hardening (JobLedger's, plus a little).

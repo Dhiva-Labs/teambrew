@@ -51,8 +51,8 @@ apps:
       # Sharing on the LAN (L1) uses it too, if the L1 spike passes in a
       # strict snap; otherwise sharing works from the .deb only.
       - network-bind
-      # "Open a backup or exported workspace" and exports to your folders.
-      - home
+      # No `home`: the window opens backups and saves exports through the
+      # desktop portal's file chooser (from the gnome extension).
       # Chromium's own sandbox for the window, as the Chromium snap has it
       # (unverified for Crewline; needs the store's approval).
       - browser-sandbox
@@ -67,6 +67,8 @@ apps:
     plugs:
       - network
       - network-bind
+      # `crewline.cli restore ~/backup.tar` and `backup --out ~/...`: a
+      # command line has no portal.
       - home
 
 plugs:

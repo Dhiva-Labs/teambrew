@@ -30,6 +30,8 @@ use crate::service::query;
 pub struct Person {
     pub id: String,
     pub name: String,
+    /// Only for people who can sign in: someone who has not joined yet
+    /// (a person without sign-in, plan section 8) gets no email.
     pub email: Option<String>,
     /// The IANA zone used for their 8:00.
     pub timezone: String,
@@ -73,7 +75,8 @@ const NOT_DONE: &str = "NOT EXISTS (SELECT 1 FROM json_each(p.statuses) s
 pub fn people(c: &Connection) -> Result<Vec<Person>> {
     let ws_tz: Option<String> = query::workspace(c)?.map(|w| w.timezone);
     let mut stmt = c.prepare(
-        "SELECT id, name, email, timezone FROM user WHERE deleted_at IS NULL AND disabled = 0 ORDER BY created_at",
+        "SELECT id, name, CASE WHEN can_sign_in = 1 THEN email END, timezone
+         FROM user WHERE deleted_at IS NULL AND disabled = 0 ORDER BY created_at",
     )?;
     let rows = stmt.query_map([], |r| {
         Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, Option<String>>(2)?, r.get(3)?))
@@ -133,15 +136,21 @@ pub fn plan(c: &Connection, now: chrono::DateTime<chrono::Utc>, hooks: &Hooks) -
     for person in people(c)? {
         let tz = when::zone(Some(person.timezone.as_str())).unwrap_or(chrono_tz::Tz::UTC);
         let day = slot_day(now, tz, hooks.send_hour);
+        // Past 8:00 today, or still on yesterday's slot? "Due tomorrow" and
+        // the digest go only from 8:00 on the day itself: before it, a
+        // reminder of yesterday's slot would call today's task "due
+        // tomorrow", and a digest would arrive at whatever hour it is. Overdue
+        // catches up at once, since it stays true.
+        let past_eight = day == now.with_timezone(&tz).date_naive();
         let tomorrow = day + Duration::days(1);
         let tasks = by_person.remove(&person.id).unwrap_or_default();
-        let want_tomorrow = data::enabled(c, &person.id, "due_tomorrow")?;
+        let want_tomorrow = past_eight && data::enabled(c, &person.id, "due_tomorrow")?;
         let want_overdue = data::enabled(c, &person.id, "overdue")?;
         let due_tomorrow: Vec<DueTask> =
             if want_tomorrow { tasks.iter().filter(|t| t.due == tomorrow).cloned().collect() } else { Vec::new() };
         let overdue: Vec<DueTask> =
             if want_overdue { tasks.iter().filter(|t| t.due < day).cloned().collect() } else { Vec::new() };
-        let digest = person.email.is_some() && data::enabled(c, &person.id, "digest")?;
+        let digest = past_eight && person.email.is_some() && data::enabled(c, &person.id, "digest")?;
         if due_tomorrow.is_empty() && overdue.is_empty() && !digest {
             continue;
         }

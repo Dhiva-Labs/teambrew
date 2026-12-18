@@ -25,8 +25,10 @@ pub fn person_zone(user_tz: Option<&str>, workspace_tz: Option<&str>) -> Tz {
 /// `now`: today from that hour on, yesterday before it.
 ///
 /// A program that was closed for days and opens at 07:00 therefore catches
-/// up with yesterday's slot at once, and sends today's at 08:00. Older
-/// missed slots are not sent: catch-up is one slot, never a flood.
+/// up with yesterday's overdue reminders at once, and sends today's at
+/// 08:00 (the reminders module sends "due tomorrow" and the digest only from
+/// 8:00 on the day itself). Older missed slots are not sent: catch-up is one
+/// slot, never a flood.
 pub fn slot_day(now: DateTime<Utc>, tz: Tz, hour: u32) -> NaiveDate {
     let local = now.with_timezone(&tz);
     let date = local.date_naive();

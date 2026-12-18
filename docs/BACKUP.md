@@ -6,8 +6,10 @@ its backups next to the workspace, and **you** copy them somewhere else.
 > **Pre-release.** The nightly server backup, the admin page's banner and
 > the restore options for teams (`--epoch-above`, `--sign-out-everyone`,
 > `--revoke-tokens`) belong to the server slice and are marked *(server
-> slice)*. Sharing from a desktop (`hosted/backups/`, the off-machine folder)
-> comes with L1.
+> slice)*. The desktop's daily backup at launch is built
+> (`features::release_ops::desktop`) and runs once the integration wave
+> starts it from the desktop app *(integration)*. Sharing from a desktop
+> (`hosted/backups/`, the off-machine folder) comes with L1.
 
 ## What a backup is
 
@@ -27,7 +29,7 @@ owner (700 and 600).
 
 | Install | When | Kept |
 |---|---|---|
-| Desktop, kept on this computer | At launch, once a day (the first launch of each day; an app left open past midnight writes the next day's within minutes) | 14 |
+| Desktop, kept on this computer *(integration)* | At launch, once a day (the first launch of each day; an app left open past midnight writes the next day's within minutes) | 14 |
 | Server or LAN box *(server slice)* | Nightly, at `CREWLINE_BACKUP_HOUR` (UTC); a missed night is caught up | 14 |
 | Desktop host, sharing (L1) | At sharing start, each launch, every 24 hours, and at "Stop sharing and quit" | 14 daily + 5 |
 | Any, by hand | `crewline backup` (`--out FILE` writes elsewhere and keeps everything) | 14 in `backups/` |
