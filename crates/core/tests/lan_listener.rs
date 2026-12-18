@@ -219,6 +219,18 @@ async fn a_reissued_leaf_is_served_without_a_restart() {
 }
 
 #[test]
+fn hostile_chunk_sizes_are_errors_not_panics() {
+    for size in ["ffffffffffffffff", "fffffffffffffffe", "7fffffffffffffff", "10000000000000000", "ab"] {
+        let r = std::panic::catch_unwind(|| {
+            parse_response(format!("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n{size}\r\nab\r\n").as_bytes())
+        });
+        assert!(r.expect("the parser panicked").is_err(), "{size}");
+    }
+    let ok = parse_response(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nab\r\n0\r\n\r\n").unwrap();
+    assert_eq!(ok, (200, b"ab".to_vec()));
+}
+
+#[test]
 fn host_headers_are_compared_without_ports() {
     assert_eq!(host_only("192.168.1.20:47300"), "192.168.1.20");
     assert_eq!(host_only("[fd00::5]:47300"), "fd00::5");

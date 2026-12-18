@@ -88,7 +88,9 @@ pub fn parse_response(buf: &[u8]) -> Result<(u16, Vec<u8>)> {
             if size == 0 {
                 break;
             }
-            if rest.len() < size + 2 {
+            // The size comes from the peer: a value near usize::MAX must be
+            // an error, not an overflow.
+            if size.checked_add(2).is_none_or(|need| rest.len() < need) {
                 return Err(invalid("short chunk"));
             }
             out.extend_from_slice(&rest[..size]);
