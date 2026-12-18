@@ -542,7 +542,7 @@ export function TimelineView({ project }: ProjectViewProps) {
       )}
       {outside.length > 0 && (
         <p className="muted small sched-outside" role="status">
-          {outside.length === 1 ? '1 task has' : `${outside.length} tasks have`} dates outside the three years shown:{' '}
+          {outside.length === 1 ? '1 task has' : `${outside.length} tasks have`} dates outside the range shown:{' '}
           {outside.map((t, i) => (
             <span key={t.id}>
               {i > 0 && ', '}
@@ -643,7 +643,7 @@ export function TimelineView({ project }: ProjectViewProps) {
                     if (isOutside.has(t.id)) return null;
                     if (!sp) {
                       return (
-                        <button key={t.id} type="button" className="btn small sched-adddates" style={{ top: i * RH + 4, left: Math.max(0, x(today) - 40) }}
+                        <button key={t.id} type="button" className="btn small sched-adddates" style={{ top: i * RH + 4, left: inRange(today) ? Math.max(0, x(today) - 40) : 8 }}
                           onClick={() => { const d = week.isWorking(today) ? today : week.add(today, 1); void save(t, { planned_start: dayStr(d), planned_end: dayStr(d) }, [d, d]); }}>
                           Add {t.key} to the timeline
                         </button>

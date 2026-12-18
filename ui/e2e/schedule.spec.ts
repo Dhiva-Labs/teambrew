@@ -330,6 +330,7 @@ test('a project wholly in the past shows its own years, not today', async ({ pag
   const p = await project(page, 'PA', browserName, false);
   const a = await task(page, p.id, 'Old launch', { planned_start: '2018-03-05', planned_end: '2018-03-09' });
   const b = await task(page, p.id, 'Old review', { planned_start: '2019-06-03', planned_end: '2019-06-04' });
+  const u = await task(page, p.id, 'Not dated yet');
   await openTimeline(page, p.key);
   await expect(page.locator(`[data-task="${a.key}"]`)).toBeVisible();
   await expect(page.locator(`[data-task="${b.key}"]`)).toHaveCount(1);
@@ -337,6 +338,10 @@ test('a project wholly in the past shows its own years, not today', async ({ pag
   await expect(page.locator('.sched-grid')).toHaveAttribute('data-first-day', '2018-02-26');
   await expect(page.locator('.sched-today')).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Today', exact: true })).toBeDisabled();
+  // An undated task's button sits on the grid, not out at today.
+  await expect(page.getByRole('button', { name: `Add ${u.key} to the timeline` })).toBeInViewport();
+  const grid = (await page.locator('.sched-grid').boundingBox())!;
+  expect(await page.locator('.sched-scroll').evaluate((el) => el.scrollWidth)).toBeLessThanOrEqual(Math.ceil(grid.width) + 1);
 });
 
 test('a shift refuses a stale preview and shows the new one', async ({ page, browserName }) => {
