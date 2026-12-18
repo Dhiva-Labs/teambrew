@@ -1,6 +1,6 @@
 // The schedule slice's blocks inside other pages: a task's dependencies,
 // the slippage report (Reports) and holidays with the working week (Settings).
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { api, type Task } from '../../api';
 import { linkProps } from '../../router';
 import { useAct, useFetch, useStore } from '../../store';
@@ -212,8 +212,18 @@ export function Holidays() {
   const [days, setDays] = useState<Set<number>>(new Set());
   const [date, setDate] = useState('');
   const [name, setName] = useState('');
+  // The boxes follow the saved week unless they hold an unsaved change:
+  // the live stream refetches whenever anything changes, and that answer
+  // must not undo a box someone just ticked.
+  const synced = useRef<string | null>(null);
   useEffect(() => {
-    if (data) setDays(new Set(data.working_days.split(',').map(Number)));
+    if (!data) return;
+    const fresh = data.working_days;
+    setDays((cur) => {
+      const edited = synced.current !== null && [...cur].sort().join(',') !== synced.current;
+      synced.current = fresh;
+      return edited ? cur : new Set(fresh.split(',').map(Number));
+    });
   }, [data]);
   const saved = data ? data.working_days : '';
   const current = [...days].sort().join(',');
