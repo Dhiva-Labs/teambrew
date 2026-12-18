@@ -222,6 +222,28 @@ impl Working {
         Ok(())
     }
 
+    /// Rows are leaving the outbox without applying (held, rejected, given
+    /// up), so the working copy shows changes that will not happen. Marked
+    /// on its file before the outbox records it, so the next read, recover
+    /// or start rebuilds it, even after a crash in between.
+    pub(super) fn mark_stale(&self) -> Result<()> {
+        const SQL: &str = "UPDATE replica_meta SET applied_local_seq = -1 WHERE id = 1";
+        let mut guard = self.lock();
+        if let Some(s) = guard.take() {
+            return s.store().write(|tx| {
+                tx.execute(SQL, [])?;
+                Ok(())
+            });
+        }
+        let path = self.paths.working();
+        if path.exists() {
+            let c = Connection::open(&path)?;
+            c.busy_timeout(Duration::from_secs(15))?;
+            c.execute(SQL, [])?;
+        }
+        Ok(())
+    }
+
     /// Back to the confirmed copy: the outbox has nothing pending (12.4).
     pub(super) fn discard(&self) -> Result<()> {
         let mut guard = self.lock();

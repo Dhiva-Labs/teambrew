@@ -81,3 +81,34 @@ fn abandon_of_an_applied_command_returns_applied() {
     assert!(dev.copy.outbox.is_empty().unwrap());
     assert_eq!(auth.count("SELECT count(*) FROM activity_event WHERE action = 'updated' AND entity_type = 'task'"), 1);
 }
+
+#[test]
+fn a_command_given_up_leaves_the_view_at_once() {
+    let auth = support::authority();
+    let ravi = auth.add_person("Ravi");
+    let web = auth.project("WEB", false);
+    let x = auth.task(&web, "Stuck", json!({"planned_start": "2027-03-01", "planned_end": "2027-03-02"}));
+    let y = auth.task(&web, "After it", json!({}));
+    let dev = support::device(&auth, &ravi, "A");
+    dev.offline(true);
+    let first =
+        op(&dev.submit("move_task", json!({"id": x, "planned_start": "2027-03-08", "planned_end": "2027-03-09"})));
+    let second = op(&dev.submit("update_task", json!({"id": y, "patch": {"title": "After it, renamed"}})));
+    assert_eq!(dev.task(&x)["planned_start"], "2027-03-08");
+    dev.offline(false);
+    // X has reached its limit, and the host is busy for Y.
+    let conn = rusqlite::Connection::open(dev.copy.outbox.path()).unwrap();
+    conn.execute("UPDATE command SET tries = ?1 WHERE client_op_id = ?2", rusqlite::params![MAX_TRIES, first]).unwrap();
+    auth.busy.lock().unwrap().insert(second);
+    let r = dev.sync();
+    assert_eq!((r.rejected, r.retry), (1, 1), "{r:?}");
+    assert_eq!(dev.copy.outbox.failed(false).unwrap().len(), 1);
+    // The pull brought nothing new, but X no longer shows as pending.
+    assert_eq!(dev.task(&x)["planned_start"], "2027-03-01");
+    assert_eq!(dev.task(&y)["title"], "After it, renamed");
+    // A later offline move of X starts from the authority's dates.
+    dev.offline(true);
+    dev.submit("move_task", json!({"id": x, "planned_start": "2027-03-15", "planned_end": "2027-03-16"}));
+    let row = dev.copy.outbox.rows().unwrap().pop().unwrap();
+    assert_eq!(row.command.base[&format!("task:{x}")]["planned_start"], "2027-03-01");
+}

@@ -459,6 +459,9 @@ impl TeamCopy {
                             }
                         }
                     }
+                    if resp.results.iter().any(|r| matches!(r.status, Status::Held | Status::Rejected)) {
+                        self.working.mark_stale()?;
+                    }
                     self.record(&resp.results, connected_ms)?;
                     for r in &rows {
                         if resp.results.iter().all(|x| x.client_op_id != r.client_op_id) {
