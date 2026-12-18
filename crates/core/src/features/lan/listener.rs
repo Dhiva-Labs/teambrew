@@ -8,14 +8,23 @@
 //! token whose channel is "stdio" is refused (D9). The sign-in rate limits
 //! and the cap on concurrent password hashes are hooks the server slice
 //! fills ([`LanHooks`]).
+//!
+//! Every peer is unauthenticated until it signs in, so the listener bounds
+//! what one can hold ([`LanLimits`]): handshakes and open connections per
+//! peer address and in total, a handshake timeout, and hyper's header-read
+//! timeout, which also closes a connection that sends nothing after its
+//! handshake or sits idle between requests. A socket over a limit is closed
+//! at once. Each connection is one task, which a cut or `stop` ends, so no
+//! connection is served that a pause cannot reach.
+//!
+//! Known limits: a peer with many addresses can still fill the totals
+//! (they protect the process's descriptors, not every join), and a stalled
+//! request body or a client that stops reading is bounded only by the caps;
+//! there is no lifetime limit, because a live stream is legitimate.
 
 use std::collections::{BTreeSet, HashMap};
 use std::net::{IpAddr, SocketAddr};
-use std::os::fd::{AsFd, AsRawFd, OwnedFd};
-use std::pin::Pin;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
-use std::task::{Context, Poll};
 use std::time::Duration;
 
 use axum::Router;
@@ -24,21 +33,31 @@ use axum::http::request::Parts;
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
-use axum::serve::{IncomingStream, Listener};
+use hyper::body::Incoming;
+use hyper_util::rt::{TokioIo, TokioTimer};
 use rustls::ServerConfig;
-use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::{Semaphore, mpsc, oneshot};
+use tokio::sync::{Semaphore, watch};
 use tokio_rustls::TlsAcceptor;
-use tokio_rustls::server::TlsStream;
+use tower_service::Service;
 
 use super::net::is_private;
 use crate::error::{Error, Result};
 
 /// How long a client may take over the TLS handshake.
 pub const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
-/// Handshakes in flight at once, per bound address.
+/// How long a client may take to send a request's headers. The clock runs
+/// whenever the connection waits for a request, so this also closes a
+/// connection that is silent after its handshake or idle between requests.
+pub const HEADER_READ_TIMEOUT: Duration = Duration::from_secs(15);
+/// Handshakes in flight at once, in total.
 pub const MAX_HANDSHAKES: usize = 64;
+/// Handshakes in flight at once from one peer address.
+pub const MAX_HANDSHAKES_PER_PEER: usize = 8;
+/// Open connections from one peer address (a browser opens about six).
+pub const MAX_CONNECTIONS_PER_PEER: usize = 32;
+/// The most open connections in total; [`connection_cap`] may set fewer.
+pub const MAX_CONNECTIONS: usize = 256;
 /// The default for the cap on concurrent password hashes on a desktop
 /// host, which is a laptop (section 10). The server slice owns the hashing;
 /// it takes a permit from [`LanHooks::hash_cap`] around each hash.
@@ -72,12 +91,57 @@ pub struct LanHooks {
     pub tokens: Option<Arc<dyn TokenChannels>>,
     /// Permits for password hashing on this listener.
     pub hash_cap: Arc<Semaphore>,
+    /// The connection limits; the defaults suit a desktop host.
+    pub limits: LanLimits,
 }
 
 impl Default for LanHooks {
     fn default() -> Self {
-        LanHooks { gate: None, tokens: None, hash_cap: Arc::new(Semaphore::new(DEFAULT_HASH_CAP)) }
+        LanHooks {
+            gate: None,
+            tokens: None,
+            hash_cap: Arc::new(Semaphore::new(DEFAULT_HASH_CAP)),
+            limits: LanLimits::default(),
+        }
     }
+}
+
+/// What one LAN listener lets its peers hold. Every count covers all the
+/// listener's addresses; "per peer" is per source address. A connection is
+/// counted from accept until it closes, its handshake included, and holds
+/// one descriptor.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LanLimits {
+    pub handshake_timeout: Duration,
+    pub header_read_timeout: Duration,
+    pub handshakes: usize,
+    pub handshakes_per_peer: usize,
+    pub connections: usize,
+    pub connections_per_peer: usize,
+}
+
+impl Default for LanLimits {
+    fn default() -> Self {
+        LanLimits {
+            handshake_timeout: HANDSHAKE_TIMEOUT,
+            header_read_timeout: HEADER_READ_TIMEOUT,
+            handshakes: MAX_HANDSHAKES,
+            handshakes_per_peer: MAX_HANDSHAKES_PER_PEER,
+            connections: connection_cap(),
+            connections_per_peer: MAX_CONNECTIONS_PER_PEER,
+        }
+    }
+}
+
+/// The default total of open connections: a quarter of this process's
+/// descriptor limit, between 16 and [`MAX_CONNECTIONS`]. The same process
+/// serves the owner's window and holds the database, so the LAN must never
+/// be able to run it out of descriptors.
+pub fn connection_cap() -> usize {
+    let mut r = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+    // SAFETY: getrlimit only writes the struct it is given.
+    let soft = if unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut r) } == 0 { r.rlim_cur } else { 1024 };
+    usize::try_from(soft / 4).unwrap_or(usize::MAX).clamp(16, MAX_CONNECTIONS)
 }
 
 /// The Host names the listener answers to, rebuilt on every change.
@@ -123,15 +187,10 @@ pub fn host_only(h: &str) -> String {
     h.split(':').next().unwrap_or("").trim_end_matches('.').to_string()
 }
 
-/// The peer address, from the TLS listener.
+/// The peer address of a request on the LAN listener, in its extensions as
+/// `ConnectInfo<PeerAddr>`.
 #[derive(Debug, Clone, Copy)]
 pub struct PeerAddr(pub SocketAddr);
-
-impl axum::extract::connect_info::Connected<IncomingStream<'_, TlsListener>> for PeerAddr {
-    fn connect_info(stream: IncomingStream<'_, TlsListener>) -> Self {
-        PeerAddr(*stream.remote_addr())
-    }
-}
 
 #[derive(Clone)]
 struct GuardState {
@@ -194,152 +253,171 @@ pub fn guard(router: Router, hooks: LanHooks, hosts: Arc<HostAllowlist>) -> Rout
     router.layer(axum::middleware::from_fn_with_state(GuardState { hooks, hosts }, lan_guard))
 }
 
-/// The open connections of one LAN listener, so a pause can cut them. Each
-/// holds a duplicate of its socket's descriptor only while the connection
-/// lives (the guard drops it), so a cut never touches a reused descriptor.
-#[derive(Default)]
+/// The open connections of one LAN listener, counted per peer address,
+/// and the signals that end them.
 struct Conns {
-    next: AtomicU64,
-    open: Mutex<HashMap<u64, OwnedFd>>,
+    limits: LanLimits,
+    counts: Mutex<Counts>,
+    /// Bumped to cut every connection open now.
+    cut: watch::Sender<u64>,
+    /// Set by `stop`: accept nothing more, finish what is in flight.
+    stopping: watch::Sender<bool>,
+}
+
+#[derive(Default)]
+struct Counts {
+    open: usize,
+    handshakes: usize,
+    peers: HashMap<IpAddr, PeerCount>,
+}
+
+#[derive(Debug, Default, Clone, Copy)]
+struct PeerCount {
+    open: usize,
+    handshakes: usize,
 }
 
 impl Conns {
-    fn track(self: &Arc<Self>, s: &TcpStream) -> Option<ConnGuard> {
-        let fd = s.as_fd().try_clone_to_owned().ok()?;
-        let id = self.next.fetch_add(1, Ordering::Relaxed);
-        self.open.lock().ok()?.insert(id, fd);
-        Some(ConnGuard { id, conns: self.clone() })
+    fn new(limits: LanLimits) -> Arc<Conns> {
+        Arc::new(Conns {
+            limits,
+            counts: Mutex::new(Counts::default()),
+            cut: watch::Sender::new(0),
+            stopping: watch::Sender::new(false),
+        })
     }
 
-    /// Shuts every open connection down (both directions): each wakes with
-    /// an error or end of file and closes, even mid-response.
-    fn cut_all(&self) -> usize {
-        let Ok(g) = self.open.lock() else { return 0 };
-        for fd in g.values() {
-            // SAFETY: fd is a descriptor we own (a dup); shutdown(2) acts on
-            // the socket it refers to and does not close the descriptor.
-            unsafe { libc::shutdown(fd.as_raw_fd(), libc::SHUT_RDWR) };
+    /// Counts a new socket from `peer` as open and in its handshake, or
+    /// None when that would pass a limit (the caller closes the socket).
+    fn admit(self: &Arc<Self>, peer: IpAddr) -> Option<Slot> {
+        let peer = peer.to_canonical();
+        let l = &self.limits;
+        let mut c = self.counts.lock().ok()?;
+        let p = c.peers.get(&peer).copied().unwrap_or_default();
+        if c.open >= l.connections
+            || c.handshakes >= l.handshakes
+            || p.open >= l.connections_per_peer
+            || p.handshakes >= l.handshakes_per_peer
+        {
+            return None;
         }
-        g.len()
+        c.open += 1;
+        c.handshakes += 1;
+        let e = c.peers.entry(peer).or_default();
+        e.open += 1;
+        e.handshakes += 1;
+        Some(Slot { conns: self.clone(), peer, handshaking: true })
     }
 
     fn count(&self) -> usize {
-        self.open.lock().map(|g| g.len()).unwrap_or(0)
+        self.counts.lock().map(|c| c.open).unwrap_or(0)
+    }
+
+    /// Ends every connection open now, mid-handshake or mid-response, and
+    /// returns how many there were.
+    fn cut_all(&self) -> usize {
+        let n = self.count();
+        self.cut.send_modify(|g| *g = g.wrapping_add(1));
+        n
     }
 }
 
-struct ConnGuard {
-    id: u64,
+/// One admitted connection's place in the counts, given back on drop.
+struct Slot {
     conns: Arc<Conns>,
+    peer: IpAddr,
+    handshaking: bool,
 }
 
-impl Drop for ConnGuard {
-    fn drop(&mut self) {
-        if let Ok(mut g) = self.conns.open.lock() {
-            g.remove(&self.id);
+impl Slot {
+    fn handshake_done(&mut self) {
+        if std::mem::take(&mut self.handshaking)
+            && let Ok(mut c) = self.conns.counts.lock()
+        {
+            c.handshakes = c.handshakes.saturating_sub(1);
+            if let Some(p) = c.peers.get_mut(&self.peer) {
+                p.handshakes = p.handshakes.saturating_sub(1);
+            }
         }
     }
 }
 
-/// One connection on the LAN listener: TLS over TCP, tracked so a pause
-/// can cut it.
-pub struct LanConn {
-    inner: TlsStream<TcpStream>,
-    _guard: Option<ConnGuard>,
-}
-
-impl AsyncRead for LanConn {
-    fn poll_read(self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &mut ReadBuf<'_>) -> Poll<std::io::Result<()>> {
-        Pin::new(&mut self.get_mut().inner).poll_read(cx, buf)
-    }
-}
-
-impl AsyncWrite for LanConn {
-    fn poll_write(self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &[u8]) -> Poll<std::io::Result<usize>> {
-        Pin::new(&mut self.get_mut().inner).poll_write(cx, buf)
-    }
-
-    fn poll_flush(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
-        Pin::new(&mut self.get_mut().inner).poll_flush(cx)
-    }
-
-    fn poll_shutdown(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
-        Pin::new(&mut self.get_mut().inner).poll_shutdown(cx)
-    }
-
-    fn poll_write_vectored(
-        self: Pin<&mut Self>,
-        cx: &mut Context<'_>,
-        bufs: &[std::io::IoSlice<'_>],
-    ) -> Poll<std::io::Result<usize>> {
-        Pin::new(&mut self.get_mut().inner).poll_write_vectored(cx, bufs)
-    }
-
-    fn is_write_vectored(&self) -> bool {
-        self.inner.is_write_vectored()
-    }
-}
-
-/// A TCP listener that hands out finished TLS streams. Handshakes run in
-/// their own tasks (bounded, with a timeout), so a slow client never holds
-/// up the accept loop.
-pub struct TlsListener {
-    rx: mpsc::Receiver<(LanConn, SocketAddr)>,
-    local: SocketAddr,
-    task: tokio::task::JoinHandle<()>,
-}
-
-impl TlsListener {
-    fn new(tcp: TcpListener, config: Arc<ServerConfig>, conns: Arc<Conns>) -> std::io::Result<TlsListener> {
-        let local = tcp.local_addr()?;
-        let (tx, rx) = mpsc::channel(32);
-        let acceptor = TlsAcceptor::from(config);
-        let permits = Arc::new(Semaphore::new(MAX_HANDSHAKES));
-        let task = tokio::spawn(async move {
-            loop {
-                let Ok((tcp, peer)) = tcp.accept().await else {
-                    tokio::time::sleep(Duration::from_millis(50)).await;
-                    continue;
-                };
-                let Ok(permit) = permits.clone().try_acquire_owned() else { continue };
-                let guard = conns.track(&tcp);
-                let acceptor = acceptor.clone();
-                let out = tx.clone();
-                tokio::spawn(async move {
-                    let _permit = permit;
-                    if let Ok(Ok(tls)) = tokio::time::timeout(HANDSHAKE_TIMEOUT, acceptor.accept(tcp)).await {
-                        let _ = out.send((LanConn { inner: tls, _guard: guard }, peer)).await;
-                    }
-                });
-                if tx.is_closed() {
-                    return;
+impl Drop for Slot {
+    fn drop(&mut self) {
+        self.handshake_done();
+        if let Ok(mut c) = self.conns.counts.lock() {
+            c.open = c.open.saturating_sub(1);
+            if let Some(p) = c.peers.get_mut(&self.peer) {
+                p.open = p.open.saturating_sub(1);
+                if p.open == 0 {
+                    c.peers.remove(&self.peer);
                 }
             }
-        });
-        Ok(TlsListener { rx, local, task })
-    }
-}
-
-impl Drop for TlsListener {
-    fn drop(&mut self) {
-        self.task.abort();
-    }
-}
-
-impl Listener for TlsListener {
-    type Io = LanConn;
-    type Addr = SocketAddr;
-
-    async fn accept(&mut self) -> (Self::Io, Self::Addr) {
-        match self.rx.recv().await {
-            Some(x) => x,
-            // The accept task ended: wait forever, as a closed listener would.
-            None => std::future::pending().await,
         }
     }
+}
 
-    fn local_addr(&self) -> std::io::Result<Self::Addr> {
-        Ok(self.local)
+/// Accepts on one address until `stop`. Each socket within the limits gets
+/// its own task; one over a limit is closed at once.
+fn accept_loop(tcp: TcpListener, acceptor: TlsAcceptor, app: Router, conns: Arc<Conns>) -> tokio::task::JoinHandle<()> {
+    let mut stopping = conns.stopping.subscribe();
+    tokio::spawn(async move {
+        loop {
+            let accepted = tokio::select! {
+                r = tcp.accept() => r,
+                _ = async { let _ = stopping.wait_for(|s| *s).await; } => return,
+            };
+            let Ok((sock, peer)) = accepted else {
+                // Out of descriptors and the like: back off, then try again.
+                tokio::time::sleep(Duration::from_millis(50)).await;
+                continue;
+            };
+            // Subscribed before it is counted, so a cut that counts it ends it.
+            let cut = conns.cut.subscribe();
+            let Some(slot) = conns.admit(peer.ip()) else { continue };
+            let stopping = conns.stopping.subscribe();
+            tokio::spawn(serve_conn(sock, peer, acceptor.clone(), app.clone(), slot, cut, stopping));
+        }
+    })
+}
+
+/// One connection: the TLS handshake within its timeout, then HTTP/1.1
+/// with hyper's header-read timeout, until the client closes, `stop` lets
+/// it finish, or a cut ends it. Ending the task closes the socket. No
+/// upgrades are served, so the socket never leaves this task and a cut
+/// always reaches it.
+async fn serve_conn(
+    tcp: TcpStream,
+    peer: SocketAddr,
+    acceptor: TlsAcceptor,
+    app: Router,
+    mut slot: Slot,
+    mut cut: watch::Receiver<u64>,
+    mut stopping: watch::Receiver<bool>,
+) {
+    let limits = slot.conns.limits;
+    let work = async move {
+        let Ok(Ok(tls)) = tokio::time::timeout(limits.handshake_timeout, acceptor.accept(tcp)).await else {
+            return;
+        };
+        slot.handshake_done();
+        let svc = hyper::service::service_fn(move |mut req: hyper::Request<Incoming>| {
+            req.extensions_mut().insert(ConnectInfo(PeerAddr(peer)));
+            app.clone().call(req)
+        });
+        let mut builder = hyper::server::conn::http1::Builder::new();
+        builder.timer(TokioTimer::new()).header_read_timeout(limits.header_read_timeout);
+        let conn = builder.serve_connection(TokioIo::new(tls), svc);
+        let mut conn = std::pin::pin!(conn);
+        tokio::select! {
+            _ = conn.as_mut() => return,
+            _ = async { let _ = stopping.wait_for(|s| *s).await; } => conn.as_mut().graceful_shutdown(),
+        }
+        let _ = conn.await;
+    };
+    tokio::select! {
+        _ = work => {}
+        _ = cut.changed() => {}
     }
 }
 
@@ -352,7 +430,6 @@ pub const STOP_GRACE: Duration = Duration::from_secs(2);
 /// [`stop`]: LanListener::stop
 pub struct LanListener {
     addrs: Vec<SocketAddr>,
-    stops: Vec<oneshot::Sender<()>>,
     tasks: Vec<tokio::task::JoinHandle<()>>,
     conns: Arc<Conns>,
 }
@@ -397,24 +474,15 @@ impl LanListener {
         hooks: LanHooks,
         hosts: Arc<HostAllowlist>,
     ) -> Result<LanListener> {
+        let conns = Conns::new(hooks.limits);
         let app = guard(router, hooks, hosts);
-        let conns = Arc::new(Conns::default());
-        let mut l = LanListener { addrs: vec![], stops: vec![], tasks: vec![], conns: conns.clone() };
+        let acceptor = TlsAcceptor::from(tls);
+        let mut l = LanListener { addrs: vec![], tasks: vec![], conns: conns.clone() };
         for a in addrs {
             // On an error, dropping `l` closes what was bound already.
             let tcp = TcpListener::bind(a).await.map_err(|e| Error::Refused(format!("cannot listen on {a}: {e}")))?;
-            let tl = TlsListener::new(tcp, tls.clone(), conns.clone())?;
-            l.addrs.push(tl.local);
-            let (stx, srx) = oneshot::channel::<()>();
-            let svc = app.clone().into_make_service_with_connect_info::<PeerAddr>();
-            l.tasks.push(tokio::spawn(async move {
-                let _ = axum::serve(tl, svc)
-                    .with_graceful_shutdown(async move {
-                        let _ = srx.await;
-                    })
-                    .await;
-            }));
-            l.stops.push(stx);
+            l.addrs.push(tcp.local_addr()?);
+            l.tasks.push(accept_loop(tcp, acceptor.clone(), app.clone(), conns.clone()));
         }
         Ok(l)
     }
@@ -423,7 +491,7 @@ impl LanListener {
         &self.addrs
     }
 
-    /// Connections open now.
+    /// Connections open now, those still in their handshake included.
     pub fn open_connections(&self) -> usize {
         self.conns.count()
     }
@@ -437,27 +505,29 @@ impl LanListener {
     /// Stops accepting, lets open requests finish for [`STOP_GRACE`], then
     /// cuts whatever is still open (a live stream, a slow download).
     pub async fn stop(mut self) {
-        for s in self.stops.drain(..) {
-            let _ = s.send(());
+        self.conns.stopping.send_replace(true);
+        for mut t in self.tasks.drain(..) {
+            // Each accept task returns at once, closing its socket.
+            if tokio::time::timeout(STOP_GRACE, &mut t).await.is_err() {
+                t.abort();
+            }
         }
-        let tasks: Vec<_> = self.tasks.drain(..).collect();
-        let deadline = tokio::time::Instant::now() + STOP_GRACE;
-        while tasks.iter().any(|t| !t.is_finished()) && tokio::time::Instant::now() < deadline {
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
+        self.wait_closed().await;
         self.conns.cut_all();
+        self.wait_closed().await;
+    }
+
+    async fn wait_closed(&self) {
         let deadline = tokio::time::Instant::now() + STOP_GRACE;
-        while tasks.iter().any(|t| !t.is_finished()) && tokio::time::Instant::now() < deadline {
+        while self.conns.count() > 0 && tokio::time::Instant::now() < deadline {
             tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-        for t in tasks {
-            t.abort();
         }
     }
 }
 
 impl Drop for LanListener {
     fn drop(&mut self) {
+        self.conns.stopping.send_replace(true);
         for t in &self.tasks {
             t.abort();
         }

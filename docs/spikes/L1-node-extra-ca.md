@@ -41,10 +41,11 @@ is clean on 0.23.49. The crate's LAN tests ran again on 0.23.49; the
 second-machine run above was on 0.23.37 and was not repeated.
 
 Seen while re-running: Node 19+ keeps HTTPS connections alive by default,
-and the LAN listener never closes an idle keep-alive connection, so a
-one-shot `node -e "https.get(...)"` waits until the server goes away
-unless it exits itself. Harmless for Claude Code, but the listener needs an
-idle timeout (wave 2).
+and the LAN listener then never closed an idle keep-alive connection, so a
+one-shot `node -e "https.get(...)"` waited until the server went away
+unless it exited itself. The listener now closes a connection that is idle
+between requests after its header-read timeout (`HEADER_READ_TIMEOUT`,
+15 s), so such a script ends within that.
 
 ## For the docs (11.4)
 

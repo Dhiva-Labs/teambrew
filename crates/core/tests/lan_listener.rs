@@ -2,7 +2,9 @@
 //! serves TLS with the instance's leaf, answers the signed hello, refuses
 //! the launch secret, unknown Host names and "stdio" tokens, calls the
 //! sign-in gate, follows leaf reissues, and the runner pauses off an
-//! approved network. Tests bind loopback through the test-only path.
+//! approved network. It bounds what one peer can hold and closes silent and
+//! idle connections. Tests bind loopback through the test-only path; a
+//! second peer connects from 127.0.0.2 (all of 127/8 is loopback on Linux).
 
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::{Arc, Mutex, RwLock};
@@ -16,7 +18,8 @@ use axum::routing::get;
 use crewline_core::features::lan::client::{fetch_hello, parse_response, probe_ca};
 use crewline_core::features::lan::identity::{Epoch, InstanceKey};
 use crewline_core::features::lan::listener::{
-    HostAllowlist, LanHooks, LanListener, RequestGate, STOP_GRACE, TokenChannels, check_bind_ip, host_only,
+    HostAllowlist, LanHooks, LanLimits, LanListener, MAX_HANDSHAKES, MAX_HANDSHAKES_PER_PEER, RequestGate, STOP_GRACE,
+    TokenChannels, check_bind_ip, host_only,
 };
 use crewline_core::features::lan::net::{
     ApprovedNetwork, Gateway, IfAddr, IfaceKind, Interface, NetSource, NetworkSnapshot,
@@ -474,4 +477,128 @@ async fn the_loopback_path_refuses_anything_but_loopback() {
         let err = r.err().unwrap_or_else(|| panic!("{a} was bound")).to_string();
         assert!(err.contains("binds only loopback"), "{a}: {err}");
     }
+}
+
+async fn start_with(h: &Host, limits: LanLimits) -> LanListener {
+    LanListener::start_loopback(
+        &[SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 0)],
+        h.tls.server_config(),
+        router(h.state.clone()),
+        LanHooks { limits, ..Default::default() },
+        HostAllowlist::new(vec![IP.into()]),
+    )
+    .await
+    .unwrap()
+}
+
+/// A TCP connection from a chosen loopback source address.
+async fn tcp_from(src: [u8; 4], to: SocketAddr) -> tokio::net::TcpStream {
+    let s = tokio::net::TcpSocket::new_v4().unwrap();
+    s.bind(SocketAddr::new(IpAddr::from(src), 0)).unwrap();
+    s.connect(to).await.unwrap()
+}
+
+/// A pinned TLS connection from a chosen loopback source address.
+async fn tls_from(
+    src: [u8; 4],
+    to: SocketAddr,
+    pin: CaPin,
+) -> std::io::Result<tokio_rustls::client::TlsStream<tokio::net::TcpStream>> {
+    let cfg = Arc::new(Arc::new(PinnedVerifier::new(pin)).client_config());
+    TlsConnector::from(cfg).connect(ServerName::try_from(IP.to_string()).unwrap(), tcp_from(src, to).await).await
+}
+
+/// Reads until the server closes (end of file or an error), within `d`.
+async fn closed_within(s: &mut (impl tokio::io::AsyncRead + Unpin), d: Duration) -> bool {
+    let mut b = [0u8; 1024];
+    tokio::time::timeout(d, async {
+        loop {
+            match s.read(&mut b).await {
+                Ok(0) | Err(_) => return,
+                Ok(_) => {}
+            }
+        }
+    })
+    .await
+    .is_ok()
+}
+
+#[tokio::test]
+async fn one_peer_cannot_take_every_handshake() {
+    let h = host();
+    let l = start(&h, vec![IP.into()]).await;
+    let a = l.local_addrs()[0];
+    // One device opens as many silent sockets as there are handshake slots.
+    let mut silent = Vec::new();
+    for _ in 0..MAX_HANDSHAKES {
+        silent.push(tcp_from([127, 0, 0, 2], a).await);
+    }
+    eventually(|| l.open_connections() == MAX_HANDSHAKES_PER_PEER).await;
+    // Past its own share, each is closed at once instead of waiting out the
+    // handshake timeout.
+    assert!(closed_within(silent.last_mut().unwrap(), Duration::from_secs(2)).await);
+    assert_eq!(l.open_connections(), MAX_HANDSHAKES_PER_PEER);
+    // Everyone else still joins.
+    let (s, _) = raw(a, IP, h.tls.ca_pin(), &req("/healthz", IP, "")).await.unwrap();
+    assert_eq!(s, 200);
+    drop(silent);
+    eventually(|| l.open_connections() == 0).await;
+    l.stop().await;
+}
+
+#[tokio::test]
+async fn silent_and_idle_connections_are_closed() {
+    let h = host();
+    let short = Duration::from_millis(300);
+    let limits = LanLimits { handshake_timeout: short, header_read_timeout: short, ..Default::default() };
+    let l = start_with(&h, limits).await;
+    let (a, pin) = (l.local_addrs()[0], h.tls.ca_pin());
+    let within = Duration::from_secs(3);
+    // No handshake at all.
+    let mut tcp = tcp_from([127, 0, 0, 1], a).await;
+    assert!(closed_within(&mut tcp, within).await, "a silent socket stayed open");
+    // A handshake, then nothing.
+    let mut quiet = tls_from([127, 0, 0, 1], a, pin).await.unwrap();
+    assert!(closed_within(&mut quiet, within).await, "a quiet connection stayed open");
+    // Half a request line, then nothing.
+    let mut half = tls_from([127, 0, 0, 1], a, pin).await.unwrap();
+    half.write_all(b"GET /healthz HTTP/1.1\r\nHo").await.unwrap();
+    half.flush().await.unwrap();
+    assert!(closed_within(&mut half, within).await, "half a request held the connection");
+    // One answered request, then idle on keep-alive.
+    let mut idle = tls_from([127, 0, 0, 1], a, pin).await.unwrap();
+    idle.write_all(req("/healthz", IP, "").replace("Connection: close\r\n", "").as_bytes()).await.unwrap();
+    let mut got = Vec::new();
+    let mut b = [0u8; 1024];
+    while !got.ends_with(b"ok") {
+        let n = tokio::time::timeout(within, idle.read(&mut b)).await.unwrap().unwrap();
+        assert!(n > 0, "closed before the answer");
+        got.extend_from_slice(&b[..n]);
+    }
+    assert!(String::from_utf8_lossy(&got).starts_with("HTTP/1.1 200"));
+    assert!(closed_within(&mut idle, within).await, "an idle keep-alive connection stayed open");
+    eventually(|| l.open_connections() == 0).await;
+    l.stop().await;
+}
+
+#[tokio::test]
+async fn caps_per_peer_and_in_total_bound_open_connections() {
+    let h = host();
+    let limits = LanLimits { connections_per_peer: 2, connections: 3, ..Default::default() };
+    let l = start_with(&h, limits).await;
+    let (a, pin) = (l.local_addrs()[0], h.tls.ca_pin());
+    let first = vec![tls_from([127, 0, 0, 2], a, pin).await.unwrap(), tls_from([127, 0, 0, 2], a, pin).await.unwrap()];
+    // A third from the same peer is closed before its handshake.
+    assert!(tls_from([127, 0, 0, 2], a, pin).await.is_err());
+    // Another peer fills the last place; past the total, everyone waits.
+    let other = tls_from([127, 0, 0, 3], a, pin).await.unwrap();
+    assert!(tls_from([127, 0, 0, 3], a, pin).await.is_err());
+    assert!(raw(a, IP, pin, &req("/healthz", IP, "")).await.is_err());
+    assert_eq!(l.open_connections(), 3);
+    drop(first);
+    eventually(|| l.open_connections() == 1).await;
+    assert_eq!(raw(a, IP, pin, &req("/healthz", IP, "")).await.unwrap(), (200, "ok".into()));
+    drop(other);
+    eventually(|| l.open_connections() == 0).await;
+    l.stop().await;
 }

@@ -328,6 +328,8 @@ dependencies = [
  "chrono",
  "data-encoding",
  "futures-util",
+ "hyper",
+ "hyper-util",
  "libc",
  "mdns-sd",
  "mime_guess",
@@ -346,6 +348,7 @@ dependencies = [
  "thiserror",
  "tokio",
  "tokio-rustls",
+ "tower-service",
  "uuid",
 ]
 
