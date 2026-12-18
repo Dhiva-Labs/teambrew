@@ -192,3 +192,95 @@ fn a_second_program_cannot_take_the_lock() {
     assert!(DataLock::try_acquire(d.path()).is_err());
     assert!(DataLock::held_elsewhere(d.path()));
 }
+
+/// Every release's database (tests/fixtures/schemaN.db: schema 1 from
+/// before M0's labels, schema 2 written by the M0 release, 1a52a52) upgrades
+/// through every step to the latest, leaving a snapshot of the file as it
+/// was, with its log untouched and every slice's tables in place.
+#[test]
+fn every_releases_database_upgrades_to_the_latest_with_a_snapshot() {
+    let mut found = Vec::new();
+    for e in fs::read_dir(fixture("")).unwrap().flatten() {
+        let name = e.file_name().to_string_lossy().to_string();
+        if let Some(n) = name.strip_prefix("schema").and_then(|r| r.strip_suffix(".db")).and_then(|n| n.parse::<i64>().ok())
+        {
+            found.push((n, e.path()));
+        }
+    }
+    found.sort();
+    assert!(found.iter().any(|(n, _)| *n == 2), "the M0 release's schema-2 fixture is kept: {found:?}");
+    for (schema, file) in found {
+        let original = db::connect_untrusted(&file).unwrap();
+        assert_eq!(migrate::user_version(&original).unwrap(), schema, "{}", file.display());
+        let before = events(&original);
+        drop(original);
+        let d = dir_with(&file);
+        let lock = DataLock::try_acquire(d.path()).unwrap();
+        let store = match upgrade::open_desktop(&lock).unwrap() {
+            upgrade::Opened::Ready { store, upgraded } => {
+                assert_eq!(upgraded, Some((schema, migrate::LATEST)), "{}", file.display());
+                store
+            }
+            _ => panic!("{} should open", file.display()),
+        };
+        let snaps = ops::list_snapshots(d.path());
+        assert_eq!(snaps.len(), 1, "{}", file.display());
+        assert_eq!((snaps[0].kind.as_str(), snaps[0].info.schema), ("pre-upgrade", schema));
+        store
+            .read(|c| {
+                assert_eq!(migrate::user_version(c)?, migrate::LATEST);
+                assert_eq!(events(c), before, "the log came through untouched");
+                // Each slice's step is there: server, moves, team, calendar, ai.
+                for table in ["credential", "session", "notification", "revert_link", "feed_token", "api_token", "task_fts"] {
+                    let n: i64 =
+                        c.query_row("SELECT count(*) FROM sqlite_master WHERE name = ?1", [table], |r| r.get(0))?;
+                    assert_eq!(n, 1, "{table} after upgrading {}", file.display());
+                }
+                let imported: i64 = c.query_row("SELECT count(imported_at) FROM activity_event", [], |r| r.get(0))?;
+                assert_eq!(imported, 0, "old events are native, not imported");
+                // Tasks read at the new schema, with the shared columns' defaults.
+                let tasks = query::tasks(c, &query::project(c, "WEB")?.id, true)?;
+                assert!(!tasks.is_empty());
+                assert!(tasks.iter().all(|t| t.assignee_id.is_none() && t.watchers == serde_json::json!([])));
+                // The search index was filled from the tasks already there.
+                let hits = crewline_core::features::ai::search::search(
+                    c,
+                    &crewline_core::features::ai::search::Filter {
+                        text: Some("wireframes".into()),
+                        ..Default::default()
+                    },
+                    None,
+                    0,
+                    10,
+                )?;
+                assert_eq!(hits.len(), 1, "{}", file.display());
+                if schema >= 2 {
+                    // M0's labels came through, on their task.
+                    let wire = tasks.iter().find(|t| t.title == "Wireframes").unwrap();
+                    assert_eq!(wire.labels.as_array().map(Vec::len), Some(1));
+                }
+                Ok(())
+            })
+            .unwrap();
+        // And it takes new changes after its old head, through every slice.
+        let svc = Service::new(std::sync::Arc::new(store));
+        let owner = svc.store().read(|c| Ok(query::owner(c)?.unwrap().id)).unwrap();
+        let actor = crewline_core::service::Actor {
+            user_id: Some(owner),
+            via: crewline_core::service::Via::App,
+            agent: None,
+        };
+        let wire = svc
+            .store()
+            .read(|c| {
+                Ok(c.query_row("SELECT id FROM task WHERE title = 'Wireframes'", [], |r| r.get::<_, String>(0))?)
+            })
+            .unwrap();
+        let out = svc
+            .command_outcome(&actor, None, |w| {
+                crewline_core::features::team::service::comments::add(w, &wire, "Upgraded and still here")
+            })
+            .unwrap();
+        assert!(out.events[0] > before.last().unwrap().0);
+    }
+}
