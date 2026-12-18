@@ -15,11 +15,9 @@ use std::sync::Arc;
 
 use chrono::{Duration, Utc};
 use clap::{Args, Subcommand};
-use crewline_core::db::Store;
+use crewline_core::db::{Store, migrate};
 use crewline_core::features::server::config::{Input, ServerConfig};
-use crewline_core::features::server::{
-    auth, crypto, open, restore as srestore, serve as sserve, service, setup_link, store,
-};
+use crewline_core::features::server::{auth, crypto, restore as srestore, serve as sserve, service, setup_link, store};
 use crewline_core::ops::{self, DataLock};
 use crewline_core::service::{Actor, SERVER_ADMIN, Service, Via};
 
@@ -196,31 +194,43 @@ pub fn serve(data_dir: PathBuf, port: Option<u16>, allow_network_fs: bool, a: Se
     }
 }
 
-/// The workspace for a shell command: opened (and created or migrated)
-/// under the lock when the server is stopped, or alongside the running
-/// server, which already migrated it.
+/// The workspace for a shell command: the server's existing file, opened
+/// as it is. Admin commands never create, migrate or restore a file (plan,
+/// 9.5): only the server does, at its start. Under the lock when the server
+/// is stopped, or alongside the running server.
 struct Opened {
     svc: Service,
     _lock: Option<DataLock>,
 }
 
 fn open_dir(dir: &Path) -> anyhow::Result<Opened> {
-    crewline_core::config::prepare_data_dir(dir)?;
-    match DataLock::try_acquire(dir) {
-        Ok(lock) => {
-            let store = open::open_server(&lock)?;
-            Ok(Opened { svc: Service::new(Arc::new(store)), _lock: Some(lock) })
-        }
-        Err(_) => {
-            let path = ops::db_path(dir);
-            let conn = crewline_core::db::connect_untrusted(&path)?;
-            crewline_core::ops::upgrade::check_open_file(&conn, "server")?;
-            drop(conn);
-            let store = Store::open(&path)?;
-            store.set_synchronous_full()?;
-            Ok(Opened { svc: Service::new(Arc::new(store)), _lock: None })
-        }
+    let path = ops::db_path(dir);
+    // Checked before anything is made in the folder: a wrong or default
+    // data folder must not quietly become a new server.
+    if !path.is_file() {
+        anyhow::bail!(
+            "{} holds no team server workspace. Pass the server's data folder with --data-dir \
+             (or CREWLINE_DATA_DIR); a new server starts with `crewline serve`.",
+            dir.display()
+        );
     }
+    crewline_core::config::prepare_data_dir(dir)?;
+    let lock = DataLock::try_acquire(dir).ok();
+    let conn = crewline_core::db::connect_untrusted(&path)?;
+    match migrate::plan(&conn)? {
+        migrate::Plan::UpToDate => {}
+        migrate::Plan::Newer { file, .. } => anyhow::bail!("{}", migrate::newer(file)),
+        migrate::Plan::Empty | migrate::Plan::Upgrade { .. } => anyhow::bail!(
+            "{} has not been upgraded for this version yet. Start the server once (it upgrades the file, \
+             with a snapshot first), then run this again.",
+            path.display()
+        ),
+    }
+    crewline_core::ops::upgrade::check_open_file(&conn, "server")?;
+    drop(conn);
+    let store = Store::open(&path)?;
+    store.set_synchronous_full()?;
+    Ok(Opened { svc: Service::new(Arc::new(store)), _lock: lock })
 }
 
 fn public_url(svc: &Service, given: Option<String>) -> anyhow::Result<ServerConfig> {
