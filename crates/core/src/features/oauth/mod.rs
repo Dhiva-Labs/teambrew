@@ -47,7 +47,11 @@ pub use ssrf::FetchPolicy;
 
 /// Tables this engine adds that are not content tables (never logged as
 /// content; grants and revocations are logged as api_token events).
-pub const NOT_CONTENT: &[&str] = &["oauth_request", "oauth_grant", "oauth_code", "oauth_token"];
+///
+/// The order is a safe delete order: oauth_code and oauth_token point at
+/// oauth_grant, so they come before it. A bundle's strip empties these
+/// tables in this order on a connection with foreign keys on.
+pub const NOT_CONTENT: &[&str] = &["oauth_request", "oauth_code", "oauth_token", "oauth_grant"];
 
 /// Does `bearer` look like an OAuth access token (and not a personal
 /// `crw_` token)? The /mcp layer uses it to pick the check.

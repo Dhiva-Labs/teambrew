@@ -15,7 +15,7 @@ use super::config::{Level, OAuthConfig};
 use super::hooks::{ApiTokenLink, ServiceFn, SignInGate};
 use super::secrets::{self, ACCESS_PREFIX};
 use super::service;
-use super::ssrf::{self, FetchPolicy};
+use super::ssrf::{self, FetchError, FetchPolicy};
 use super::url::WebUrl;
 use crate::clock;
 use crate::error::Result;
@@ -94,9 +94,7 @@ impl OAuthEngine {
         if let Some(m) = self.cached(url.as_str()) {
             return Ok(m);
         }
-        let fetched = ssrf::fetch(&self.fetch, url)
-            .await
-            .map_err(|e| format!("Crewline could not read the app's description at {host}: {e}."))?;
+        let fetched = ssrf::fetch(&self.fetch, url).await.map_err(|e| fetch_error_text(&host, url, &e))?;
         let meta = Arc::new(
             cimd::parse_document(url, &fetched.body)
                 .map_err(|e| format!("The app's description at {host} was refused: {e}."))?,
@@ -291,6 +289,33 @@ impl OAuthEngine {
         let id = grant_id.to_string();
         if let Err(e) = svc.command(&system, None, |w| service::note_used(w, &id)) {
             eprintln!("crewline: could not note a connection's last use: {e}");
+        }
+    }
+}
+
+/// What the consent error page says about a failed fetch. Anything that
+/// happened below HTTP (the address a name resolved to, DNS, connecting,
+/// TLS, a timeout, an answer that was not HTTP) gets one sentence, so a
+/// signed-in member cannot use the page to map the server's network: which
+/// names resolve to private addresses, or which ports answer. The detail
+/// goes to the server's log. An HTTP answer (a status, a redirect, the
+/// wrong media type, too big) is shown, since the client's developer needs
+/// it and it says only what that public host answered.
+fn fetch_error_text(host: &str, url: &WebUrl, e: &FetchError) -> String {
+    match e {
+        FetchError::Redirect(_) | FetchError::Status(_) | FetchError::ContentType(_) | FetchError::TooLarge => {
+            format!("Crewline could not read the app's description at {host}: {e}.")
+        }
+        FetchError::NotHttps
+        | FetchError::PrivateName(_)
+        | FetchError::PrivateAddress(_)
+        | FetchError::Dns(_)
+        | FetchError::Connect(_)
+        | FetchError::Tls(_)
+        | FetchError::Http(_)
+        | FetchError::Timeout => {
+            eprintln!("crewline: oauth: could not fetch the client metadata document {}: {e}", url.as_str());
+            format!("Crewline could not reach the app's description at {host}.")
         }
     }
 }

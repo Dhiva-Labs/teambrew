@@ -388,6 +388,14 @@ pub async fn rig() -> Rig {
 /// A workspace, a fake client host serving a web and a native client, and
 /// the engine for https://plan.example.com with the fake gate.
 pub async fn rig_with(tune: impl FnOnce(&mut OAuthConfig)) -> Rig {
+    rig_with_policy(tune, |p| p).await
+}
+
+/// As [`rig_with`], with the fetch policy changed too (more test names).
+pub async fn rig_with_policy(
+    tune: impl FnOnce(&mut OAuthConfig),
+    policy: impl FnOnce(FetchPolicy) -> FetchPolicy,
+) -> Rig {
     let ws = crate::common::workspace();
     let svc = Arc::new(Service::new(ws.svc.store_arc()));
     let host = FakeHost::start().await;
@@ -396,9 +404,14 @@ pub async fn rig_with(tune: impl FnOnce(&mut OAuthConfig)) -> Rig {
     let mut cfg = OAuthConfig::new(ISSUER).unwrap();
     tune(&mut cfg);
     let link = Arc::new(RecordingLink::default());
-    let engine =
-        OAuthEngine::new(cfg, oauth::fixed_service(svc.clone()), Arc::new(FakeGate), link.clone(), host.policy())
-            .unwrap();
+    let engine = OAuthEngine::new(
+        cfg,
+        oauth::fixed_service(svc.clone()),
+        Arc::new(FakeGate),
+        link.clone(),
+        policy(host.policy()),
+    )
+    .unwrap();
     let router = oauth::routes::<()>(engine.clone());
     let owner = ws.owner.user_id.clone().unwrap();
     Rig { ws, svc, host, engine, link, router, owner }
@@ -565,14 +578,24 @@ pub fn request_id(page: &str) -> String {
     rest[..rest.find('"').unwrap()].to_string()
 }
 
-/// Answers a consent page as the member with cookie `sid=<user>`.
+/// What a browser sends with the consent form's POST. The pages say
+/// `Referrer-Policy: same-origin`, under which a browser sends the page's
+/// own origin, and Sec-Fetch-Site says the POST came from our own page.
+/// (Under no-referrer it would send `Origin: null`: Fetch, "append a
+/// request Origin header".)
+pub const BROWSER_FORM_POST: &[(&str, &str)] = &[("origin", ISSUER), ("sec-fetch-site", "same-origin")];
+
+/// Answers a consent page as the member with cookie `sid=<user>`, with the
+/// headers a browser sends ([`BROWSER_FORM_POST`]).
 pub async fn answer_consent(r: &Rig, user: &str, request: &str, decision: &str, write: bool) -> Resp {
     let mut form = vec![("request", request), ("decision", decision)];
     if write {
         form.push(("write", "yes"));
     }
     let cookie = format!("sid={user}");
-    post_form(&r.router, "/oauth/consent", &form, &[("origin", ISSUER), ("cookie", &cookie)]).await
+    let mut extra = BROWSER_FORM_POST.to_vec();
+    extra.push(("cookie", &cookie));
+    post_form(&r.router, "/oauth/consent", &form, &extra).await
 }
 
 /// Signs `user` in through consent and returns the code on the redirect.

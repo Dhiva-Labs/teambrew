@@ -370,7 +370,9 @@ pub struct RefreshExchange {
 
 /// Exchanges a refresh token for new tokens, rotating it: the old one is
 /// used up. Presenting a used one again is reuse, and revokes the grant
-/// (OAuth 2.1, 4.3.1), so whoever holds the newer token is cut off too.
+/// (OAuth 2.1, 4.3.1), so whoever holds the newer token is cut off too;
+/// only the client's own race inside `refresh_reuse_grace` is refused
+/// without revoking (`is_own_race`).
 pub fn refresh(
     w: &mut W<'_>,
     link: &dyn ApiTokenLink,
@@ -396,7 +398,10 @@ pub fn refresh(
     if revoked_at.is_some() {
         return Ok(refused("invalid_grant", "This connection was revoked."));
     }
-    if rotated_at.is_some() {
+    if let Some(rotated) = rotated_at {
+        if is_own_race(w, cfg, x, &client_id, &grant_id, &token_id, &rotated)? {
+            return Ok(refused("invalid_grant", "The refresh token was already used."));
+        }
         w.actor_id = None;
         revoke_row(w, link, &grant_id, "refresh token used twice")?;
         return Ok(refused("invalid_grant", "The refresh token was already used; this connection is now revoked."));
@@ -430,6 +435,50 @@ pub fn refresh(
     w.tx.execute("UPDATE oauth_token SET rotated_at = ?1 WHERE id = ?2", rusqlite::params![w.at, token_id])?;
     insert_tokens(w, cfg, &grant_id, hashes, level.scope(), granted.scope())?;
     Ok(Exchange::Issued { grant_id, scope: level.scope().into() })
+}
+
+/// Is a used refresh token, presented again, the client racing itself
+/// rather than a copy in someone else's hands? Only when all of these hold
+/// (`refresh_reuse_grace`, off at zero):
+/// - it was rotated within the grace window;
+/// - the request names no other client;
+/// - nothing has happened on the grant since: no refresh token of it was
+///   rotated at or after this one (a tie counts as reuse), so the token its
+///   rotation issued is still unused.
+///
+/// Then it is refused without revoking: the first request's tokens stay
+/// good. A thief who wins the race inside the window is not caught by this
+/// check; the window is kept short for that reason.
+fn is_own_race(
+    w: &W<'_>,
+    cfg: &OAuthConfig,
+    x: &RefreshExchange,
+    client_id: &str,
+    grant_id: &str,
+    token_id: &str,
+    rotated_at: &str,
+) -> Result<bool> {
+    if cfg.refresh_reuse_grace.is_zero() {
+        return Ok(false);
+    }
+    if x.client_id.as_deref().is_some_and(|c| c != client_id) {
+        return Ok(false);
+    }
+    let grace = chrono::Duration::from_std(cfg.refresh_reuse_grace).unwrap_or(chrono::Duration::zero());
+    if rotated_at <= ago(grace).as_str() {
+        return Ok(false);
+    }
+    let moved_on =
+        w.tx.query_row(
+            "SELECT 1 FROM oauth_token
+             WHERE grant_id = ?1 AND kind = 'refresh' AND id <> ?2 AND rotated_at IS NOT NULL AND rotated_at >= ?3
+             LIMIT 1",
+            rusqlite::params![grant_id, token_id, rotated_at],
+            |_| Ok(()),
+        )
+        .optional()?
+        .is_some();
+    Ok(!moved_on)
 }
 
 /// Revokes one grant: marks it, drops its tokens, tells the link, and logs

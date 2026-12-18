@@ -32,6 +32,12 @@ pub struct OAuthConfig {
     pub access_ttl: Duration,
     /// How long a refresh token lives unused; each refresh starts it again.
     pub refresh_ttl: Duration,
+    /// A refresh token presented again this soon after it was rotated, by
+    /// the same client and before its successor was used, is the client
+    /// racing itself (two workers refreshing at once, or a retry): it is
+    /// refused, but the grant is not revoked. Any other reuse revokes the
+    /// grant. Zero turns the window off.
+    pub refresh_reuse_grace: Duration,
     /// A non-loopback redirect URI must share the client id's origin
     /// (claude.ai's document is on claude.ai and sends people back to
     /// claude.ai). On by default.
@@ -74,6 +80,7 @@ impl OAuthConfig {
             request_ttl: Duration::from_secs(600),
             access_ttl: Duration::from_secs(3600),
             refresh_ttl: Duration::from_secs(30 * 24 * 3600),
+            refresh_reuse_grace: Duration::from_secs(30),
             same_origin_redirects: true,
             client_hosts: None,
         })

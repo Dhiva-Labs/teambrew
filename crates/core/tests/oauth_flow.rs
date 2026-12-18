@@ -70,12 +70,33 @@ async fn a_member_connects_claude_and_its_changes_are_theirs() {
     assert_eq!(page.header("cache-control").as_deref(), Some("no-store"));
     let id = request_id(&page.body);
 
-    // The answer must come from our own page.
+    // The answer must come from our own page. The page's referrer policy
+    // is same-origin, not no-referrer: under no-referrer a browser sends
+    // `Origin: null` even to the page's own origin, and every answer was
+    // refused. Under same-origin it sends this server's origin
+    // (answer_consent sends that). A null Origin passes only with
+    // `Sec-Fetch-Site: same-origin`; from anywhere else it is refused.
+    assert_eq!(page.header("referrer-policy").as_deref(), Some("same-origin"));
+    assert!(page.body.contains("<meta name=\"referrer\" content=\"same-origin\">"));
+    assert!(!page.body.contains("no-referrer"));
     let cookie = format!("sid={bea}");
-    for origin in [None, Some("https://evil.example"), Some("https://cimd.test")] {
+    for (origin, site) in [
+        (None, None),
+        (Some("https://evil.example"), None),
+        (Some("https://cimd.test"), None),
+        (Some("https://evil.example"), Some("same-origin")),
+        (Some("null"), None),
+        (Some("null"), Some("cross-site")),
+        (Some("null"), Some("same-site")),
+        (Some("null"), Some("none")),
+        (None, Some("cross-site")),
+    ] {
         let mut extra = vec![("cookie", cookie.as_str())];
         if let Some(o) = origin {
             extra.push(("origin", o));
+        }
+        if let Some(s) = site {
+            extra.push(("sec-fetch-site", s));
         }
         let x = post_form(
             &r.router,
@@ -84,7 +105,7 @@ async fn a_member_connects_claude_and_its_changes_are_theirs() {
             &extra,
         )
         .await;
-        assert_eq!(x.status, StatusCode::FORBIDDEN, "{origin:?}");
+        assert_eq!(x.status, StatusCode::FORBIDDEN, "{origin:?} {site:?}");
     }
     // Another member cannot answer Bea's page, and trying does not use it up.
     let x = answer_consent(&r, &r.owner, &id, "allow", true).await;
@@ -398,13 +419,58 @@ async fn redirect_uris_must_be_the_clients_own() {
     assert!(x.body.contains("status 404"), "{}", x.body);
 
     // Deny sends the browser back with access_denied, and makes no code.
+    // (Sent with Origin set to this server and no Sec-Fetch-Site, as a
+    // browser without Fetch Metadata does: accepted too.)
     let req = AuthRequest::new(&client, &redirect, &challenge);
     let p = get(&r.router, &req.consent_path(), Some(&sid)).await;
-    let back = answer_consent(&r, &r.owner, &request_id(&p.body), "deny", false).await;
+    let back = post_form(
+        &r.router,
+        "/oauth/consent",
+        &[("request", &request_id(&p.body)), ("decision", "deny")],
+        &[("origin", ISSUER), ("cookie", &sid)],
+    )
+    .await;
+    assert_eq!(back.status, StatusCode::SEE_OTHER, "{}", back.body);
     let q = query_of(&back.location());
     assert_eq!(q["error"], "access_denied");
     assert_eq!(q["state"], "st-123");
     assert!(!q.contains_key("code"));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_browser_that_sends_origin_null_can_still_answer() {
+    // Under a no-referrer policy (forced by a browser setting or an
+    // extension, or our pages' policy before the fix) a browser's form
+    // POST to its own origin carries `Origin: null` and
+    // `Sec-Fetch-Site: same-origin`, as Chromium was seen to send. Both
+    // Allow and Deny work with exactly those headers.
+    let r = rig().await;
+    let (client, redirect) = web(&r);
+    let (verifier, challenge) = pkce();
+    let sid = format!("sid={}", r.owner);
+    let null_post = [("origin", "null"), ("sec-fetch-site", "same-origin"), ("cookie", sid.as_str())];
+
+    let req = AuthRequest::new(&client, &redirect, &challenge);
+    let p = get(&r.router, &req.consent_path(), Some(&sid)).await;
+    let id = request_id(&p.body);
+    let back = post_form(
+        &r.router,
+        "/oauth/consent",
+        &[("request", &id), ("decision", "allow"), ("write", "yes")],
+        &null_post,
+    )
+    .await;
+    assert_eq!(back.status, StatusCode::SEE_OTHER, "{}", back.body);
+    let q = query_of(&back.location());
+    let t = redeem(&r, &q["code"], &client, &redirect, &verifier).await;
+    assert_eq!(t.status, StatusCode::OK, "{}", t.body);
+    assert!(check(&r, &s(&t.json(), "access_token")).unwrap().can_write());
+
+    let p = get(&r.router, &req.consent_path(), Some(&sid)).await;
+    let id = request_id(&p.body);
+    let back = post_form(&r.router, "/oauth/consent", &[("request", &id), ("decision", "deny")], &null_post).await;
+    assert_eq!(back.status, StatusCode::SEE_OTHER, "{}", back.body);
+    assert_eq!(query_of(&back.location())["error"], "access_denied");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -741,4 +807,229 @@ async fn no_secret_is_ever_logged_or_stored() {
         // Nor its hash: the log never names a credential's lookup key.
         assert!(!log.contains(&oauth::service::hash(secret)), "a secret's hash is in the log");
     }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn two_refreshes_at_once_do_not_cut_the_member_off() {
+    let r = rig().await;
+    let (client, _) = web(&r);
+    let t1 = connect(&r, &r.owner, true).await;
+    let rt = s(&t1, "refresh_token");
+
+    // Two of the client's workers refresh with the same token at once. The
+    // writes are serialized: one rotates it, the other finds it used.
+    let (a, b) = tokio::join!(refresh(&r, &rt, &client, None), refresh(&r, &rt, &client, None));
+    let (won, lost) = if a.status == StatusCode::OK { (a, b) } else { (b, a) };
+    assert_eq!(won.status, StatusCode::OK, "{}", won.body);
+    assert_eq!(lost.status, StatusCode::BAD_REQUEST, "{}", lost.body);
+    assert_eq!(lost.json()["error"], "invalid_grant");
+    // That is the client racing itself, not a thief: the grant stays, and
+    // so do the tokens the winner got.
+    let t2 = won.json();
+    assert!(check(&r, &s(&t2, "access_token")).is_ok());
+    assert!(token_events(&r).iter().all(|e| e.2 == "created"), "nothing was revoked");
+    // A second late duplicate is refused the same way.
+    assert_eq!(refresh(&r, &rt, &client, None).await.json()["error"], "invalid_grant");
+    assert!(check(&r, &s(&t2, "access_token")).is_ok());
+
+    // The same token from another client is theft, even at once.
+    let other = r.host.url("/code.json");
+    let t = connect(&r, &r.owner, true).await;
+    let rt_b = s(&t, "refresh_token");
+    let t_b2 = refresh(&r, &rt_b, &client, None).await.json();
+    assert_eq!(refresh(&r, &rt_b, &other, None).await.json()["error"], "invalid_grant");
+    assert!(check(&r, &s(&t_b2, "access_token")).is_err(), "revoked");
+
+    // Once the newer token was itself used, the old one is reuse, however
+    // soon: the whole grant goes.
+    let t3 = refresh(&r, &s(&t2, "refresh_token"), &client, None).await;
+    assert_eq!(t3.status, StatusCode::OK, "{}", t3.body);
+    let t3 = t3.json();
+    assert_eq!(refresh(&r, &rt, &client, None).await.json()["error"], "invalid_grant");
+    assert!(check(&r, &s(&t3, "access_token")).is_err());
+    assert!(token_events(&r).last().unwrap().3.to_string().contains("refresh token used twice"));
+
+    // Past the grace window, a reuse revokes too.
+    let t = connect(&r, &r.owner, true).await;
+    let rt = s(&t, "refresh_token");
+    let t2 = refresh(&r, &rt, &client, None).await.json();
+    r.svc
+        .store()
+        .write(|tx| {
+            tx.execute(
+                "UPDATE oauth_token SET rotated_at = '2000-01-01T00:00:00.000Z' WHERE rotated_at IS NOT NULL",
+                [],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(refresh(&r, &rt, &client, None).await.json()["error"], "invalid_grant");
+    assert!(check(&r, &s(&t2, "access_token")).is_err());
+
+    // With the window set to zero, even a race revokes.
+    let r = rig_with(|c| c.refresh_reuse_grace = std::time::Duration::ZERO).await;
+    let (client, _) = web(&r);
+    let t = connect(&r, &r.owner, true).await;
+    let rt = s(&t, "refresh_token");
+    let t2 = refresh(&r, &rt, &client, None).await.json();
+    assert_eq!(refresh(&r, &rt, &client, None).await.json()["error"], "invalid_grant");
+    assert!(check(&r, &s(&t2, "access_token")).is_err());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_oauth_tables_empty_in_their_listed_order_with_foreign_keys_on() {
+    let r = rig().await;
+    // A grant with its tokens, a code that points at it, and an open page.
+    connect(&r, &r.owner, true).await;
+    let (client, redirect) = web(&r);
+    let (_, challenge) = pkce();
+    let page = get(
+        &r.router,
+        &AuthRequest::new(&client, &redirect, &challenge).consent_path(),
+        Some(&format!("sid={}", r.owner)),
+    )
+    .await;
+    assert_eq!(page.status, StatusCode::OK);
+    let linked: i64 = r
+        .svc
+        .store()
+        .read(|c| Ok(c.query_row("SELECT count(*) FROM oauth_code WHERE grant_id IS NOT NULL", [], |x| x.get(0))?))
+        .unwrap();
+    assert_eq!(linked, 1);
+
+    // As a bundle's strip does: a plain connection, foreign keys on, every
+    // not-content table emptied in the listed order.
+    let conn = rusqlite::Connection::open(r.ws.path()).unwrap();
+    conn.pragma_update(None, "foreign_keys", "ON").unwrap();
+    let on: i64 = conn.query_row("PRAGMA foreign_keys", [], |x| x.get(0)).unwrap();
+    assert_eq!(on, 1);
+    for t in oauth::NOT_CONTENT {
+        let n: i64 = conn.query_row(&format!("SELECT count(*) FROM {t}"), [], |x| x.get(0)).unwrap();
+        assert!(n > 0, "{t} has rows");
+        conn.execute(&format!("DELETE FROM {t}"), []).unwrap_or_else(|e| panic!("DELETE FROM {t}: {e}"));
+    }
+
+    // And in general: a not-content table comes before every not-content
+    // table it points at.
+    let all = crewline_core::features::not_content_tables();
+    for (i, t) in all.iter().enumerate() {
+        let mut st = conn.prepare(&format!("PRAGMA foreign_key_list({t})")).unwrap();
+        let targets =
+            st.query_map([], |x| x.get::<_, String>(2)).unwrap().collect::<rusqlite::Result<Vec<_>>>().unwrap();
+        for target in targets {
+            if let Some(j) = all.iter().position(|x| *x == target) {
+                assert!(j > i, "{t} points at {target}, so {target} must come after it");
+            }
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_error_page_does_not_map_the_servers_network() {
+    let r = rig_with_policy(
+        |_| {},
+        |p| {
+            p.with_test_host("intranet-db.test", &["10.20.0.5".parse().unwrap()])
+                .with_test_host("wrong-name.test", &[std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST)])
+        },
+    )
+    .await;
+    let (_, challenge) = pkce();
+    let sid = format!("sid={}", r.owner);
+    let port = r.host.addr.port();
+    let page_for = |host: &str| {
+        let client = format!("https://{host}:{port}/claude.json");
+        let redirect = format!("https://{host}:{port}/api/mcp/auth_callback");
+        let path = AuthRequest::new(&client, &redirect, &challenge).consent_path();
+        let (router, sid) = (r.router.clone(), sid.clone());
+        async move { get(&router, &path, Some(&sid)).await }
+    };
+
+    // A name that resolves to a private address, and one whose TLS
+    // certificate does not match: the member sees the same words for both,
+    // with neither the address nor what went wrong on the network.
+    let private = page_for("intranet-db.test").await;
+    let tls = page_for("wrong-name.test").await;
+    for (x, host) in [(&private, "intranet-db.test"), (&tls, "wrong-name.test")] {
+        assert_eq!(x.status, StatusCode::BAD_REQUEST, "{}", x.body);
+        assert!(x.body.contains(&format!("could not reach the app&#39;s description at {host}.")), "{}", x.body);
+        for leak in [
+            "10.20.0.5",
+            "public address",
+            "secure connection",
+            "could not connect (",
+            "refused",
+            "resolve",
+            "certificate",
+            "(",
+        ] {
+            assert!(!x.body.contains(leak), "{leak} shown: {}", x.body);
+        }
+    }
+    assert_eq!(private.body.replace("intranet-db.test", "H"), tls.body.replace("wrong-name.test", "H"));
+    assert_eq!(r.host.request_count(), 0);
+}
+
+/// The sources of a CSP directive, each checked against CSP's grammar for
+/// 'self', a scheme-source or a host-source (whose host has no IPv6 form:
+/// a browser drops such a source and the directive narrows).
+fn form_action_sources(csp: &str) -> Vec<String> {
+    let fa = csp.split(';').map(str::trim).find_map(|d| d.strip_prefix("form-action ")).expect("a form-action");
+    let sources: Vec<String> = fa.split_whitespace().map(str::to_string).collect();
+    for src in &sources {
+        let scheme_only = src.ends_with(':') && src[..src.len() - 1].chars().all(|c| c.is_ascii_lowercase());
+        let host_source = src.split_once("://").is_some_and(|(scheme, rest)| {
+            let host = rest.split_once(':').map_or(rest, |(h, port)| {
+                assert!(port.chars().all(|c| c.is_ascii_digit()), "{src}");
+                h
+            });
+            scheme.chars().all(|c| c.is_ascii_lowercase())
+                && !host.is_empty()
+                && host.chars().all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-')
+        });
+        assert!(src == "'self'" || scheme_only || host_source, "{src} is not a valid CSP source");
+    }
+    sources
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_native_client_on_ipv6_loopback_gets_its_code_back() {
+    let r = rig().await;
+    let client = r.host.url("/v6.json");
+    let mut doc = native_client_doc(&r.host, "/v6.json");
+    doc["redirect_uris"] = serde_json::json!(["http://[::1]/callback", "http://127.0.0.1/callback"]);
+    r.host.serve("/v6.json", Reply::json(doc.to_string()));
+    let (verifier, challenge) = pkce();
+    let sid = format!("sid={}", r.owner);
+
+    // CSP has no way to name [::1], and a browser drops
+    // `http://[::1]:5555` from form-action, which then blocks the redirect
+    // after Allow. So the page names the scheme.
+    let redirect = "http://[::1]:5555/callback";
+    let req = AuthRequest::new(&client, redirect, &challenge);
+    let page = get(&r.router, &req.consent_path(), Some(&sid)).await;
+    assert_eq!(page.status, StatusCode::OK, "{}", page.body);
+    assert!(page.body.contains("a program on this computer"), "{}", page.body);
+    let csp = page.header("content-security-policy").unwrap();
+    assert_eq!(form_action_sources(&csp), ["'self'", "http:"], "{csp}");
+    assert!(!csp.contains('['), "{csp}");
+
+    let back = answer_consent(&r, &r.owner, &request_id(&page.body), "allow", true).await;
+    assert_eq!(back.status, StatusCode::SEE_OTHER, "{}", back.body);
+    assert!(back.location().starts_with("http://[::1]:5555/callback?code=crwc_"), "{}", back.location());
+    let q = query_of(&back.location());
+    let t = redeem(&r, &q["code"], &client, redirect, &verifier).await;
+    assert_eq!(t.status, StatusCode::OK, "{}", t.body);
+
+    // Every other page names the exact origin, as before.
+    let req = AuthRequest::new(&client, "http://127.0.0.1:5555/callback", &challenge);
+    let page = get(&r.router, &req.consent_path(), Some(&sid)).await;
+    assert_eq!(page.status, StatusCode::OK, "{}", page.body);
+    let csp = page.header("content-security-policy").unwrap();
+    assert_eq!(form_action_sources(&csp), ["'self'", "http://127.0.0.1:5555"], "{csp}");
+    let (web_client, web_redirect) = web(&r);
+    let page =
+        get(&r.router, &AuthRequest::new(&web_client, &web_redirect, &challenge).consent_path(), Some(&sid)).await;
+    let csp = page.header("content-security-policy").unwrap();
+    assert_eq!(form_action_sources(&csp), ["'self'".to_string(), format!("https://cimd.test:{}", r.host.addr.port())]);
 }

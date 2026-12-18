@@ -35,7 +35,7 @@ use super::engine::OAuthEngine;
 use super::hooks::{Member, Session};
 use super::secrets::{self, ACCESS_PREFIX, CODE_PREFIX, REFRESH_PREFIX, REQUEST_PREFIX};
 use super::service::{self, CodeExchange, Exchange, NewRequest, RefreshExchange, TokenHashes};
-use super::url::{WebUrl, check_client_id, check_redirect_uri, redirect_matches};
+use super::url::{Host, WebUrl, check_client_id, check_redirect_uri, redirect_matches};
 use crate::service::{Actor, Service, Via};
 
 /// The engine's routes, with full paths, for any router state: the engine
@@ -205,19 +205,27 @@ h1{font-size:1.25rem;margin:0 0 .75rem}p{margin:.6rem 0}.who{color:#5c5650;font-
 .row{display:flex;gap:.75rem;margin-top:1.25rem}button{font:inherit;padding:.5rem 1.1rem;border-radius:6px;border:1px solid #bdb5aa;background:#fff;cursor:pointer}\
 button.go{background:#23756b;border-color:#23756b;color:#fff}code{font-size:.9em}";
 
+/// The referrer policy of our pages. Not no-referrer: under it browsers
+/// send `Origin: null` even with a POST to the page's own origin (Fetch,
+/// "append a request Origin header"), and the consent answer could not
+/// show where it came from. same-origin sends nothing to any other site,
+/// and the redirect to the client carries no-referrer itself.
+const REFERRER_POLICY: &str = "same-origin";
+
 /// A page of ours, with the headers every one gets: no framing, no
-/// caching, no referrer, nothing loaded from anywhere. `form_to` adds the
-/// redirect URI's origin to form-action, because browsers apply form-action
-/// to the redirect that follows the consent form.
+/// caching, no referrer to any other site, nothing loaded from anywhere.
+/// `form_to` is a CSP source for the redirect URI ([`form_action_source`]),
+/// added to form-action because browsers apply form-action to the
+/// redirect that follows the consent form.
 fn page(status: StatusCode, title: &str, body: &str, form_to: Option<&str>) -> Response {
     let html = format!(
         "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\
-         <meta name=\"referrer\" content=\"no-referrer\"><title>{}</title><style>{STYLE}</style></head><body><main>{body}</main></body></html>",
+         <meta name=\"referrer\" content=\"{REFERRER_POLICY}\"><title>{}</title><style>{STYLE}</style></head><body><main>{body}</main></body></html>",
         esc(title)
     );
     let csp = match form_to {
-        Some(origin) => format!(
-            "default-src 'none'; style-src 'unsafe-inline'; form-action 'self' {origin}; frame-ancestors 'none'; base-uri 'none'"
+        Some(source) => format!(
+            "default-src 'none'; style-src 'unsafe-inline'; form-action 'self' {source}; frame-ancestors 'none'; base-uri 'none'"
         ),
         None => {
             "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
@@ -232,9 +240,23 @@ fn page(status: StatusCode, title: &str, body: &str, form_to: Option<&str>) -> R
     }
     h.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
     h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
-    h.insert(header::REFERRER_POLICY, HeaderValue::from_static("no-referrer"));
+    h.insert(header::REFERRER_POLICY, HeaderValue::from_static(REFERRER_POLICY));
     h.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
     r
+}
+
+/// The form-action source that lets the browser follow the consent form's
+/// redirect to `redirect`: its origin, except for an IPv6 address. CSP's
+/// host-source grammar cannot name one, and browsers drop
+/// `http://[::1]:5555` as an invalid source, which would block the
+/// redirect; so for an IPv6 literal (in practice a native app's
+/// `http://[::1]` loopback redirect) the scheme alone is named.
+fn form_action_source(redirect: &WebUrl) -> String {
+    match redirect.host() {
+        Host::V6(_) if redirect.is_https() => "https:".into(),
+        Host::V6(_) => "http:".into(),
+        _ => redirect.origin(),
+    }
 }
 
 /// An error shown to the person, never sent to the client: used while the
@@ -478,15 +500,22 @@ fn consent_page(
         server = esc(server_host),
         secret = esc(request_secret),
     );
-    page(StatusCode::OK, "Connect an app to Crewline", &body, Some(&redirect.origin()))
+    page(StatusCode::OK, "Connect an app to Crewline", &body, Some(&form_action_source(redirect)))
 }
 
 /// Does this POST come from one of our own pages? Browsers send Origin on
-/// every POST; Sec-Fetch-Site is the fallback.
+/// every POST, and it must be this server. `Origin: null` is what a browser
+/// sends from a page under a no-referrer policy (ours, if a browser or an
+/// extension forces one), from a sandboxed frame or from a data: URL; it
+/// passes only with `Sec-Fetch-Site: same-origin`, which a browser sends
+/// only for a request started by a page of this origin, and which no page
+/// can set. With no Origin at all, Sec-Fetch-Site decides alone.
 fn same_origin(headers: &HeaderMap, issuer: &str) -> bool {
+    let fetch_site_same = headers.get("sec-fetch-site").and_then(|v| v.to_str().ok()) == Some("same-origin");
     match headers.get(header::ORIGIN).and_then(|v| v.to_str().ok()) {
+        Some("null") => fetch_site_same,
         Some(o) => o.eq_ignore_ascii_case(issuer),
-        None => headers.get("sec-fetch-site").and_then(|v| v.to_str().ok()) == Some("same-origin"),
+        None => fetch_site_same,
     }
 }
 

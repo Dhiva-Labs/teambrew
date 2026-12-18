@@ -127,8 +127,10 @@ pub fn is_private_name(host: &str) -> bool {
             .any(|s| h.ends_with(s))
 }
 
-/// Why a fetch was refused or failed. The text is shown on the consent
-/// error page, so it names no internals beyond the address.
+/// Why a fetch was refused or failed. The text goes to the server's log;
+/// the consent error page shows it only for an HTTP answer (status,
+/// redirect, media type, size) and one plain sentence for the rest
+/// (`engine::fetch_error_text`), so the page cannot map the network.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FetchError {
     NotHttps,

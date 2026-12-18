@@ -85,12 +85,22 @@ new address (11.4). The old tokens are refused as "for another server".
 | `GET /.well-known/oauth-authorization-server` | Authorization server metadata (RFC 8414): S256 only, `none` auth, CIMD, the `iss` response parameter, no registration endpoint, no `client_credentials` |
 | `GET /oauth/authorize` | Checks the request's shape. A browser arriving from claude.ai doesn't bring a `SameSite=Strict` session cookie, so without one it answers a small page of ours that continues to /oauth/consent, where the cookie does come |
 | `GET /oauth/consent` | Signed out (or two-factor still owed): to the sign-in page, coming back here. Signed in: fetches the client's document, checks the redirect URI, PKCE, scope and resource, and shows the consent page |
-| `POST /oauth/consent` | The answer. Same-origin only (Origin, or `Sec-Fetch-Site`), single-use, and only by the member the page was shown to. Allow: back to the client with `code`, `state` and `iss`. Deny: `access_denied` |
+| `POST /oauth/consent` | The answer. Same-origin only, single-use, and only by the member the page was shown to. Allow: back to the client with `code`, `state` and `iss`. Deny: `access_denied` |
 | `POST /oauth/token` | `authorization_code` and `refresh_token` grants, form-encoded only |
 | `POST /oauth/revoke` | Token revocation (RFC 7009): revokes the whole grant the token belongs to |
 
 Errors before the redirect URI is known to be the client's own are shown
 on an error page and never sent to the redirect URI (OAuth 2.1, 4.1.2.1).
+
+**Same-origin, for the answer:** `Origin` must be this server. `Origin:
+null` passes only with `Sec-Fetch-Site: same-origin`, and with no `Origin`
+at all `Sec-Fetch-Site: same-origin` decides alone. Anything else gets a
+403. The pages' referrer policy is `same-origin`, so browsers send the real
+origin: under `no-referrer` they send `Origin: null` even to the page's own
+origin (Fetch, "append a request Origin header"). Chromium was seen doing
+both on 2026-12-18, with a local page that copied these headers. If a
+browser or an extension forces `no-referrer` and the browser does not send
+`Sec-Fetch-Site` either, the answer is refused: it fails closed.
 
 ## What it guarantees
 
@@ -118,6 +128,13 @@ on an error page and never sent to the redirect URI (OAuth 2.1, 4.1.2.1).
   `authorization_code` grant.
 - A good document is kept in memory for its `Cache-Control` max-age (5
   minutes when it says nothing, an hour at most); failures are never kept.
+- The consent error page never shows what happened below HTTP: a private
+  address a name resolved to, DNS, connect and TLS errors, and timeouts all
+  read "Crewline could not reach the app's description at <host>." The
+  detail goes to the server's log. So a signed-in member cannot use the
+  page to map the server's network. An HTTP answer (status, redirect,
+  media type, size) is still shown. How long the page takes is not hidden:
+  a closed port answers sooner than a filtered one.
 
 **Redirect URIs:** matched exactly, by string. Only a loopback http URI
 matches on any port, with host, path and query still exact (RFC 8252). A
@@ -137,6 +154,14 @@ send people to another.
 - Access tokens live 1 hour. Refresh tokens rotate on every use and lapse
   after 30 days unused. A refresh token used a second time revokes the
   whole grant, so whoever holds the newer one is cut off too.
+- One exception, for a client racing itself (two of its workers refreshing
+  at once, or a retry): the same refresh token again within
+  `refresh_reuse_grace` (30 seconds) of its rotation, from the same client,
+  while the token that rotation issued is still unused, is refused with
+  `invalid_grant` but revokes nothing. The first request's tokens keep
+  working. The cost: a thief who uses a copied token first, and wins the
+  race inside the window, is not caught by reuse detection. Set the window
+  to zero to turn it off.
 - Every token is bound to `https://<server>/mcp` (resource indicators). A
   request naming another resource gets `invalid_target`, and
   `verify_access_token` refuses a token presented anywhere else.
@@ -154,11 +179,21 @@ tokens stop at once, before any revoke.
 entity id, never with a secret or a secret's hash. Consent pages, codes,
 token rotation and "last used" are sign-in churn and are not logged. The
 oauth tables are not content (`oauth::NOT_CONTENT`), so they are never
-synced or exported, and the completeness test skips them.
+synced or exported, and the completeness test skips them. `NOT_CONTENT`
+lists them in a safe delete order (`oauth_request`, `oauth_code`,
+`oauth_token`, `oauth_grant`): codes and tokens point at grants, so a
+strip that empties them in that order works with foreign keys on.
 
-**The pages:** no framing, no caching, no referrer, nothing loaded from
-anywhere, and a content security policy whose `form-action` allows only
-this server and the redirect URI's origin.
+**The pages:** no framing, no caching, no referrer to any other site
+(`Referrer-Policy: same-origin`; the redirect to the client carries
+`no-referrer`), nothing loaded from anywhere, and a content security
+policy whose `form-action` allows only this server and the redirect URI's
+origin. One exception: CSP cannot name an IPv6 address, and browsers drop
+a source such as `http://[::1]:5555`, which would block the redirect after
+Allow. So for a redirect URI on an IPv6 literal (a native app's
+`http://[::1]` loopback) `form-action` names the scheme (`http:`) instead.
+On those pages only, it no longer limits where a form could post.
+Claude Code uses `localhost` and `127.0.0.1`, which keep the exact origin.
 
 ## Settings
 
@@ -171,6 +206,7 @@ them before building the engine.
 | `request_ttl` | 10 minutes | How long a consent page can be answered |
 | `access_ttl` | 1 hour | An access token's life |
 | `refresh_ttl` | 30 days | A refresh token's life unused; each refresh starts it again |
+| `refresh_reuse_grace` | 30 seconds | A client's own refresh race in this window is refused without revoking the grant; zero turns it off |
 | `same_origin_redirects` | on | A non-loopback redirect URI must share the client id's origin |
 | `client_hosts` | any | Only client ids on these hosts, for example `["claude.ai"]` |
 
@@ -234,8 +270,9 @@ The engine owns none of these; each names who fills it.
   If the server keeps the engine on `App`, add an `oauth` field to
   `SliceState`.
 - Imported bundles (section 10) delete every row of `oauth_request`,
-  `oauth_code`, `oauth_token` and `oauth_grant`, as they do every other
-  token. A restore keeps them; "Revoke every API token" then covers them.
+  `oauth_code`, `oauth_token` and `oauth_grant`, in that order (the order
+  of `oauth::NOT_CONTENT`), as they do every other token. A restore keeps
+  them; "Revoke every API token" then covers them.
 - Exports and the sync feed leave the oauth tables out (they are not
   content, and api_token events are not on the sync allow-list).
 - `Cargo.toml`: `tokio-rustls` is pinned to `=0.26.6`, as on the LAN
@@ -257,11 +294,14 @@ The engine owns none of these; each names who fills it.
 - `oauth_metadata.rs`: both metadata documents, the 401 and 403 headers, the
   refusal to run off public HTTPS, and the open paths.
 - `oauth_flow.rs`: the whole flow for a web and a native client, sign-in
-  before any fetch, consent (origin, owner, single use, deny), PKCE
-  failures, code reuse and expiry, redirect mismatches, client host
-  limits, scopes and resource indicators, refresh rotation and reuse
-  detection, revocation, per-member grants and disabled members, AI changes
-  logged under the member, and no secret in the log, op receipts or tables.
+  before any fetch, consent (origin, `Origin: null`, owner, single use,
+  deny), PKCE failures, code reuse and expiry, redirect mismatches, an
+  IPv6 loopback redirect and its CSP, client host limits, scopes and
+  resource indicators, refresh rotation, reuse detection and a client's
+  own refresh race, revocation, per-member grants and disabled members, AI
+  changes logged under the member, the oauth tables emptied in
+  `NOT_CONTENT` order with foreign keys on, an error page that does not
+  map the network, and no secret in the log, op receipts or tables.
 - `oauth_ssrf.rs`: private and special addresses, names resolving to them,
   redirects (also to allowed addresses), oversized bodies with and without
   Content-Length, status, media type, the deadline, and TLS roots and
