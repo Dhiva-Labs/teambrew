@@ -5,8 +5,10 @@
 //! - Owners and admins lead every project. Members see every project; their
 //!   role in one is their membership row, or editor when they have none
 //!   (judgment: the plan has members see every project, and a member with
-//!   no row should still be able to work). Guests reach only the projects
-//!   they are members of.
+//!   no row should still be able to work). A member named as the project's
+//!   lead (`project.lead_id`, set to whoever creates it) leads it. Guests
+//!   reach only the projects they are members of, and a project or task
+//!   they may not see answers exactly as one that does not exist.
 //!
 //! The server guard calls [`authorize`] on every request before any
 //! handler runs, so a refused write never reaches the service. Other slices
@@ -126,11 +128,17 @@ pub fn project_role(c: &Connection, who: &Principal, project_id: &str) -> Result
             |r| r.get(0),
         )
         .optional()?;
-    Ok(match (row.as_deref().and_then(ProjectRole::parse), who.role) {
-        (Some(r), _) => Some(r),
-        (None, WsRole::Member) => Some(ProjectRole::Editor),
-        (None, _) => None,
-    })
+    let row = row.as_deref().and_then(ProjectRole::parse);
+    if who.role != WsRole::Member {
+        // A guest has only their rows: being named lead never shows them a
+        // project `visible_projects` leaves out.
+        return Ok(row);
+    }
+    let leads = c
+        .query_row("SELECT 1 FROM project WHERE id = ?1 AND lead_id = ?2", [project_id, &who.user_id], |_| Ok(()))
+        .optional()?
+        .is_some();
+    Ok(Some(if leads { ProjectRole::Lead } else { row.unwrap_or(ProjectRole::Editor) }))
 }
 
 /// The project ids a guest may see; None for everyone else (all projects).
@@ -182,10 +190,18 @@ pub fn require_workspace_role(c: &Connection, actor: &crate::service::Actor, nee
     }
 }
 
-/// Refuses unless `who` has at least `need` in the project.
+/// Refuses unless `who` has at least `need` in the project. A project they
+/// may not see answers as one that does not exist.
 pub fn require_project(c: &Connection, who: &Principal, project_id: &str, need: ProjectRole) -> Result<(), Denied> {
+    require_in(c, who, project_id, need, "project")
+}
+
+/// [`require_project`], answering "That {what} was not found." when the
+/// project is one `who` may not see, so a task or label in it can't be told
+/// from one that does not exist.
+fn require_in(c: &Connection, who: &Principal, project_id: &str, need: ProjectRole, what: &str) -> Result<(), Denied> {
     match project_role(c, who, project_id)? {
-        None => Err(Denied("You are not a member of that project.".into())),
+        None => Err(Denied(format!("That {what} was not found."))),
         Some(r) if r < need => Err(Denied(format!(
             "Your role in this project is {}. Only {} and above can do that.",
             r.as_str(),
@@ -248,6 +264,13 @@ fn is_write(m: &Method) -> bool {
     !matches!(*m, Method::GET | Method::HEAD | Method::OPTIONS)
 }
 
+/// Is this request a task move, whose destination is in the body? The
+/// guard reads the body exactly when this says so.
+pub fn is_move(method: &Method, path: &str) -> bool {
+    let seg: Vec<&str> = path.trim_end_matches('/').split('/').collect();
+    is_write(method) && seg.get(1) == Some(&"api") && seg.get(2) == Some(&"tasks") && seg.get(4) == Some(&"move")
+}
+
 /// Paths a signed-in person uses for their own account and inbox. Anyone
 /// signed in may write to them; the handlers act only on the caller.
 pub fn is_personal(path: &str) -> bool {
@@ -255,7 +278,8 @@ pub fn is_personal(path: &str) -> bool {
 }
 
 /// Decides one request from its method and path. `body_project` is the
-/// destination project of a task move, read by the guard from the body.
+/// destination project of a task move ([`is_move`]), read by the guard from
+/// the body; a move without one is refused.
 pub fn authorize(
     c: &Connection,
     who: &Principal,
@@ -313,13 +337,14 @@ pub fn authorize(
             } else {
                 ProjectRole::Editor
             };
-            require_project(c, who, &pid, need)?;
-            // A move needs editor on the destination too. Without one the
-            // handler refuses the body itself.
-            if write
-                && sub == Some("move")
-                && let Some(to) = body_project
-            {
+            require_in(c, who, &pid, need, "task")?;
+            // A move needs editor on the destination too, and a move whose
+            // destination the guard could not read is refused here, never
+            // left to the handler.
+            if is_move(method, path) {
+                let Some(to) = body_project else {
+                    return Err(Denied("Say which project to move the task to.".into()));
+                };
                 let to = project_of(c, to)?;
                 require_project(c, who, &to, ProjectRole::Editor)?;
             }
@@ -327,7 +352,7 @@ pub fn authorize(
         }
         (Some("labels"), Some(l), _) => {
             let pid = project_of_label(c, l)?;
-            require_project(c, who, &pid, if write { ProjectRole::Editor } else { ProjectRole::Viewer })
+            require_in(c, who, &pid, if write { ProjectRole::Editor } else { ProjectRole::Viewer }, "label")
         }
         // Other slices' routes: guests write only where a slice lets them
         // through its own checks; members pass here and the slice checks

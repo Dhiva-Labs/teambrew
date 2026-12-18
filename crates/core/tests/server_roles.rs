@@ -124,7 +124,12 @@ async fn world(s: &Srv) -> (String, Ids) {
     (owner, ids)
 }
 
-fn body_for(m: &Method) -> Option<Value> {
+/// A body for a write route: empty, but a move names its destination (a move
+/// without one is refused for everyone).
+fn body_for(m: &Method, path: &str, ids: &Ids) -> Option<Value> {
+    if path.ends_with("/move") {
+        return Some(json!({ "project_id": ids.project }));
+    }
     (*m != Method::DELETE).then(|| json!({}))
 }
 
@@ -159,7 +164,7 @@ async fn a_viewer_is_refused_every_write_route() {
             continue;
         }
         let path = fill(p, &ids);
-        let r = s.call(m.clone(), &path, Some(&viewer), body_for(m)).await;
+        let r = s.call(m.clone(), &path, Some(&viewer), body_for(m, p, &ids)).await;
         if p.starts_with("/api/") {
             assert_eq!(r.status, StatusCode::FORBIDDEN, "{m} {p} -> {} {:?}", r.status, r.body);
         } else {
@@ -190,14 +195,21 @@ async fn a_member_who_views_a_project_is_refused_its_writes() {
         if !scoped {
             continue;
         }
-        let r = s.call(m.clone(), &fill(&p, &ids), Some(&viewer), body_for(&m)).await;
+        let r = s.call(m.clone(), &fill(&p, &ids), Some(&viewer), body_for(&m, &p, &ids)).await;
         assert_eq!(r.status, StatusCode::FORBIDDEN, "{m} {p} -> {:?}", r.body);
         checked += 1;
     }
     assert!(checked >= 10, "{checked}");
     // As a member, they may start a project of their own (judgment: members
-    // see every project in v1, and create them).
+    // see every project in v1, and create them), and they lead it.
     let r = s.post("/api/projects", Some(&viewer), json!({ "name": "Ops", "key": "OPS" })).await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
+    assert_eq!(r.body["lead_id"], s.me(&viewer).await["user"]["id"]);
+    let r = s.call(Method::PATCH, "/api/projects/OPS", Some(&viewer), Some(json!({ "name": "Operations" }))).await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
+    let r = s.call(Method::DELETE, "/api/projects/OPS", Some(&viewer), None).await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
+    let r = s.post("/api/projects/OPS/restore", Some(&viewer), json!({})).await;
     assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
 }
 
@@ -215,7 +227,7 @@ async fn the_owner_is_not_refused_the_same_routes() {
         }
         // A fresh session each time: some routes sign out.
         let cookie = s.signin("asha@example.com", PASSWORD).await.cookie().unwrap();
-        let r = s.call(m.clone(), &fill(&p, &target), Some(&cookie), body_for(&m)).await;
+        let r = s.call(m.clone(), &fill(&p, &target), Some(&cookie), body_for(&m, &p, &target)).await;
         assert_ne!(r.status, StatusCode::FORBIDDEN, "{m} {p} -> {:?}", r.body);
         assert_ne!(r.status, StatusCode::UNAUTHORIZED, "{m} {p}");
     }
@@ -280,6 +292,25 @@ async fn guests_see_only_their_projects() {
     assert_eq!(s.get(&format!("/api/tasks/{secret_task}"), Some(&guest)).await.status, StatusCode::FORBIDDEN);
     assert_eq!(s.get("/api/tasks/OPS-1", Some(&guest)).await.status, StatusCode::FORBIDDEN);
     assert_eq!(s.get(&format!("/api/projects/{}/tasks", ids.project), Some(&guest)).await.status, StatusCode::OK);
+    // A project or task the guest may not see answers exactly as one that
+    // does not exist, so keys and task numbers can't be found by trying.
+    let same = |a: &Reply, b: &Reply| a.status == b.status && a.body == b.body;
+    let (hidden, missing) =
+        (s.get("/api/projects/OPS", Some(&guest)).await, s.get("/api/projects/ZZZ", Some(&guest)).await);
+    assert!(same(&hidden, &missing), "{:?} vs {:?}", hidden.body, missing.body);
+    assert_eq!(hidden.error(), "That project was not found.");
+    let (hidden, missing) =
+        (s.get("/api/tasks/OPS-1", Some(&guest)).await, s.get("/api/tasks/OPS-99", Some(&guest)).await);
+    assert!(same(&hidden, &missing), "{:?} vs {:?}", hidden.body, missing.body);
+    assert_eq!(hidden.error(), "That task was not found.");
+    let by_id = s.get(&format!("/api/tasks/{secret_task}/history"), Some(&guest)).await;
+    assert!(same(&by_id, &missing), "{:?}", by_id.body);
+    // Naming a guest as a project's lead shows them nothing more.
+    let gid = s.me(&guest).await["user"]["id"].clone();
+    let r =
+        s.call(Method::PATCH, &format!("/api/projects/{other}"), Some(&owner), Some(json!({ "lead_id": gid }))).await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
+    assert_eq!(s.get(&format!("/api/projects/{other}"), Some(&guest)).await.error(), "That project was not found.");
     // Guests never create projects.
     assert_eq!(
         s.post("/api/projects", Some(&guest), json!({ "name": "Mine", "key": "MINE" })).await.status,
@@ -309,4 +340,42 @@ async fn other_slices_check_roles_from_an_actor() {
             Ok(())
         })
         .unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_move_is_checked_against_its_destination_whatever_the_body() {
+    let s = server();
+    let (owner, ids) = world(&s).await;
+    let other = s.project(&owner, "OPS").await;
+    // An editor of WEB only, and a member who only views OPS.
+    let guest =
+        s.join(&owner, "gus@example.com", "guest", json!([{ "project_id": ids.project, "role": "editor" }])).await;
+    let viewer = s.join(&owner, "vi@example.com", "member", json!([{ "project_id": other, "role": "viewer" }])).await;
+    // Nesting the Value parser refuses, which the handler's struct skips.
+    let deep = format!("{}{}", "[".repeat(200), "]".repeat(200));
+    let nested: Value = serde_json::from_str(&format!(r#"{{"project_id":"OPS","x":{deep}}}"#)).unwrap_or(Value::Null);
+    let raw = format!(r#"{{"project_id":"OPS","x":{deep}}}"#);
+    let path = format!("/api/tasks/{}/move", ids.task);
+    for who in [&guest, &viewer] {
+        let r = s.post(&path, Some(who), json!({ "project_id": "OPS" })).await;
+        assert_eq!(r.status, StatusCode::FORBIDDEN, "{:?}", r.body);
+        let r = s.send_raw(Method::POST, &path, &raw, Some(who)).await;
+        assert_eq!(r.status, StatusCode::FORBIDDEN, "{:?}", r.body);
+        // No destination, or one that isn't text: refused, not skipped.
+        for body in [json!({}), json!({ "project_id": 7 }), json!([])] {
+            let r = s.post(&path, Some(who), body.clone()).await;
+            assert_eq!(r.status, StatusCode::FORBIDDEN, "{body} -> {:?}", r.body);
+        }
+    }
+    assert!(nested.is_null(), "serde_json's Value parser now takes 200 levels; the test needs a deeper body");
+    let key: String = s
+        .db()
+        .query_row("SELECT p.key FROM task t JOIN project p ON p.id = t.project_id WHERE t.id = ?1", [&ids.task], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert_eq!(key, "WEB", "the task stays where it was");
+    // The owner moves it with the same body.
+    let r = s.send_raw(Method::POST, &path, &raw, Some(&owner)).await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
 }

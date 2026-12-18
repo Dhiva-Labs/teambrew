@@ -3,7 +3,9 @@
 //!   any Host, so container health checks work
 //! - Origin, when sent, must be the public origin; a state-changing request
 //!   that carries the session cookie must send it (the CSRF guard, with
-//!   SameSite=Strict cookies)
+//!   SameSite=Strict cookies). A cross-site request is refused unless it is
+//!   a top-level read (a GET navigation): an invite link clicked in webmail,
+//!   or the Google callback, arrives cross-site, and without the cookie
 //! - the desktop launch secret is refused outright
 //! - with no owner yet, every API route except setup's answers "setup
 //!   required"
@@ -146,7 +148,11 @@ async fn guarded(
     {
         return refuse(StatusCode::FORBIDDEN, "Wrong Origin.");
     }
-    if header_str(&headers, "sec-fetch-site") == Some("cross-site") {
+    // A link followed from another site (webmail, a chat app) is a GET
+    // navigation; the Strict cookie stays behind, so it reaches only what
+    // anyone may open. Every other cross-site request is refused.
+    let navigation = !is_write(method) && header_str(&headers, "sec-fetch-mode") == Some("navigate");
+    if header_str(&headers, "sec-fetch-site") == Some("cross-site") && !navigation {
         return refuse(StatusCode::FORBIDDEN, "Cross-site request.");
     }
     let token = auth::cookie_token(cfg, &headers);
@@ -233,17 +239,18 @@ async fn guarded(
         .await;
     }
 
-    // A task move names its destination in the body: read it for the check.
+    // A task move names its destination in the body: read it for the check,
+    // with the handler's own struct, so a body the handler would accept is
+    // never one the check skipped. One that can't be read has no
+    // destination, and `authorize` refuses it.
     let mut body_project = None;
-    if *method == Method::POST && path.starts_with("/api/tasks/") && path.ends_with("/move") {
+    if roles::is_move(method, path) {
         let (parts, body) = req.into_parts();
         let bytes = match to_bytes(body, 1 << 20).await {
             Ok(b) => b,
             Err(_) => return refuse(StatusCode::PAYLOAD_TOO_LARGE, "The request is too large."),
         };
-        body_project = serde_json::from_slice::<Value>(&bytes)
-            .ok()
-            .and_then(|v| v.get("project_id").and_then(Value::as_str).map(str::to_string));
+        body_project = serde_json::from_slice::<crate::api::handlers::MoveBody>(&bytes).ok().map(|b| b.project_id);
         req = Request::from_parts(parts, Body::from(bytes));
     }
 

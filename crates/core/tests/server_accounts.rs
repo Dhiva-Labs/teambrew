@@ -313,6 +313,23 @@ async fn the_guard_checks_host_origin_and_the_desktop_secret() {
         )
         .await;
     assert_eq!(r.status, StatusCode::FORBIDDEN);
+    // A link followed from another site (an invite in webmail) is a
+    // cross-site GET navigation: the page opens. Anything else cross-site,
+    // a fetch of the API or a form posted with the navigation, is refused.
+    let cross = |mode: &str| Opts {
+        headers: vec![("sec-fetch-site".into(), "cross-site".into()), ("sec-fetch-mode".into(), mode.into())],
+        ..o(None)
+    };
+    let r = s.send(Method::GET, "/signin", None, &cross("navigate")).await;
+    assert_ne!(r.status, StatusCode::FORBIDDEN, "{:?}", r.body);
+    let r = s.send(Method::GET, "/api/server/status", None, &cross("navigate")).await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
+    let r = s.send(Method::GET, "/api/server/status", None, &cross("cors")).await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN);
+    let r = s.send(Method::GET, "/signin", None, &cross("no-cors")).await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN);
+    let r = s.send(Method::POST, "/api/auth/signout", Some(json!({})), &cross("navigate")).await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN);
     // The desktop's launch secret is never accepted here.
     let r = s
         .send(

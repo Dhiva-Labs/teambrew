@@ -100,8 +100,26 @@ impl Srv {
             }
             None => Body::empty(),
         };
-        let mut req = b.body(body).unwrap();
-        req.extensions_mut().insert(ConnectInfo(o.peer.unwrap_or_else(|| "127.0.0.1:50000".parse().unwrap())));
+        self.reply(b.body(body).unwrap(), o.peer).await
+    }
+
+    /// Sends `body` as JSON text exactly as given, for bodies `Value` can't hold.
+    pub async fn send_raw(&self, method: Method, path: &str, body: &str, cookie: Option<&str>) -> Reply {
+        let mut b = Request::builder()
+            .method(method)
+            .uri(path)
+            .header(header::HOST, self.cfg.authority.clone())
+            .header(header::ORIGIN, self.cfg.origin.clone())
+            .header(header::CONTENT_TYPE, "application/json");
+        if let Some(c) = cookie {
+            b = b.header(header::COOKIE, format!("crewline={c}"));
+        }
+        self.reply(b.body(Body::from(body.to_string())).unwrap(), None).await
+    }
+
+    /// Sends a built request from a peer, as the network would.
+    pub async fn reply(&self, mut req: Request<Body>, peer: Option<SocketAddr>) -> Reply {
+        req.extensions_mut().insert(ConnectInfo(peer.unwrap_or_else(|| "127.0.0.1:50000".parse().unwrap())));
         let res = self.router.clone().oneshot(req).await.unwrap();
         let status = res.status();
         let headers = res.headers().clone();
