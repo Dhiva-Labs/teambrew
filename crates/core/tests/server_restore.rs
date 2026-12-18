@@ -116,6 +116,26 @@ async fn restores_raise_the_epoch_and_keep_or_end_sessions() {
     assert_eq!(e.counter, 11);
     let s = reopen(&dir);
     assert_eq!(epoch(&dir), 11);
+    drop(s);
+
+    // Two restores before the server starts again (the wrong backup, then
+    // the right one): the second still goes above the first's epoch, which
+    // was waiting for the next start, never back down to the backup's.
+    let first = restore_into(&dir, &b1.path, None, false);
+    assert_eq!(first.counter, 12);
+    assert_eq!(epoch(&dir), 1, "the file on disk is the backup until the next start");
+    let lock = DataLock::try_acquire(&dir).unwrap();
+    let planned = restore::plan(&dir, Source::File(b1.path.clone()), None).unwrap();
+    assert!(
+        planned.summary().contains("The epoch goes up to 13 (the backup's was 1, this server's 12)"),
+        "{}",
+        planned.summary()
+    );
+    let second = restore::commit(&lock, planned, true).unwrap().epoch;
+    drop(lock);
+    assert_eq!(second.counter, 13);
+    let s = reopen(&dir);
+    assert_eq!(epoch(&dir), 13);
     assert_eq!(s.get("/api/projects", Some(&owner)).await.status, StatusCode::UNAUTHORIZED);
     let sessions: i64 = s.db_at(&dir).query_row("SELECT count(*) FROM session", [], |r| r.get(0)).unwrap();
     assert_eq!(sessions, 0);

@@ -1,8 +1,9 @@
 //! `crewline restore` on a team server (plan, 9.6, D17 and D19): every file
 //! is hostile, the current file is kept as a snapshot, the secrets file
 //! comes back with the archive, and the epoch rises above the backup's, the
-//! replaced database's and `--epoch-above`. Sessions are kept unless
-//! `--sign-out-everyone`; the admin page warns either way.
+//! replaced database's, a restore still waiting for the next start, and
+//! `--epoch-above`. Sessions are kept unless `--sign-out-everyone`; the
+//! admin page warns either way.
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -114,14 +115,29 @@ impl Planned {
     }
 }
 
+/// The epoch a restore not yet started will set: after one restore, the
+/// data folder's file is the backup, with the backup's old counter, and the
+/// higher epoch waits in [`PENDING_FILE`] until the next start.
+fn pending_counter(dir: &Path) -> Result<Option<i64>> {
+    let p = dir.join(PENDING_FILE);
+    let Ok(bytes) = std::fs::read(&p) else { return Ok(None) };
+    let pending: PendingRestore = serde_json::from_slice(&bytes).map_err(|e| {
+        Error::Refused(format!("{} is not readable ({e}); start the server once, or remove it.", p.display()))
+    })?;
+    Ok(Some(pending.epoch.counter))
+}
+
 pub fn plan(dir: &Path, source: Source, epoch_above: Option<i64>) -> Result<Planned> {
     let archive = match &source {
         Source::File(p) => Some(p.clone()),
         Source::PreUpgrade => None,
     };
+    let pending = pending_counter(dir)?;
     let prepared = restore::prepare_mode(dir, source, "server")?;
     let backup_epoch = epoch_counter(prepared.candidate()).unwrap_or(0);
-    let current_epoch = if db_path(dir).exists() { epoch_counter(&db_path(dir)) } else { None };
+    let on_disk = if db_path(dir).exists() { epoch_counter(&db_path(dir)) } else { None };
+    // What this server serves, or will at its next start.
+    let current_epoch = on_disk.max(pending);
     let secrets = match archive {
         Some(a) => archived_secrets(&a)?,
         None => None,
@@ -153,12 +169,18 @@ pub fn commit(lock: &DataLock, planned: Planned, sign_out_everyone: bool) -> Res
         events_lost: planned.prepared.events_lost,
     };
     let pfile = dir.join(PENDING_FILE);
+    // An earlier restore still waiting for the next start: put it back if
+    // this one fails, so its epoch is not lost.
+    let earlier = std::fs::read(&pfile).ok();
     std::fs::write(&pfile, serde_json::to_vec_pretty(&pending)?)?;
     crate::config::tighten_file(&pfile)?;
     let r = match restore::commit(lock, planned.prepared) {
         Ok(r) => r,
         Err(e) => {
-            let _ = std::fs::remove_file(&pfile);
+            let _ = match earlier {
+                Some(bytes) => std::fs::write(&pfile, bytes),
+                None => std::fs::remove_file(&pfile),
+            };
             return Err(e);
         }
     };
