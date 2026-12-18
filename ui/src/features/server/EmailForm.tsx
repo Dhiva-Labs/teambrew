@@ -30,6 +30,11 @@ export function EmailForm({ saved, passwordSet, testTo, saveLabel, onSave }: {
   const [to, setTo] = useState(testTo);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
+  // The server keeps a saved password only for the same server and
+  // username: change one of those and it has to be typed again.
+  const moved = !!saved && (host.trim() !== saved.host || Number(port) !== saved.port
+    || security !== saved.security || username.trim() !== (saved.username ?? ''));
+  const retype = !!passwordSet && moved && username.trim() !== '';
   const body = (): SmtpBody => ({
     host,
     port: Number(port),
@@ -97,9 +102,12 @@ export function EmailForm({ saved, passwordSet, testTo, saveLabel, onSave }: {
         <label className="field">
           <span>Password</span>
           <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="new-password"
-            placeholder={passwordSet ? 'Saved; type to replace' : ''} />
+            required={retype} placeholder={passwordSet && !moved ? 'Saved; type to replace' : ''} />
         </label>
       </div>
+      {retype && (
+        <p className="srv-note">The saved password is kept only for the same server and username. Type it again.</p>
+      )}
       <div className="grid">
         <label className="field">
           <span>Send from (address)</span>

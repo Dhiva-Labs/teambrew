@@ -95,7 +95,7 @@ async fn email_settings_test_send_and_invites_by_email() {
         "host": "127.0.0.1", "port": port, "security": "none", "username": "mailer",
         "password": "smtp-pass-123", "from_address": "plan@example.com", "from_name": "Crewline",
     });
-    let r = s.call(Method::PUT, "/api/admin/email", Some(&owner), Some(settings)).await;
+    let r = s.call(Method::PUT, "/api/admin/email", Some(&owner), Some(settings.clone())).await;
     assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
     let e = s.get("/api/admin/email", Some(&owner)).await;
     assert_eq!(e.body["configured"], json!(true));
@@ -113,6 +113,26 @@ async fn email_settings_test_send_and_invites_by_email() {
         )
         .unwrap();
     assert_eq!(db_has, 0);
+
+    // Changing only who the email is from keeps the saved password...
+    let mut same = settings.clone();
+    same["from_name"] = json!("Plans");
+    same.as_object_mut().unwrap().remove("password");
+    let r = s.call(Method::PUT, "/api/admin/email", Some(&owner), Some(same.clone())).await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
+    assert_eq!(s.get("/api/admin/email", Some(&owner)).await.body["password_set"], json!(true));
+    // ...but pointing it at another server (or port, security or username)
+    // removes it, so no admin can have it sent somewhere of their own.
+    for (field, value) in [("host", json!("localhost")), ("port", json!(port + 1)), ("username", json!("other"))] {
+        let r = s.call(Method::PUT, "/api/admin/email", Some(&owner), Some(settings.clone())).await;
+        assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
+        let mut moved = same.clone();
+        moved[field] = value;
+        let r = s.call(Method::PUT, "/api/admin/email", Some(&owner), Some(moved)).await;
+        assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
+        assert_eq!(s.get("/api/admin/email", Some(&owner)).await.body["password_set"], json!(false), "{field}");
+        assert!(!std::fs::read_to_string(s.dir.path().join("secrets.json")).unwrap().contains("smtp-pass-123"));
+    }
 
     // The sink has no AUTH, so drop the username to send.
     let r = s

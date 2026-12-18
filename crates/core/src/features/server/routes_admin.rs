@@ -412,7 +412,8 @@ pub struct SmtpBody {
     from_address: String,
     #[serde(default)]
     from_name: Option<String>,
-    /// None keeps the saved password; an empty string removes it.
+    /// None keeps the saved password (only while the host, port, security
+    /// and username stay the same); an empty string removes it.
     #[serde(default)]
     password: Option<String>,
 }
@@ -452,8 +453,18 @@ pub async fn save_smtp(
         })
         .collect();
     let had_pw = rt.secrets().smtp_password.is_some_and(|p| !p.is_empty());
-    let new_pw: Option<Option<String>> =
-        if b.clear { Some(None) } else { b.password.clone().map(|p| Some(p).filter(|p| !p.is_empty())) };
+    // The saved password goes only where it was typed for: a change of
+    // host, port, security or username without typing it again removes it,
+    // so no one can have the server sign in with it somewhere else.
+    let target =
+        |s: &Option<SmtpSettings>| s.as_ref().map(|s| (s.host.clone(), s.port, s.security.clone(), s.username.clone()));
+    let moved = target(&old) != target(&new);
+    let new_pw: Option<Option<String>> = match &b.password {
+        _ if b.clear => Some(None),
+        Some(p) => Some(Some(p.clone()).filter(|p| !p.is_empty())),
+        None if had_pw && moved => Some(None),
+        None => None,
+    };
     if let Some(p) = &new_pw {
         let was = if had_pw { json!("set") } else { Value::Null };
         let now = if p.is_some() { json!(if had_pw { "changed" } else { "set" }) } else { Value::Null };
