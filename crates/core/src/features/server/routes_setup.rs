@@ -29,6 +29,12 @@ pub const IMPORT_LIMIT: usize = 512 << 20;
 /// up, and its epoch, which windows compare with the highest they have seen.
 pub async fn status(State(app): State<Arc<App>>) -> Res {
     let rt = runtime(&app)?;
+    // A workspace `crewline import` staged while this server ran is
+    // imported while setup is still waiting for its owner.
+    if !rt.owner_ready_cached() && crate::features::moves::bundle::staged_path(&app.dir).exists() {
+        let a2 = app.clone();
+        let _ = tokio::task::spawn_blocking(move || serve::import_staged(&a2)).await;
+    }
     let (setup, epoch, info, ws) = read(&app, |c| {
         Ok((store::setup_state(c)?, store::epoch(c)?, ops::file_info(c)?, crate::service::query::workspace(c)?))
     })

@@ -64,22 +64,48 @@ pub fn open_app(dir: &Path, cfg: ServerConfig, allow_network_fs: bool) -> Result
     let app =
         Arc::new(App::new(Mode::Normal(svc.clone()), port, String::new(), lock, storage).with_kind(AppKind::Server));
     app.slices.server.install(Runtime::new(cfg, secrets));
-    finish_restore(&svc, dir)?;
+    // /mcp's allowed Host and Origin, and the links in tool results.
+    crate::features::ai::set_public_url(&app, &public_url);
+    if finish_restore(&svc, dir)? {
+        // A restore raised the epoch: Google links re-read their fences.
+        crate::features::calendar::after_restore(&app)?;
+    }
     svc.store().write(|tx| store::set_setting(tx, "public_url", &serde_json::json!(public_url)))?;
     Ok(app)
 }
 
 /// After `crewline restore --sign-out-everyone`: ends every session, logged.
-fn finish_restore(svc: &Service, dir: &Path) -> Result<()> {
-    if let Some(p) = open::take_pending(dir) {
-        eprintln!("crewline: restored from a backup taken at {}; the epoch is now {}", p.backup_time, p.epoch);
-        if p.sign_out_everyone {
-            let system = Actor { user_id: None, via: Via::Cli, agent: None };
-            let n = svc.command(&system, None, service::sign_out_everyone)?;
-            eprintln!("crewline: signed everyone out ({n} sessions)");
+/// True when a restore was pending.
+fn finish_restore(svc: &Service, dir: &Path) -> Result<bool> {
+    let Some(p) = open::take_pending(dir) else { return Ok(false) };
+    eprintln!("crewline: restored from a backup taken at {}; the epoch is now {}", p.backup_time, p.epoch);
+    if p.sign_out_everyone {
+        let system = Actor { user_id: None, via: Via::Cli, agent: None };
+        let n = svc.command(&system, None, service::sign_out_everyone)?;
+        eprintln!("crewline: signed everyone out ({n} sessions)");
+    }
+    Ok(true)
+}
+
+/// In setup mode, imports a workspace `crewline import` staged while this
+/// server held the data folder (the moves slice's staged file), so setup
+/// then goes on to the owner's sign-in. Logs what it did; true when it
+/// imported one.
+pub fn import_staged(app: &App) -> bool {
+    match crate::features::moves::take_staged_import(&app.lock) {
+        Ok(Some(r)) => {
+            eprintln!(
+                "crewline: imported the staged workspace \"{}\" ({} events); setup goes on with its owner",
+                r.workspace_name, r.events
+            );
+            true
+        }
+        Ok(None) => false,
+        Err(e) => {
+            eprintln!("crewline: could not import the staged workspace: {e}");
+            false
         }
     }
-    Ok(())
 }
 
 /// The setup token, made once and kept in `<data>/setup-token` until the
@@ -164,6 +190,10 @@ pub async fn run(opts: Options) -> Result<()> {
             );
         }
     }
+    if !svc.store().read(store::setup_state)?.owner_ready {
+        let a2 = app.clone();
+        let _ = tokio::task::spawn_blocking(move || import_staged(&a2)).await;
+    }
     let state = svc.store().read(store::setup_state)?;
     if !state.owner_ready {
         let token = setup_token(&dir, false)?;
@@ -194,6 +224,8 @@ pub async fn run(opts: Options) -> Result<()> {
     eprintln!("crewline: team server {} listening on {} for {}", upgrade::VERSION, cfg.bind, cfg.public_url);
 
     tokio::spawn(super::backups::scheduler(app.clone()));
+    // The Google Calendar pusher (calendar slice) runs while the server does.
+    crate::features::calendar::start(&app);
 
     let exit_dir = dir.clone();
     let shutdown = async move {

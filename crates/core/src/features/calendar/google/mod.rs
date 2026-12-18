@@ -539,6 +539,14 @@ pub fn workspace_url(c: &Connection, kind: crate::api::AppKind) -> Result<Option
     if kind != crate::api::AppKind::Server {
         return Ok(None);
     }
+    // The server's own public address first (the server slice keeps it in
+    // server_setting at every start), then the Web client's.
+    if let Some(u) =
+        crate::features::server::store::setting(c, "public_url")?.and_then(|v| v.as_str().map(str::to_string))
+        && !u.is_empty()
+    {
+        return Ok(Some(u.trim_end_matches('/').to_string()));
+    }
     Ok(c.query_row("SELECT public_url FROM google_client WHERE kind = 'web' LIMIT 1", [], |r| r.get(0))
         .optional()?
         .flatten())

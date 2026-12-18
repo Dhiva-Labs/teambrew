@@ -60,6 +60,7 @@ pub fn open_route(method: &Method, path: &str) -> bool {
                     | "/api/auth/reset/accept"
             ))
         || crate::features::is_open(method, path)
+        || crate::features::calendar::is_open_on_server(method, path)
 }
 
 fn refuse(status: StatusCode, msg: &str) -> Response {
@@ -140,6 +141,10 @@ async fn guarded(
         tokio::task::spawn_blocking(move || svc.store().write(|tx| store::set_setting(tx, "last_request", &v)));
     }
     req.extensions_mut().insert(Client { ip });
+    // The ai slice's failed-token limits count the real caller too.
+    if let Some(ip) = ip {
+        req.extensions_mut().insert(crate::features::ai::http::ClientAddr(ip));
+    }
 
     // Cross-site requests and forged origins (the CSRF guard).
     let origin = header_str(&headers, header::ORIGIN.as_str());
@@ -197,10 +202,54 @@ async fn guarded(
         return next.run(req).await;
     }
 
+    // An API token instead of a session (`Authorization: Bearer`, no
+    // cookie): the ai slice checks it (an http token of an active person,
+    // its limits, read-only and the planning routes it may reach), and it
+    // then goes through the same role check as its person.
+    if token.is_none() && headers.contains_key(header::AUTHORIZATION) {
+        let (parts, body) = req.into_parts();
+        let found = crate::features::ai::http::rest_actor(&app, &parts).await;
+        req = Request::from_parts(parts, body);
+        let actor = match found {
+            None => return refuse(StatusCode::UNAUTHORIZED, "Sign in first."),
+            Some(Err(r)) => return r,
+            Some(Ok(a)) => a,
+        };
+        let s2 = svc.clone();
+        let a2 = actor.clone();
+        let principal = match blocking(move || s2.store().read(|c| roles::principal_for(c, &a2))).await {
+            Ok(Some(p)) => p,
+            Ok(None) => return refuse(StatusCode::UNAUTHORIZED, "Sign in first."),
+            Err(_) => return refuse(StatusCode::SERVICE_UNAVAILABLE, "The workspace could not be read."),
+        };
+        let mut body_project = None;
+        if roles::is_move(method, path) {
+            let (parts, body) = req.into_parts();
+            let bytes = match to_bytes(body, 1 << 20).await {
+                Ok(b) => b,
+                Err(_) => return refuse(StatusCode::PAYLOAD_TOO_LARGE, "The request is too large."),
+            };
+            body_project = serde_json::from_slice::<crate::api::handlers::MoveBody>(&bytes).ok().map(|b| b.project_id);
+            req = Request::from_parts(parts, Body::from(bytes));
+        }
+        let s2 = svc.clone();
+        let p2 = principal.clone();
+        let (m2, path2) = (method.clone(), path.to_string());
+        let decision =
+            blocking(move || s2.store().read(|c| Ok(roles::authorize(c, &p2, &m2, &path2, body_project.as_deref()))))
+                .await;
+        match decision {
+            Ok(Ok(())) => {}
+            Ok(Err(roles::Denied(msg))) => return refuse(StatusCode::FORBIDDEN, &msg),
+            Err(_) => return refuse(StatusCode::SERVICE_UNAVAILABLE, "The workspace could not be read."),
+        }
+        req.extensions_mut().insert(principal.clone());
+        req.extensions_mut().insert(auth::ViaToken(actor));
+        let res = next.run(req).await;
+        return shape_response(&app, &rt, &principal, method, path, res).await;
+    }
+
     // A session, checked against the database now.
-    // Hook (ai, M3): an `Authorization: Bearer` API token on /api/... is
-    // resolved to a `Principal` here (the ai slice's lookup, http channel
-    // only), then goes through the same `roles::authorize` below.
     let Some(token) = token else {
         return refuse(StatusCode::UNAUTHORIZED, "Sign in first.");
     };

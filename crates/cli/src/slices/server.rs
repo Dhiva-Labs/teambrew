@@ -437,6 +437,9 @@ fn set_disabled(dir: &DataDirArg, email: &str, disabled: bool) -> anyhow::Result
     let n = o.svc.command(&shell_admin(), None, move |w| service::set_disabled(w, &acct, disabled))?;
     if disabled {
         println!("Disabled {email}; {n} session{} ended.", if n == 1 { "" } else { "s" });
+        // The running server's Google pusher ends their Google link at its
+        // next run.
+        println!("Their API tokens and calendar subscribe links were revoked.");
     } else {
         println!("{email} can sign in again.");
     }

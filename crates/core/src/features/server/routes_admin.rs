@@ -18,6 +18,7 @@ use super::routes_auth::{Res, api_err, fail, ok, read, run, runtime, with_cookie
 use super::store::{self, ProjectGrant};
 use super::{Runtime, backups, crypto, secrets, service};
 use crate::api::App;
+use crate::api::handlers::blocking;
 use crate::service::Change;
 
 /// GET /api/admin/overview: the admin page's banners and facts.
@@ -115,8 +116,20 @@ pub async fn set_role(
 pub async fn disable(State(app): State<Arc<App>>, Extension(me): Extension<Principal>, Path(id): Path<String>) -> Res {
     runtime(&app)?;
     may_manage(&app, &me, &id).await?;
-    let ended = run(&app, Some(me.user_id), move |w| service::set_disabled(w, &id, true)).await?;
-    Ok(ok(json!({ "ok": true, "sessions_ended": ended })))
+    let id2 = id.clone();
+    let admin = me.user_id.clone();
+    let ended = run(&app, Some(me.user_id), move |w| service::set_disabled(w, &id2, true)).await?;
+    // Their Google link: its events leave Google and its token is revoked
+    // (best effort; the pusher retries one Google could not be told about).
+    let app2 = app.clone();
+    let actor = crate::service::Actor { user_id: Some(admin), via: crate::service::Via::Web, agent: None };
+    let google =
+        blocking(move || crate::features::calendar::disconnect_person(&app2, &actor, &id)).await.ok().flatten();
+    Ok(ok(json!({
+        "ok": true,
+        "sessions_ended": ended,
+        "google_waiting": google.is_some_and(|d| d.pending),
+    })))
 }
 
 /// POST /api/admin/users/{id}/enable

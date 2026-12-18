@@ -98,10 +98,11 @@ pub fn links(c: &Connection) -> Result<Vec<Link>> {
     Ok(s.query_map([], link_row)?.collect::<rusqlite::Result<_>>()?)
 }
 
-/// The fence this copy writes. The epoch is the server slice's (M1, D17);
-/// until it lands every copy of an instance has epoch 0.
-pub fn epoch(_c: &Connection) -> (i64, String) {
-    (0, String::new())
+/// The fence this copy writes: the instance's epoch (the server slice's,
+/// D17), its counter and random part. A desktop file never restored is at
+/// counter 0 with no random part.
+pub fn epoch(c: &Connection) -> (i64, String) {
+    crate::features::server::store::epoch(c).map(|e| (e.counter, e.nonce)).unwrap_or((0, String::new()))
 }
 
 pub fn fence_line(instance_id: &str, epoch: &(i64, String)) -> String {

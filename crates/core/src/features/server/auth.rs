@@ -133,9 +133,18 @@ pub fn lookup(c: &Connection, token: &str, now: DateTime<Utc>) -> Result<Found> 
     })
 }
 
-/// The actor a server request acts as, from the session the guard found;
-/// 401 when it has none. Called by `api::actor::CurrentActor`.
+/// A request the guard let in on an API token rather than a session: the
+/// token's actor (via `api`, with the token's name as its agent), so its
+/// changes are logged as the token's.
+#[derive(Clone, Debug)]
+pub struct ViaToken(pub Actor);
+
+/// The actor a server request acts as, from the session (or API token) the
+/// guard found; 401 when it has none. Called by `api::actor::CurrentActor`.
 pub async fn actor_from_parts(_app: &Arc<App>, parts: &mut Parts) -> Result<Actor, Response> {
+    if let Some(ViaToken(a)) = parts.extensions.get::<ViaToken>() {
+        return Ok(a.clone());
+    }
     match parts.extensions.get::<Principal>() {
         Some(p) => Ok(Actor { user_id: Some(p.user_id.clone()), via: Via::Web, agent: None }),
         None => Err((StatusCode::UNAUTHORIZED, Json(json!({ "error": "Sign in first." }))).into_response()),

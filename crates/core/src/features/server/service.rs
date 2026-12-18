@@ -469,8 +469,12 @@ pub fn set_disabled(w: &mut W<'_>, user_id: &str, disabled: bool) -> Result<usiz
     }
     update_access(w, user_id, &obj(json!({ "disabled": disabled })))?;
     if disabled {
-        // Hook (ai, calendar): revoke this person's API tokens and calendar
-        // feeds here, in the same command, once those tables exist (M3).
+        // Offboarding in the same command: their API tokens and calendar
+        // subscribe links end with their sessions. Their Google link ends
+        // after the command (`features::calendar::disconnect_person`), and
+        // the pusher ends it on its own at its next run.
+        crate::features::ai::revoke_for_user(w, user_id, "person disabled")?;
+        crate::features::calendar::revoke_person_feeds(w, user_id)?;
         return end_sessions(w, Some(user_id), None);
     }
     Ok(0)

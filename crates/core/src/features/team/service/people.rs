@@ -192,5 +192,12 @@ pub fn set_deleted(w: &mut W<'_>, id: &str, deleted: bool) -> Result<()> {
     let changes = vec![Change { field: "deleted_at".into(), old: old["deleted_at"].clone(), new }];
     fields::apply(w.tx, "user", fields::USER, id, &changes, &w.at)?;
     w.event("user", id, None, if deleted { "deleted" } else { "restored" }, &changes)?;
+    if deleted {
+        // Offboarding (plan, section 8): anything that still acts or reads
+        // as them ends in the same batch, their API tokens and calendar
+        // subscribe links (none, usually, for someone who never signs in).
+        crate::features::ai::revoke_for_user(w, id, "person removed")?;
+        crate::features::calendar::revoke_person_feeds(w, id)?;
+    }
     Ok(())
 }
