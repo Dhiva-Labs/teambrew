@@ -279,3 +279,43 @@ fn chains_through_an_intermediate_to_the_pin() {
     let leaf_pin = PinnedVerifier::new(CaPin::of_cert(&leaf).unwrap());
     assert!(verify(&leaf_pin, &leaf, &[inter, ca], "192.168.1.20").is_err());
 }
+
+#[test]
+fn the_probe_shows_the_root_through_an_intermediate_and_refuses_a_chain_without_it() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../desktop/test/fixtures/lan");
+    let der = |f: &str| {
+        CertificateDer::from(pem_decode("CERTIFICATE", &std::fs::read_to_string(dir.join(f)).unwrap()).unwrap())
+    };
+    let (ca, inter, leaf) = (der("ca.pem"), der("inter.pem"), der("leaf-via-inter.pem"));
+    let root = CaPin::from_b64url(std::fs::read_to_string(dir.join("ca.pin")).unwrap().trim()).unwrap();
+    let probe = |chain: &[CertificateDer<'static>], host: &str| {
+        let p = ProbeVerifier::default();
+        let r = p.verify_server_cert(&leaf, chain, &sn(host), &[], UnixTime::now()).map(|_| ());
+        (r, p.found().map(|(pin, _)| pin), p.intermediate_only())
+    };
+    // The root, in either order: never the intermediate, whose key Caddy
+    // replaces about weekly.
+    for chain in [[inter.clone(), ca.clone()], [ca.clone(), inter.clone()]] {
+        let (r, found, only) = probe(&chain, "192.168.1.20");
+        r.unwrap();
+        assert_eq!(found, Some(root));
+        assert_ne!(found, Some(CaPin::of_cert(&inter).unwrap()));
+        assert!(!only);
+    }
+    // Caddy's internal CA usually sends only the intermediate: there is no
+    // root fingerprint to compare, so nothing is found and the reason is kept.
+    let (r, found, only) = probe(std::slice::from_ref(&inter), "192.168.1.20");
+    assert!(r.is_err());
+    assert_eq!(found, None);
+    assert!(only);
+    // The full chain for the wrong host: refused, and not called a missing root.
+    let (r, found, only) = probe(&[inter.clone(), ca.clone()], "192.168.1.99");
+    assert!(r.is_err());
+    assert_eq!(found, None);
+    assert!(!only);
+    // The intermediate alone for the wrong host is a broken chain, too.
+    assert!(!probe(std::slice::from_ref(&inter), "192.168.1.99").2);
+    // Nothing that issued the leaf.
+    let (r, found, only) = probe(std::slice::from_ref(&der("other-ca.pem")), "192.168.1.20");
+    assert!(r.is_err() && found.is_none() && !only);
+}

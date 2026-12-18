@@ -153,9 +153,10 @@ pub async fn fetch_hello_unchecked(addr: SocketAddr, host: &str, pin: CaPin) -> 
     Ok(serde_json::from_slice(&body)?)
 }
 
-/// For a typed address: which CA does it present? The app shows
+/// For a typed address: which root CA does it present? The app shows
 /// `pin.display()` for the person to compare with the host's Sharing panel
-/// or `crewline tls show-ca`, and pins only after they confirm.
+/// or `crewline tls show-ca`, and pins only after they confirm. A host that
+/// sends no root (only an intermediate) is refused.
 pub async fn probe_ca(addr: SocketAddr, host: &str) -> Result<CaPin> {
     let probe = Arc::new(ProbeVerifier::default());
     let config = Arc::new(probe.clone().client_config());
@@ -170,6 +171,10 @@ pub async fn probe_ca(addr: SocketAddr, host: &str) -> Result<CaPin> {
         .map_err(|_| Error::Refused(format!("{addr} did not answer in time")))?;
     match (probe.found(), r) {
         (Some((pin, _)), _) => Ok(pin),
+        (None, _) if probe.intermediate_only() => Err(Error::Refused(format!(
+            "{addr} sends an intermediate certificate but not its root CA, so there is no root fingerprint to \
+             compare. Pinning the intermediate would stop working when it renews."
+        ))),
         (None, Err(e)) => Err(e),
         (None, Ok(())) => Err(Error::Refused("the host presented no usable CA".into())),
     }

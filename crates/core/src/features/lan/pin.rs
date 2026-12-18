@@ -8,6 +8,7 @@
 //! carry the first 16 hex digits.
 
 use std::fmt;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use data_encoding::{BASE32_NOPAD, BASE64URL_NOPAD, HEXLOWER};
@@ -214,28 +215,42 @@ impl ServerCertVerifier for PinnedVerifier {
     }
 }
 
-/// For a typed address (2.7, "Joining"): records which CA the server
+/// For a typed address (2.7, "Joining"): records which root CA the server
 /// presents, so the app can show its fingerprint for the person to compare.
-/// It still requires the presented chain to be internally valid for the
-/// host (some presented CA certificate verifies the leaf, in date, for this
-/// name); it never makes a pin by itself. After the person confirms, the app
-/// pins the full hash and connects again with [`PinnedVerifier`].
+/// It follows the presented chain from the leaf's issuer, by subject, up to a
+/// self-issued certificate, whatever order the server sent them in, and
+/// still requires the chain to be valid for the host with that root as the
+/// only trust anchor (the leaf in date, for this name). It never makes a pin
+/// by itself. After the person confirms, the app pins the full hash and
+/// connects again with [`PinnedVerifier`].
+///
+/// A chain that stops at an intermediate (Caddy's internal CA leaves its
+/// root out) is refused and [`ProbeVerifier::intermediate_only`] says so:
+/// the person compares the root's fingerprint, and a pin on an intermediate
+/// would stop working when it renews (about weekly for Caddy).
 #[derive(Debug)]
 pub struct ProbeVerifier {
     provider: Arc<CryptoProvider>,
     found: Mutex<Option<(CaPin, CertificateDer<'static>)>>,
+    intermediate_only: AtomicBool,
 }
 
 impl Default for ProbeVerifier {
     fn default() -> Self {
-        ProbeVerifier { provider: provider(), found: Mutex::new(None) }
+        ProbeVerifier { provider: provider(), found: Mutex::new(None), intermediate_only: AtomicBool::new(false) }
     }
 }
 
 impl ProbeVerifier {
-    /// The CA the server presented, once a handshake got that far.
+    /// The root CA the server presented, once a handshake got that far.
     pub fn found(&self) -> Option<(CaPin, CertificateDer<'static>)> {
         self.found.lock().ok().and_then(|g| g.clone())
+    }
+
+    /// The server's chain was valid up to an intermediate but did not
+    /// include the root, so there is no root fingerprint to show.
+    pub fn intermediate_only(&self) -> bool {
+        self.intermediate_only.load(Ordering::Relaxed)
     }
 
     pub fn client_config(self: Arc<Self>) -> ClientConfig {
@@ -259,17 +274,31 @@ impl ServerCertVerifier for ProbeVerifier {
         ocsp_response: &[u8],
         now: UnixTime,
     ) -> std::result::Result<ServerCertVerified, rustls::Error> {
-        for candidate in intermediates {
-            let Ok(pin) = CaPin::of_cert(candidate) else { continue };
+        let verify_with = |anchor: &CertificateDer<'_>| -> std::result::Result<CaPin, rustls::Error> {
+            let pin =
+                CaPin::of_cert(anchor).map_err(|_| rustls::Error::InvalidCertificate(CertificateError::BadEncoding))?;
             let v = PinnedVerifier { provider: self.provider.clone(), ..PinnedVerifier::new(pin) };
-            if v.verify_server_cert(end_entity, intermediates, server_name, ocsp_response, now).is_ok() {
+            v.verify_server_cert(end_entity, intermediates, server_name, ocsp_response, now)?;
+            Ok(pin)
+        };
+        match chain_top(end_entity, intermediates) {
+            Some(Top::Root(root)) => {
+                let pin = verify_with(root)?;
                 if let Ok(mut g) = self.found.lock() {
-                    *g = Some((pin, candidate.clone().into_owned()));
+                    *g = Some((pin, root.clone().into_owned()));
                 }
-                return Ok(ServerCertVerified::assertion());
+                Ok(ServerCertVerified::assertion())
             }
+            Some(Top::Intermediate(top)) => {
+                // Only flag it when the chain up to there is sound, so a
+                // broken chain is not reported as a missing root.
+                if verify_with(top).is_ok() {
+                    self.intermediate_only.store(true, Ordering::Relaxed);
+                }
+                Err(rustls::Error::InvalidCertificate(CertificateError::UnknownIssuer))
+            }
+            None => Err(rustls::Error::InvalidCertificate(CertificateError::UnknownIssuer)),
         }
-        Err(rustls::Error::InvalidCertificate(CertificateError::UnknownIssuer))
     }
 
     fn verify_tls12_signature(
@@ -293,4 +322,72 @@ impl ServerCertVerifier for ProbeVerifier {
     fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
         self.provider.signature_verification_algorithms.supported_schemes()
     }
+}
+
+/// Where a presented chain ends.
+enum Top<'a> {
+    /// A self-issued certificate: the root.
+    Root(&'a CertificateDer<'a>),
+    /// The last certificate reached, whose issuer was not sent.
+    Intermediate(&'a CertificateDer<'a>),
+}
+
+/// Follows the presented certificates from the leaf's issuer, matching each
+/// issuer to a subject (byte for byte, as webpki does), to the top. None when
+/// the server sent nothing that issued the leaf.
+fn chain_top<'a>(end_entity: &CertificateDer<'_>, presented: &'a [CertificateDer<'a>]) -> Option<Top<'a>> {
+    let (leaf_issuer, _) = issuer_and_subject(end_entity)?;
+    let mut want: Vec<u8> = leaf_issuer.to_vec();
+    let mut top = None;
+    // Each step moves to another presented certificate, so a loop of
+    // certificates naming each other ends here.
+    for _ in 0..presented.len() {
+        let Some(next) = presented.iter().find(|c| issuer_and_subject(c).is_some_and(|(_, s)| s == want)) else {
+            break;
+        };
+        let (issuer, subject) = issuer_and_subject(next)?;
+        if issuer == subject {
+            return Some(Top::Root(next));
+        }
+        top = Some(Top::Intermediate(next));
+        want = issuer.to_vec();
+    }
+    top
+}
+
+/// One DER element: its contents, the whole element, and what follows.
+fn der_element(b: &[u8]) -> Option<(&[u8], &[u8], &[u8])> {
+    let first = *b.get(1)? as usize;
+    let (len, header) = if first < 0x80 {
+        (first, 2)
+    } else {
+        let n = first & 0x7f;
+        if n == 0 || n > 4 {
+            return None;
+        }
+        let mut len = 0usize;
+        for i in 0..n {
+            len = (len << 8) | *b.get(2 + i)? as usize;
+        }
+        (len, 2 + n)
+    };
+    let end = header.checked_add(len)?;
+    let whole = b.get(..end)?;
+    Some((&whole[header..], whole, &b[end..]))
+}
+
+/// The issuer and subject Names of a certificate, as whole DER elements.
+fn issuer_and_subject(cert: &[u8]) -> Option<(&[u8], &[u8])> {
+    let (cert, _, _) = der_element(cert)?; // Certificate
+    let (tbs, _, _) = der_element(cert)?; // TBSCertificate
+    let mut rest = tbs;
+    if rest.first() == Some(&0xa0) {
+        rest = der_element(rest)?.2; // [0] version
+    }
+    rest = der_element(rest)?.2; // serialNumber
+    rest = der_element(rest)?.2; // signature algorithm
+    let (_, issuer, rest) = der_element(rest)?;
+    let (_, _, rest) = der_element(rest)?; // validity
+    let (_, subject, _) = der_element(rest)?;
+    Some((issuer, subject))
 }
