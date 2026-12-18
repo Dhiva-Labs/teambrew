@@ -232,11 +232,25 @@ pub fn pem_decode(label: &str, pem: &str) -> Result<Vec<u8>> {
     data_encoding::BASE64.decode(b64.as_bytes()).map_err(|_| invalid(format!("bad base64 in {label}")))
 }
 
+/// The leaf and its key for rustls. Refuses a key that is not the
+/// certificate's: rustls would load the pair and fail every handshake.
 fn certified_key(chain: Vec<CertificateDer<'static>>, key_pkcs8: &[u8]) -> Result<Arc<CertifiedKey>> {
     let key = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(key_pkcs8.to_vec()));
     let signing =
         pin::provider().key_provider.load_private_key(key).map_err(|e| Error::Refused(format!("leaf key: {e}")))?;
-    Ok(Arc::new(CertifiedKey::new(chain, signing)))
+    let ck = CertifiedKey::new(chain, signing);
+    ck.keys_match().map_err(|e| Error::Refused(format!("the leaf key does not match its certificate: {e}")))?;
+    Ok(Arc::new(ck))
+}
+
+/// The leaf on disk, or None when either file is missing or unreadable.
+fn read_leaf(dir: &Path) -> Option<IssuedLeaf> {
+    let cert = fs::read_to_string(dir.join(LEAF_CERT)).ok()?;
+    let key = fs::read_to_string(dir.join(LEAF_KEY)).ok()?;
+    Some(IssuedLeaf {
+        cert: CertificateDer::from(pem_decode("CERTIFICATE", &cert).ok()?),
+        key_pkcs8: pem_decode("PRIVATE KEY", &key).ok()?,
+    })
 }
 
 /// Normalises names for the leaf: IPs canonical, DNS lower-case, sorted,
@@ -292,7 +306,7 @@ impl TlsManager {
         write_private(&dir.join(CA_CERT), pem_cert(ca_cert.der()).as_bytes())?;
         let ca_der = ca_cert.der().clone();
         let names: Vec<String> = local.into_iter().collect();
-        let mgr = Self::assemble(dir, ca_key, params, ca_der, meta, None)?;
+        let mgr = Self::assemble(dir, ca_key, params, ca_der, meta);
         mgr.reissue(&names)?;
         Ok(mgr)
     }
@@ -309,19 +323,14 @@ impl TlsManager {
         // Issuing needs only the CA's name, key usages and key id method,
         // which are fixed; the dates and constraints are in the certificate.
         let params = ca_params(&meta.ca_cn, today(), today(), None);
-        let leaf = match (fs::read_to_string(dir.join(LEAF_CERT)), fs::read(dir.join(LEAF_KEY))) {
-            (Ok(c), Ok(k)) => {
-                let k = String::from_utf8(k).map_err(|_| invalid("leaf key is not PEM"))?;
-                Some(IssuedLeaf {
-                    cert: CertificateDer::from(pem_decode("CERTIFICATE", &c)?),
-                    key_pkcs8: pem_decode("PRIVATE KEY", &k)?,
-                })
-            }
-            _ => None,
-        };
+        let leaf = read_leaf(&dir);
         let names = meta.leaf_names.clone();
-        let mgr = Self::assemble(dir, ca_key, params, ca_der, meta, leaf)?;
-        if mgr.leaf_der.read().map(|l| l.is_empty()).unwrap_or(true) {
+        let mgr = Self::assemble(dir, ca_key, params, ca_der, meta);
+        // `reissue` writes the key, then the certificate, then tls.json; a
+        // crash between them leaves a key beside a certificate it does not
+        // match. Such a leaf (or one that will not load) is made again here:
+        // served, it would fail every handshake while sharing looked on.
+        if !leaf.is_some_and(|l| mgr.install(l).is_ok()) {
             mgr.reissue(&names)?;
         }
         Ok(mgr)
@@ -333,9 +342,8 @@ impl TlsManager {
         ca_params: CertificateParams,
         ca_der: CertificateDer<'static>,
         meta: Meta,
-        leaf: Option<IssuedLeaf>,
-    ) -> Result<TlsManager> {
-        let mgr = TlsManager {
+    ) -> TlsManager {
+        TlsManager {
             dir,
             ca_key,
             ca_params,
@@ -343,11 +351,7 @@ impl TlsManager {
             meta: RwLock::new(meta),
             resolver: Arc::new(Resolver { current: RwLock::new(None) }),
             leaf_der: RwLock::new(CertificateDer::from(Vec::new())),
-        };
-        if let Some(l) = leaf {
-            mgr.install(l)?;
         }
-        Ok(mgr)
     }
 
     fn install(&self, leaf: IssuedLeaf) -> Result<()> {

@@ -231,6 +231,56 @@ async fn a_reissued_leaf_is_served_without_a_restart() {
     l.stop().await;
 }
 
+/// A PEM block, as the TLS manager writes its files.
+fn pem(label: &str, der: &[u8]) -> String {
+    let b64 = data_encoding::BASE64.encode(der);
+    let lines: Vec<&str> = b64.as_bytes().chunks(64).map(|c| std::str::from_utf8(c).unwrap()).collect();
+    format!("-----BEGIN {label}-----\n{}\n-----END {label}-----\n", lines.join("\n"))
+}
+
+#[tokio::test]
+async fn a_leaf_key_that_is_not_its_certificates_is_made_again_on_open() {
+    let d = tempfile::tempdir().unwrap();
+    let opts = CaOptions { local_name: Some("asha-laptop.local".into()), name_constraints: true };
+    let m = TlsManager::create(d.path(), &opts).unwrap();
+    m.ensure_leaf(&[IP.to_string()]).unwrap();
+    let (pin, first) = (m.ca_pin(), m.leaf_der());
+    drop(m);
+    // A sound pair is kept as it is (the key check passes for this key type).
+    let m = TlsManager::open(d.path()).unwrap();
+    assert_eq!(m.leaf_der(), first);
+    assert!(!m.ensure_leaf(&[IP.to_string()]).unwrap());
+    // A crash in reissue after the new key and before the new certificate:
+    // the key on disk is not the certificate's.
+    let today = chrono::Utc::now().date_naive();
+    let other = m.issue_leaf_dated(&[IP.to_string()], today, today + chrono::Duration::days(30)).unwrap();
+    std::fs::write(d.path().join("lan/leaf.key.pem"), pem("PRIVATE KEY", &other.key_pkcs8)).unwrap();
+    drop(m);
+    let m = Arc::new(TlsManager::open(d.path()).unwrap());
+    assert_ne!(m.leaf_der(), first, "the mismatched pair was loaded");
+    assert_eq!(m.leaf_names(), vec![IP.to_string()]);
+    // The new pair serves: a pinned client completes the handshake.
+    let l = LanListener::start_loopback(
+        &[SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 0)],
+        m.server_config(),
+        Router::new().route("/healthz", get(|| async { "ok" })),
+        LanHooks::default(),
+        HostAllowlist::new(vec![IP.to_string()]),
+    )
+    .await
+    .unwrap();
+    assert_eq!(raw(l.local_addrs()[0], IP, pin, &req("/healthz", IP, "")).await.unwrap(), (200, "ok".into()));
+    l.stop().await;
+    // And it was written: opening again keeps it.
+    assert_eq!(TlsManager::open(d.path()).unwrap().leaf_der(), m.leaf_der());
+    // A certificate file that will not load is made again too, rather than
+    // failing the open.
+    std::fs::write(d.path().join("lan/leaf.cert.pem"), "not a certificate").unwrap();
+    let again = TlsManager::open(d.path()).unwrap();
+    assert!(!again.leaf_der().is_empty());
+    assert_ne!(again.leaf_der(), m.leaf_der());
+}
+
 #[test]
 fn hostile_chunk_sizes_are_errors_not_panics() {
     for size in ["ffffffffffffffff", "fffffffffffffffe", "7fffffffffffffff", "10000000000000000", "ab"] {
