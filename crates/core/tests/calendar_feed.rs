@@ -179,7 +179,11 @@ fn sequence_rises_on_changes_that_show_whichever_row_changed() {
                 &me,
                 None,
                 "updated",
-                &[crewline_core::service::Change { field: "name".into(), old: json!("Asha Rao"), new: json!("Asha R. Rao") }],
+                &[crewline_core::service::Change {
+                    field: "name".into(),
+                    old: json!("Asha Rao"),
+                    new: json!("Asha R. Rao"),
+                }],
             )?;
             Ok(())
         })
@@ -189,7 +193,9 @@ fn sequence_rises_on_changes_that_show_whichever_row_changed() {
     assert!(after.sequence > renamed.sequence);
     // In the .ics text too.
     let ics = events::to_ics("x", "i", &[first.clone(), after.clone()]);
-    assert!(ics.contains(&format!("SEQUENCE:{}", first.sequence)) && ics.contains(&format!("SEQUENCE:{}", after.sequence)));
+    assert!(
+        ics.contains(&format!("SEQUENCE:{}", first.sequence)) && ics.contains(&format!("SEQUENCE:{}", after.sequence))
+    );
 }
 
 fn bind_port(port: u16) -> std::net::TcpListener {

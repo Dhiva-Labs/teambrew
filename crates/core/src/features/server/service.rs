@@ -616,11 +616,12 @@ pub fn create_invite(w: &mut W<'_>, inv: &NewInvite) -> Result<String> {
 /// made and again when it is accepted, so a second invite for the same row
 /// can never take over the account the first one made.
 fn claimable(w: &W<'_>, user_id: &str) -> Result<()> {
-    let row: Option<(bool, String, bool)> = w
-        .tx
-        .query_row("SELECT can_sign_in, role, disabled FROM user WHERE id = ?1 AND deleted_at IS NULL", [user_id], |r| {
-            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
-        })
+    let row: Option<(bool, String, bool)> =
+        w.tx.query_row(
+            "SELECT can_sign_in, role, disabled FROM user WHERE id = ?1 AND deleted_at IS NULL",
+            [user_id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
         .optional()?;
     match row {
         None => Err(Error::NotFound("person")),
@@ -687,9 +688,9 @@ pub fn accept_invite(w: &mut W<'_>, token_hash: &str, a: &Acceptance) -> Result<
     let user_id = match &inv.claims_user_id {
         Some(id) => {
             claimable(w, id).map_err(|e| match e {
-                Error::NotFound(_) => {
-                    Error::Refused("The person this invite was for is no longer here. Ask your admin for a new one.".into())
-                }
+                Error::NotFound(_) => Error::Refused(
+                    "The person this invite was for is no longer here. Ask your admin for a new one.".into(),
+                ),
                 other => other,
             })?;
             w.actor_id = Some(id.clone());

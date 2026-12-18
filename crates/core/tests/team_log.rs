@@ -279,7 +279,8 @@ fn team_commands_are_logged_and_described_exactly() {
         ck.run("label t2 again", |w| task::update(w, &t2, json!({"labels": []}).as_object().unwrap()));
         seq_of(&ck.conn, "SELECT id FROM activity_event ORDER BY seq DESC LIMIT 1")
     };
-    let out = ck.run("revert taking a label off", |w| crewline_core::features::team::revert(w, &labelled, false, false));
+    let out =
+        ck.run("revert taking a label off", |w| crewline_core::features::team::revert(w, &labelled, false, false));
     assert!(out.reverted, "revert taking a label off: {:?}", out.message);
     let said = {
         ck.run("comment again", |w| comments::add(w, &t2, "looks good"));

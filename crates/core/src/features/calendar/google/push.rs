@@ -687,7 +687,13 @@ struct AtGoogle {
 }
 
 /// Removes Crewline's tagged events from a calendar this copy updates.
-fn remove_events(cx: &Ctx<'_>, token: &str, cal: &str, at: &mut AtGoogle, out: &mut Disconnected) -> std::result::Result<(), GErr> {
+fn remove_events(
+    cx: &Ctx<'_>,
+    token: &str,
+    cal: &str,
+    at: &mut AtGoogle,
+    out: &mut Disconnected,
+) -> std::result::Result<(), GErr> {
     let mine = cx.svc.store().read(|c| Ok(epoch(c))).map_err(|e| GErr::Other(e.to_string()))?;
     let v = match cx.g.get_calendar(token, cal) {
         Ok(v) => v,

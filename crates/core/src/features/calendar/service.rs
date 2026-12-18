@@ -605,10 +605,7 @@ pub fn link_selection(w: &mut W<'_>, link_id: &str, selection: &str, projects: &
 /// A status change of a link: active, reconnect, paused (with why), or
 /// disconnecting (with why it was disconnected: Disconnect waits for Google).
 pub fn link_status(w: &mut W<'_>, link_id: &str, status: &str, reason: Option<&str>) -> Result<bool> {
-    assert!(
-        matches!(status, "active" | "reconnect" | "paused" | "disconnecting"),
-        "unknown link status {status}"
-    );
+    assert!(matches!(status, "active" | "reconnect" | "paused" | "disconnecting"), "unknown link status {status}");
     let found: Option<(String, Option<String>)> =
         w.tx.query_row("SELECT status, paused_reason FROM google_link WHERE id = ?1", [link_id], |r| {
             Ok((r.get(0)?, r.get(1)?))

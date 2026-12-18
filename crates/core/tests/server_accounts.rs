@@ -501,14 +501,11 @@ async fn an_invite_never_claims_an_account_that_signs_in() {
     // second can't take it over.
     let first = s.invite(&owner, json!({ "role": "member", "claims_user_id": "p-1" })).await;
     let second = s.invite(&owner, json!({ "role": "member", "claims_user_id": "p-1" })).await;
-    let accept = |token: String, email: &str, pw: &str| {
-        json!({ "token": token, "name": "Priya", "email": email, "password": pw })
-    };
+    let accept = |token: String, email: &str, pw: &str| json!({ "token": token, "name": "Priya", "email": email, "password": pw });
     let r = s.post("/api/auth/invite/accept", None, accept(first, "priya@example.com", PASSWORD)).await;
     assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
-    let r = s
-        .post("/api/auth/invite/accept", None, accept(second, "mallory@example.com", "mallory's own password"))
-        .await;
+    let r =
+        s.post("/api/auth/invite/accept", None, accept(second, "mallory@example.com", "mallory's own password")).await;
     assert!(r.status.is_client_error(), "{:?}", r.body);
     assert_eq!(s.signin("priya@example.com", PASSWORD).await.status, StatusCode::OK);
     assert_eq!(s.signin("mallory@example.com", "mallory's own password").await.status, StatusCode::UNAUTHORIZED);

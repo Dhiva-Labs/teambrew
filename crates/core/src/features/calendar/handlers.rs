@@ -434,8 +434,7 @@ pub async fn google_set_policy(
     command(&app, &actor, &headers, move |w| cal::set_policy(w, &b.policy, b.domain.as_deref())).await?;
     let svc = service(&app)?;
     let app2 = app.clone();
-    let removed =
-        blocking(move || push::apply_policy(&svc, &app2.slices.calendar.google, app2.kind, &actor)).await?;
+    let removed = blocking(move || push::apply_policy(&svc, &app2.slices.calendar.google, app2.kind, &actor)).await?;
     app.slices.calendar.google.kick.notify_one();
     Ok(Json(json!({ "ok": true, "disconnected": removed.len() })))
 }
