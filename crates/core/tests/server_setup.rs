@@ -317,10 +317,28 @@ async fn the_import_reads_no_body_before_the_token_is_checked() {
     let r = s.reply(upload(&s.setup_token(), None), None).await;
     assert_eq!(r.status, StatusCode::BAD_REQUEST, "{:?}", r.body);
     assert!(read.load(Ordering::SeqCst));
-    let staged = std::fs::read_dir(s.dir.path())
-        .unwrap()
-        .flatten()
-        .filter(|e| e.file_name().to_string_lossy().starts_with(".import-"))
-        .count();
-    assert_eq!(staged, 0);
+    let staged = || {
+        std::fs::read_dir(s.dir.path())
+            .unwrap()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().starts_with(".import-"))
+            .count()
+    };
+    assert_eq!(staged(), 0);
+    // A real upload larger than the 1 MB the other routes take reaches the
+    // import (not built yet in this slice), and its staged file is gone.
+    let big = vec![7u8; 3 << 20];
+    let req = Request::builder()
+        .method(Method::POST)
+        .uri("/api/server/setup/import")
+        .header(header::HOST, s.cfg.authority.clone())
+        .header(header::ORIGIN, s.cfg.origin.clone())
+        .header("x-setup-token", s.setup_token())
+        .header(header::CONTENT_LENGTH, big.len())
+        .body(Body::from(big))
+        .unwrap();
+    let r = s.reply(req, None).await;
+    assert_ne!(r.status, StatusCode::PAYLOAD_TOO_LARGE, "{:?}", r.body);
+    assert!(r.error().contains("not built yet"), "{:?}", r.body);
+    assert_eq!(staged(), 0);
 }

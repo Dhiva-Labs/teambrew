@@ -123,28 +123,29 @@ pub async fn import_workspace(State(app): State<Arc<App>>, client: Option<Extens
     if read(&app, |c| Ok(store::owner_ready(c)? || crate::service::query::workspace(c)?.is_some())).await? {
         return Err(fail(StatusCode::CONFLICT, "This server already has a workspace; start a fresh server to import."));
     }
-    let staged = app.dir.join(format!(".import-{}", crate::clock::stamp()));
-    let size = match stage(req.into_body(), &staged).await {
-        Ok(n) => n,
-        Err(e) => {
-            let _ = std::fs::remove_file(&staged);
-            return Err(e);
-        }
-    };
+    // Removed whatever happens, the client going away mid-upload included.
+    let staged = Staged(app.dir.join(format!(".import-{}", crate::clock::stamp())));
+    let size = stage(req.into_body(), &staged.0).await?;
     if size == 0 {
-        let _ = std::fs::remove_file(&staged);
         return Err(fail(StatusCode::BAD_REQUEST, "Choose the file from the desktop app's \"Move to a server\"."));
     }
     let a = app.clone();
-    let s2 = staged.clone();
     // Hook (moves): features::moves::import_desktop runs the import checks
     // and brings the workspace in; the server stays in setup mode and the
     // page then asks for the owner's email and password (create_owner
-    // claims the imported owner row).
-    let res = blocking(move || crate::features::moves::import_desktop(&a.lock, &s2)).await;
-    let _ = std::fs::remove_file(&staged);
+    // claims the imported owner row). The staged file lives until it ends.
+    let res = blocking(move || crate::features::moves::import_desktop(&a.lock, &staged.0)).await;
     let report = res.map_err(axum::response::IntoResponse::into_response)?;
     Ok(ok(json!({ "ok": true, "report": report })))
+}
+
+/// An upload staged in the data folder, removed when dropped.
+struct Staged(std::path::PathBuf);
+
+impl Drop for Staged {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
 }
 
 fn too_large() -> axum::response::Response {

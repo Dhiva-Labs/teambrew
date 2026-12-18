@@ -50,6 +50,11 @@ fn admin_commands_never_make_a_server_in_an_empty_folder() {
             assert!(err.contains("holds no team server workspace"), "{args:?}: {err}");
         }
     }
+    // Without --data-dir: the default folder (CREWLINE_DATA_DIR here) is
+    // refused the same way, and stays unmade.
+    let out = crewline(home.path(), &["admin", "list-users"]);
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success() && err.contains("holds no team server workspace"), "{err}");
     assert!(entries(&empty).is_empty(), "{:?}", entries(&empty));
     assert!(!missing.exists());
     // Nor did the default folder get one.

@@ -211,6 +211,19 @@ async fn a_member_who_views_a_project_is_refused_its_writes() {
     assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
     let r = s.post("/api/projects/OPS/restore", Some(&viewer), json!({})).await;
     assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
+    // A role an admin sets wins over being named lead.
+    let vid = s.me(&viewer).await["user"]["id"].as_str().unwrap().to_string();
+    let r = s
+        .call(
+            Method::PUT,
+            &format!("/api/admin/users/{vid}/projects/OPS"),
+            Some(&owner),
+            Some(json!({ "role": "viewer" })),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
+    let r = s.call(Method::PATCH, "/api/projects/OPS", Some(&viewer), Some(json!({ "name": "Mine again" }))).await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN, "{:?}", r.body);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

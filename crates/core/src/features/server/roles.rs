@@ -5,8 +5,9 @@
 //! - Owners and admins lead every project. Members see every project; their
 //!   role in one is their membership row, or editor when they have none
 //!   (judgment: the plan has members see every project, and a member with
-//!   no row should still be able to work). A member named as the project's
-//!   lead (`project.lead_id`, set to whoever creates it) leads it. Guests
+//!   no row should still be able to work); a member with no row who is
+//!   named as the project's lead (`project.lead_id`, set to whoever creates
+//!   it) leads it. Guests
 //!   reach only the projects they are members of, and a project or task
 //!   they may not see answers exactly as one that does not exist.
 //!
@@ -129,16 +130,16 @@ pub fn project_role(c: &Connection, who: &Principal, project_id: &str) -> Result
         )
         .optional()?;
     let row = row.as_deref().and_then(ProjectRole::parse);
-    if who.role != WsRole::Member {
-        // A guest has only their rows: being named lead never shows them a
-        // project `visible_projects` leaves out.
+    if row.is_some() || who.role != WsRole::Member {
+        // A row an admin set wins. A guest has only their rows: being named
+        // lead never shows them a project `visible_projects` leaves out.
         return Ok(row);
     }
     let leads = c
         .query_row("SELECT 1 FROM project WHERE id = ?1 AND lead_id = ?2", [project_id, &who.user_id], |_| Ok(()))
         .optional()?
         .is_some();
-    Ok(Some(if leads { ProjectRole::Lead } else { row.unwrap_or(ProjectRole::Editor) }))
+    Ok(Some(if leads { ProjectRole::Lead } else { ProjectRole::Editor }))
 }
 
 /// The project ids a guest may see; None for everyone else (all projects).
