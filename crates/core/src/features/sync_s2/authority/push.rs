@@ -658,21 +658,26 @@ fn label(field: &str) -> &str {
     }
 }
 
+/// The group a later command joins (12.7, rule 2), with the kind and bulk
+/// flag its hold takes from the group, so it offers the same resolutions.
+struct Joined {
+    group: String,
+    items: Vec<HoldItem>,
+    kind: HoldKind,
+    bulk: bool,
+}
+
 /// 12.7, rule 2: an open hold of this device with an item on the same
 /// entity and guarded field. Answers its group.
-fn joins_group(
-    tx: &Transaction<'_>,
-    device: &DeviceIdentity,
-    cmd: &Command,
-) -> Result<Option<(String, Vec<HoldItem>)>> {
+fn joins_group(tx: &Transaction<'_>, device: &DeviceIdentity, cmd: &Command) -> Result<Option<Joined>> {
     let mut stmt = tx.prepare(
-        "SELECT group_id, authority_values FROM sync_hold
+        "SELECT group_id, authority_values, kind FROM sync_hold
          WHERE user_id = ?1 AND device_id = ?2 AND resolved_at IS NULL ORDER BY created_at",
     )?;
-    let rows: Vec<(String, String)> = stmt
-        .query_map([&device.user_id, &device.device_id], |r| Ok((r.get(0)?, r.get(1)?)))?
+    let rows: Vec<(String, String, String)> = stmt
+        .query_map([&device.user_id, &device.device_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
         .collect::<rusqlite::Result<_>>()?;
-    for (group, values) in rows {
+    for (group, values, kind) in rows {
         let v: Value = serde_json::from_str(&values).unwrap_or(Value::Null);
         let held: Vec<HoldItem> = serde_json::from_value(v["items"].clone()).unwrap_or_default();
         let mut shared = Vec::new();
@@ -687,7 +692,12 @@ fn joins_group(
             }
         }
         if !shared.is_empty() {
-            return Ok(Some((group, shared)));
+            return Ok(Some(Joined {
+                group,
+                items: shared,
+                kind: HoldKind::parse(&kind).unwrap_or(HoldKind::Field),
+                bulk: v["bulk"].as_bool().unwrap_or(false),
+            }));
         }
     }
     Ok(None)
@@ -811,16 +821,20 @@ fn run_one(
         return Ok(rejected(pc, "This change was made by an older Crewline that this team no longer accepts"));
     }
     let bulk = protocol::is_bulk(&cmd.cmd);
+    let mut hold_bulk = bulk;
     let mut draft: Option<Draft> = None;
-    // 2. Held with an earlier change of this device.
-    if let Some((group, items)) = joins_group(w.tx, device, cmd)? {
-        let key = items.first().and_then(|i| i.key.clone()).unwrap_or_else(|| "this task".into());
+    // 2. Held with an earlier change of this device. Resolving the group
+    // settles every hold of it the same way, so this one takes the group's
+    // kind: a change held with a deleted task is restored with it.
+    if let Some(g) = joins_group(w.tx, device, cmd)? {
+        let key = g.items.first().and_then(|i| i.key.clone()).unwrap_or_else(|| "this task".into());
+        hold_bulk = g.bulk;
         draft = Some(Draft {
-            kind: HoldKind::Field,
+            kind: g.kind,
             reason: format!("Held with your earlier change to {key}"),
-            items,
+            items: g.items,
             preview: None,
-            group_id: Some(group),
+            group_id: Some(g.group),
         });
     }
     // 3. A deleted target.
@@ -941,7 +955,7 @@ fn run_one(
         }
     }
     let d = draft.expect("a hold");
-    let hold = write_hold(w, device, client_id, pc, cmd, d, bulk)?;
+    let hold = write_hold(w, device, client_id, pc, cmd, d, hold_bulk)?;
     let mut r = held(pc);
     r.hold = Some(hold);
     Ok(r)

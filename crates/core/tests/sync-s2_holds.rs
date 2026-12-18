@@ -131,6 +131,85 @@ fn deleted_target_restore_and_apply() {
     assert_eq!(row["assignee_id"], json!(ravi));
 }
 
+/// Offline: assign WEB-1, then move it. Meanwhile Asha deletes WEB-1. The
+/// move joins the assign's hold (rule 2) and takes its kind.
+fn deleted_with_a_joined_move() -> (support::Auth, support::Dev, String, String) {
+    let auth = support::authority();
+    let ravi = auth.add_person("Ravi");
+    let web = auth.project("WEB", false);
+    let t = auth.task(&web, "Draft", json!({"planned_start": "2027-06-07", "planned_end": "2027-06-08"}));
+    let dev = support::device(&auth, &ravi, "A");
+    dev.offline(true);
+    dev.submit("assign_task", json!({"id": t, "assignee_id": ravi}));
+    dev.submit("move_task", json!({"id": t, "planned_start": "2027-06-14", "planned_end": "2027-06-15"}));
+    let owner = auth.ws.owner.clone();
+    let tid = t.clone();
+    auth.svc.command(&owner, None, move |w| task::delete(w, &tid)).unwrap();
+    dev.offline(false);
+    assert_eq!(dev.sync().held, 2);
+    (auth, dev, ravi, t)
+}
+
+#[test]
+fn a_change_held_with_a_deleted_task_is_restored_with_it() {
+    for through_joined in [false, true] {
+        let (auth, dev, ravi, t) = deleted_with_a_joined_move();
+        let all = auth.authority.holds(&ravi, true).unwrap();
+        assert_eq!(all.len(), 2);
+        assert_eq!(all[0].group_id, all[1].group_id);
+        // Both offer what the group offers.
+        for h in &all {
+            assert_eq!(h.kind, HoldKind::DeletedTarget, "{}", h.reason);
+            assert_eq!(h.actions, vec!["restore_and_apply", "discard"]);
+        }
+        let joined = all.iter().find(|h| h.reason.starts_with("Held with your earlier change")).expect("joined");
+        let first = all.iter().find(|h| h.id != joined.id).unwrap();
+        assert_eq!(changes_to_review(&dev.copy).unwrap().needs_decision.len(), 1);
+        let wrong = dev.copy.resolve(&joined.id, &ResolveRequest { resolution: Resolution::ApplyMine, confirm: None });
+        assert!(matches!(wrong, Err(CallError::Sync(ref e)) if e.code == "invalid"), "{wrong:?}");
+        let id = if through_joined { &joined.id } else { &first.id };
+        let out = dev
+            .copy
+            .resolve(id, &ResolveRequest { resolution: Resolution::RestoreAndApply, confirm: None })
+            .unwrap_or_else(|e| panic!("through the joined hold: {through_joined}: {e:?}"));
+        assert_eq!(out.hold.resolution.as_deref(), Some("restore_and_apply"));
+        let row = auth.row(&t);
+        assert!(row["deleted_at"].is_null());
+        assert_eq!(row["assignee_id"], json!(ravi));
+        assert_eq!(row["planned_start"], "2027-06-14");
+        assert!(auth.authority.holds(&ravi, true).unwrap().is_empty());
+        assert_eq!(auth.count("SELECT count(*) FROM activity_event WHERE action = 'restored'"), 1);
+    }
+}
+
+#[test]
+fn apply_without_conflicts_leaves_a_joined_change_as_theirs() {
+    let auth = support::authority();
+    let ravi = auth.add_person("Ravi");
+    let web = auth.project("WEB", false);
+    let ids = dated(&auth, &web, 3);
+    let dev = support::device(&auth, &ravi, "A");
+    dev.offline(true);
+    dev.submit("move_tasks", json!({"ids": ids, "days": 2}));
+    dev.submit("move_task", json!({"id": ids[1], "planned_start": "2027-06-21", "planned_end": "2027-06-22"}));
+    auth.edit(&auth.owner, &ids[1], json!({"planned_start": "2027-06-14", "planned_end": "2027-06-15"}));
+    dev.offline(false);
+    assert_eq!(dev.sync().held, 2);
+    let all = auth.authority.holds(&ravi, true).unwrap();
+    assert_eq!(all[0].group_id, all[1].group_id);
+    let joined = all.iter().find(|h| h.reason.starts_with("Held with your earlier change")).expect("joined");
+    assert_eq!(joined.actions, vec!["apply_all", "apply_without_conflicts", "discard"]);
+    let out = dev
+        .copy
+        .resolve(&joined.id, &ResolveRequest { resolution: Resolution::ApplyWithoutConflicts, confirm: None })
+        .unwrap();
+    assert_eq!(out.hold.resolution.as_deref(), Some("apply_without_conflicts"));
+    assert_eq!(auth.row(&ids[0])["planned_start"], "2027-06-09");
+    assert_eq!(auth.row(&ids[1])["planned_start"], "2027-06-14");
+    assert_eq!(auth.row(&ids[2])["planned_start"], "2027-06-09");
+    assert!(auth.authority.holds(&ravi, true).unwrap().is_empty());
+}
+
 #[test]
 fn only_the_holds_person_resolves() {
     let auth = support::authority();

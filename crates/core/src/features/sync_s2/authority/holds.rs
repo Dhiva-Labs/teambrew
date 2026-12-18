@@ -111,17 +111,18 @@ fn fresh(c: &Connection, cmd: &Command) -> Result<Command> {
     Ok(out)
 }
 
-/// The commands a resolution runs, for one held command.
-fn steps(cmd: &Command, kind: HoldKind, how: Resolution, items: &[HoldItem]) -> Result<Vec<(String, Value)>> {
+/// The commands a resolution runs, for one held command of a group. The
+/// group's first hold decided that the resolution is offered (`allowed`);
+/// `joined` is a later hold of the group (12.7, rule 2).
+fn steps(cmd: &Command, how: Resolution, items: &[HoldItem], joined: bool) -> Result<Vec<(String, Value)>> {
     let mut out = Vec::new();
     if how == Resolution::RestoreAndApply {
+        // Restoring a task that is not deleted does nothing, so a joined
+        // hold on the same task restores nothing twice.
         for i in items.iter().filter(|i| i.field == "deleted_at") {
             if let Some(("task", id)) = protocol::split_entity(&i.entity) {
                 out.push(("restore_task".to_string(), serde_json::json!({"id": id})));
             }
-        }
-        if kind != HoldKind::DeletedTarget {
-            return Err(Error::Invalid("Restore and apply is for a deleted task".into()));
         }
     }
     if how == Resolution::ApplyWithoutConflicts {
@@ -143,6 +144,9 @@ fn steps(cmd: &Command, kind: HoldKind, how: Resolution, items: &[HoldItem]) -> 
                 .filter(|id| !conflicting.contains(id))
                 .map(str::to_string)
                 .collect(),
+            // A later change held with the batch touches one of its
+            // conflicting tasks, so it stays as theirs too.
+            _ if joined => return Ok(out),
             _ => return Err(Error::Invalid("Only a bulk move can apply the ones without conflicts".into())),
         };
         if !ids.is_empty() {
@@ -185,30 +189,10 @@ impl Authority {
         if hold.resolved_at.is_some() {
             return Ok(ResolveResponse { hold, events: Vec::new(), keys: BTreeMap::new() });
         }
-        let bulk = hold.actions.iter().any(|a| a == "apply_all");
-        if !allowed(hold.kind, bulk, req.resolution) {
-            return Err(SyncError::invalid(format!("{} is not offered for this change", req.resolution.as_str())));
-        }
         let actor = Actor { user_id: Some(user_id.to_string()), via: Via::App, agent: None };
         let how = req.resolution;
         let group = hold.group_id.clone();
-        if matches!(how, Resolution::KeepTheirs | Resolution::Discard) {
-            let uid = user_id.to_string();
-            self.svc
-                .store()
-                .write(|tx| {
-                    tx.execute(
-                        "UPDATE sync_hold SET resolved_at = ?1, resolved_by = ?2, resolution = ?3
-                         WHERE group_id = ?4 AND resolved_at IS NULL",
-                        rusqlite::params![clock::now(), uid, how.as_str(), group],
-                    )?;
-                    Ok(())
-                })
-                .map_err(SyncError::from)?;
-            let hold = self.svc.store().read(|c| load(c, id)).map_err(SyncError::from)?;
-            return Ok(ResolveResponse { hold, events: Vec::new(), keys: BTreeMap::new() });
-        }
-        // Every hold of the group, in the order the device made them.
+        // Every open hold of the group, in the order the device made them.
         let group_holds: Vec<(Hold, Command)> = self
             .svc
             .store()
@@ -227,9 +211,35 @@ impl Authority {
                 Ok(out)
             })
             .map_err(SyncError::from)?;
+        // The panel shows a group as one entry, and one resolution settles
+        // all of it: its first hold decides what is offered.
+        let Some((lead, _)) = group_holds.first() else {
+            let hold = self.svc.store().read(|c| load(c, id)).map_err(SyncError::from)?;
+            return Ok(ResolveResponse { hold, events: Vec::new(), keys: BTreeMap::new() });
+        };
+        let bulk = lead.actions.iter().any(|a| a == "apply_all");
+        if !allowed(lead.kind, bulk, how) {
+            return Err(SyncError::invalid(format!("{} is not offered for this change", how.as_str())));
+        }
+        if matches!(how, Resolution::KeepTheirs | Resolution::Discard) {
+            let uid = user_id.to_string();
+            self.svc
+                .store()
+                .write(|tx| {
+                    tx.execute(
+                        "UPDATE sync_hold SET resolved_at = ?1, resolved_by = ?2, resolution = ?3
+                         WHERE group_id = ?4 AND resolved_at IS NULL",
+                        rusqlite::params![clock::now(), uid, how.as_str(), group],
+                    )?;
+                    Ok(())
+                })
+                .map_err(SyncError::from)?;
+            let hold = self.svc.store().read(|c| load(c, id)).map_err(SyncError::from)?;
+            return Ok(ResolveResponse { hold, events: Vec::new(), keys: BTreeMap::new() });
+        }
         let mut plan: Vec<(String, Value)> = Vec::new();
-        for (h, cmd) in &group_holds {
-            plan.extend(steps(cmd, h.kind, how, &h.items).map_err(SyncError::from)?);
+        for (i, (h, cmd)) in group_holds.iter().enumerate() {
+            plan.extend(steps(cmd, how, &h.items, i > 0).map_err(SyncError::from)?);
         }
         // Preview first: ask again if the pushes differ from what the hold
         // showed, or move many tasks.
@@ -238,11 +248,11 @@ impl Authority {
             .svc
             .sync_command(&actor, &SyncMeta::default(), |w| dry_run(w, &hooks, &plan))
             .map_err(|e| SyncError::new(409, "conflict", e.to_string()))?;
-        // What the person saw: the hold's preview, less the conflicting
+        // What the person saw: the group's preview, less the conflicting
         // tasks when they chose the ones without conflicts.
-        let seen = hold.preview.as_ref().map(|p| {
+        let seen = lead.preview.as_ref().map(|p| {
             if how == Resolution::ApplyWithoutConflicts {
-                let conflicting: Vec<String> = hold.items.iter().map(|i| i.entity.clone()).collect();
+                let conflicting: Vec<String> = lead.items.iter().map(|i| i.entity.clone()).collect();
                 let moves = p.moves.iter().filter(|m| !conflicting.contains(&format!("task:{}", m.task_id))).cloned();
                 Preview::of(moves.collect()).preview_hash
             } else {
