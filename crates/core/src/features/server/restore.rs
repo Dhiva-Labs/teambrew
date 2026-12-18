@@ -160,6 +160,12 @@ pub struct Report {
 /// Swaps the file in, leaving the epoch and the warning for the server's
 /// next start (after any migration).
 pub fn commit(lock: &DataLock, planned: Planned, sign_out_everyone: bool) -> Result<Report> {
+    commit_with(lock, planned, sign_out_everyone, false)
+}
+
+/// [`commit`], and with `revoke_tokens` every API token and calendar link
+/// ends at the next start too (`crewline restore --revoke-tokens`, D19).
+pub fn commit_with(lock: &DataLock, planned: Planned, sign_out_everyone: bool, revoke_tokens: bool) -> Result<Report> {
     let dir = lock.dir();
     let pending = PendingRestore {
         epoch: planned.epoch.clone(),
@@ -167,6 +173,7 @@ pub fn commit(lock: &DataLock, planned: Planned, sign_out_everyone: bool) -> Res
         restored_at: clock::now(),
         sign_out_everyone,
         events_lost: planned.prepared.events_lost,
+        revoke_tokens,
     };
     let pfile = dir.join(PENDING_FILE);
     // An earlier restore still waiting for the next start: put it back if

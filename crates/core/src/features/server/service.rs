@@ -809,3 +809,13 @@ pub fn set_server_setting(w: &mut W<'_>, key: &str, value: &Value, shown: Vec<Ch
 pub fn sign_out_everyone(w: &mut W<'_>) -> Result<usize> {
     end_sessions(w, None, None)
 }
+
+/// "Revoke every API token and calendar link" (D19, after a restore, and
+/// `crewline restore --revoke-tokens`): ends every API token (the ai slice)
+/// and every calendar subscribe link (the calendar slice) in one command.
+/// Google links end after it, with `features::calendar::disconnect_all`.
+pub fn revoke_tokens_and_feeds(w: &mut W<'_>) -> Result<(usize, usize)> {
+    let tokens = crate::features::ai::revoke_all(w, "revoked after a restore")?;
+    let feeds = crate::features::calendar::revoke_all_feeds(w)?;
+    Ok((tokens, feeds))
+}

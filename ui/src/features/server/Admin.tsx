@@ -612,7 +612,16 @@ function RestoreWarning({ overview, onChange }: { overview: Overview; onChange: 
           await server.post('/api/admin/sessions/sign-out-everyone', {}).catch(() => undefined);
           location.assign('/signin');
         }}>Sign everyone out now</button>
-        <button type="button" className="btn" disabled title="Comes with API tokens and calendar feeds">Revoke every API token and calendar link</button>
+        <button type="button" className="btn" onClick={async () => {
+          if (!confirm('Revoke every API token and calendar link? Claude connections and calendar subscriptions stop until people make new ones.')) return;
+          const r = await server
+            .post<{ tokens_revoked: number; feeds_revoked: number; google_waiting: number }>('/api/admin/restore/revoke-tokens', {})
+            .catch(() => null);
+          if (r) {
+            alert(`Revoked ${r.tokens_revoked} API tokens and ${r.feeds_revoked} calendar links; Google Calendar links are disconnected${r.google_waiting ? ` (${r.google_waiting} once Google answers)` : ''}.`);
+          }
+          onChange();
+        }}>Revoke every API token and calendar link</button>
         <button type="button" className="btn" onClick={async () => { await server.post('/api/admin/restore-notice/dismiss', {}); onChange(); }}>I've reviewed it</button>
       </div>
     </section>

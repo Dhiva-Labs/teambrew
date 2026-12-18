@@ -132,6 +132,26 @@ pub async fn disable(State(app): State<Arc<App>>, Extension(me): Extension<Princ
     })))
 }
 
+/// POST /api/admin/restore/revoke-tokens: "Revoke every API token and
+/// calendar link" (D19): every API token and subscribe link ends in one
+/// command, then every Google link is disconnected.
+pub async fn revoke_tokens(State(app): State<Arc<App>>, Extension(me): Extension<Principal>) -> Res {
+    runtime(&app)?;
+    let admin = me.user_id.clone();
+    let (tokens, feeds) = run(&app, Some(me.user_id), service::revoke_tokens_and_feeds).await?;
+    let app2 = app.clone();
+    let actor = crate::service::Actor { user_id: Some(admin), via: crate::service::Via::Web, agent: None };
+    let google =
+        blocking(move || crate::features::calendar::disconnect_all(&app2, &actor, "revoked")).await.unwrap_or_default();
+    Ok(ok(json!({
+        "ok": true,
+        "tokens_revoked": tokens,
+        "feeds_revoked": feeds,
+        "google_disconnected": google.disconnected,
+        "google_waiting": google.waiting_for_google,
+    })))
+}
+
 /// POST /api/admin/users/{id}/enable
 pub async fn enable(State(app): State<Arc<App>>, Extension(me): Extension<Principal>, Path(id): Path<String>) -> Res {
     runtime(&app)?;

@@ -159,10 +159,18 @@ async fn export(
         let people = b.people;
         command(&app, &actor, &headers, move |w| moves_service::set_emails(w, &people)).await?;
     }
+    // Google Calendar links end while this copy still holds their tokens:
+    // the locked copy must not keep pushing, and the server makes its own
+    // links (plan, section 8; the calendar slice's hook).
+    let (a2, ac) = (app.clone(), actor.clone());
+    let google = blocking(move || crate::features::calendar::disconnect_all(&a2, &ac, "moved")).await?;
     let svc = service(&app)?;
     let dir = app.dir.clone();
     let report = blocking(move || bundle::export_bundle(&svc, &actor, &dir, None, b.moved_to.as_deref())).await?;
-    to_json(report)
+    let mut v = serde_json::to_value(report).map_err(|e| ApiError(Error::from(e)))?;
+    v["google_disconnected"] = serde_json::json!(google.disconnected);
+    v["google_waiting"] = serde_json::json!(google.waiting_for_google);
+    to_json(v)
 }
 
 /// Downloads a bundle from `exports/`, to carry it to the server.

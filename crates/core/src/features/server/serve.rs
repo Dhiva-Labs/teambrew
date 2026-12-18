@@ -66,25 +66,41 @@ pub fn open_app(dir: &Path, cfg: ServerConfig, allow_network_fs: bool) -> Result
     app.slices.server.install(Runtime::new(cfg, secrets));
     // /mcp's allowed Host and Origin, and the links in tool results.
     crate::features::ai::set_public_url(&app, &public_url);
-    if finish_restore(&svc, dir)? {
+    if let Some(revoke) = finish_restore(&svc, dir)? {
         // A restore raised the epoch: Google links re-read their fences.
         crate::features::calendar::after_restore(&app)?;
+        if revoke {
+            // `--revoke-tokens`: Google links end too, without holding up
+            // the start (Disconnect talks to Google).
+            let a2 = app.clone();
+            std::thread::spawn(move || {
+                let system = Actor { user_id: None, via: Via::Cli, agent: None };
+                if let Err(e) = crate::features::calendar::disconnect_all(&a2, &system, "revoked") {
+                    eprintln!("crewline: could not disconnect Google links: {e}");
+                }
+            });
+        }
     }
     svc.store().write(|tx| store::set_setting(tx, "public_url", &serde_json::json!(public_url)))?;
     Ok(app)
 }
 
-/// After `crewline restore --sign-out-everyone`: ends every session, logged.
-/// True when a restore was pending.
-fn finish_restore(svc: &Service, dir: &Path) -> Result<bool> {
-    let Some(p) = open::take_pending(dir) else { return Ok(false) };
+/// After `crewline restore --sign-out-everyone` or `--revoke-tokens`: ends
+/// every session, or every API token and calendar link, logged. Some (with
+/// whether tokens were revoked) when a restore was pending.
+fn finish_restore(svc: &Service, dir: &Path) -> Result<Option<bool>> {
+    let Some(p) = open::take_pending(dir) else { return Ok(None) };
     eprintln!("crewline: restored from a backup taken at {}; the epoch is now {}", p.backup_time, p.epoch);
+    let system = Actor { user_id: None, via: Via::Cli, agent: None };
     if p.sign_out_everyone {
-        let system = Actor { user_id: None, via: Via::Cli, agent: None };
         let n = svc.command(&system, None, service::sign_out_everyone)?;
         eprintln!("crewline: signed everyone out ({n} sessions)");
     }
-    Ok(true)
+    if p.revoke_tokens {
+        let (t, f) = svc.command(&system, None, service::revoke_tokens_and_feeds)?;
+        eprintln!("crewline: revoked every API token ({t}) and calendar subscribe link ({f})");
+    }
+    Ok(Some(p.revoke_tokens))
 }
 
 /// In setup mode, imports a workspace `crewline import` staged while this

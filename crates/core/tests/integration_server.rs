@@ -306,3 +306,40 @@ async fn disabling_a_person_ends_their_api_tokens_and_feeds() {
     assert!(!feed_text(&s, &path).await.1.contains("Mo's task"));
     let _: Value = Value::Null;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn revoke_every_api_token_and_calendar_link_after_a_restore() {
+    let s = server();
+    let owner = s.owner().await;
+    s.project(&owner, "WEB").await;
+    let member = s.join(&owner, "mo@example.com", "member", json!([])).await;
+    let (t1, t2) = (http_token(&s, &owner, "Owner's Claude").await, http_token(&s, &member, "Mo's Claude").await);
+    let (f1, f2) = (feed(&s, &owner).await, feed(&s, &member).await);
+    // Members may not do it.
+    let r = s.post("/api/admin/restore/revoke-tokens", Some(&member), json!({})).await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN, "{:?}", r.body);
+    assert_eq!(s.send(Method::GET, "/api/projects", None, &bearer(&t2)).await.status, StatusCode::OK);
+
+    let r = s.post("/api/admin/restore/revoke-tokens", Some(&owner), json!({})).await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
+    assert_eq!((r.body["tokens_revoked"].as_i64(), r.body["feeds_revoked"].as_i64()), (Some(2), Some(2)));
+    for t in [&t1, &t2] {
+        assert_eq!(s.send(Method::GET, "/api/projects", None, &bearer(t)).await.status, StatusCode::UNAUTHORIZED);
+    }
+    for f in [&f1, &f2] {
+        let (st, ics) = feed_text(&s, f).await;
+        assert_eq!(st, StatusCode::OK);
+        assert!(!ics.contains("BEGIN:VEVENT"));
+    }
+    // One command: the revocations share a batch, logged as the admin.
+    let c = s.db();
+    let (batches, actors): (i64, i64) = c
+        .query_row(
+            "SELECT count(DISTINCT batch_id), count(DISTINCT actor_id) FROM activity_event
+              WHERE entity_type IN ('api_token', 'feed_token') AND action IN ('revoked', 'deleted', 'updated')",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!((batches, actors), (1, 1));
+}

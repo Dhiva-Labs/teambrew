@@ -327,12 +327,13 @@ Connected at the merge (2026-12-18):
 - **Live updates.** A change `crewline mcp` makes reaches an open app's
   live stream within about a second (`crates/cli/tests/live_from_mcp.rs`).
 
+- **"Revoke every API token and calendar link"** after a restore (D19):
+  the admin page's button (`POST /api/admin/restore/revoke-tokens`) and
+  `crewline restore --revoke-tokens` call `features::ai::revoke_all` with
+  the calendar slice's `revoke_all_feeds` in one command.
+
 Still open:
 
-- **"Revoke every API token and calendar link"** after a restore (D19) and
-  `crewline restore --revoke-tokens`: `features::ai::revoke_all(w, reason)`
-  and `features::calendar::revoke_all_feeds` exist; the restore command and
-  the admin page's button do not call them yet.
 - **REST prefixes.** A slice whose content routes should take tokens adds
   its prefix to `TOKEN_ROUTES` in `http.rs`, and to `TOKEN_READ_ONLY_ROUTES`
   when a token should only read there (people, a person's own settings).

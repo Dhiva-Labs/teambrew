@@ -99,6 +99,10 @@ pub struct PendingRestore {
     pub sign_out_everyone: bool,
     #[serde(default)]
     pub events_lost: Option<i64>,
+    /// `crewline restore --revoke-tokens`: every API token and calendar
+    /// link ends at the next start.
+    #[serde(default)]
+    pub revoke_tokens: bool,
 }
 
 pub const PENDING_FILE: &str = "restore-pending.json";

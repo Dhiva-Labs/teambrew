@@ -60,6 +60,9 @@ pub struct RestoreArgs {
     /// End every session after the restore (D19).
     #[arg(long)]
     pub sign_out_everyone: bool,
+    /// Revoke every API token and calendar link after the restore (D19).
+    #[arg(long)]
+    pub revoke_tokens: bool,
 }
 
 #[derive(Args, Clone, Debug)]
@@ -478,6 +481,9 @@ pub fn restore(
         "Sessions, passwords, two-factor and invites come back as they were in the backup{}.",
         if a.sign_out_everyone { "; then everyone is signed out (--sign-out-everyone)" } else { "" }
     );
+    if a.revoke_tokens {
+        println!("Every API token and calendar link is revoked when the server starts (--revoke-tokens).");
+    }
     if !yes {
         print!("Restore it? Type yes to continue: ");
         std::io::stdout().flush()?;
@@ -489,7 +495,7 @@ pub fn restore(
             return Ok(ExitCode::from(1));
         }
     }
-    let r = srestore::commit(&lock, planned, a.sign_out_everyone)?;
+    let r = srestore::commit_with(&lock, planned, a.sign_out_everyone, a.revoke_tokens)?;
     println!("Restored from {}.", r.restored_from.display());
     if let Some(k) = r.previous_kept_as {
         println!("The workspace it replaced is kept as {}.", k.display());

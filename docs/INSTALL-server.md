@@ -150,8 +150,10 @@ Steps 2 to 4.
   docker compose exec crewline crewline admin reset-2fa you@example.com
   ```
 
-- **Offboarding:** "Disable" ends the person's sessions at once;
-  "Re-enable" lets them sign in again. From the shell:
+- **Offboarding:** "Disable" ends the person's sessions at once, revokes
+  their API tokens and calendar subscribe links, and disconnects their
+  Google Calendar link; "Re-enable" lets them sign in again (tokens and
+  links stay revoked). From the shell:
   `crewline admin disable-user <email>`, `enable-user`, `list-users`,
   `sign-out-everyone`.
 
@@ -194,7 +196,8 @@ docker compose start crewline
   Backups section shows the current one).
 - Passwords, two-factor and sessions come back as they were in the backup, so
   anything revoked or disabled after it is active again. The admin page warns,
-  with "Sign everyone out now"; or restore with `--sign-out-everyone`.
+  with "Sign everyone out now" and "Revoke every API token and calendar link";
+  or restore with `--sign-out-everyone` and `--revoke-tokens`.
 
 **Starting over** on a server whose data you don't need: `crewline backup`
 first, then `docker compose down`, remove only Crewline's data volume (find

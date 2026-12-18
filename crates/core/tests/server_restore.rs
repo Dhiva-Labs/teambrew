@@ -189,3 +189,59 @@ impl DbAt for Srv {
         rusqlite::Connection::open(dir.join("crewline.db")).unwrap()
     }
 }
+
+/// `crewline restore --revoke-tokens` (D19): the tokens and calendar links
+/// the backup brings back end when the server starts, in one logged
+/// command; sessions and passwords stay.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_restore_can_revoke_every_api_token_and_calendar_link() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path().join("data");
+    std::fs::create_dir_all(&dir).unwrap();
+    let app = serve::open_app(&dir, ServerConfig::loopback(PORT), false).unwrap();
+    serve::setup_token(&dir, false).unwrap();
+    let s = Srv {
+        dir: tempfile::TempDir::new_in(root.path()).unwrap(),
+        router: serve::router(app.clone()),
+        app,
+        cfg: ServerConfig::loopback(PORT),
+    };
+    let token = serve::read_setup_token(&dir).unwrap();
+    let r = s
+        .post(
+            "/api/server/setup/owner",
+            None,
+            json!({ "token": token, "name": "Asha", "email": "asha@example.com", "password": PASSWORD }),
+        )
+        .await;
+    let owner = r.cookie().unwrap();
+    s.project(&owner, "WEB").await;
+    let t = s.post("/api/ai/tokens", Some(&owner), json!({ "name": "Claude", "access": "read_write", "channel": "http" })).await;
+    assert_eq!(t.status, StatusCode::OK, "{:?}", t.body);
+    let secret = t.body["secret"].as_str().unwrap().to_string();
+    let f = s.post("/api/calendar/feeds", Some(&owner), json!({})).await;
+    assert_eq!(f.status, StatusCode::OK, "{:?}", f.body);
+    let bearer = Opts { headers: vec![("authorization".into(), format!("Bearer {secret}"))], ..Default::default() };
+    assert_eq!(s.send(axum::http::Method::GET, "/api/projects", None, &bearer).await.status, StatusCode::OK);
+    let b1 = backup::backup(&dir, None).unwrap();
+    drop(s);
+
+    let lock = DataLock::try_acquire(&dir).unwrap();
+    let planned = restore::plan(&dir, Source::File(b1.path.clone()), None).unwrap();
+    restore::commit_with(&lock, planned, false, true).unwrap();
+    drop(lock);
+    let s = reopen(&dir);
+    assert_eq!(s.send(axum::http::Method::GET, "/api/projects", None, &bearer).await.status, StatusCode::UNAUTHORIZED);
+    let c = s.db_at(&dir);
+    let live: (i64, i64) = c
+        .query_row(
+            "SELECT (SELECT count(*) FROM api_token WHERE revoked_at IS NULL),
+                    (SELECT count(*) FROM feed_token WHERE revoked_at IS NULL)",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(live, (0, 0));
+    // The session from before the backup still works: only tokens and links end.
+    assert_eq!(s.get("/api/projects", Some(&owner)).await.status, StatusCode::OK);
+}
