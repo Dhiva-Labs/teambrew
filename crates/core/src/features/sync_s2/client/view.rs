@@ -195,4 +195,3 @@ pub async fn intercept(State(app): State<Arc<App>>, req: Request, next: Next) ->
         Err(e) => refuse(StatusCode::INTERNAL_SERVER_ERROR, "failed", e.to_string()),
     }
 }
-

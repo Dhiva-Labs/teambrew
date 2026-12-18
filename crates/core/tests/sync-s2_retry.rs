@@ -25,7 +25,8 @@ fn failing_command_stops_blocking_after_its_limit() {
     let y = auth.task(&web, "After it", json!({}));
     let dev = support::device(&auth, &ravi, "A");
     dev.offline(true);
-    let first = op(&dev.submit("move_task", json!({"id": x, "planned_start": "2027-03-08", "planned_end": "2027-03-09"})));
+    let first =
+        op(&dev.submit("move_task", json!({"id": x, "planned_start": "2027-03-08", "planned_end": "2027-03-09"})));
     dev.submit("update_task", json!({"id": y, "patch": {"title": "After it, renamed"}}));
     dev.offline(false);
 

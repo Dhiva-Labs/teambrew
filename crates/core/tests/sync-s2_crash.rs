@@ -54,8 +54,11 @@ fn child_crash() {
     link.set_offline(true);
     let copy = TeamCopy::open(paths, "Northwind", identity, Arc::new(Offline), link, Hooks::default()).unwrap();
     copy.set_reachable(false);
-    copy.submit(Command::new("update_task", json!({"id": env("CREWLINE_SYNC_TASK"), "patch": {"title": "Killed mid-write"}})))
-        .unwrap();
+    copy.submit(Command::new(
+        "update_task",
+        json!({"id": env("CREWLINE_SYNC_TASK"), "patch": {"title": "Killed mid-write"}}),
+    ))
+    .unwrap();
 }
 
 struct Setup {

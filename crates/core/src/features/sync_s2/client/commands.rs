@@ -51,7 +51,11 @@ fn add(base: &mut BTreeMap<String, Map<String, Value>>, c: &Connection, entity: 
 }
 
 /// `base` for a command, read on `c` (12.1's "base holds" column).
-pub fn base_for(c: &Connection, schedule: &dyn Schedule, cmd: &Command) -> Result<BTreeMap<String, Map<String, Value>>> {
+pub fn base_for(
+    c: &Connection,
+    schedule: &dyn Schedule,
+    cmd: &Command,
+) -> Result<BTreeMap<String, Map<String, Value>>> {
     let a = &cmd.args;
     let mut base = BTreeMap::new();
     let id = s(a, "id").unwrap_or_default();

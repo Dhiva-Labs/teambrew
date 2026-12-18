@@ -37,11 +37,17 @@ pub struct DeviceIdentity {
 /// `authority/auth.rs`, and the server slice's session lookup).
 pub trait CallerAuth: Send + Sync {
     /// A device token that passed S1's `device::check` (6.1).
-    fn device(&self, app: &crate::api::App, headers: &axum::http::HeaderMap)
-    -> std::result::Result<DeviceIdentity, super::error::SyncError>;
+    fn device(
+        &self,
+        app: &crate::api::App,
+        headers: &axum::http::HeaderMap,
+    ) -> std::result::Result<DeviceIdentity, super::error::SyncError>;
     /// A device token or a session: the person's user id.
-    fn person(&self, app: &crate::api::App, headers: &axum::http::HeaderMap)
-    -> std::result::Result<String, super::error::SyncError>;
+    fn person(
+        &self,
+        app: &crate::api::App,
+        headers: &axum::http::HeaderMap,
+    ) -> std::result::Result<String, super::error::SyncError>;
 }
 
 /// Which of a project's tasks a shift moves (schedule's `ShiftInput`).

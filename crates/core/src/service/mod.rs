@@ -302,9 +302,8 @@ impl Service {
     pub fn prune_receipts(&self) -> Result<usize> {
         let cutoff =
             (chrono::Utc::now() - chrono::Duration::days(30)).to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
-        self.store.write(|tx| {
-            Ok(tx.execute("DELETE FROM op_receipt WHERE created_at < ?1 AND client_id IS NULL", [cutoff])?)
-        })
+        self.store
+            .write(|tx| Ok(tx.execute("DELETE FROM op_receipt WHERE created_at < ?1 AND client_id IS NULL", [cutoff])?))
     }
 
     /// Runs one command from an offline copy (S2; docs/dev/SYNC.md, 12.6)

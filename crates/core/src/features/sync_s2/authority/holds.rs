@@ -12,7 +12,7 @@ use crate::clock;
 use crate::error::{Error, Result};
 use crate::features::sync_s2::error::SyncError;
 use crate::features::sync_s2::protocol::{
-    self, Command, EventRef, Hold, HoldItem, HoldKind, Preview, ResolveRequest, ResolveResponse, Resolution, Who,
+    self, Command, EventRef, Hold, HoldItem, HoldKind, Preview, Resolution, ResolveRequest, ResolveResponse, Who,
 };
 use crate::features::sync_s2::service::catalogue;
 use crate::service::{Actor, SyncMeta, Via, fields};
@@ -73,7 +73,12 @@ pub fn list(c: &Connection, user_id: &str, open_only: bool) -> Result<Vec<Hold>>
 }
 
 /// `fields::read` on a plain connection.
-pub(crate) fn read_row(c: &Connection, table: &str, cols: &[fields::Col], id: &str) -> Result<Option<Map<String, Value>>> {
+pub(crate) fn read_row(
+    c: &Connection,
+    table: &str,
+    cols: &[fields::Col],
+    id: &str,
+) -> Result<Option<Map<String, Value>>> {
     let names: Vec<&str> = cols.iter().map(|c| c.name).collect();
     let sql = format!("SELECT {} FROM {table} WHERE id = ?1", names.join(", "));
     Ok(c.query_row(&sql, [id], |r| {
@@ -287,16 +292,15 @@ impl Authority {
     /// transaction that is always rolled back (6.12).
     pub fn preview(&self, user_id: &str, cmd: &str, cmd_v: u32, args: &Value) -> Result<Preview, SyncError> {
         if !protocol::accepts(cmd, cmd_v) {
-            return Err(SyncError::invalid("This change was made by an older Crewline that this team no longer accepts"));
+            return Err(SyncError::invalid(
+                "This change was made by an older Crewline that this team no longer accepts",
+            ));
         }
         let actor = Actor { user_id: Some(user_id.to_string()), via: Via::App, agent: None };
         let plan = vec![(cmd.to_string(), args.clone())];
-        self.svc
-            .sync_command(&actor, &SyncMeta::default(), |w| dry_run(w, &self.hooks, &plan))
-            .map_err(|e| match e {
-                Error::Invalid(m) => SyncError::invalid(m),
-                other => SyncError::from(other),
-            })
+        self.svc.sync_command(&actor, &SyncMeta::default(), |w| dry_run(w, &self.hooks, &plan)).map_err(|e| match e {
+            Error::Invalid(m) => SyncError::invalid(m),
+            other => SyncError::from(other),
+        })
     }
-
 }

@@ -38,6 +38,16 @@ impl Authority {
     }
 }
 
+/// S1's `device::revoke` calls this in its transaction (6.10): the op
+/// receipts of the device's clients go; its `sync_client` rows stay, so a
+/// lineage is never reused.
+pub fn on_device_revoked(tx: &rusqlite::Transaction<'_>, device_id: &str) -> crate::Result<usize> {
+    Ok(tx.execute(
+        "DELETE FROM op_receipt WHERE client_id IN (SELECT client_id FROM sync_client WHERE device_id = ?1)",
+        [device_id],
+    )?)
+}
+
 /// The routes, with full paths. Not merged into `features::routes()` until
 /// the integration wave (see the slice's module notes).
 pub fn routes() -> Router<Arc<App>> {
@@ -53,11 +63,8 @@ fn authority(app: &App, headers: &HeaderMap) -> Result<Authority, SyncError> {
     if app.kind != AppKind::Server {
         return Err(SyncError::new(404, "not_found", "Not found"));
     }
-    let p: u32 = headers
-        .get("crewline-sync-protocol")
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(0);
+    let p: u32 =
+        headers.get("crewline-sync-protocol").and_then(|v| v.to_str().ok()).and_then(|v| v.parse().ok()).unwrap_or(0);
     if p != protocol::PROTOCOL {
         return Err(SyncError::update_needed(protocol::PROTOCOL, protocol::PROTOCOL));
     }

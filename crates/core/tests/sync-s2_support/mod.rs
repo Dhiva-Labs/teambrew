@@ -100,7 +100,10 @@ impl Auth {
         let key = key.to_string();
         self.svc
             .command(&self.ws.owner, None, move |w| {
-                let id = project::create(w, &NewProject { key: key.clone(), name: key, colour: None, description: None, status: None })?;
+                let id = project::create(
+                    w,
+                    &NewProject { key: key.clone(), name: key, colour: None, description: None, status: None },
+                )?;
                 if auto_schedule {
                     project::update(w, &id, &obj(json!({"auto_schedule": true})))?;
                 }
@@ -124,10 +127,7 @@ impl Auth {
 
     pub fn row(&self, task_id: &str) -> Map<String, Value> {
         let id = task_id.to_string();
-        self.svc
-            .store()
-            .write(|tx| Ok(fields::read(tx, "task", fields::TASK, &id)?.unwrap()))
-            .unwrap()
+        self.svc.store().write(|tx| Ok(fields::read(tx, "task", fields::TASK, &id)?.unwrap())).unwrap()
     }
 
     pub fn count(&self, sql: &str) -> i64 {
@@ -296,12 +296,11 @@ pub fn device_in(auth: &Auth, user_id: &str, name: &str, dir: tempfile::TempDir,
     if !paths.replica().exists() {
         pull.build().unwrap();
     }
-    let link = Arc::new(Link {
-        inner: InProcess::new(auth.authority.clone(), identity.clone()),
-        asleep: auth.asleep.clone(),
-    });
-    let copy =
-        Arc::new(TeamCopy::open(paths, "Northwind", identity.clone(), pull.clone(), link.clone(), Hooks::default()).unwrap());
+    let link =
+        Arc::new(Link { inner: InProcess::new(auth.authority.clone(), identity.clone()), asleep: auth.asleep.clone() });
+    let copy = Arc::new(
+        TeamCopy::open(paths, "Northwind", identity.clone(), pull.clone(), link.clone(), Hooks::default()).unwrap(),
+    );
     Dev { dir, identity, link, pull, copy }
 }
 

@@ -54,10 +54,43 @@ fn check_client_id(id: &str) -> Result<(), SyncError> {
     if ok { Ok(()) } else { Err(SyncError::invalid("client_id must be 1 to 80 letters, digits, - or _")) }
 }
 
+/// The authority's lock, if it has one: moves' `instance.lock` (moving,
+/// moved, made_local, relocated, superseded) or L1's `sealed_at`. Read by
+/// column name, so it works before and after those steps are merged.
+pub fn lock_state(c: &rusqlite::Connection) -> Result<Option<(String, Option<String>)>> {
+    let cols: Vec<String> = {
+        let mut stmt = c.prepare("SELECT name FROM pragma_table_info('instance')")?;
+        stmt.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?
+    };
+    let has = |n: &str| cols.iter().any(|c| c == n);
+    let lock = if has("lock") { "lock" } else { "NULL" };
+    let sealed = if has("sealed_at") { "sealed_at" } else { "NULL" };
+    let moved = if has("moved_to") { "moved_to" } else { "NULL" };
+    let row: Option<(Option<String>, Option<String>, Option<String>)> = c
+        .query_row(&format!("SELECT {lock}, {sealed}, {moved} FROM instance LIMIT 1"), [], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+        })
+        .optional()?;
+    Ok(match row {
+        Some((Some(l), _, moved)) => Some((l, moved)),
+        Some((None, Some(_), moved)) => Some(("sealed".into(), moved)),
+        _ => None,
+    })
+}
+
 impl Authority {
     /// `POST /api/sync/v1/push` for a device that passed S1's checks.
     pub fn push(&self, device: &DeviceIdentity, req: &PushRequest) -> Result<PushResponse, SyncError> {
         check_client_id(&req.client_id)?;
+        if let Some((lock, moved_to)) = self.svc.store().read(lock_state).map_err(SyncError::from)? {
+            let msg = match &moved_to {
+                Some(url) => format!("This team moved to {url}"),
+                None => "This team is read-only now".to_string(),
+            };
+            return Err(SyncError::new(409, "locked", msg)
+                .with("lock", serde_json::json!(lock))
+                .with("moved_to", serde_json::json!(moved_to)));
+        }
         if req.commands.len() > protocol::MAX_PUSH {
             return Err(SyncError::invalid(format!("at most {} commands in one push", protocol::MAX_PUSH)));
         }
@@ -108,9 +141,8 @@ impl Authority {
         };
         self.svc.sync_command(&actor, &meta, |w| {
             // 1. Order.
-            let client: Option<(String, String, i64)> = w
-                .tx
-                .query_row(
+            let client: Option<(String, String, i64)> =
+                w.tx.query_row(
                     "SELECT device_id, user_id, last_device_seq FROM sync_client WHERE client_id = ?1",
                     [client_id],
                     |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
@@ -136,9 +168,8 @@ impl Authority {
                 return Ok(Outcome::OutOfOrder(last));
             }
             if pc.device_seq <= last {
-                let at: Option<(String, String)> = w
-                    .tx
-                    .query_row(
+                let at: Option<(String, String)> =
+                    w.tx.query_row(
                         "SELECT client_op_id, response FROM op_receipt WHERE client_id = ?1 AND device_seq = ?2",
                         rusqlite::params![client_id, pc.device_seq],
                         |r| Ok((r.get(0)?, r.get(1)?)),
@@ -237,9 +268,8 @@ fn advance(w: &W<'_>, client_id: &str, device_seq: i64) -> Result<()> {
 /// 12.6 step 2: a receipt, a hold, or events that already carry this
 /// client_op_id. The command is never run again.
 fn decided(w: &W<'_>, device: &DeviceIdentity, pc: &PushCommand) -> Result<Option<PushResult>> {
-    let receipt: Option<(Option<String>, String)> = w
-        .tx
-        .query_row("SELECT actor_id, response FROM op_receipt WHERE client_op_id = ?1", [&pc.client_op_id], |r| {
+    let receipt: Option<(Option<String>, String)> =
+        w.tx.query_row("SELECT actor_id, response FROM op_receipt WHERE client_op_id = ?1", [&pc.client_op_id], |r| {
             Ok((r.get(0)?, r.get(1)?))
         })
         .optional()?;
@@ -251,11 +281,12 @@ fn decided(w: &W<'_>, device: &DeviceIdentity, pc: &PushCommand) -> Result<Optio
         r.device_seq = pc.device_seq;
         return Ok(Some(r));
     }
-    let hold: Option<String> = w
-        .tx
-        .query_row("SELECT id FROM sync_hold WHERE client_op_id = ?1 AND user_id = ?2", [&pc.client_op_id, &device.user_id], |r| {
-            r.get(0)
-        })
+    let hold: Option<String> =
+        w.tx.query_row(
+            "SELECT id FROM sync_hold WHERE client_op_id = ?1 AND user_id = ?2",
+            [&pc.client_op_id, &device.user_id],
+            |r| r.get(0),
+        )
         .optional()?;
     if let Some(id) = hold {
         let mut r = PushResult::new(pc.device_seq, &pc.client_op_id, Status::Held);
@@ -267,7 +298,9 @@ fn decided(w: &W<'_>, device: &DeviceIdentity, pc: &PushCommand) -> Result<Optio
          WHERE client_op_id = ?1 AND actor_id = ?2 ORDER BY seq",
     )?;
     let rows: Vec<(i64, String, String, String, String)> = stmt
-        .query_map([&pc.client_op_id, &device.user_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))?
+        .query_map([&pc.client_op_id, &device.user_id], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+        })?
         .collect::<rusqlite::Result<_>>()?;
     if rows.is_empty() {
         return Ok(None);
@@ -276,7 +309,8 @@ fn decided(w: &W<'_>, device: &DeviceIdentity, pc: &PushCommand) -> Result<Optio
     for (seq, id, et, eid, action) in rows {
         r.events.push(EventRef { seq, id });
         if et == "task" && action == "created" {
-            let n: Option<i64> = w.tx.query_row("SELECT number FROM task WHERE id = ?1", [&eid], |r| r.get(0)).optional()?;
+            let n: Option<i64> =
+                w.tx.query_row("SELECT number FROM task WHERE id = ?1", [&eid], |r| r.get(0)).optional()?;
             if let Some(n) = n.filter(|n| *n > 0) {
                 r.keys.insert(eid, n);
             }
@@ -358,7 +392,8 @@ fn last_change(
     for (actor, at, eid, changes) in rows {
         let ch: Value = serde_json::from_str(&changes).unwrap_or(Value::Null);
         let touched = ch.as_array().is_some_and(|a| a.iter().any(|x| x["field"] == field));
-        if touched || field == "deleted_at" && ch.as_array().is_some_and(|a| a.iter().any(|x| x["field"] == "deleted_at"))
+        if touched
+            || field == "deleted_at" && ch.as_array().is_some_and(|a| a.iter().any(|x| x["field"] == "deleted_at"))
         {
             let who = match actor {
                 Some(a) => Some(person(c, &a)?),
@@ -387,7 +422,13 @@ fn mine(cmd: &Command, entity: &str, field: &str, preview: Option<&Preview>) -> 
         return v.clone();
     }
     if let (Some(p), Some((_, id))) = (preview, protocol::split_entity(entity)) {
-        let i = if field == "planned_start" { Some(0) } else if field == "planned_end" { Some(1) } else { None };
+        let i = if field == "planned_start" {
+            Some(0)
+        } else if field == "planned_end" {
+            Some(1)
+        } else {
+            None
+        };
         if let (Some(i), Some(m)) = (i, p.moves.iter().find(|m| m.task_id == id)) {
             return Value::from(if i == 0 { m.planned_start[1].clone() } else { m.planned_end[1].clone() });
         }
@@ -436,11 +477,10 @@ pub(crate) fn moves_since(w: &W<'_>, from: usize) -> Result<Vec<Move>> {
     type Span = Option<(Option<String>, Option<String>)>;
     let mut by_task: BTreeMap<String, [Span; 2]> = BTreeMap::new();
     for seq in &w.events[from..] {
-        let (et, eid, changes): (String, String, String) = w.tx.query_row(
-            "SELECT entity_type, entity_id, changes FROM activity_event WHERE seq = ?1",
-            [seq],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-        )?;
+        let (et, eid, changes): (String, String, String) =
+            w.tx.query_row("SELECT entity_type, entity_id, changes FROM activity_event WHERE seq = ?1", [seq], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+            })?;
         if et != "task" {
             continue;
         }
@@ -470,7 +510,12 @@ pub(crate) fn moves_since(w: &W<'_>, from: usize) -> Result<Vec<Move>> {
         let s = s.unwrap_or_else(|| unchanged("planned_start"));
         let e = e.unwrap_or_else(|| unchanged("planned_end"));
         if s.0 != s.1 || e.0 != e.1 {
-            out.push(Move { key: task_key(w.tx, &id)?, task_id: id, planned_start: [s.0, s.1], planned_end: [e.0, e.1] });
+            out.push(Move {
+                key: task_key(w.tx, &id)?,
+                task_id: id,
+                planned_start: [s.0, s.1],
+                planned_end: [e.0, e.1],
+            });
         }
     }
     Ok(out)
@@ -547,11 +592,7 @@ pub(crate) fn reason(cmd: &Command, kind: HoldKind, items: &[HoldItem], preview:
             if protocol::is_bulk(&cmd.cmd) {
                 let mut keys: Vec<String> = items.iter().map(key).collect();
                 keys.dedup();
-                return format!(
-                    "While you were offline, {} of these tasks changed: {}.",
-                    keys.len(),
-                    keys.join(", ")
-                );
+                return format!("While you were offline, {} of these tasks changed: {}.", keys.len(), keys.join(", "));
             }
             let Some(i) = items
                 .iter()
@@ -603,7 +644,11 @@ fn label(field: &str) -> &str {
 
 /// 12.7, rule 2: an open hold of this device with an item on the same
 /// entity and guarded field. Answers its group.
-fn joins_group(tx: &Transaction<'_>, device: &DeviceIdentity, cmd: &Command) -> Result<Option<(String, Vec<HoldItem>)>> {
+fn joins_group(
+    tx: &Transaction<'_>,
+    device: &DeviceIdentity,
+    cmd: &Command,
+) -> Result<Option<(String, Vec<HoldItem>)>> {
     let mut stmt = tx.prepare(
         "SELECT group_id, authority_values FROM sync_hold
          WHERE user_id = ?1 AND device_id = ?2 AND resolved_at IS NULL ORDER BY created_at",
@@ -716,9 +761,7 @@ fn notify_overwritten(w: &mut W<'_>, hooks: &Hooks, cmd: &Command) -> Result<()>
 ",
     )?;
     let rows: Vec<(i64, String, String)> = stmt
-        .query_map(rusqlite::params![id, after, w.actor_id], |r| {
-            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
-        })?
+        .query_map(rusqlite::params![id, after, w.actor_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
         .collect::<rusqlite::Result<_>>()?;
     drop(stmt);
     let mut told = Vec::new();

@@ -12,13 +12,15 @@ mod support;
 use crewline_core::clock;
 use crewline_core::features::sync_s2::client::CallError;
 use crewline_core::features::sync_s2::hooks::Hooks;
-use crewline_core::features::sync_s2::protocol::{HoldKind, ResolveRequest, Resolution};
+use crewline_core::features::sync_s2::protocol::{HoldKind, Resolution, ResolveRequest};
 use serde_json::json;
 
 fn link(auth: &support::Auth, pred: &str, succ: &str) {
     let (p, s) = (pred.to_string(), succ.to_string());
     let hooks = Hooks::default();
-    auth.svc.command(&auth.ws.owner, None, move |w| hooks.schedule.add_dependency(w, &clock::new_id(), &p, &s, 0)).unwrap();
+    auth.svc
+        .command(&auth.ws.owner, None, move |w| hooks.schedule.add_dependency(w, &clock::new_id(), &p, &s, 0))
+        .unwrap();
 }
 
 #[test]
@@ -42,7 +44,11 @@ fn offline_drag_with_changed_pushes_asks_again() {
     // Meanwhile five tasks were linked after Build on the server.
     let cs: Vec<String> = (1..=5)
         .map(|i| {
-            let c = auth.task(&web, &format!("Test {i}"), json!({"planned_start": "2027-01-13", "planned_end": "2027-01-13"}));
+            let c = auth.task(
+                &web,
+                &format!("Test {i}"),
+                json!({"planned_start": "2027-01-13", "planned_end": "2027-01-13"}),
+            );
             link(&auth, &b, &c);
             c
         })
@@ -87,10 +93,8 @@ fn offline_drag_with_changed_pushes_asks_again() {
     let events = done.events.len();
     assert_eq!(events, 7);
     // A double click applies once.
-    let again = dev
-        .copy
-        .resolve(&hold.id, &ResolveRequest { resolution: Resolution::ApplyMine, confirm: Some(hash) })
-        .unwrap();
+    let again =
+        dev.copy.resolve(&hold.id, &ResolveRequest { resolution: Resolution::ApplyMine, confirm: Some(hash) }).unwrap();
     assert!(again.events.is_empty());
     assert_eq!(auth.count("SELECT count(*) FROM activity_event WHERE client_op_id LIKE 'hold-%-apply'"), 7);
 }

@@ -6,8 +6,8 @@ mod common;
 mod support;
 
 use crewline_core::clock;
-use crewline_core::features::sync_s2::client::mcp;
 use crewline_core::features::sync_s2::client::Submitted;
+use crewline_core::features::sync_s2::client::mcp;
 use crewline_core::service::label::{self, NewLabel};
 use serde_json::{Value, json};
 
@@ -18,8 +18,16 @@ fn labels_and_watchers_merge_as_sets() {
     let mia = auth.add_person("Mia");
     let web = auth.project("WEB", false);
     let (p1, p2) = (web.clone(), web.clone());
-    let l1 = auth.svc.command(&auth.ws.owner, None, move |w| label::create(w, &p1, &NewLabel { name: "Design".into(), colour: None })).unwrap();
-    let l2 = auth.svc.command(&auth.ws.owner, None, move |w| label::create(w, &p2, &NewLabel { name: "Copy".into(), colour: None })).unwrap();
+    let l1 = auth
+        .svc
+        .command(&auth.ws.owner, None, move |w| {
+            label::create(w, &p1, &NewLabel { name: "Design".into(), colour: None })
+        })
+        .unwrap();
+    let l2 = auth
+        .svc
+        .command(&auth.ws.owner, None, move |w| label::create(w, &p2, &NewLabel { name: "Copy".into(), colour: None }))
+        .unwrap();
     let t = auth.task(&web, "Landing page", json!({}));
     let a = support::device(&auth, &ravi, "A");
     let b = support::device(&auth, &mia, "B");
@@ -58,7 +66,10 @@ fn ctrl_z_sends_inverse_with_my_values_as_base() {
     let web = auth.project("WEB", false);
     let t = auth.task(&web, "Draft", json!({"planned_start": "2027-07-05", "planned_end": "2027-07-06"}));
     let dev = support::device(&auth, &ravi, "A");
-    dev.submit("update_task", json!({"id": t, "patch": {"title": "Final", "planned_start": "2027-07-12", "planned_end": "2027-07-13"}}));
+    dev.submit(
+        "update_task",
+        json!({"id": t, "patch": {"title": "Final", "planned_start": "2027-07-12", "planned_end": "2027-07-13"}}),
+    );
     assert_eq!(auth.row(&t)["title"], "Final");
     let s = dev.copy.undo().unwrap();
     assert!(matches!(s, Submitted::Applied { .. }), "{s:?}");
@@ -144,7 +155,10 @@ fn include_pending_marks_pending_and_nulls_keys() {
     assert_eq!((tx["key"].clone(), tx["pending_sync"].clone()), (Value::Null, json!(true)));
     assert!(tx["provisional_key"].as_str().unwrap().starts_with("WEB-\u{2022}"));
     let ty = mcp::get_task(&dev.copy, &y, true).unwrap();
-    assert_eq!((ty["title"].clone(), ty["pending_sync"].clone(), ty["key"].clone()), (json!("Edited offline"), json!(true), json!("WEB-1")));
+    assert_eq!(
+        (ty["title"].clone(), ty["pending_sync"].clone(), ty["key"].clone()),
+        (json!("Edited offline"), json!(true), json!("WEB-1"))
+    );
     let all = mcp::project_tasks(&dev.copy, "WEB", true).unwrap();
     assert_eq!(all.as_array().unwrap().len(), 2);
 }
@@ -207,10 +221,72 @@ fn narrowed_to_read_only_still_pushes_queued_and_blocks_new() {
     dev.submit("update_task", json!({"id": t, "patch": {"title": "Queued while allowed"}}));
     // The admin narrows the policy; the device learns it.
     dev.copy.set_level("read_only");
-    let e = dev.copy.submit(crewline_core::features::sync_s2::protocol::Command::new("update_task", json!({"id": t, "patch": {"title": "New"}})))
+    let e = dev
+        .copy
+        .submit(crewline_core::features::sync_s2::protocol::Command::new(
+            "update_task",
+            json!({"id": t, "patch": {"title": "New"}}),
+        ))
         .unwrap_err();
     assert_eq!(e.to_string(), "Northwind's admin allows read-only copies");
     dev.offline(false);
     assert_eq!(dev.sync().applied, 1);
     assert_eq!(auth.row(&t)["title"], "Queued while allowed");
+}
+
+#[test]
+fn a_locked_authority_answers_locked_and_keeps_the_outbox() {
+    let auth = support::authority();
+    let ravi = auth.add_person("Ravi");
+    let web = auth.project("WEB", false);
+    let t = auth.task(&web, "Draft", json!({}));
+    let dev = support::device(&auth, &ravi, "A");
+    dev.offline(true);
+    dev.submit("update_task", json!({"id": t, "patch": {"title": "Queued"}}));
+    // The team moved (moves' step 5 adds these columns; added here by hand).
+    auth.svc
+        .store()
+        .write(|tx| {
+            tx.execute_batch(
+                "ALTER TABLE instance ADD COLUMN lock TEXT; ALTER TABLE instance ADD COLUMN moved_to TEXT;
+                 UPDATE instance SET lock = 'moved', moved_to = 'https://team.example.com';",
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    dev.offline(false);
+    let r = dev.sync();
+    assert_eq!(r.applied, 0);
+    assert!(r.locked.as_deref().unwrap().contains("moved to https://team.example.com"), "{r:?}");
+    assert_eq!(dev.copy.outbox.rows().unwrap().len(), 1);
+    assert_eq!(auth.row(&t)["title"], "Draft");
+    // New edits stop on the device too.
+    assert!(
+        dev.copy
+            .submit(crewline_core::features::sync_s2::protocol::Command::new(
+                "update_task",
+                json!({"id": t, "patch": {"title": "x"}})
+            ))
+            .is_err()
+    );
+}
+
+#[test]
+fn revoking_a_device_drops_its_receipts_and_keeps_its_clients() {
+    let auth = support::authority();
+    let ravi = auth.add_person("Ravi");
+    let web = auth.project("WEB", false);
+    let t = auth.task(&web, "Draft", json!({}));
+    let dev = support::device(&auth, &ravi, "A");
+    dev.submit("update_task", json!({"id": t, "patch": {"title": "Online"}}));
+    assert_eq!(auth.count("SELECT count(*) FROM op_receipt WHERE client_id IS NOT NULL"), 1);
+    let device_id = dev.identity.device_id.clone();
+    let n = auth
+        .svc
+        .store()
+        .write(|tx| crewline_core::features::sync_s2::authority::on_device_revoked(tx, &device_id))
+        .unwrap();
+    assert_eq!(n, 1);
+    assert_eq!(auth.count("SELECT count(*) FROM op_receipt"), 0);
+    assert_eq!(auth.count("SELECT count(*) FROM sync_client"), 1);
 }

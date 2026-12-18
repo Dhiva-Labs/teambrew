@@ -117,7 +117,9 @@ async fn every_copy_write_ends_applied_held_or_rejected() {
     let mut mapped = Vec::new();
     for (method, pattern) in write_routes() {
         let (path, body) = match (method.as_str(), pattern.as_str()) {
-            ("POST", "/api/projects/{id}/tasks") => (format!("/api/projects/{web}/tasks"), json!({"title": "Made in the view"})),
+            ("POST", "/api/projects/{id}/tasks") => {
+                (format!("/api/projects/{web}/tasks"), json!({"title": "Made in the view"}))
+            }
             ("PATCH", "/api/tasks/{id}") => (format!("/api/tasks/{t_patch}"), json!({"title": "Edited in the view"})),
             ("DELETE", "/api/tasks/{id}") => (format!("/api/tasks/{t_delete}"), json!({})),
             ("POST", "/api/tasks/{id}/restore") => (format!("/api/tasks/{t_restore}/restore"), json!({})),
@@ -200,9 +202,8 @@ async fn a_read_only_copy_refuses_writes_in_the_view() {
         crewline_core::config::Storage::inspect(lockdir.path()),
     ));
     *app.slices.sync_s2.copy.write().unwrap() = Some(dev.copy.clone());
-    let router = api::routes()
-        .layer(axum::middleware::from_fn_with_state(app.clone(), view::intercept))
-        .with_state(app.clone());
+    let router =
+        api::routes().layer(axum::middleware::from_fn_with_state(app.clone(), view::intercept)).with_state(app.clone());
     let (s, v, _) = call(&router, "PATCH", &format!("/api/tasks/{t}"), json!({"title": "x"})).await;
     assert_eq!((s, v["code"].as_str()), (409, Some("read_only_copy")));
     assert_eq!(v["error"], "Northwind's admin allows read-only copies");

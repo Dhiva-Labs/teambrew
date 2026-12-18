@@ -56,7 +56,11 @@ pub fn export_pending(team: &TeamCopy) -> Result<PendingExport> {
     );
     text.push_str(&format!("\nWaiting to send ({}):\n", commands.len()));
     for c in &commands {
-        text.push_str(&format!("- {} (made {})\n", c["summary"].as_str().unwrap_or(""), c["client_at"].as_str().unwrap_or("")));
+        text.push_str(&format!(
+            "- {} (made {})\n",
+            c["summary"].as_str().unwrap_or(""),
+            c["client_at"].as_str().unwrap_or("")
+        ));
     }
     text.push_str(&format!("\nNeeds your decision ({}):\n", holds.len()));
     for h in &holds {
@@ -77,8 +81,7 @@ pub fn export_pending(team: &TeamCopy) -> Result<PendingExport> {
 /// folder the save dialog chose).
 pub fn write_export(dir: &Path, team: &TeamCopy) -> Result<(PathBuf, PathBuf)> {
     let e = export_pending(team)?;
-    let safe: String =
-        team.team.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' { c } else { '-' }).collect();
+    let safe: String = team.team.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' { c } else { '-' }).collect();
     let stem = format!("crewline-{safe}-pending-{}", clock::stamp());
     let json_path = dir.join(format!("{stem}.json"));
     let text_path = dir.join(format!("{stem}.txt"));

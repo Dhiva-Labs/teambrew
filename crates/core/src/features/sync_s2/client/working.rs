@@ -92,11 +92,7 @@ fn actor(device: &DeviceIdentity) -> Actor {
 }
 
 fn meta_for(row_op: &str, device: &DeviceIdentity, client_at: Option<String>) -> SyncMeta {
-    SyncMeta {
-        client_op_id: Some(row_op.to_string()),
-        origin_device_id: Some(device.device_id.clone()),
-        client_at,
-    }
+    SyncMeta { client_op_id: Some(row_op.to_string()), origin_device_id: Some(device.device_id.clone()), client_at }
 }
 
 impl Working {
@@ -307,9 +303,8 @@ pub fn pending_entities(c: &Connection) -> Result<Vec<String>> {
     if has.is_none() {
         return Ok(Vec::new());
     }
-    let mut stmt = c.prepare(
-        "SELECT DISTINCT entity_type || ':' || entity_id FROM activity_event WHERE pending = 1 ORDER BY 1",
-    )?;
+    let mut stmt =
+        c.prepare("SELECT DISTINCT entity_type || ':' || entity_id FROM activity_event WHERE pending = 1 ORDER BY 1")?;
     let rows = stmt.query_map([], |r| r.get(0))?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }

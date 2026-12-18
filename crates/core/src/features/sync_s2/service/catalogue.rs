@@ -169,8 +169,10 @@ fn update_task(w: &mut W<'_>, hooks: &Hooks, a: &UpdateTask) -> Result<()> {
             dates.insert(f.into(), v);
         }
     }
-    let has_sets =
-        !(a.labels_add.is_empty() && a.labels_remove.is_empty() && a.watchers_add.is_empty() && a.watchers_remove.is_empty());
+    let has_sets = !(a.labels_add.is_empty()
+        && a.labels_remove.is_empty()
+        && a.watchers_add.is_empty()
+        && a.watchers_remove.is_empty());
     if has_sets {
         let now = task::load(w, &a.id)?;
         if !(a.labels_add.is_empty() && a.labels_remove.is_empty()) {
@@ -294,11 +296,12 @@ pub fn run(w: &mut W<'_>, hooks: &Hooks, cmd: &str, args: &Value) -> Result<Ran>
         }
         "revert_batch" => {
             let a: RevertBatch = parse(cmd, args)?;
-            let first: String = w
-                .tx
-                .query_row("SELECT id FROM activity_event WHERE batch_id = ?1 ORDER BY seq LIMIT 1", [&a.batch_id], |r| {
-                    r.get(0)
-                })
+            let first: String =
+                w.tx.query_row(
+                    "SELECT id FROM activity_event WHERE batch_id = ?1 ORDER BY seq LIMIT 1",
+                    [&a.batch_id],
+                    |r| r.get(0),
+                )
                 .map_err(|_| Error::NotFound("batch"))?;
             ran.revert = Some(hooks.team.revert(w, &first, true)?);
         }

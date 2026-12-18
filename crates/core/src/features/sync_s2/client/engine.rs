@@ -246,7 +246,13 @@ impl TeamCopy {
             }
         }
         let summary = commands::summary(&c, cmd);
-        self.outbox.enqueue(&NewRow { client_op_id: op, command: cmd, batch_ref: op, summary: &summary, state: "sending" })?;
+        self.outbox.enqueue(&NewRow {
+            client_op_id: op,
+            command: cmd,
+            batch_ref: op,
+            summary: &summary,
+            state: "sending",
+        })?;
         let row = self.outbox.row(op)?.ok_or(Error::NotFound("command"))?;
         let req = PushRequest { client_id: row.client_id.clone(), commands: vec![row.to_push()] };
         let _guard = lock(&self.pushing);
@@ -299,7 +305,13 @@ impl TeamCopy {
     /// The preview could not be asked: queue the command as it is, offline.
     fn queue_unsent(&self, op: &str, cmd: &Command, c: &Connection) -> Result<Option<Submitted>> {
         let summary = commands::summary(c, cmd);
-        self.outbox.enqueue(&NewRow { client_op_id: op, command: cmd, batch_ref: op, summary: &summary, state: "queued" })?;
+        self.outbox.enqueue(&NewRow {
+            client_op_id: op,
+            command: cmd,
+            batch_ref: op,
+            summary: &summary,
+            state: "queued",
+        })?;
         Ok(None)
     }
 

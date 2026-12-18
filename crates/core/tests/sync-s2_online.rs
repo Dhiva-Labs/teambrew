@@ -29,7 +29,9 @@ fn online_edits_never_make_a_working_copy() {
     check(dev.submit("add_dependency", json!({"id": link, "predecessor_id": t1, "successor_id": t2, "lag_days": 0})));
     for i in 0..10 {
         check(dev.submit("update_task", json!({"id": t1, "patch": {"title": format!("Plan {i}")}})));
-        check(dev.submit("set_status", json!({"id": t2, "status": if i % 2 == 0 { "in_progress" } else { "planned" }})));
+        check(
+            dev.submit("set_status", json!({"id": t2, "status": if i % 2 == 0 { "in_progress" } else { "planned" }})),
+        );
         check(dev.submit("move_task", json!({"id": t1, "planned_start": format!("2027-04-{:02}", 5 + i), "planned_end": format!("2027-04-{:02}", 6 + i)})));
         let id = clock::new_id();
         check(dev.submit("create_task", json!({"id": id, "project_id": web, "title": format!("New {i}")})));

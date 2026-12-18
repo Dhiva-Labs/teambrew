@@ -68,9 +68,9 @@ fn run(tasks: usize, pending: usize) {
     let first = ms(t);
     // A later offline command: the working copy is open already.
     let mut later = Vec::new();
-    for i in 1..pending {
+    for id in &ids[1..pending] {
         let t = Instant::now();
-        dev.submit("update_task", json!({"id": ids[i], "patch": {"progress": 7}}));
+        dev.submit("update_task", json!({"id": id, "patch": {"progress": 7}}));
         later.push(ms(t));
     }
     let created = clock::new_id();

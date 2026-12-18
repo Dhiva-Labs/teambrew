@@ -196,9 +196,8 @@ impl Schedule for FallbackSchedule {
         if would_cycle(&deps, predecessor, successor) {
             return Err(invalid("That link would make a loop: the first task already waits for the second"));
         }
-        let used: Option<i64> = w
-            .tx
-            .query_row(
+        let used: Option<i64> =
+            w.tx.query_row(
                 "SELECT 1 FROM dependency WHERE id = ?1 OR (predecessor_id = ?2 AND successor_id = ?3)",
                 [id, predecessor, successor],
                 |r| r.get(0),

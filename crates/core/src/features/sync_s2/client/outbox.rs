@@ -80,7 +80,12 @@ impl Row {
     /// has reached its limit (12.5).
     pub fn to_push(&self) -> PushCommand {
         if self.tries >= MAX_TRIES || self.retry_online_ms >= MAX_RETRY_ONLINE_MS {
-            PushCommand { device_seq: self.device_seq, client_op_id: self.client_op_id.clone(), abandon: true, command: None }
+            PushCommand {
+                device_seq: self.device_seq,
+                client_op_id: self.client_op_id.clone(),
+                abandon: true,
+                command: None,
+            }
         } else {
             PushCommand {
                 device_seq: self.device_seq,
@@ -181,7 +186,9 @@ impl Outbox {
                     return Err(Error::Refused("this outbox belongs to another team".into()));
                 }
             }
-            Some(other) => return Err(Error::Refused(format!("this outbox is from a newer Crewline (schema {other})"))),
+            Some(other) => {
+                return Err(Error::Refused(format!("this outbox is from a newer Crewline (schema {other})")));
+            }
         }
         tx.commit()?;
         #[cfg(unix)]
@@ -327,10 +334,8 @@ impl Outbox {
     }
 
     pub fn set_local_error(&self, local_seq: i64, error: Option<&str>) -> Result<()> {
-        self.lock().execute(
-            "UPDATE command SET local_error = ?1 WHERE local_seq = ?2",
-            rusqlite::params![error, local_seq],
-        )?;
+        self.lock()
+            .execute("UPDATE command SET local_error = ?1 WHERE local_seq = ?2", rusqlite::params![error, local_seq])?;
         Ok(())
     }
 

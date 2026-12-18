@@ -85,7 +85,8 @@ fn a_rebuild_replays_in_order_with_the_same_placeholders() {
     for (i, id) in ids.iter().enumerate() {
         dev.submit("create_task", json!({"id": id, "project_id": web, "title": format!("Offline {i}")}));
     }
-    let before: Vec<String> = ids.iter().map(|id| dev.task(id)["provisional_key"].as_str().unwrap().to_string()).collect();
+    let before: Vec<String> =
+        ids.iter().map(|id| dev.task(id)["provisional_key"].as_str().unwrap().to_string()).collect();
     let numbers = |dev: &support::Dev| -> Vec<i64> {
         ids.iter()
             .map(|id| {

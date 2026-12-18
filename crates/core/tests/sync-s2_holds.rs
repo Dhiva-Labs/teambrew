@@ -14,7 +14,7 @@ use crewline_core::features::sync_s2::client::CallError;
 use crewline_core::features::sync_s2::client::review::changes_to_review;
 use crewline_core::features::sync_s2::error::SyncError;
 use crewline_core::features::sync_s2::hooks::{CallerAuth, DeviceIdentity};
-use crewline_core::features::sync_s2::protocol::{HoldKind, ResolveRequest, Resolution};
+use crewline_core::features::sync_s2::protocol::{HoldKind, Resolution, ResolveRequest};
 use crewline_core::service::task;
 use serde_json::{Value, json};
 use tower::ServiceExt;
@@ -190,13 +190,23 @@ async fn resolve_from_a_browser_session() {
     let ravi = auth.add_person("Ravi");
     let web = auth.project("WEB", false);
     let t = dated(&auth, &web, 1).remove(0);
-    let identity =
-        DeviceIdentity { device_id: "dev-1".into(), user_id: ravi.clone(), name: "Ravi's ThinkPad".into(), level: "read_edit".into() };
+    let identity = DeviceIdentity {
+        device_id: "dev-1".into(),
+        user_id: ravi.clone(),
+        name: "Ravi's ThinkPad".into(),
+        level: "read_edit".into(),
+    };
     let lockdir = tempfile::tempdir().unwrap();
     let lock = Arc::new(crewline_core::ops::DataLock::try_acquire(lockdir.path()).unwrap());
     let app = Arc::new(
-        App::new(Mode::Normal(auth.svc.clone()), 0, "s".into(), lock, crewline_core::config::Storage::inspect(lockdir.path()))
-            .with_kind(AppKind::Server),
+        App::new(
+            Mode::Normal(auth.svc.clone()),
+            0,
+            "s".into(),
+            lock,
+            crewline_core::config::Storage::inspect(lockdir.path()),
+        )
+        .with_kind(AppKind::Server),
     );
     *app.slices.sync_s2.auth.write().unwrap() = Some(Arc::new(TestAuth(identity)));
     let router = crewline_core::features::sync_s2::routes().with_state(app.clone());
@@ -217,7 +227,14 @@ async fn resolve_from_a_browser_session() {
     let (_, again) = call(&router, "POST", "/api/sync/v1/push", &dev_h, push).await;
     assert_eq!(again["results"][0]["replayed"], true);
     // A device on protocol 1 gets 426, and no token gets 401.
-    let (s, v) = call(&router, "GET", "/api/sync/v1/holds", &[("authorization", "Bearer crwd_test"), ("crewline-sync-protocol", "1")], Value::Null).await;
+    let (s, v) = call(
+        &router,
+        "GET",
+        "/api/sync/v1/holds",
+        &[("authorization", "Bearer crwd_test"), ("crewline-sync-protocol", "1")],
+        Value::Null,
+    )
+    .await;
     assert_eq!((s, v["code"].as_str()), (426, Some("update_needed")));
     let (s, _) = call(&router, "GET", "/api/sync/v1/holds", &[("crewline-sync-protocol", "2")], Value::Null).await;
     assert_eq!(s, 401);
@@ -228,17 +245,31 @@ async fn resolve_from_a_browser_session() {
     assert_eq!(s, 200);
     let id = v["holds"][0]["id"].as_str().unwrap().to_string();
     assert_eq!(v["holds"][0]["device"]["name"], "Ravi's ThinkPad");
-    let (s, v) = call(&router, "POST", &format!("/api/sync/v1/holds/{id}/resolve"), &web_h, json!({"resolution": "apply_mine"})).await;
+    let (s, v) =
+        call(&router, "POST", &format!("/api/sync/v1/holds/{id}/resolve"), &web_h, json!({"resolution": "apply_mine"}))
+            .await;
     assert_eq!(s, 200, "{v}");
     assert_eq!(v["hold"]["resolution"], "apply_mine");
     assert_eq!(auth.row(&t)["planned_start"], "2027-06-10");
     // A resolution the kind does not offer is invalid.
-    let (s, v) = call(&router, "POST", &format!("/api/sync/v1/holds/{id}/resolve"), &web_h, json!({"resolution": "apply_all"})).await;
-    assert_eq!((s, v["hold"]["resolution"].as_str()), (200, Some("apply_mine")), "already resolved answers its resolution");
+    let (s, v) =
+        call(&router, "POST", &format!("/api/sync/v1/holds/{id}/resolve"), &web_h, json!({"resolution": "apply_all"}))
+            .await;
+    assert_eq!(
+        (s, v["hold"]["resolution"].as_str()),
+        (200, Some("apply_mine")),
+        "already resolved answers its resolution"
+    );
     // Not served by a desktop app.
     let lockdir2 = tempfile::tempdir().unwrap();
     let lock2 = Arc::new(crewline_core::ops::DataLock::try_acquire(lockdir2.path()).unwrap());
-    let desk = Arc::new(App::new(Mode::Normal(auth.svc.clone()), 0, "s".into(), lock2, crewline_core::config::Storage::inspect(lockdir2.path())));
+    let desk = Arc::new(App::new(
+        Mode::Normal(auth.svc.clone()),
+        0,
+        "s".into(),
+        lock2,
+        crewline_core::config::Storage::inspect(lockdir2.path()),
+    ));
     let r2 = crewline_core::features::sync_s2::routes().with_state(desk);
     let (s, _) = call(&r2, "GET", "/api/sync/v1/holds", &dev_h, Value::Null).await;
     assert_eq!(s, 404);
