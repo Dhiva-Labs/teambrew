@@ -6,15 +6,12 @@
 -- original id in origin_event_id, so an import can be undone and repeated
 -- without duplicating history.
 
--- The log only ever gains nullable columns (D15).
--- imported_at and import_batch_id belong to the moves slice (0005_moves.sql,
--- plan M5). On this branch 0005 is still empty, so they are added here with
--- the same names; once 0005 adds them, the integration wave deletes the next
--- two lines and the activity_event_import index below if 0005 has one.
-ALTER TABLE activity_event ADD COLUMN imported_at TEXT;
-ALTER TABLE activity_event ADD COLUMN import_batch_id TEXT;
+-- The log only ever gains nullable columns (D15). imported_at and
+-- import_batch_id come from step 5 (0005_moves.sql, with its
+-- activity_event_import index): a move sets them on every event it carries
+-- (keeping the event's id), and this import sets them on every event it
+-- copies. Only a copy has origin_event_id, its id at the first authority.
 ALTER TABLE activity_event ADD COLUMN origin_event_id TEXT;
-CREATE INDEX activity_event_import ON activity_event(import_batch_id);
 CREATE INDEX activity_event_origin ON activity_event(origin_event_id);
 
 -- One row per import: where it came from, who brought it in, and whether it
