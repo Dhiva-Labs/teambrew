@@ -211,6 +211,35 @@ fn apply_without_conflicts_leaves_a_joined_change_as_theirs() {
 }
 
 #[test]
+fn a_resolution_shows_at_once_while_other_commands_are_pending() {
+    let auth = support::authority();
+    let ravi = auth.add_person("Ravi");
+    let web = auth.project("WEB", false);
+    let a = dated(&auth, &web, 1).remove(0);
+    let b = auth.task(&web, "B", json!({}));
+    let dev = support::device(&auth, &ravi, "A");
+    dev.offline(true);
+    dev.submit("move_task", json!({"id": a, "planned_start": "2027-06-10", "planned_end": "2027-06-11"}));
+    let rename = dev.submit("update_task", json!({"id": b, "patch": {"title": "B renamed"}}));
+    auth.edit(&auth.owner, &a, json!({"planned_start": "2027-06-20", "planned_end": "2027-06-21"}));
+    // The host keeps being busy for the rename, so the view stays on the
+    // working copy.
+    auth.busy.lock().unwrap().insert(rename.client_op_id().to_string());
+    dev.offline(false);
+    let r = dev.sync();
+    assert_eq!((r.held, r.retry), (1, 1), "{r:?}");
+    assert_eq!(dev.task(&a)["planned_start"], "2027-06-20");
+    let hold = changes_to_review(&dev.copy).unwrap().needs_decision.remove(0);
+    dev.copy.resolve(&hold.id, &ResolveRequest { resolution: Resolution::ApplyMine, confirm: None }).unwrap();
+    assert_eq!(auth.row(&a)["planned_start"], "2027-06-10");
+    assert_eq!(dev.task(&a)["planned_start"], "2027-06-10");
+    assert_eq!(dev.task(&b)["title"], "B renamed");
+    // S1's next step pulls nothing new; the view keeps it.
+    assert_eq!(dev.sync().retry, 1);
+    assert_eq!(dev.task(&a)["planned_start"], "2027-06-10");
+}
+
+#[test]
 fn only_the_holds_person_resolves() {
     let auth = support::authority();
     let ravi = auth.add_person("Ravi");

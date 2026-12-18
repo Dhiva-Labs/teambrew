@@ -279,7 +279,7 @@ impl TeamCopy {
             self.push_online(op)?
         };
         if matches!(done, Some(Submitted::Applied { .. })) {
-            self.pull_quietly();
+            self.pull_and_recover();
         }
         Ok(done)
     }
@@ -372,6 +372,19 @@ impl TeamCopy {
                 false
             }
         }
+    }
+
+    /// A pull outside S1's step (after an online apply, a resolution or an
+    /// undo's lookup). With commands pending, what it brought is rebuilt
+    /// into the working copy before the view reads it again (12.4): S1's
+    /// next step may pull nothing new and keep the copy as it is.
+    fn pull_and_recover(&self) -> bool {
+        let changed = self.pull_quietly();
+        if changed && self.after_pull(true).is_err() {
+            // The next read rebuilds it instead, and shows the error there.
+            let _ = self.working.mark_stale();
+        }
+        changed
     }
 
     /// The authority answered a push: it is reachable, and not locked.
@@ -543,7 +556,7 @@ impl TeamCopy {
         let out = self.transport.resolve(hold_id, req)?;
         self.refresh_holds();
         if !out.events.is_empty() {
-            self.pull_quietly();
+            self.pull_and_recover();
         }
         Ok(out)
     }
@@ -586,7 +599,7 @@ impl TeamCopy {
             if found.len() == entry.event_ids.len() {
                 return Ok(found);
             }
-            self.pull_quietly();
+            self.pull_and_recover();
             return super::undo::events_by_id(&self.confirmed_conn()?, &entry.event_ids);
         }
         Ok(self.working.read(|c| super::working::pending_events(c, &entry.client_op_id))?.unwrap_or_default())
