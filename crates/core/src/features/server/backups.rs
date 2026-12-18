@@ -6,7 +6,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
-use chrono::{DateTime, Timelike, Utc};
+use chrono::{DateTime, Utc};
 use serde::Serialize;
 use serde_json::json;
 
@@ -25,16 +25,18 @@ pub fn last_backup_time(dir: &Path) -> Option<DateTime<Utc>> {
     super::auth::parse_iso(&stamp_to_iso(stamp))
 }
 
-/// Is the nightly backup due? At the backup hour once a day, or at once
-/// when a day was missed (the server was down at that hour).
+/// Is the nightly backup due? When the newest backup is older than the
+/// latest backup hour (today's once it has come, else yesterday's): once a
+/// day at that hour, at once when a night was missed (the server was down
+/// at that hour), and never moved by a backup taken in the day (the first
+/// one at setup, or "Back up now").
 pub fn due(now: DateTime<Utc>, last: Option<DateTime<Utc>>, hour: u32) -> bool {
-    match last {
-        None => true,
-        Some(l) => {
-            let age = now - l;
-            (age >= chrono::Duration::hours(20) && now.hour() == hour) || age >= chrono::Duration::hours(26)
-        }
-    }
+    let Some(last) = last else { return true };
+    let Some(today) = now.date_naive().and_hms_opt(hour.min(23), 0, 0).map(|t| t.and_utc()) else {
+        return false;
+    };
+    let latest = if now >= today { today } else { today - chrono::Duration::days(1) };
+    last < latest
 }
 
 /// The red banner: no backup in 48 hours.
@@ -135,8 +137,18 @@ mod tests {
         assert!(!due(at(18, 12), Some(at(18, 3)), 3));
         assert!(due(at(19, 3), Some(at(18, 3)), 3));
         assert!(!due(at(19, 2), Some(at(18, 3)), 3));
-        // The server was down at 03:00: caught up once 26 hours have passed.
+        // The server was down at 03:00: caught up as soon as it is back.
         assert!(due(at(19, 6), Some(at(18, 3)), 3));
+        // A backup in the day (the first at setup, or "Back up now") doesn't
+        // move the nightly one off its hour.
+        assert!(!due(at(19, 2), Some(at(18, 14)), 3));
+        assert!(due(at(19, 3), Some(at(18, 14)), 3));
+        assert!(!due(at(19, 16), Some(at(19, 3)), 3));
+        assert!(!due(at(19, 23), Some(at(19, 3)), 3));
+        assert!(due(at(20, 3), Some(at(19, 3)), 3));
+        // Hour 0: just after midnight.
+        assert!(due(at(19, 0), Some(at(18, 12)), 0));
+        assert!(!due(at(18, 23), Some(at(18, 12)), 0));
     }
 
     #[test]
