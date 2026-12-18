@@ -191,7 +191,8 @@ policy whose `form-action` allows only this server and the redirect URI's
 origin. One exception: CSP cannot name an IPv6 address, and browsers drop
 a source such as `http://[::1]:5555`, which would block the redirect after
 Allow. So for a redirect URI on an IPv6 literal (a native app's
-`http://[::1]` loopback) `form-action` names the scheme (`http:`) instead.
+`http://[::1]` loopback) `form-action` names the scheme instead: `http:`,
+or `https:` for an https one.
 On those pages only, it no longer limits where a form could post.
 Claude Code uses `localhost` and `127.0.0.1`, which keep the exact origin.
 

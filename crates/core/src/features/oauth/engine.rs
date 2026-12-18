@@ -413,3 +413,39 @@ pub fn list_grants(conn: &Connection, user_id: Option<&str>) -> Result<Vec<Grant
         .collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(rows)
 }
+
+#[cfg(test)]
+mod tests {
+    use std::net::IpAddr;
+
+    use super::*;
+
+    #[test]
+    fn the_error_page_says_one_thing_for_whatever_happened_below_http() {
+        let url = WebUrl::parse("https://db.example.com:5432/x.json").unwrap();
+        let plain = "Crewline could not reach the app's description at db.example.com.";
+        for e in [
+            FetchError::NotHttps,
+            FetchError::PrivateName("db.corp".into()),
+            FetchError::PrivateAddress("10.20.0.5".parse::<IpAddr>().unwrap()),
+            FetchError::Dns("no such host".into()),
+            FetchError::Connect("connection refused".into()),
+            FetchError::Tls("invalid peer certificate".into()),
+            FetchError::Http("invalid HTTP version".into()),
+            FetchError::Timeout,
+        ] {
+            assert_eq!(fetch_error_text("db.example.com", &url, &e), plain, "{e:?}");
+        }
+        // What the public host answered over HTTP is shown.
+        for (e, shown) in [
+            (FetchError::Status(404), "status 404"),
+            (FetchError::Redirect(302), "redirect (302)"),
+            (FetchError::ContentType("text/html".into()), "text/html"),
+            (FetchError::TooLarge, "larger than"),
+        ] {
+            let text = fetch_error_text("db.example.com", &url, &e);
+            assert!(text.contains(shown), "{text}");
+            assert!(text.starts_with("Crewline could not read the app's description at db.example.com: "), "{text}");
+        }
+    }
+}
