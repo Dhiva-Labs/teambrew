@@ -52,8 +52,9 @@ impl Stack {
         self.entries.pop_back()
     }
 
-    pub fn forget_last(&mut self) {
-        self.entries.pop_back();
+    /// Drops one batch: an undo's own, so the next Ctrl+Z doesn't undo it.
+    pub fn forget(&mut self, client_op_id: &str) {
+        self.entries.retain(|e| e.client_op_id != client_op_id);
     }
 
     pub fn clear(&mut self) {

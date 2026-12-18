@@ -109,6 +109,33 @@ fn undo_is_held_when_changed_since() {
 }
 
 #[test]
+fn a_held_undo_leaves_the_batch_before_it_next() {
+    let auth = support::authority();
+    let ravi = auth.add_person("Ravi");
+    let web = auth.project("WEB", false);
+    let c = auth.task(&web, "C", json!({}));
+    let a = auth.task(&web, "A", json!({}));
+    let b = auth.task(&web, "B", json!({}));
+    let dev = support::device(&auth, &ravi, "A");
+    for (id, title) in [(&c, "C mine"), (&a, "A mine"), (&b, "B mine")] {
+        dev.submit("update_task", json!({"id": id, "patch": {"title": title}}));
+    }
+    auth.edit(&auth.owner, &b, json!({"title": "B Asha's"}));
+    let s = dev.copy.undo().unwrap();
+    assert!(matches!(s, Submitted::Held { .. }), "{s:?}");
+    // The next Ctrl+Z undoes the batch before the held one, and only it.
+    let s = dev.copy.undo().unwrap();
+    assert!(matches!(s, Submitted::Applied { .. }), "{s:?}");
+    assert_eq!(auth.row(&a)["title"], "A");
+    assert_eq!(auth.row(&c)["title"], "C mine");
+    assert_eq!(auth.row(&b)["title"], "B Asha's");
+    let s = dev.copy.undo().unwrap();
+    assert!(matches!(s, Submitted::Applied { .. }), "{s:?}");
+    assert_eq!(auth.row(&c)["title"], "C");
+    assert!(dev.copy.undo().is_err());
+}
+
+#[test]
 fn undo_of_pending_batch_queues_after_it() {
     let auth = support::authority();
     let ravi = auth.add_person("Ravi");

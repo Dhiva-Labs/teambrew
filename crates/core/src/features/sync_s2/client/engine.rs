@@ -38,6 +38,17 @@ pub enum Submitted {
     Queued { client_op_id: String },
 }
 
+impl Submitted {
+    pub fn client_op_id(&self) -> &str {
+        match self {
+            Submitted::Applied { client_op_id, .. }
+            | Submitted::Held { client_op_id, .. }
+            | Submitted::Rejected { client_op_id, .. }
+            | Submitted::Queued { client_op_id } => client_op_id,
+        }
+    }
+}
+
 /// What one push of the outbox did.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct PushReport {
@@ -559,8 +570,10 @@ impl TeamCopy {
         let mut cmd = Command::new("undo", serde_json::json!({"of_client_op_id": entry.client_op_id, "steps": steps}));
         cmd.base = base;
         let out = self.submit_with(cmd, true)?;
-        // The undo itself is not undone by the next Ctrl+Z.
-        lock(&self.undo).forget_last();
+        // The undo itself is not undone by the next Ctrl+Z. Only an applied
+        // or queued undo was put on the stack; a held or rejected one was
+        // not, and the batch before it stays next.
+        lock(&self.undo).forget(out.client_op_id());
         Ok(out)
     }
 
