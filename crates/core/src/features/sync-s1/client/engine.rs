@@ -330,6 +330,7 @@ impl TeamWorker {
             app_version: crate::ops::upgrade::VERSION.to_string(),
             offline_level: level,
         };
+        let was = (self.settings.choice, self.settings.token_storage);
         self.settings.choice = form.choice;
         self.settings.token_storage = form.token_storage;
         let res = self
@@ -338,12 +339,22 @@ impl TeamWorker {
             .map_err(|u| SignInError::Unreachable(u.0))?;
         if res.status != 200 {
             let body = error_body(res.status, &res.body);
-            if body.code == "copy_not_allowed" {
-                // Handled as `revoked` (SYNC.md, 6.2 and 9.4): a copy kept
-                // through an `expired` or `epoch_changed` answer goes too.
+            // Handled as `revoked` (SYNC.md, 6.2 and 9.4) when it is the
+            // copy's own person, so a copy kept through an `expired` or
+            // `epoch_changed` answer goes too. Someone else refused here (a
+            // guest trying this computer) leaves the copy as it was.
+            let refused = body.extra.get("user_id").and_then(Value::as_str);
+            let theirs = match (refused, self.settings.user_id.as_deref()) {
+                (Some(r), Some(mine)) => r == mine,
+                _ => true,
+            };
+            if body.code == "copy_not_allowed" && theirs {
                 self.not_allowed(&body);
                 self.emit();
             } else {
+                if body.code == "copy_not_allowed" {
+                    (self.settings.choice, self.settings.token_storage) = was;
+                }
                 self.save()?;
             }
             return Err(SignInError::Refused(body));

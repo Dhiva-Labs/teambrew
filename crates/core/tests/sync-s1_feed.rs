@@ -329,9 +329,7 @@ fn snapshots_whose_devices_stop_reading_give_back_their_places() {
     let mut d = Device::new(&a, "ravi");
     d.sign_in("ravi@example.test", Choice::ReadOnly).unwrap();
     let token = d.token().unwrap();
-    authority::settings(&a.app).set_snapshot_stall(std::time::Duration::from_millis(300));
-    // The sign-in's own snapshot gives back its place as it ends.
-    std::thread::sleep(std::time::Duration::from_millis(200));
+    authority::settings(&a.app).set_snapshot_stall(std::time::Duration::from_millis(1500));
 
     let router = axum::Router::new().merge(authority::routes()).with_state(a.app.clone());
     let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
@@ -348,18 +346,29 @@ fn snapshots_whose_devices_stop_reading_give_back_their_places() {
         let bytes = rt.block_on(axum::body::to_bytes(res.into_body(), usize::MAX)).unwrap();
         bytes.split(|b| *b == b'\n').filter(|l| !l.is_empty()).map(|l| serde_json::from_slice(l).unwrap()).collect()
     };
+    // Waits for a snapshot to stream, as a device's back-off would.
+    let open_when_free = |router: &axum::Router| {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+        loop {
+            let res = open(router.clone());
+            if res.status() == 200 || std::time::Instant::now() > deadline {
+                return res;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+    };
 
-    // Four devices start a snapshot and read none of it.
-    let held: Vec<_> = (0..authority::MAX_SNAPSHOTS).map(|_| open(router.clone())).collect();
+    // Four devices start a snapshot and read none of it. (The sign-in's own
+    // snapshot gives its place back as it ends.)
+    let held: Vec<_> = (0..authority::MAX_SNAPSHOTS).map(|_| open_when_free(&router)).collect();
     for r in &held {
         assert_eq!(r.status(), 200);
     }
     assert_eq!(open(router.clone()).status(), 503, "a fifth waits while they hold their places");
 
-    // Past the stall limit their streams have ended, and a snapshot streams again.
-    std::thread::sleep(std::time::Duration::from_millis(1200));
-    let res = open(router.clone());
-    assert_eq!(res.status(), 200);
+    // Past the stall limit their streams end, and a snapshot streams again.
+    let res = open_when_free(&router);
+    assert_eq!(res.status(), 200, "the stalled snapshots gave back their places");
     let got = lines(res);
     assert!(matches!(got.last(), Some(SnapshotLine::End { .. })), "the new snapshot is whole");
     assert!(got.len() > 300);

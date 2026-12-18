@@ -144,7 +144,10 @@ pub fn sign_in(
                     svc.command(&system, None, |w| revoke(w, &id, Some("system"), no_copy_reason(no)))?;
                 }
             }
-            return Err(SyncError::copy_not_allowed(no, &team));
+            // Whose sign-in was refused, so a device keeping another
+            // person's copy leaves that copy alone. The credentials checked,
+            // so the id is the caller's own.
+            return Err(SyncError::copy_not_allowed(no, &team).with("user_id", json!(user_id)));
         }
     };
     let level = form.offline_level.min(allowed);

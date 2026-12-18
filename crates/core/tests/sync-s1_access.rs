@@ -325,3 +325,28 @@ fn a_refused_re_sign_in_deletes_the_copy_kept_through_expiry_or_a_restore() {
     refused_and_wiped(&a, &mut d, "ravi@example.test", &device_id, "policy", "policy");
     assert_eq!(d.settings_on_disk().why_not, Some(NoCopy::Policy));
 }
+
+/// A guest's refused sign-in on a computer that keeps a member's copy is
+/// about the guest, not the copy: the member's copy, token, choice and
+/// device row stay as they were.
+#[test]
+fn another_persons_refused_sign_in_leaves_the_copy_alone() {
+    let a = Authority::start();
+    a.add_person("Ravi", "ravi@example.test", "member");
+    a.add_person("Client", "client@example.test", "guest");
+    let web = a.add_project("WEB", "Website");
+    a.add_task(&web, "One");
+    let mut d = synced(&a, "ravi@example.test", Choice::ReadEdit);
+    let device_id = d.device_id();
+    match d.sign_in("client@example.test", Choice::ReadOnly) {
+        Err(SignInError::Refused(b)) => assert_eq!(b.code, "copy_not_allowed"),
+        other => panic!("the guest's sign-in is refused: {other:?}"),
+    }
+    assert!(d.has_copy());
+    assert!(d.token().is_some());
+    let s = d.settings_on_disk();
+    assert_eq!(s.choice, Choice::ReadEdit);
+    assert_eq!(s.why_not, None);
+    assert!(a.device_row(&device_id)["revoked_at"].is_null());
+    assert_eq!(d.step().state, CopyState::Ready);
+}
