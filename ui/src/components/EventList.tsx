@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { Change, LogEvent } from '../api';
+import { AiBadge } from '../features/ai';
 import { DATE_FIELDS, clock, dayHeading, fieldName, localDay, numberAsKey, showValue, visibleChanges, type Names } from '../format';
 import { linkProps } from '../router';
 import { usePeople } from '../features/team/people';
@@ -218,8 +219,10 @@ function EventItem({ e, names, people, showSubject, revert, rest }: {
       </span>
       <div className="who">
         <span className="name">{e.actor_name ?? 'System'}</span>
-        {e.agent || e.via === 'mcp' ? (
-          <span className="ai-badge" title={e.agent ?? 'Made through MCP'}>AI</span>
+        {e.agent ? (
+          <AiBadge agent={e.agent} />
+        ) : e.via === 'mcp' ? (
+          <span className="ai-badge" title="Made through MCP">AI</span>
         ) : null}
         <span className="via">via {VIA[e.via] ?? e.via}</span>
         {e.agent && <span className="muted small">{e.agent}</span>}

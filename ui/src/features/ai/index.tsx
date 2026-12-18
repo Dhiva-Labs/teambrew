@@ -1,11 +1,7 @@
-// The AI slice: the Connect Claude screen and API tokens.
+// The AI slice: the Connect Claude screen, personal API tokens, and the AI
+// badge that History and Activity show on changes an AI made.
 import './styles.css';
-import { NotBuilt } from '../slots';
 
-export function ConnectClaudePage() {
-  return <NotBuilt what="Connect Claude" page />;
-}
-
-export function ApiTokensPanel() {
-  return <NotBuilt what="API tokens" />;
-}
+export { ConnectClaudePage } from './ConnectClaude';
+export { ApiTokensPanel } from './Tokens';
+export { AiBadge } from './shared';

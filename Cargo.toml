@@ -28,12 +28,15 @@ thiserror = "=2.0.21"
 tokio = { version = "=1.54.2", features = ["rt-multi-thread", "macros", "net", "io-util", "signal", "sync", "time"] }
 uuid = { version = "=1.29.3", features = ["v7"] }
 # The calendar slice: feed token hashes, Google tokens, CSV, Google's API.
+# sha2 and getrandom are shared with the ai slice's API tokens.
 sha2 = "=0.11.3"
 getrandom = "=0.4.4"
 data-encoding = "=2.11.1"
 chacha20poly1305 = "=0.10.1"
 csv = "=1.4.0"
 ureq = { version = "=3.3.0", default-features = false, features = ["rustls"] }
+# The ai slice: MCP over stdio and Streamable HTTP.
+rmcp = { version = "=3.15.0", default-features = false, features = ["server", "transport-io", "transport-streamable-http-server"] }
 
 [profile.release]
 opt-level = 3
