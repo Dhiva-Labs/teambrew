@@ -65,8 +65,50 @@ fn collect_people(v: &Value, out: &mut BTreeSet<String>) {
 }
 
 /// Writes the bundle to `out`. `src` is a connection to the workspace (the
-/// read pool's is fine); the export reads one consistent snapshot.
+/// read pool's is fine); the export reads one consistent snapshot. `out` may
+/// replace an earlier file, never a database (this workspace's or any
+/// other), and is left alone when the export fails.
 pub fn export_projects(src: &Connection, req: &ExportRequest, out: &Path) -> Result<ExportReport> {
+    export_within(src, req, out, bundle::MAX_BUNDLE_BYTES)
+}
+
+/// Refuses an `out` that is not a plain file, or that holds a database.
+fn check_out(src: &Connection, out: &Path) -> Result<()> {
+    let refuse = || Error::Refused(format!("{} holds a database or folder; choose another file.", out.display()));
+    let Ok(meta) = fs::symlink_metadata(out) else {
+        return Ok(());
+    };
+    if !meta.is_file() {
+        return Err(refuse());
+    }
+    // This workspace's own files, under any name that reaches them.
+    if let (Some(db), Ok(target)) = (src.path(), fs::canonicalize(out))
+        && let Ok(db) = fs::canonicalize(db)
+    {
+        let name = db.as_os_str().to_owned();
+        let own = ["", "-wal", "-shm", "-journal"].iter().any(|suffix| {
+            let mut n = name.clone();
+            n.push(suffix);
+            target == Path::new(&n)
+        });
+        if own {
+            return Err(refuse());
+        }
+    }
+    // Any SQLite file (another data folder's crewline.db, a backup).
+    let mut head = [0u8; 16];
+    let n = std::io::Read::read(&mut File::open(out)?, &mut head)?;
+    if n == 16 && &head == b"SQLite format 3\0" {
+        return Err(refuse());
+    }
+    Ok(())
+}
+
+/// [`export_projects`], with a size limit other than
+/// [`bundle::MAX_BUNDLE_BYTES`] (for tests).
+#[doc(hidden)]
+pub fn export_within(src: &Connection, req: &ExportRequest, out: &Path, max_bytes: u64) -> Result<ExportReport> {
+    check_out(src, out)?;
     let tx = src.unchecked_transaction()?;
     let c: &Connection = &tx;
     let (mode, instance_id): (String, String) = c
@@ -374,13 +416,15 @@ pub fn export_projects(src: &Connection, req: &ExportRequest, out: &Path) -> Res
             tar.append_data(&mut h, BUNDLE_DB, &mut dbf)?;
             tar.into_inner()?.sync_all()?;
         }
-        fs::rename(&tmp, out)?;
-        crate::ops::fsync_dir(folder);
-        let bytes = fs::metadata(out)?.len();
-        if bytes > bundle::MAX_BUNDLE_BYTES {
-            let _ = fs::remove_file(out);
+        // Checked before the rename, so a file already at `out` stays as it
+        // was when the bundle is refused.
+        let bytes = fs::metadata(&tmp)?.len();
+        if bytes > max_bytes {
             return Err(Error::Refused("These projects are too large for one bundle; export fewer at a time.".into()));
         }
+        check_out(src, out)?;
+        fs::rename(&tmp, out)?;
+        crate::ops::fsync_dir(folder);
         Ok(ExportReport { path: out.to_path_buf(), manifest: manifest.clone(), bytes })
     })();
     let _ = fs::remove_dir_all(&scratch);

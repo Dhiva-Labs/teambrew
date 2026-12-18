@@ -21,7 +21,15 @@
 //!   reference is by id.
 //! - People never keep their ids. Each person in the bundle becomes a person
 //!   without sign-in here (a placeholder); a match by email with a member
-//!   waits until that member confirms it.
+//!   waits until that member confirms it. The source's server admin becomes
+//!   a placeholder too ("Server admin of <workspace>"), never this server's
+//!   admin.
+//! - A confirmed match carries over to later imports for what only names
+//!   the member (assignee, watchers, mentions, project lead). Anything a
+//!   later bundle says the member wrote (history in their name, a new
+//!   comment, new text in one of their comments) goes to a new placeholder
+//!   that waits for them to confirm again: a bundle's ids prove nothing,
+//!   and anyone can claim to be the same source.
 //! - Labels merge by name within their project; holidays merge by name and
 //!   date with the workspace's holidays; a dependency between the same two
 //!   tasks merges with the one already here.
@@ -32,8 +40,14 @@
 //!   import's batch, so the import is described like any other command.
 //! - A repeat import of the same projects skips events whose original id is
 //!   already here, and brings rows up to date field by field, keeping any
-//!   field someone changed here since the last import (reported as a
-//!   conflict). Importing again after an undo brings the rows back.
+//!   field someone changed here since an import last wrote that field
+//!   (reported as a conflict, on every later import that brings another
+//!   value). A task's project, parent and labels are taken together or not
+//!   at all, and never so that a task becomes its own subtask. Importing
+//!   again after an undo brings the rows back, and its history with them
+//!   (`import_restore`).
+//! - Undo goes newest first: an import is not undone while a later import
+//!   of the same projects is still here.
 //! - The import is an ordinary batch: the instance row, its id and epoch are
 //!   never touched (D17). A bundle exported from this workspace is refused.
 //! - The command's `Outcome.events` lists the copied events as well as its
@@ -65,8 +79,9 @@
 //!   command as [`service::import`], so the project is visible to them.
 //! - `features::team::revert`: imported events revert like native ones
 //!   through their `changes`; [`service::revert_imported_event`] refuses
-//!   events that were not imported or whose import was undone, then calls
-//!   it. When the event's batch is an import ([`service::import_batch_of`])
+//!   events that were not imported, whose import was undone, or whose
+//!   changes name a project, task or label outside the projects imported
+//!   from that source, then calls it. When the event's batch is an import ([`service::import_batch_of`])
 //!   and `batch` is true, call [`service::undo_import`] instead.
 //! - Credentials: the bundle never holds them, and the importer reads only
 //!   allow-listed tables and columns (people: name, colour, timezone, email,
@@ -120,6 +135,7 @@ pub fn is_open(_method: &Method, _path: &str) -> bool {
 }
 
 /// Tables this slice adds that are not content tables (never logged): the
-/// record of each import and the people mapping. The rows an import writes,
-/// and their events, are ordinary content.
-pub const NOT_CONTENT: &[&str] = &["import_batch", "import_person"];
+/// record of each import, the people mapping, and which import history
+/// brought back after an undo belongs to. The rows an import writes, and
+/// their events, are ordinary content.
+pub const NOT_CONTENT: &[&str] = &["import_batch", "import_person", "import_restore"];

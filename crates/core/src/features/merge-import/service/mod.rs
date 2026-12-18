@@ -26,7 +26,7 @@ use super::bundle::{Bundle, BundleEvent, PERSON_FIELDS, Row, ok_email, refuse};
 use crate::clock;
 use crate::error::{Error, Result, invalid};
 use crate::service::fields::{self, Col};
-use crate::service::{ACTIONS, Change, ENTITY_TYPES, W, project, require_workspace, sortkey};
+use crate::service::{ACTIONS, Change, ENTITY_TYPES, SERVER_ADMIN, W, project, require_workspace, sortkey};
 
 /// What the importer chose on the preview screen.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -140,6 +140,18 @@ struct Planned {
     /// New bundle dependencies between two tasks that already have one.
     deps_merged: HashSet<String>,
     holidays_merged: usize,
+    /// What happens to each of the bundle's events, in the bundle's order.
+    events: Vec<EventPlan>,
+}
+
+enum EventPlan {
+    /// History of a label or dependency merged into one here: not copied.
+    Merged,
+    /// Already here. When its copy came with an import that was undone, the
+    /// undone import and the project: this import brings that history back.
+    Here(Option<(String, String)>),
+    /// Copied.
+    Copy,
 }
 
 struct PlannedPerson {
@@ -149,15 +161,33 @@ struct PlannedPerson {
     email: Option<String>,
     given_email: Option<String>,
     known: Option<Known>,
-    /// A member here with the same email: (id, name).
+    /// A member here with the same email, or the member a confirmed match
+    /// names when it is asked again: (id, name).
     matched: Option<(String, String)>,
+    /// The match was confirmed, and this bundle brings comments or history
+    /// the person wrote that are not here yet. The bundle's ids prove
+    /// nothing, so they go to a new placeholder that waits for the member.
+    reconfirm: bool,
+    /// The member an earlier match of this person was confirmed as. What
+    /// they took on stays theirs whatever later matches say.
+    member: Option<String>,
+    /// From the bundle's row, for a new placeholder.
+    colour: Value,
+    timezone: Value,
+    deleted_at: Value,
+    source_email: Option<String>,
+    /// The source's server admin, who has no row in the bundle.
+    admin: bool,
 }
 
 impl PlannedPerson {
     fn needs_email(&self) -> bool {
-        self.known.is_none() && !self.deleted && self.email.is_none()
+        self.known.is_none() && !self.deleted && self.email.is_none() && !self.admin
     }
 }
+
+/// The colour of the person standing for the source's server admin.
+const ADMIN_COLOUR: &str = "#9AA0A6";
 
 struct Known {
     mapping_id: String,
@@ -188,6 +218,21 @@ fn imported_from(c: &Connection, entity_type: &str, id: &str, source: &str) -> R
     )
     .optional()?
     .is_some())
+}
+
+/// Is this project, or the project of this task or label, one an import
+/// from `source` wrote? (Labels merged into one here, and tasks added here,
+/// live in those projects too.)
+fn of_these_projects(c: &Connection, table: &str, id: &str, source: &str) -> Result<bool> {
+    let project: Option<String> = if table == "project" {
+        Some(id.to_string())
+    } else {
+        c.query_row(&format!("SELECT project_id FROM {table} WHERE id = ?1"), [id], |r| r.get(0)).optional()?
+    };
+    match project {
+        Some(p) => imported_from(c, "project", &p, source),
+        None => Ok(false),
+    }
 }
 
 /// A free key near `base`: WEB2, WEB3 ... within six characters.
@@ -272,65 +317,6 @@ fn plan(c: &Connection, b: &Bundle, choices: &ImportChoices) -> Result<Planned> 
         pp.key = key;
     }
 
-    // People.
-    for k in choices.emails.keys() {
-        if !b.people.iter().any(|p| &p.id == k) {
-            return Err(invalid("an email was given for someone who is not in the bundle"));
-        }
-    }
-    let mut people = Vec::new();
-    for p in &b.people {
-        let known = c
-            .query_row(
-                "SELECT id, status, placeholder_id, match_user_id FROM import_person
-                 WHERE source_instance_id = ?1 AND source_user_id = ?2",
-                [source, p.id.as_str()],
-                |r| {
-                    Ok(Known {
-                        mapping_id: r.get(0)?,
-                        status: r.get(1)?,
-                        placeholder_id: r.get(2)?,
-                        match_user_id: r.get(3)?,
-                    })
-                },
-            )
-            .optional()?;
-        let given_email = choices.emails.get(&p.id).map(|e| e.trim().to_string()).filter(|e| !e.is_empty());
-        if let Some(g) = &given_email
-            && !ok_email(g)
-        {
-            return Err(invalid(format!("{g} is not an email address")));
-        }
-        let email = given_email.clone().or_else(|| p.text("email").map(str::to_string));
-        let deleted = !p.fields.get("deleted_at").is_none_or(Value::is_null);
-        // Only someone who can answer is matched: a member who signs in, or
-        // the owner (on a desktop the owner has no sign-in; the launch secret
-        // stands for them). Placeholders from earlier imports never match.
-        let matched = match (&known, deleted, &email) {
-            (None, false, Some(e)) => c
-                .query_row(
-                    "SELECT id, name FROM user
-                     WHERE lower(email) = lower(?1) AND deleted_at IS NULL AND disabled = 0
-                       AND (can_sign_in = 1 OR role = 'owner')
-                       AND id NOT IN (SELECT placeholder_id FROM import_person WHERE placeholder_id IS NOT NULL)
-                     ORDER BY created_at LIMIT 1",
-                    [e],
-                    |r| Ok((r.get(0)?, r.get(1)?)),
-                )
-                .optional()?,
-            _ => None,
-        };
-        people.push(PlannedPerson {
-            source_user_id: p.id.clone(),
-            name: p.text("name").unwrap_or_default().to_string(),
-            deleted,
-            email,
-            given_email,
-            known,
-            matched,
-        });
-    }
-
     // Labels merge by name within their project: a new label takes the
     // place of a live one with the same name, here or earlier in the bundle.
     let mut labels = HashMap::new();
@@ -384,7 +370,202 @@ fn plan(c: &Connection, b: &Bundle, choices: &ImportChoices) -> Result<Planned> 
             holidays_merged += 1;
         }
     }
-    Ok(Planned { projects, people, labels, deps_merged, holidays_merged })
+
+    // History: merged, already here (perhaps from an import that was
+    // undone), or copied.
+    let mut events = Vec::with_capacity(b.events.len());
+    let mut live: HashMap<(String, String), bool> = HashMap::new();
+    for e in &b.events {
+        let merged = match e.entity_type.as_str() {
+            "label" => labels.contains_key(&e.entity_id),
+            "dependency" => deps_merged.contains(&e.entity_id),
+            _ => false,
+        };
+        if merged {
+            events.push(EventPlan::Merged);
+            continue;
+        }
+        let found: Option<(Option<String>, Option<String>)> = c
+            .query_row(
+                "SELECT import_batch_id, project_id FROM activity_event WHERE id = ?1
+                 UNION ALL SELECT import_batch_id, project_id FROM activity_event WHERE origin_event_id = ?1 LIMIT 1",
+                [&e.origin_id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+        events.push(match found {
+            None => EventPlan::Copy,
+            Some((Some(batch), Some(project))) => {
+                let key = (batch, project);
+                let is_live = match live.get(&key) {
+                    Some(v) => *v,
+                    None => {
+                        let v = import_live(c, &key.0, &key.1)?;
+                        live.insert(key.clone(), v);
+                        v
+                    }
+                };
+                EventPlan::Here((!is_live).then_some(key))
+            }
+            Some(_) => EventPlan::Here(None),
+        });
+    }
+
+    // People.
+    for k in choices.emails.keys() {
+        if !b.people.iter().any(|p| &p.id == k) {
+            return Err(invalid("an email was given for someone who is not in the bundle"));
+        }
+    }
+    let mut people = Vec::new();
+    for p in &b.people {
+        let known = known_person(c, source, &p.id)?;
+        let given_email = choices.emails.get(&p.id).map(|e| e.trim().to_string()).filter(|e| !e.is_empty());
+        if let Some(g) = &given_email
+            && !ok_email(g)
+        {
+            return Err(invalid(format!("{g} is not an email address")));
+        }
+        let email = given_email.clone().or_else(|| p.text("email").map(str::to_string));
+        let deleted = !p.fields.get("deleted_at").is_none_or(Value::is_null);
+        // Only someone who can answer is matched: a member who signs in, or
+        // the owner (on a desktop the owner has no sign-in; the launch secret
+        // stands for them). Placeholders from earlier imports never match.
+        let mut matched = match (&known, deleted, &email) {
+            (None, false, Some(e)) => c
+                .query_row(
+                    "SELECT id, name FROM user
+                     WHERE lower(email) = lower(?1) AND deleted_at IS NULL AND disabled = 0
+                       AND (can_sign_in = 1 OR role = 'owner')
+                       AND id NOT IN (SELECT placeholder_id FROM import_person WHERE placeholder_id IS NOT NULL)
+                     ORDER BY created_at LIMIT 1",
+                    [e],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .optional()?,
+            _ => None,
+        };
+        // A confirmed match covers what the member has seen. New words or
+        // history in their name wait for them again.
+        let mut reconfirm = false;
+        if let Some(Known { status, match_user_id: Some(m), .. }) = &known
+            && status == "confirmed"
+            && writes_as(c, b, &events, &p.id)?
+        {
+            reconfirm = true;
+            matched = c
+                .query_row(
+                    "SELECT id, name FROM user WHERE id = ?1 AND deleted_at IS NULL AND disabled = 0",
+                    [m],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .optional()?;
+        }
+        let member = confirmed_member(c, source, &p.id)?;
+        people.push(PlannedPerson {
+            source_user_id: p.id.clone(),
+            name: p.text("name").unwrap_or_default().to_string(),
+            deleted,
+            email,
+            given_email,
+            known,
+            matched,
+            reconfirm,
+            member,
+            colour: p.fields.get("colour").cloned().unwrap_or(Value::Null),
+            timezone: p.fields.get("timezone").cloned().unwrap_or(Value::Null),
+            deleted_at: p.fields.get("deleted_at").cloned().unwrap_or(Value::Null),
+            source_email: p.text("email").map(str::to_string),
+            admin: false,
+        });
+    }
+    // The source's server admin is nobody here: they become a person
+    // without sign-in like everyone else, never this workspace's admin.
+    let admin_writes = b
+        .events
+        .iter()
+        .zip(&events)
+        .any(|(e, plan)| matches!(plan, EventPlan::Copy) && e.actor_id.as_deref() == Some(SERVER_ADMIN));
+    if admin_writes {
+        let name: String = format!("Server admin of {}", b.source_workspace_name.trim()).chars().take(200).collect();
+        people.push(PlannedPerson {
+            source_user_id: SERVER_ADMIN.to_string(),
+            name,
+            deleted: false,
+            email: None,
+            given_email: None,
+            known: known_person(c, source, SERVER_ADMIN)?,
+            matched: None,
+            reconfirm: false,
+            member: None,
+            colour: Value::String(ADMIN_COLOUR.into()),
+            timezone: Value::Null,
+            deleted_at: Value::Null,
+            source_email: None,
+            admin: true,
+        });
+    }
+    Ok(Planned { projects, people, labels, deps_merged, holidays_merged, events })
+}
+
+/// The newest mapping for a person of `source`.
+fn known_person(c: &Connection, source: &str, source_user_id: &str) -> Result<Option<Known>> {
+    Ok(c.query_row(
+        "SELECT id, status, placeholder_id, match_user_id FROM import_person
+         WHERE source_instance_id = ?1 AND source_user_id = ?2
+         ORDER BY created_at DESC, rowid DESC LIMIT 1",
+        [source, source_user_id],
+        |r| {
+            Ok(Known { mapping_id: r.get(0)?, status: r.get(1)?, placeholder_id: r.get(2)?, match_user_id: r.get(3)? })
+        },
+    )
+    .optional()?)
+}
+
+/// The member the newest confirmed match for a person of `source` names.
+fn confirmed_member(c: &Connection, source: &str, source_user_id: &str) -> Result<Option<String>> {
+    Ok(c.query_row(
+        "SELECT match_user_id FROM import_person
+         WHERE source_instance_id = ?1 AND source_user_id = ?2 AND status = 'confirmed' AND match_user_id IS NOT NULL
+         ORDER BY created_at DESC, rowid DESC LIMIT 1",
+        [source, source_user_id],
+        |r| r.get(0),
+    )
+    .optional()?)
+}
+
+/// Does the bundle bring words or history in this person's name that are not
+/// here yet: an event to copy with them as its author, or a comment of theirs
+/// that is new here or whose text changed?
+fn writes_as(c: &Connection, b: &Bundle, events: &[EventPlan], person: &str) -> Result<bool> {
+    let authored = b
+        .events
+        .iter()
+        .zip(events)
+        .any(|(e, plan)| matches!(plan, EventPlan::Copy) && e.actor_id.as_deref() == Some(person));
+    if authored {
+        return Ok(true);
+    }
+    for cm in b.comments.iter().filter(|cm| cm.text("author_id") == Some(person)) {
+        let body: Option<String> =
+            c.query_row("SELECT body FROM comment WHERE id = ?1", [&cm.id], |r| r.get(0)).optional()?;
+        if body.as_deref() != cm.text("body") {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Is the import an imported event came with still here: not undone, or its
+/// history in `project_id` brought back by a later import that is not undone?
+pub(crate) fn import_live(c: &Connection, import_batch_id: &str, project_id: &str) -> Result<bool> {
+    Ok(c.query_row(
+        "SELECT EXISTS (SELECT 1 FROM import_batch WHERE id = ?1 AND undone_at IS NULL)
+             OR EXISTS (SELECT 1 FROM import_restore r JOIN import_batch b ON b.id = r.import_batch_id
+                        WHERE r.undone_batch_id = ?1 AND r.project_id = ?2 AND b.undone_at IS NULL)",
+        [import_batch_id, project_id],
+        |r| r.get(0),
+    )?)
 }
 
 /// A live holiday with this name on this date.
@@ -465,9 +646,20 @@ fn map_ids(v: &Value, map: &HashMap<String, String>) -> Value {
 struct Maps {
     persons: HashMap<String, String>,
     labels: HashMap<String, String>,
+    /// The placeholder a person is here now -> the member an earlier match
+    /// of theirs was confirmed as (when a later match was asked again, or
+    /// declined). A row here that names the member and an incoming one that
+    /// names the placeholder say the same.
+    members: HashMap<String, String>,
 }
 
 impl Maps {
+    /// Do two values of a person field name the same people, counting a
+    /// placeholder as the member an earlier match confirmed?
+    fn same_people(&self, a: &Value, b: &Value) -> bool {
+        a == b || (!self.members.is_empty() && map_ids(a, &self.members) == map_ids(b, &self.members))
+    }
+
     fn value(&self, entity_type: &str, field: &str, v: &Value) -> Value {
         if PERSON_FIELDS.contains(&(entity_type, field)) {
             map_ids(v, &self.persons)
@@ -506,14 +698,20 @@ pub fn import(w: &mut W<'_>, b: &Bundle, choices: &ImportChoices) -> Result<Impo
 
     // 1. People.
     let mut persons = HashMap::new();
-    for (p, row) in planned.people.iter().zip(&b.people) {
-        let here = place_person(w, b, p, row, &mut r)?;
+    let mut members = HashMap::new();
+    for p in &planned.people {
+        let here = place_person(w, b, p, &mut r)?;
+        if let Some(m) = &p.member
+            && m != &here
+        {
+            members.insert(here.clone(), m.clone());
+        }
         persons.insert(p.source_user_id.clone(), here);
     }
-    let maps = Maps { persons, labels: planned.labels.clone() };
+    let maps = Maps { persons, labels: planned.labels.clone(), members };
 
     // 2. History.
-    copy_history(w, b, &planned, &maps, &mut r)?;
+    let restores = copy_history(w, b, &planned, &maps, &mut r)?;
 
     // 3. Holidays: merged by name and date, else new here.
     for h in &b.holidays {
@@ -538,10 +736,10 @@ pub fn import(w: &mut W<'_>, b: &Bundle, choices: &ImportChoices) -> Result<Impo
             f.insert("sort_key".into(), Value::String(k.clone()));
             last_project = Some(k);
         }
-        upsert(w, "project", fields::PROJECT, p, f, &["key", "sort_key"], &mut r)?;
+        upsert(w, "project", fields::PROJECT, p, f, &["key", "sort_key"], &maps, &mut r)?;
     }
     for l in b.labels.iter().filter(|l| !planned.labels.contains_key(&l.id)) {
-        upsert(w, "label", fields::LABEL, l, maps.row("label", &l.fields), &[], &mut r)?;
+        upsert(w, "label", fields::LABEL, l, maps.row("label", &l.fields), &[], &maps, &mut r)?;
     }
     // Parents before subtasks. The bundle has no cycles (bundle::validate).
     let parent: HashMap<&str, &str> =
@@ -558,16 +756,16 @@ pub fn import(w: &mut W<'_>, b: &Bundle, choices: &ImportChoices) -> Result<Impo
     let mut tasks: Vec<(usize, &Row)> = b.tasks.iter().map(|t| (depth(t), t)).collect();
     tasks.sort_by_key(|(d, _)| *d);
     for (_, t) in tasks {
-        upsert(w, "task", fields::TASK, t, maps.row("task", &t.fields), &["number"], &mut r)?;
+        upsert(w, "task", fields::TASK, t, maps.row("task", &t.fields), &["number"], &maps, &mut r)?;
     }
     for d in b.dependencies.iter().filter(|d| !planned.deps_merged.contains(&d.id)) {
-        upsert(w, "dependency", fields::DEPENDENCY, d, maps.row("dependency", &d.fields), &[], &mut r)?;
+        upsert(w, "dependency", fields::DEPENDENCY, d, maps.row("dependency", &d.fields), &[], &maps, &mut r)?;
     }
     for cm in &b.comments {
-        upsert(w, "comment", fields::COMMENT, cm, maps.row("comment", &cm.fields), &[], &mut r)?;
+        upsert(w, "comment", fields::COMMENT, cm, maps.row("comment", &cm.fields), &[], &maps, &mut r)?;
     }
     for bl in &b.baselines {
-        upsert(w, "baseline", fields::BASELINE, bl, maps.row("baseline", &bl.fields), &[], &mut r)?;
+        upsert(w, "baseline", fields::BASELINE, bl, maps.row("baseline", &bl.fields), &[], &maps, &mut r)?;
     }
 
     // 5. Each project's task counter stays ahead of its tasks (bookkeeping,
@@ -603,13 +801,22 @@ pub fn import(w: &mut W<'_>, b: &Bundle, choices: &ImportChoices) -> Result<Impo
             serde_json::to_string(&r)?
         ],
     )?;
+    // History of an undone import that this one brought back is this one's.
+    for (undone, project) in &restores {
+        w.tx.execute(
+            "INSERT OR IGNORE INTO import_restore (undone_batch_id, project_id, import_batch_id) VALUES (?1, ?2, ?3)",
+            params![undone, project, w.batch_id],
+        )?;
+    }
     Ok(r)
 }
 
 /// The person `p` is here: the member they were confirmed as, their
 /// placeholder from an earlier import (restored if an undo removed it), or
-/// a new placeholder.
-fn place_person(w: &mut W<'_>, b: &Bundle, p: &PlannedPerson, row: &Row, r: &mut ImportReport) -> Result<String> {
+/// a new placeholder. A confirmed match asked again gets a new placeholder
+/// and a new mapping that waits for the member; the earlier one stays
+/// confirmed, so what the member already took on stays theirs.
+fn place_person(w: &mut W<'_>, b: &Bundle, p: &PlannedPerson, r: &mut ImportReport) -> Result<String> {
     let report = |status: &str, user_id: &str, mapping_id: &str, matched: Option<String>| ImportedPerson {
         source_user_id: p.source_user_id.clone(),
         name: p.name.clone(),
@@ -618,7 +825,9 @@ fn place_person(w: &mut W<'_>, b: &Bundle, p: &PlannedPerson, row: &Row, r: &mut
         mapping_id: mapping_id.to_string(),
         match_user_id: matched,
     };
-    if let Some(k) = &p.known {
+    if let Some(k) = &p.known
+        && !p.reconfirm
+    {
         if k.status == "confirmed"
             && let Some(m) = &k.match_user_id
         {
@@ -641,9 +850,9 @@ fn place_person(w: &mut W<'_>, b: &Bundle, p: &PlannedPerson, row: &Row, r: &mut
     let id = clock::new_id();
     let mut user = Map::new();
     user.insert("name".into(), Value::String(p.name.trim().to_string()));
-    user.insert("colour".into(), row.fields["colour"].clone());
-    for k in ["timezone", "deleted_at"] {
-        if let Some(v) = row.fields.get(k).filter(|v| !v.is_null()) {
+    user.insert("colour".into(), p.colour.clone());
+    for (k, v) in [("timezone", &p.timezone), ("deleted_at", &p.deleted_at)] {
+        if !v.is_null() {
             user.insert(k.into(), v.clone());
         }
     }
@@ -673,7 +882,7 @@ fn place_person(w: &mut W<'_>, b: &Bundle, p: &PlannedPerson, row: &Row, r: &mut
             b.source_instance_id,
             p.source_user_id,
             p.name,
-            row.text("email"),
+            p.source_email,
             p.given_email,
             id,
             matched,
@@ -687,33 +896,33 @@ fn place_person(w: &mut W<'_>, b: &Bundle, p: &PlannedPerson, row: &Row, r: &mut
 }
 
 /// Copies the bundle's events, skipping those already here and those of
-/// merged labels and dependencies.
-fn copy_history(w: &mut W<'_>, b: &Bundle, planned: &Planned, maps: &Maps, r: &mut ImportReport) -> Result<()> {
+/// merged labels and dependencies. Answers the undone imports (by project)
+/// whose history this import brings back.
+fn copy_history(
+    w: &mut W<'_>,
+    b: &Bundle,
+    planned: &Planned,
+    maps: &Maps,
+    r: &mut ImportReport,
+) -> Result<HashSet<(String, String)>> {
     let mut batches: HashMap<&str, String> = HashMap::new();
-    for e in &b.events {
-        let merged = match e.entity_type.as_str() {
-            "label" => planned.labels.contains_key(&e.entity_id),
-            "dependency" => planned.deps_merged.contains(&e.entity_id),
-            _ => false,
-        };
-        if merged {
-            r.events_merged += 1;
-            continue;
+    let mut restores = HashSet::new();
+    for (e, plan) in b.events.iter().zip(&planned.events) {
+        match plan {
+            EventPlan::Merged => {
+                r.events_merged += 1;
+                continue;
+            }
+            EventPlan::Here(restore) => {
+                r.events_already_here += 1;
+                restores.extend(restore.clone());
+                continue;
+            }
+            EventPlan::Copy => {}
         }
-        let here = w
-            .tx
-            .query_row(
-                "SELECT 1 FROM activity_event WHERE id = ?1 UNION ALL SELECT 1 FROM activity_event WHERE origin_event_id = ?1 LIMIT 1",
-                [&e.origin_id],
-                |_| Ok(()),
-            )
-            .optional()?
-            .is_some();
-        if here {
-            r.events_already_here += 1;
-            continue;
-        }
-        let actor = e.actor_id.as_ref().map(|a| maps.persons.get(a).cloned().unwrap_or_else(|| a.clone()));
+        // Every author is in the bundle's people or is its server admin
+        // (bundle::validate), and each has a person here now.
+        let actor = e.actor_id.as_ref().and_then(|a| maps.persons.get(a).cloned());
         let changes: Vec<Change> = e
             .changes
             .iter()
@@ -728,7 +937,7 @@ fn copy_history(w: &mut W<'_>, b: &Bundle, planned: &Planned, maps: &Maps, r: &m
         insert_copied(w, e, actor.as_deref(), &changes, batch.as_deref())?;
         r.events_imported += 1;
     }
-    Ok(())
+    Ok(restores)
 }
 
 /// Appends one copied event. The rules `W::event` asserts are checked here
@@ -839,34 +1048,60 @@ fn insert_row_with(
     Ok(())
 }
 
-/// The fields changed here, on this row, after `after_seq`, by anything but
-/// an import, an undo of one, or a member confirming an import's match
-/// (which only swaps the placeholder for them).
-fn changed_here(c: &Connection, entity_type: &str, id: &str, after_seq: i64) -> Result<HashSet<String>> {
+/// The changes made here to this row after `after_seq`, by anything but an
+/// import, an undo of one, or a member confirming an import's match (which
+/// only swaps the placeholder for them): (seq, fields).
+fn local_changes(c: &Connection, entity_type: &str, id: &str, after_seq: i64) -> Result<Vec<(i64, Vec<String>)>> {
     let mut stmt = c.prepare(
-        "SELECT changes FROM activity_event
+        "SELECT seq, changes FROM activity_event
          WHERE entity_type = ?1 AND entity_id = ?2 AND seq > ?3 AND import_batch_id IS NULL
            AND (batch_id IS NULL OR (batch_id NOT IN (SELECT id FROM import_batch)
                 AND batch_id NOT IN (SELECT undo_batch_id FROM import_batch WHERE undo_batch_id IS NOT NULL)
-                AND batch_id NOT IN (SELECT decided_batch_id FROM import_person WHERE decided_batch_id IS NOT NULL)))",
+                AND batch_id NOT IN (SELECT decided_batch_id FROM import_person WHERE decided_batch_id IS NOT NULL)))
+         ORDER BY seq",
     )?;
-    let mut out = HashSet::new();
-    for changes in stmt.query_map(params![entity_type, id, after_seq], |r| r.get::<_, String>(0))? {
-        let changes: Vec<Change> = serde_json::from_str(&changes?).unwrap_or_default();
-        out.extend(changes.into_iter().map(|c| c.field));
+    let mut out = Vec::new();
+    for row in stmt.query_map(params![entity_type, id, after_seq], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))? {
+        let (seq, changes) = row?;
+        let changes: Vec<Change> = serde_json::from_str(&changes).unwrap_or_default();
+        out.push((seq, changes.into_iter().map(|c| c.field).collect()));
     }
     Ok(out)
 }
 
-/// The seq of the last `imported` event an import wrote for this row.
-fn last_imported(c: &Connection, entity_type: &str, id: &str) -> Result<i64> {
-    Ok(c.query_row(
-        "SELECT coalesce(max(seq), 0) FROM activity_event
+/// The fields changed here, on this row, after `after_seq` (see
+/// [`local_changes`]).
+fn changed_here(c: &Connection, entity_type: &str, id: &str, after_seq: i64) -> Result<HashSet<String>> {
+    Ok(local_changes(c, entity_type, id, after_seq)?.into_iter().flat_map(|(_, f)| f).collect())
+}
+
+/// The fields of this row someone changed here since an import last wrote
+/// that field (since the start, for a field no import wrote). Field by
+/// field: a later import that writes other fields of the row does not make
+/// an edit here count as seen.
+fn changed_since_import(c: &Connection, entity_type: &str, id: &str) -> Result<HashSet<String>> {
+    let mut written: HashMap<String, i64> = HashMap::new();
+    let mut stmt = c.prepare(
+        "SELECT seq, changes FROM activity_event
          WHERE entity_type = ?1 AND entity_id = ?2 AND origin_event_id IS NULL AND action = 'imported'
            AND batch_id IN (SELECT id FROM import_batch)",
-        [entity_type, id],
-        |r| r.get(0),
-    )?)
+    )?;
+    for row in stmt.query_map([entity_type, id], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))? {
+        let (seq, changes) = row?;
+        for ch in serde_json::from_str::<Vec<Change>>(&changes).unwrap_or_default() {
+            let at = written.entry(ch.field).or_default();
+            *at = (*at).max(seq);
+        }
+    }
+    let mut out = HashSet::new();
+    for (seq, fields) in local_changes(c, entity_type, id, 0)? {
+        for f in fields {
+            if seq > written.get(&f).copied().unwrap_or(0) {
+                out.insert(f);
+            }
+        }
+    }
+    Ok(out)
 }
 
 fn next_number(w: &W<'_>, project_id: &str) -> Result<i64> {
@@ -886,9 +1121,83 @@ fn next_number(w: &W<'_>, project_id: &str) -> Result<i64> {
     }
 }
 
+/// Why `parent` cannot be the parent of task `id` in `project_id` here, if
+/// it cannot: it must be a task here, in the same project, and not `id`
+/// itself or one of its subtasks.
+fn bad_parent(c: &Connection, id: &str, parent: &str, project_id: &Value) -> Result<Option<&'static str>> {
+    let found: Option<String> =
+        c.query_row("SELECT project_id FROM task WHERE id = ?1", [parent], |r| r.get(0)).optional()?;
+    match found {
+        None => return Ok(Some("its parent is not here")),
+        Some(p) if project_id.as_str() != Some(p.as_str()) => return Ok(Some("its parent is in another project here")),
+        Some(_) => {}
+    }
+    let mut cur = Some(parent.to_string());
+    let mut steps = 0;
+    while let Some(p) = cur {
+        if p == id {
+            return Ok(Some("it would become a subtask of its own subtask"));
+        }
+        steps += 1;
+        if steps > 10_000 {
+            return Ok(Some("its subtasks are nested too deeply"));
+        }
+        cur = c.query_row("SELECT parent_id FROM task WHERE id = ?1", [&p], |r| r.get(0)).optional()?.flatten();
+    }
+    Ok(None)
+}
+
+fn conflict(r: &mut ImportReport, table: &str, id: &str, field: &str, here: &Value, incoming: &Value, reason: Option<&str>) {
+    let mut c = json!({"entity_type": table, "entity_id": id, "field": field, "here": here, "incoming": incoming});
+    if let Some(reason) = reason {
+        c["reason"] = Value::String(reason.into());
+    }
+    r.conflicts.push(c);
+}
+
+/// A task's project, parent and labels go together, and the tree has no
+/// cycles. When the field-by-field merge would break that (an edit here
+/// kept one of them, or the incoming parent does not fit here), the task
+/// keeps all three as they are here, and the import says why.
+fn settle_task(
+    c: &Connection,
+    id: &str,
+    here: &Map<String, Value>,
+    incoming: &Map<String, Value>,
+    merged: &mut Map<String, Value>,
+    r: &mut ImportReport,
+) -> Result<()> {
+    const PLACE: [&str; 3] = ["project_id", "parent_id", "labels"];
+    let null = Value::Null;
+    let took = |m: &Map<String, Value>, f: &str| m[f] != here[f];
+    let kept = |m: &Map<String, Value>, f: &str| m[f] == here[f] && incoming.get(f).unwrap_or(&null) != &here[f];
+    let reason = if took(merged, "project_id") && (kept(merged, "parent_id") || kept(merged, "labels")) {
+        Some("its parent or labels were changed here, so it stays in its project here")
+    } else if kept(merged, "project_id") && (took(merged, "parent_id") || took(merged, "labels")) {
+        Some("it was moved here, so its parent and labels stay as they are here")
+    } else if let Some(parent) = merged["parent_id"].as_str()
+        && (took(merged, "parent_id") || took(merged, "project_id"))
+    {
+        bad_parent(c, id, parent, &merged["project_id"])?
+    } else {
+        None
+    };
+    if let Some(reason) = reason {
+        for f in PLACE {
+            if merged[f] != here[f] {
+                conflict(r, "task", id, f, &here[f], &merged[f], Some(reason));
+                merged.insert(f.to_string(), here[f].clone());
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Writes one bundle row: new rows are inserted; a row already here (a
 /// repeat import) takes each incoming field that nobody changed here since
-/// the last import, and keeps the others, reporting them as conflicts.
+/// an import last wrote it, and keeps the others, reporting them as
+/// conflicts.
+#[allow(clippy::too_many_arguments)]
 fn upsert(
     w: &mut W<'_>,
     table: &'static str,
@@ -896,11 +1205,19 @@ fn upsert(
     src: &Row,
     mut incoming: Map<String, Value>,
     keep_here: &[&str],
+    maps: &Maps,
     r: &mut ImportReport,
 ) -> Result<()> {
     let Some(here) = fields::read(w.tx, table, cols, &src.id)? else {
         if table == "task" {
             let pid = incoming["project_id"].as_str().unwrap_or_default().to_string();
+            if let Some(parent) = incoming.get("parent_id").and_then(Value::as_str).map(str::to_string)
+                && let Some(reason) = bad_parent(w.tx, &src.id, &parent, &incoming["project_id"])?
+            {
+                // Its parent was moved elsewhere here: it starts at the top.
+                conflict(r, table, &src.id, "parent_id", &Value::Null, &Value::String(parent), Some(reason));
+                incoming.insert("parent_id".into(), Value::Null);
+            }
             let n = incoming["number"].as_i64().unwrap_or(0);
             let used =
                 w.tx.query_row("SELECT 1 FROM task WHERE project_id = ?1 AND number = ?2", params![pid, n], |_| Ok(()))
@@ -914,28 +1231,21 @@ fn upsert(
         *r.created.entry(table.into()).or_default() += 1;
         return Ok(());
     };
-    let since = last_imported(w.tx, table, &src.id)?;
-    let changed = changed_here(w.tx, table, &src.id, since)?;
+    let changed = changed_since_import(w.tx, table, &src.id)?;
     let mut merged = here.clone();
-    for col in cols {
-        if keep_here.contains(&col.name) {
-            continue;
-        }
-        let inc = incoming.get(col.name).cloned().unwrap_or(Value::Null);
-        if inc == here[col.name] {
-            continue;
-        }
-        if changed.contains(col.name) {
-            r.conflicts.push(json!({
-                "entity_type": table,
-                "entity_id": src.id,
-                "field": col.name,
-                "here": here[col.name],
-                "incoming": inc,
-            }));
-        } else {
-            merged.insert(col.name.to_string(), inc);
-        }
+    // A comment's author is settled last: see below.
+    let author_last = table == "comment";
+    for col in cols.iter().filter(|c| !(author_last && c.name == "author_id")) {
+        merge_field(table, &src.id, col.name, &here, &incoming, &mut merged, keep_here, &changed, maps, false, r);
+    }
+    if author_last {
+        // New words in a comment are not the member's until they confirm:
+        // when its text changes, its author is taken as it comes.
+        let strict = merged["body"] != here["body"];
+        merge_field(table, &src.id, "author_id", &here, &incoming, &mut merged, keep_here, &changed, maps, strict, r);
+    }
+    if table == "task" {
+        settle_task(w.tx, &src.id, &here, &incoming, &mut merged, r)?;
     }
     // A task that changed project takes the next key there.
     if table == "task" && merged["project_id"] != here["project_id"] {
@@ -951,6 +1261,39 @@ fn upsert(
     w.event(table, &src.id, project_id.as_deref(), "imported", &changes)?;
     *r.updated.entry(table.into()).or_default() += 1;
     Ok(())
+}
+
+/// One field of a repeat import: the incoming value, unless it says the
+/// same (a placeholder stands for the member an earlier match confirmed,
+/// unless `strict`),
+/// or the field was changed here (kept, and reported).
+#[allow(clippy::too_many_arguments)]
+fn merge_field(
+    table: &str,
+    id: &str,
+    field: &str,
+    here: &Map<String, Value>,
+    incoming: &Map<String, Value>,
+    merged: &mut Map<String, Value>,
+    keep_here: &[&str],
+    changed: &HashSet<String>,
+    maps: &Maps,
+    strict: bool,
+    r: &mut ImportReport,
+) {
+    if keep_here.contains(&field) {
+        return;
+    }
+    let inc = incoming.get(field).cloned().unwrap_or(Value::Null);
+    if inc == here[field] || (!strict && PERSON_FIELDS.contains(&(table, field)) && maps.same_people(&inc, &here[field]))
+    {
+        return;
+    }
+    if changed.contains(field) {
+        conflict(r, table, id, field, &here[field], &inc, None);
+    } else {
+        merged.insert(field.to_string(), inc);
+    }
 }
 
 /// What undoing an import did, or why it waits.
@@ -1008,9 +1351,40 @@ pub fn undo_import(w: &mut W<'_>, import_batch_id: &str, confirm: bool) -> Resul
         }
         out
     };
+    let written_ids: HashSet<&str> = written.iter().map(|(_, id, _)| id.as_str()).collect();
+    // Undo goes newest first: a later import that is still here built on
+    // these rows (or added rows to these projects), so it is undone first.
+    let ids = Value::Array(written_ids.iter().map(|s| Value::String(s.to_string())).collect()).to_string();
+    let later: Option<(String, String)> = w
+        .tx
+        .query_row(
+            "SELECT b.source_workspace_name, b.imported_at FROM import_batch b
+             WHERE b.undone_at IS NULL AND b.id <> ?1
+               AND EXISTS (SELECT 1 FROM activity_event e
+                           WHERE e.batch_id = b.id AND e.seq > ?2 AND e.origin_event_id IS NULL AND e.action = 'imported'
+                             AND (e.entity_id IN (SELECT value FROM json_each(?3))
+                                  OR e.project_id IN (SELECT project_id FROM activity_event
+                                                      WHERE batch_id = ?1 AND project_id IS NOT NULL)))
+             ORDER BY b.imported_at DESC LIMIT 1",
+            params![import_batch_id, last, ids],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?;
+    if let Some((source, at)) = later {
+        return Err(Error::Refused(format!(
+            "A later import from {source} ({at}) changed the same projects. Undo that import first."
+        )));
+    }
+    // A member who confirmed a match since stands where their placeholder was.
+    let confirmed: HashMap<String, String> = {
+        let mut stmt = w.tx.prepare(
+            "SELECT placeholder_id, match_user_id FROM import_person
+             WHERE status = 'confirmed' AND placeholder_id IS NOT NULL AND match_user_id IS NOT NULL",
+        )?;
+        stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?
+    };
     let mut out = UndoOutcome::default();
     let mut plans: Vec<(String, String, Map<String, Value>, Undo)> = Vec::new();
-    let written_ids: HashSet<&str> = written.iter().map(|(_, id, _)| id.as_str()).collect();
     for (t, id, changes) in &written {
         let cols = columns(t);
         let now = fields::read(w.tx, t, cols, id)?.ok_or(Error::NotFound("row"))?;
@@ -1036,8 +1410,14 @@ pub fn undo_import(w: &mut W<'_>, import_batch_id: &str, confirm: bool) -> Resul
         } else {
             let mut back = Vec::new();
             for c in changes {
-                if now.get(&c.field) == Some(&c.new) {
-                    back.push(Change { field: c.field.clone(), old: c.new.clone(), new: c.old.clone() });
+                let current = now.get(&c.field).cloned().unwrap_or(Value::Null);
+                let person = PERSON_FIELDS.contains(&(t.as_str(), c.field.as_str()));
+                let through = |v: &Value| if person { map_ids(v, &confirmed) } else { v.clone() };
+                if current == c.new || (person && current == through(&c.new)) {
+                    let to = through(&c.old);
+                    if to != current {
+                        back.push(Change { field: c.field.clone(), old: current, new: to });
+                    }
                 } else {
                     out.conflicts.push(json!({
                         "entity_type": t, "entity_id": id, "field": c.field,
@@ -1311,29 +1691,71 @@ pub fn import_batch_of(c: &Connection, batch_id: &str) -> Result<Option<String>>
         .optional()?)
 }
 
+/// Fields of imported history that name other rows, and the table each
+/// names. The bundle checks only their shape: a genuine move between
+/// projects names a project that did not travel.
+const REFERENCES: &[(&str, &str, &str)] = &[
+    ("task", "project_id", "project"),
+    ("task", "parent_id", "task"),
+    ("task", "labels", "label"),
+    ("label", "project_id", "project"),
+    ("dependency", "project_id", "project"),
+    ("dependency", "predecessor_id", "task"),
+    ("dependency", "successor_id", "task"),
+    ("comment", "project_id", "project"),
+    ("comment", "task_id", "task"),
+    ("baseline", "project_id", "project"),
+];
+
 /// Reverts one imported event like a native one, through the team slice's
 /// revert (with its later-change warning). Refused for an event that was
-/// not imported, or whose import was undone.
+/// not imported, whose import was undone (and not brought back), or whose
+/// changes name rows that did not come here from the same source: reverting
+/// it could move an imported task into one of this workspace's own
+/// projects, or point it at something that is not here.
 pub fn revert_imported_event(
     w: &mut W<'_>,
     event_id: &str,
     confirm: bool,
 ) -> Result<crate::features::team::RevertOutcome> {
-    let found: Option<(Option<String>, Option<String>)> =
-        w.tx.query_row("SELECT origin_event_id, import_batch_id FROM activity_event WHERE id = ?1", [event_id], |r| {
-            Ok((r.get(0)?, r.get(1)?))
-        })
+    type Found = (Option<String>, Option<String>, Option<String>, String, String);
+    let found: Option<Found> = w
+        .tx
+        .query_row(
+            "SELECT origin_event_id, import_batch_id, project_id, entity_type, changes FROM activity_event WHERE id = ?1",
+            [event_id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+        )
         .optional()?;
-    let (origin, batch) = found.ok_or(Error::NotFound("event"))?;
+    let (origin, batch, project, entity_type, changes) = found.ok_or(Error::NotFound("event"))?;
     let (Some(_), Some(batch)) = (origin, batch) else {
         return Err(invalid("That event was not imported."));
     };
-    let undone: Option<String> =
-        w.tx.query_row("SELECT undone_at FROM import_batch WHERE id = ?1", [&batch], |r| r.get(0))
-            .optional()?
-            .flatten();
-    if undone.is_some() {
+    if !import_live(w.tx, &batch, project.as_deref().unwrap_or_default())? {
         return Err(Error::Refused("That import was undone.".into()));
+    }
+    let source: String =
+        w.tx.query_row("SELECT source_instance_id FROM import_batch WHERE id = ?1", [&batch], |r| r.get(0))?;
+    let changes: Vec<Change> = serde_json::from_str(&changes)?;
+    for ch in &changes {
+        let Some((_, _, table)) = REFERENCES.iter().find(|(t, f, _)| *t == entity_type && *f == ch.field) else {
+            continue;
+        };
+        let mut ids = Vec::new();
+        for v in [&ch.old, &ch.new] {
+            match v {
+                Value::String(s) => ids.push(s.clone()),
+                Value::Array(a) => ids.extend(a.iter().filter_map(Value::as_str).map(str::to_string)),
+                _ => {}
+            }
+        }
+        for id in ids {
+            if !of_these_projects(w.tx, table, &id, &source)? {
+                return Err(Error::Refused(format!(
+                    "That imported change names a {table} that did not come with these projects, so it cannot be reverted."
+                )));
+            }
+        }
     }
     crate::features::team::revert(w, event_id, false, confirm)
 }

@@ -55,6 +55,13 @@ pub const MAX_PROJECTS: usize = 100;
 pub const MAX_ROWS: usize = 500_000;
 pub const MAX_EVENTS: usize = 1_000_000;
 const MAX_CHANGES_BYTES: usize = 1 << 20;
+/// The longest JSON field of a row (a baseline of 100,000 tasks is about
+/// 14 MB).
+const MAX_JSON_FIELD_BYTES: usize = 32 << 20;
+/// What the history and the JSON fields may take in memory once parsed,
+/// estimated at serde_json's 32 bytes a value. Tiny values amplify: a 1 GiB
+/// file of `[0,0,...]` would take 16 GiB.
+pub const MAX_JSON_MEMORY: u64 = 2 << 30;
 
 /// The entity types whose history travels with a project. Every other
 /// event (memberships, people, holidays, the workspace, and all credential
@@ -186,6 +193,13 @@ pub(crate) fn refuse(msg: impl std::fmt::Display) -> Error {
 /// caller owns (the data folder, or a temporary one); the scratch copy made
 /// inside it is always removed.
 pub fn open(path: &Path, scratch_parent: &Path) -> Result<Bundle> {
+    open_within(path, scratch_parent, MAX_JSON_MEMORY)
+}
+
+/// [`open`], with a memory budget for the bundle's JSON other than
+/// [`MAX_JSON_MEMORY`] (for tests).
+#[doc(hidden)]
+pub fn open_within(path: &Path, scratch_parent: &Path, json_memory: u64) -> Result<Bundle> {
     let len = fs::metadata(path)?.len();
     if len > MAX_BUNDLE_BYTES {
         return Err(refuse(format!("it is larger than {} MB", MAX_BUNDLE_BYTES >> 20)));
@@ -211,7 +225,7 @@ pub fn open(path: &Path, scratch_parent: &Path) -> Result<Bundle> {
             migrate::check_schema(&c)?;
         }
         let c = db::connect_untrusted(&dbfile)?;
-        let b = read(&c, manifest)?;
+        let b = read(&c, manifest, &mut Budget(json_memory))?;
         b.validate()?;
         Ok(b)
     })();
@@ -242,7 +256,10 @@ fn extract(archive: &Path, dest: &Path) -> Result<Manifest> {
             MANIFEST if manifest.is_none() => {
                 let mut s = String::new();
                 entry.by_ref().take(MAX_MANIFEST_BYTES).read_to_string(&mut s)?;
-                let m: Manifest = serde_json::from_str(&s).map_err(|e| refuse(format!("bad manifest: {e}")))?;
+                // serde's message can quote the file: say only where.
+                let m: Manifest = serde_json::from_str(&s).map_err(|e| {
+                    refuse(format!("bad manifest at line {}, column {}", e.line(), e.column()))
+                })?;
                 if m.kind != KIND {
                     return Err(refuse("it is not a Crewline project bundle"));
                 }
@@ -261,7 +278,7 @@ fn extract(archive: &Path, dest: &Path) -> Result<Manifest> {
                 f.sync_all()?;
                 got_db = true;
             }
-            other => return Err(refuse(format!("unexpected entry in the archive: {other}"))),
+            other => return Err(refuse(format!("unexpected entry in the archive: {}", shown(other)))),
         }
     }
     match (manifest, got_db) {
@@ -279,23 +296,69 @@ pub(crate) fn select_rows(
     filter: &str,
     params: impl rusqlite::Params,
 ) -> Result<Vec<Row>> {
+    select_rows_within(c, table, cols, filter, params, None)
+}
+
+/// What is left of a bundle's memory budget for JSON.
+pub(crate) struct Budget(u64);
+
+impl Budget {
+    fn charge(&mut self, n: u64) -> Result<()> {
+        self.0 = self.0.checked_sub(n).ok_or_else(|| refuse("it would take too much memory to read"))?;
+        Ok(())
+    }
+}
+
+/// The memory a parsed JSON value takes, roughly.
+fn json_cost(v: &Value) -> u64 {
+    32 + match v {
+        Value::String(s) => s.len() as u64,
+        Value::Array(a) => a.iter().map(json_cost).sum(),
+        Value::Object(m) => m.iter().map(|(k, v)| 32 + k.len() as u64 + json_cost(v)).sum(),
+        _ => 0,
+    }
+}
+
+/// [`select_rows`], charging each JSON field to `budget`.
+fn select_rows_within(
+    c: &Connection,
+    table: &str,
+    cols: &[Col],
+    filter: &str,
+    params: impl rusqlite::Params,
+    mut budget: Option<&mut Budget>,
+) -> Result<Vec<Row>> {
     let names: Vec<&str> = cols.iter().map(|c| c.name).collect();
     let extra = if table == "project" { "next_task_number" } else { "NULL" };
     let sql = format!("SELECT id, created_at, {extra}, {} FROM {table} {filter}", names.join(", "));
     let mut stmt = c.prepare(&sql)?;
-    let rows = stmt.query_map(params, |r| {
+    let mut q = stmt.query(params)?;
+    let mut out = Vec::new();
+    while let Some(r) = q.next()? {
         let mut m = Map::new();
         for (i, col) in cols.iter().enumerate() {
-            m.insert(col.name.to_string(), fields::to_json(col.kind, r.get_ref(i + 3)?));
+            let raw = r.get_ref(i + 3)?;
+            if let Some(b) = budget.as_deref_mut()
+                && col.kind == fields::Kind::Json
+            {
+                if raw.as_bytes().map_or(0, <[u8]>::len) > MAX_JSON_FIELD_BYTES {
+                    return Err(refuse(format!("a {table} has a field that is too large")));
+                }
+                let v = fields::to_json(col.kind, raw);
+                b.charge(json_cost(&v))?;
+                m.insert(col.name.to_string(), v);
+            } else {
+                m.insert(col.name.to_string(), fields::to_json(col.kind, raw));
+            }
         }
-        Ok(Row { id: r.get(0)?, created_at: r.get(1)?, next_task_number: r.get(2)?, fields: m })
-    })?;
-    Ok(rows.collect::<rusqlite::Result<_>>()?)
+        out.push(Row { id: r.get(0)?, created_at: r.get(1)?, next_task_number: r.get(2)?, fields: m });
+    }
+    Ok(out)
 }
 
 /// The allow-list: these tables and columns are the only ones ever read
 /// from a bundle.
-fn read(c: &Connection, manifest: Manifest) -> Result<Bundle> {
+fn read(c: &Connection, manifest: Manifest, budget: &mut Budget) -> Result<Bundle> {
     let (mode, instance_id): (String, String) = c
         .query_row("SELECT mode, instance_id FROM instance", [], |r| Ok((r.get(0)?, r.get(1)?)))
         .map_err(|_| refuse("it needs exactly one instance record"))?;
@@ -316,14 +379,15 @@ fn read(c: &Connection, manifest: Manifest) -> Result<Bundle> {
     }
     let order = "ORDER BY created_at, id";
     // People: public fields only. role, can_sign_in and disabled are never read.
-    let people = select_rows(c, "user", fields::USER, order, [])?;
-    let projects = select_rows(c, "project", fields::PROJECT, order, [])?;
-    let labels = select_rows(c, "label", fields::LABEL, order, [])?;
-    let tasks = select_rows(c, "task", fields::TASK, order, [])?;
-    let dependencies = select_rows(c, "dependency", fields::DEPENDENCY, order, [])?;
-    let comments = select_rows(c, "comment", fields::COMMENT, order, [])?;
-    let baselines = select_rows(c, "baseline", fields::BASELINE, order, [])?;
-    let holidays = select_rows(c, "holiday", fields::HOLIDAY, order, [])?;
+    let mut rows_of = |t: &str, cols: &[Col]| select_rows_within(c, t, cols, order, [], Some(&mut *budget));
+    let people = rows_of("user", fields::USER)?;
+    let projects = rows_of("project", fields::PROJECT)?;
+    let labels = rows_of("label", fields::LABEL)?;
+    let tasks = rows_of("task", fields::TASK)?;
+    let dependencies = rows_of("dependency", fields::DEPENDENCY)?;
+    let comments = rows_of("comment", fields::COMMENT)?;
+    let baselines = rows_of("baseline", fields::BASELINE)?;
+    let holidays = rows_of("holiday", fields::HOLIDAY)?;
 
     let total: i64 = c.query_row("SELECT count(*) FROM activity_event", [], |r| r.get(0))?;
     if total as usize > MAX_EVENTS {
@@ -348,6 +412,7 @@ fn read(c: &Connection, manifest: Manifest) -> Result<Bundle> {
         }
         let changes: Vec<Change> =
             serde_json::from_str(&changes).map_err(|_| refuse("an event's changes are not [{field, old, new}]"))?;
+        budget.charge(changes.iter().map(|ch| 32 + ch.field.len() as u64 + json_cost(&ch.old) + json_cost(&ch.new)).sum())?;
         let project_id: Option<String> = r.get(2)?;
         events.push(BundleEvent {
             origin_id: r.get(0)?,
@@ -383,6 +448,39 @@ fn read(c: &Connection, manifest: Manifest) -> Result<Bundle> {
 
 pub(crate) fn ok_id(s: &str) -> bool {
     (1..=64).contains(&s.len()) && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+}
+
+/// A name from the file, fit to repeat in a message: short and plain, or
+/// not repeated at all.
+fn shown(s: &str) -> &str {
+    if (1..=80).contains(&s.len()) && s.chars().all(|c| c.is_ascii_alphanumeric() || " -_./".contains(c)) {
+        s
+    } else {
+        "(a name that cannot be shown)"
+    }
+}
+
+/// The value of an event's change, for the fields that name other rows or
+/// keys: the shape the service writes. Which rows they name is checked when
+/// an imported event is reverted (`service::revert_imported_event`): a
+/// genuine move names a project that did not travel.
+fn ok_change_value(table: &str, field: &str, v: &Value) -> bool {
+    let id = |v: &Value| match v {
+        Value::Null => true,
+        Value::String(s) => ok_id(s),
+        _ => false,
+    };
+    match (table, field) {
+        (_, "project_id" | "parent_id" | "task_id" | "predecessor_id" | "successor_id") => id(v),
+        ("task", "labels") => match v {
+            Value::Null => true,
+            Value::Array(a) => a.len() <= 200 && a.iter().all(|x| x.as_str().is_some_and(ok_id)),
+            _ => false,
+        },
+        ("task", "number") => v.is_null() || v.as_i64().is_some_and(|n| n >= 1),
+        ("task", "status") => v.is_null() || v.as_str().is_some_and(|s| ok_name(s, 40)),
+        _ => true,
+    }
 }
 
 fn ok_text(s: &str, max: usize, required: bool) -> bool {
@@ -459,7 +557,13 @@ impl Bundle {
         // Copies are never a source (plan, section 10): only a desktop or a
         // server (a desktop host's file is server mode) exports projects.
         if !matches!(self.manifest.source.mode.as_str(), "desktop" | "server") {
-            return Err(refuse(format!("projects cannot come from a {} file", self.manifest.source.mode)));
+            return Err(refuse(format!("projects cannot come from a {} file", shown(&self.manifest.source.mode))));
+        }
+        let version_ok = |s: &str| {
+            (1..=40).contains(&s.len()) && s.chars().all(|c| c.is_ascii_alphanumeric() || ".+-".contains(c))
+        };
+        if !ok_time(&self.manifest.created_at) || !version_ok(&self.manifest.crewline_version) {
+            return Err(refuse("its manifest has a malformed time or version"));
         }
         if !ok_name(&self.source_workspace_name, 200)
             || self.manifest.exported_by.as_deref().is_some_and(|n| !ok_name(n, 200))
@@ -704,10 +808,9 @@ impl Bundle {
                     Some(a) => a == crate::service::SERVER_ADMIN || people.contains(a),
                 };
             if !ok {
-                return Err(refuse(format!(
-                    "event {} is malformed or names something outside the bundle",
-                    e.origin_id
-                )));
+                // The id is repeated only when it is a well-formed one.
+                let which = if ok_id(&e.origin_id) { format!("event {}", e.origin_id) } else { "an event".into() };
+                return Err(refuse(format!("{which} is malformed or names something outside the bundle")));
             }
             let table = e.entity_type.as_str();
             let cols = fields::logged_columns(table);
@@ -717,6 +820,9 @@ impl Bundle {
             for ch in &e.changes {
                 if fields::ACCESS_FIELDS.contains(&ch.field.as_str()) || !cols.iter().any(|c| c.name == ch.field) {
                     return Err(refuse(format!("event {} changes a field it may not", e.origin_id)));
+                }
+                if !ok_change_value(table, &ch.field, &ch.old) || !ok_change_value(table, &ch.field, &ch.new) {
+                    return Err(refuse(format!("event {} has a malformed {}", e.origin_id, ch.field)));
                 }
                 if PERSON_FIELDS.contains(&(table, ch.field.as_str())) {
                     for v in [&ch.old, &ch.new] {

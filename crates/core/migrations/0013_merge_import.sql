@@ -41,8 +41,11 @@ CREATE INDEX import_batch_undo ON import_batch(undo_batch_id);
 -- A person named in an imported bundle, and who they are here. Each gets a
 -- person without sign-in (the placeholder) at once. When their email matches
 -- a member, the match waits as pending until that member confirms it; only
--- then are their tasks and comments moved to the member. One row per source
--- person, so a repeat import finds the same placeholder or member again.
+-- then are their tasks and comments moved to the member. A repeat import
+-- finds the newest row for the source person again. A confirmed match is
+-- never reused for new comments or history the person wrote: the bundle's
+-- ids prove nothing, so that import adds a new row, with a new placeholder,
+-- that waits for the member again.
 CREATE TABLE import_person (
   id                    TEXT PRIMARY KEY,
   workspace_id          TEXT NOT NULL REFERENCES workspace(id),
@@ -60,6 +63,17 @@ CREATE TABLE import_person (
   decided_at            TEXT,
   decided_batch_id      TEXT               -- the confirm's batch: not a local edit to the rows it moved
 );
-CREATE UNIQUE INDEX import_person_source ON import_person(source_instance_id, source_user_id);
+CREATE INDEX import_person_source ON import_person(source_instance_id, source_user_id);
 CREATE INDEX import_person_match ON import_person(match_user_id, status);
 CREATE INDEX import_person_placeholder ON import_person(placeholder_id);
+
+-- History an import brought back after an earlier import of it was undone.
+-- The log never changes, so the copied events keep the undone import's
+-- import_batch_id; a row here says that, within project_id, they belong to
+-- the live import_batch_id now. Not content.
+CREATE TABLE import_restore (
+  undone_batch_id       TEXT NOT NULL,
+  project_id            TEXT NOT NULL,
+  import_batch_id       TEXT NOT NULL,
+  PRIMARY KEY (undone_batch_id, project_id, import_batch_id)
+);

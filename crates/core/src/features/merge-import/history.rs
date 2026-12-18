@@ -40,7 +40,7 @@ pub struct Provenance {
     pub actor_label: String,
     /// "Imported by X, originally recorded as Y".
     pub note: String,
-    /// The import was undone since.
+    /// The import was undone since (and no later import brought it back).
     pub undone: bool,
 }
 
@@ -55,7 +55,10 @@ pub fn provenance(c: &Connection, seqs: &[i64]) -> Result<HashMap<i64, Provenanc
     let list = serde_json::to_string(seqs)?;
     let mut stmt = c.prepare(
         "SELECT e.seq, e.origin_event_id, e.import_batch_id, coalesce(e.imported_at, b.imported_at), b.imported_by,
-                ib.name, b.source_workspace_name, b.source_instance_id, e.actor_id, e.agent, b.undone_at IS NOT NULL
+                ib.name, b.source_workspace_name, b.source_instance_id, e.actor_id, e.agent,
+                b.undone_at IS NOT NULL
+                  AND NOT EXISTS (SELECT 1 FROM import_restore r JOIN import_batch rb ON rb.id = r.import_batch_id
+                                  WHERE r.undone_batch_id = b.id AND r.project_id = e.project_id AND rb.undone_at IS NULL)
          FROM activity_event e
          JOIN import_batch b ON b.id = e.import_batch_id
          LEFT JOIN user ib ON ib.id = b.imported_by
@@ -93,6 +96,11 @@ pub fn provenance(c: &Connection, seqs: &[i64]) -> Result<HashMap<i64, Provenanc
         .collect::<rusqlite::Result<_>>()?;
     let mut out = HashMap::new();
     for (seq, origin, batch, imported_at, by_id, by_name, source_ws, source, actor, agent, undone) in rows {
+        // An import run as the server admin (the CLI) has no person row.
+        let by_name = match by_id.as_deref() {
+            Some(SERVER_ADMIN) => Some("Server admin".to_string()),
+            _ => by_name,
+        };
         let (original, actor_id) = match actor.as_deref() {
             None => ("the system".to_string(), None),
             Some(SERVER_ADMIN) => (format!("Server admin of {source_ws}"), Some(SERVER_ADMIN.to_string())),
@@ -101,7 +109,7 @@ pub fn provenance(c: &Connection, seqs: &[i64]) -> Result<HashMap<i64, Provenanc
                     .query_row(
                         "SELECT source_name, status, match_user_id FROM import_person
                          WHERE source_instance_id = ?1 AND (placeholder_id = ?2 OR match_user_id = ?2)
-                         ORDER BY placeholder_id = ?2 DESC LIMIT 1",
+                         ORDER BY placeholder_id = ?2 DESC, created_at DESC LIMIT 1",
                         [&source, a],
                         |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
                     )
