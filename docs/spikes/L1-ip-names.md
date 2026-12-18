@@ -11,6 +11,12 @@ branches) on a second Linux machine, at its LAN address 192.168.0.133:
 pinned hello verified, another team's host refused with `UnknownIssuer`,
 curl and Node by IP with the exported CA both 200.
 
+The pin is now rustls 0.23.49 again: 0.23.37 has four advisories, one of
+which applies here (RUSTSEC-2026-0285, TLS 1.3 handshake messages
+accepted across encryption levels; fixed in 0.23.45), and `cargo audit`
+is clean on 0.23.49. The crate's LAN tests ran again on 0.23.49; the
+second-machine run above was on 0.23.37 and was not repeated.
+
 ## What ran
 
 - `crates/core/tests/lan_tls.rs`: a leaf with `IP:192.168.1.20`,

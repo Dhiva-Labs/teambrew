@@ -57,6 +57,12 @@ OpenSSL 3.5.5 and Node 22.22.1: `openssl verify` OK for the good leaf and
 refused the 127.0.0.1 leaf and the 192.168.0.133 + example.com leaf with
 "permitted subtree violation".
 
+The pin is now rustls 0.23.49 again: 0.23.37 has four advisories, one of
+which applies here (RUSTSEC-2026-0285, TLS 1.3 handshake messages
+accepted across encryption levels; fixed in 0.23.45), and `cargo audit`
+is clean on 0.23.49. The crate's LAN tests ran again on 0.23.49; the
+second-machine run above was on 0.23.37 and was not repeated.
+
 The rustls column is `crates/core/tests/lan_tls.rs`
 (`name_constraints_refuse_public_names_and_the_control_passes`,
 `a_ca_without_a_local_name_signs_no_dns_name`). The rest used

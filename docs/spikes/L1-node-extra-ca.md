@@ -34,6 +34,12 @@ bundle 200 and 200; a constrained CA's leaf for 127.0.0.1, and one for
 192.168.0.133 + example.com, both refused with "permitted subtree
 violation". Same results as Node 24.
 
+The pin is now rustls 0.23.49 again: 0.23.37 has four advisories, one of
+which applies here (RUSTSEC-2026-0285, TLS 1.3 handshake messages
+accepted across encryption levels; fixed in 0.23.45), and `cargo audit`
+is clean on 0.23.49. The crate's LAN tests ran again on 0.23.49; the
+second-machine run above was on 0.23.37 and was not repeated.
+
 Seen while re-running: Node 19+ keeps HTTPS connections alive by default,
 and the LAN listener never closes an idle keep-alive connection, so a
 one-shot `node -e "https.get(...)"` waits until the server goes away
