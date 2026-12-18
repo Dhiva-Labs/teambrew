@@ -261,7 +261,8 @@ impl Working {
 
     /// 12.4 `run_local`: the command runs on the working copy; the outbox row
     /// commits first, then the working copy, with applied_local_seq. If the
-    /// command fails, nothing is queued and the error goes back to the form.
+    /// command fails, nothing is queued and the error goes back to the form:
+    /// a failure after the outbox row committed takes the row back.
     pub(super) fn run_local(
         &self,
         env: &Env<'_>,
@@ -273,7 +274,8 @@ impl Working {
         let Env { outbox, hooks, device } = *env;
         let svc = self.ensure(outbox, hooks, device)?;
         let meta = meta_for(client_op_id, device, cmd.client_at.clone());
-        let out = svc.sync_command(&actor(device), &meta, |w| {
+        let mut queued: Option<(i64, i64)> = None;
+        let ran = svc.sync_command(&actor(device), &meta, |w| {
             if !keep_base {
                 cmd.base = super::commands::base_for(w.tx, hooks.schedule.as_ref(), &cmd)?;
             }
@@ -297,12 +299,29 @@ impl Working {
                 summary: &summary,
                 state: "queued",
             })?;
+            queued = Some((local_seq, device_seq));
             fault::hit("after_outbox_commit");
             w.tx.execute("UPDATE replica_meta SET applied_local_seq = ?1 WHERE id = 1", [local_seq])?;
             Ok(LocalRun { local_seq, device_seq, command: cmd.clone(), preview })
-        })?;
-        fault::hit("after_working_commit");
-        Ok(out)
+        });
+        let e = match ran {
+            Ok(out) => {
+                fault::hit("after_working_commit");
+                return Ok(out);
+            }
+            Err(e) => e,
+        };
+        let Some((local_seq, device_seq)) = queued else { return Err(e) };
+        // The working copy rolled back after the outbox row committed (a
+        // full disk, an I/O error). The cached copy is opened again on its
+        // next use, and rebuilt if it no longer matches the outbox.
+        *self.lock() = None;
+        if outbox.withdraw(client_op_id).is_ok() {
+            return Err(e);
+        }
+        // The row can't be taken back either: the command is queued, and
+        // the working copy is rebuilt with it.
+        Ok(LocalRun { local_seq, device_seq, command: cmd, preview: None })
     }
 }
 

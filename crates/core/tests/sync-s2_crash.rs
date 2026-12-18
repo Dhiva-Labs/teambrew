@@ -334,3 +334,37 @@ fn outbox_runs_with_full_sync() {
     let mode = std::fs::metadata(o.path()).unwrap().permissions().mode() & 0o777;
     assert_eq!(mode, 0o600);
 }
+
+#[test]
+fn a_working_copy_write_that_fails_after_the_outbox_queues_nothing() {
+    let auth = support::authority();
+    let ravi = auth.add_person("Ravi");
+    let web = auth.project("WEB", false);
+    let dev = support::device(&auth, &ravi, "A");
+    dev.offline(true);
+    let first = crewline_core::clock::new_id();
+    dev.submit("create_task", json!({"id": first, "project_id": web, "title": "First"}));
+    // The working copy's own write fails after the outbox row committed, as
+    // a full disk would make it.
+    let c = rusqlite::Connection::open(dev.working_path()).unwrap();
+    c.execute_batch("CREATE TRIGGER full BEFORE UPDATE ON replica_meta BEGIN SELECT RAISE(FAIL, 'disk is full'); END;")
+        .unwrap();
+    let id = crewline_core::clock::new_id();
+    let e = dev
+        .copy
+        .submit(Command::new("create_task", json!({"id": id, "project_id": web, "title": "Again"})))
+        .unwrap_err();
+    assert!(e.to_string().contains("disk is full"), "{e}");
+    // The form shows the error, and nothing of it is queued or shown.
+    assert_eq!(dev.copy.outbox.rows().unwrap().len(), 1);
+    c.execute_batch("DROP TRIGGER full").unwrap();
+    let shown = dev.copy.read(true, move |c| Ok(crewline_core::service::query::task(c, &id).is_ok())).unwrap();
+    assert!(!shown);
+    assert_eq!(dev.task(&first)["title"], "First");
+    // The person enters it again, and it is made once.
+    dev.submit("create_task", json!({"id": crewline_core::clock::new_id(), "project_id": web, "title": "Again"}));
+    dev.offline(false);
+    assert_eq!(dev.sync().applied, 2);
+    assert_eq!(auth.count("SELECT count(*) FROM task WHERE title = 'Again'"), 1);
+    assert_eq!(auth.count("SELECT last_device_seq FROM sync_client"), 2);
+}
