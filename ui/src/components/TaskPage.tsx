@@ -249,6 +249,9 @@ export function TaskPage({ taskKey }: { taskKey: string }) {
           <div className="panel">
             {history && <EventList events={history} names={names} showSubject={false} label={`History of ${task.key}`} />}
           </div>
+          <p className="muted small">
+            Reverting writes new events; nothing is erased. If someone changed a value since, you are asked first.
+          </p>
           <a {...linkProps(`/p/${project.key}/activity`)} className="small">Project activity</a>
         </aside>
       </div>

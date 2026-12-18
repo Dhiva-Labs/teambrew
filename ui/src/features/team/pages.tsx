@@ -1,0 +1,265 @@
+// People and My Work.
+import { useState } from 'react';
+import { api, type Task } from '../../api';
+import { Avatar, StatusChip, Swatch } from '../../components/bits';
+import { shortDate } from '../../format';
+import { linkProps } from '../../router';
+import { useAct, useFetch, useStore } from '../../store';
+import type { PersonRow } from './types';
+
+const COLOURS = ['#E8D9C4', '#CFE0D8', '#DCD3EC', '#F1D4C2', '#CBDDF0', '#FBE3CF', '#D7EBDD', '#E4E1F7'];
+
+function ColourPicker({ value, onChange, name }: { value: string; onChange: (c: string) => void; name: string }) {
+  return (
+    <fieldset className="field colours">
+      <legend>Colour</legend>
+      {COLOURS.map((c) => (
+        <label key={c} className="colour-option" title={c}>
+          <input type="radio" name={name} value={c} checked={value === c} onChange={() => onChange(c)} />
+          <Avatar name="" colour={c} size={24} />
+          <span className="sr">{c}</span>
+        </label>
+      ))}
+    </fieldset>
+  );
+}
+
+function PersonForm({ person, onDone }: { person?: PersonRow; onDone: () => void }) {
+  const act = useAct();
+  const [name, setName] = useState(person?.name ?? '');
+  const [email, setEmail] = useState(person?.email ?? '');
+  const [colour, setColour] = useState(person?.colour ?? COLOURS[1]);
+  const idp = person ? `p-${person.id}` : 'new-person';
+  return (
+    <form className="panel form person-form" aria-label={person ? `Edit ${person.name}` : 'Add a person'}
+      onSubmit={async (e) => {
+        e.preventDefault();
+        const body = { name, email, colour };
+        const ok = await act(() => (person ? api.patch(`/api/people/${person.id}`, body) : api.post('/api/people', body)));
+        if (ok) onDone();
+      }}>
+      <div className="grid">
+        <label className="field">
+          <span>Name</span>
+          <input id={`${idp}-name`} value={name} onChange={(e) => setName(e.target.value)} maxLength={80} required autoFocus />
+        </label>
+        <label className="field">
+          <span>Email (optional)</span>
+          <input id={`${idp}-email`} type="email" value={email} onChange={(e) => setEmail(e.target.value)} maxLength={254} />
+        </label>
+      </div>
+      <ColourPicker value={colour} onChange={setColour} name={`${idp}-colour`} />
+      <div className="row end">
+        <button type="button" className="btn" onClick={onDone}>Cancel</button>
+        <button type="submit" className="btn primary">{person ? 'Save' : 'Add person'}</button>
+      </div>
+    </form>
+  );
+}
+
+const ROLE: Record<string, string> = { owner: 'Owner', admin: 'Admin', member: 'Member', guest: 'Guest' };
+
+export function PeoplePage() {
+  const { app } = useStore();
+  const [showRemoved, setShowRemoved] = useState(false);
+  const { data } = useFetch<PersonRow[]>(`/api/people${showRemoved ? '?deleted=1' : ''}`);
+  const [adding, setAdding] = useState(false);
+  const [editing, setEditing] = useState<string | null>(null);
+  const act = useAct();
+  const people = data ?? [];
+  return (
+    <div className="view people-view">
+      <header className="page-header row">
+        <div>
+          <h1>People</h1>
+          <p className="muted small">
+            Everyone you can assign tasks to in {app?.workspace?.name}. People added here have no sign-in; on a team
+            server they can claim their row through an invite, and their tasks stay theirs.
+          </p>
+        </div>
+        <button type="button" className="btn primary push" onClick={() => setAdding(true)} disabled={adding}>Add person</button>
+      </header>
+      {adding && <PersonForm onDone={() => setAdding(false)} />}
+      <div className="toolbar">
+        <label className="check">
+          <input type="checkbox" checked={showRemoved} onChange={(e) => setShowRemoved(e.target.checked)} />
+          Show removed people
+        </label>
+        <span className="push muted small">{people.filter((p) => !p.deleted_at).length} people</span>
+      </div>
+      <ul className="panel plain-list people-list" aria-label="People">
+        {people.map((p) =>
+          editing === p.id ? (
+            <li key={p.id}><PersonForm person={p} onDone={() => setEditing(null)} /></li>
+          ) : (
+            <li key={p.id} className={p.deleted_at ? 'removed' : undefined}>
+              <Avatar name={p.name} colour={p.colour} size={32} />
+              <div className="grow">
+                <div className="person-name">
+                  {p.name}
+                  {p.id === app?.me?.id && <span className="muted small"> (you)</span>}
+                  {p.deleted_at && <span className="pill deleted-pill">Removed</span>}
+                </div>
+                <div className="muted small">
+                  {p.email ?? 'No email'} · {ROLE[p.role] ?? p.role} ·{' '}
+                  {p.can_sign_in ? 'Can sign in' : p.role === 'owner' ? 'Opens this workspace on this computer' : 'No sign-in'}
+                </div>
+              </div>
+              <span className="small muted">
+                {p.open_tasks} open task{p.open_tasks === 1 ? '' : 's'}
+              </span>
+              {p.deleted_at ? (
+                <button type="button" className="btn small" onClick={() => act(() => api.post(`/api/people/${p.id}/restore`))}>
+                  Bring back {p.name}
+                </button>
+              ) : (
+                <>
+                  <button type="button" className="btn small" onClick={() => setEditing(p.id)}>Edit {p.name}</button>
+                  {p.role !== 'owner' && p.id !== app?.me?.id && (
+                    <button type="button" className="btn small danger" onClick={() => act(() => api.del(`/api/people/${p.id}`))}>
+                      Remove {p.name}
+                    </button>
+                  )}
+                </>
+              )}
+            </li>
+          ),
+        )}
+        {data && people.length === 0 && <li className="muted">Nobody here yet.</li>}
+      </ul>
+      <p className="note">
+        Removing someone keeps their tasks assigned to them and every change they made in the log; bring them back at
+        any time. Sign-in, invites and roles come with a team server.
+      </p>
+    </div>
+  );
+}
+
+// ---- My Work
+
+function iso(d: Date): string {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+export function dueOf(t: Task): string | null {
+  return t.deadline ?? t.planned_end ?? null;
+}
+
+type Group = { id: string; title: string; caption: string; empty: string; tasks: Task[] };
+
+/** Overdue, today, the rest of this week (to Sunday), later, no date. */
+export function groupMyWork(tasks: Task[], now = new Date()): Group[] {
+  const today = iso(now);
+  const sunday = new Date(now);
+  sunday.setDate(now.getDate() + ((7 - now.getDay()) % 7));
+  const endOfWeek = iso(sunday);
+  const fmt = (d: Date) => d.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' });
+  const tomorrow = new Date(now);
+  tomorrow.setDate(now.getDate() + 1);
+  const groups: Group[] = [
+    { id: 'overdue', title: 'Overdue', caption: '', empty: 'Nothing overdue.', tasks: [] },
+    { id: 'today', title: 'Today', caption: now.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'short' }), empty: 'Nothing due today.', tasks: [] },
+    {
+      id: 'week',
+      title: 'This week',
+      caption: endOfWeek > today ? `${fmt(tomorrow)} to ${fmt(sunday)}` : '',
+      empty: 'Nothing due in the rest of this week.',
+      tasks: [],
+    },
+    { id: 'later', title: 'Later', caption: '', empty: 'Nothing later.', tasks: [] },
+    { id: 'none', title: 'No date', caption: 'No deadline or planned end', empty: 'Every task has a date.', tasks: [] },
+  ];
+  for (const t of tasks) {
+    const due = dueOf(t);
+    const g = !due ? 4 : due < today ? 0 : due === today ? 1 : due <= endOfWeek ? 2 : 3;
+    groups[g].tasks.push(t);
+  }
+  return groups;
+}
+
+function daysBetween(a: string, b: string): number {
+  const [y1, m1, d1] = a.split('-').map(Number);
+  const [y2, m2, d2] = b.split('-').map(Number);
+  return Math.round((Date.UTC(y2, m2 - 1, d2) - Date.UTC(y1, m1 - 1, d1)) / 86_400_000);
+}
+
+export function MyWorkPage() {
+  const { app, projects } = useStore();
+  const { data: tasks } = useFetch<Task[]>('/api/team/my-work');
+  const list = tasks ?? [];
+  const groups = groupMyWork(list);
+  const today = iso(new Date());
+  const overdue = groups[0].tasks.length;
+  const byId = new Map(projects.map((p) => [p.id, p]));
+  return (
+    <div className="view my-work">
+      <header className="page-header">
+        <h1>My Work</h1>
+        <p className="muted small">
+          Your open tasks across every project in {app?.workspace?.name} · {list.length} open, {overdue} overdue. A
+          task's date is its deadline, or else its planned end.
+        </p>
+      </header>
+      {tasks && list.length === 0 && (
+        <p className="panel pad muted">
+          Nothing is assigned to you. Pick an assignee on a task, or in the List, to see it here.
+        </p>
+      )}
+      {list.length > 0 &&
+        groups.map((g) => (
+          <section key={g.id} className="mw-group" aria-labelledby={`g-${g.id}`}>
+            <div className="mw-head">
+              <h2 id={`g-${g.id}`}>{g.title}</h2>
+              <span className="count-pill">{g.tasks.length}</span>
+              {g.caption && <span className="muted small">{g.caption}</span>}
+            </div>
+            {g.tasks.length === 0 ? (
+              <p className="mw-empty">{g.empty}</p>
+            ) : (
+              <div className="table-wrap">
+                <table className="tasks mw-table" aria-labelledby={`g-${g.id}`}>
+                  <thead>
+                    <tr>
+                      <th scope="col" style={{ width: '46%' }}>Task</th>
+                      <th scope="col" style={{ width: '20%' }}>Project</th>
+                      <th scope="col" style={{ width: '20%' }}>Dates</th>
+                      <th scope="col" style={{ width: '14%' }}>Status</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {g.tasks.map((t) => {
+                      const p = byId.get(t.project_id);
+                      const due = dueOf(t);
+                      return (
+                        <tr key={t.id}>
+                          <th scope="row">
+                            <span className="task-cell">
+                              {p && <Swatch colour={p.colour} />}
+                              <span className="mono muted small">{t.key}</span>
+                              <a {...linkProps(`/t/${t.key}`)} className="task-link">{t.title}</a>
+                            </span>
+                          </th>
+                          <td className="muted">{p?.name}</td>
+                          <td>
+                            <span className="mw-dates">
+                              {t.deadline && (
+                                <span className="deadline"><span aria-hidden="true" className="deadline-mark" />Deadline <span className="mono">{shortDate(t.deadline)}</span></span>
+                              )}
+                              {!t.deadline && t.planned_end && <span>Planned end <span className="mono">{shortDate(t.planned_end)}</span></span>}
+                              {due && due < today && <span className="ap ap-late">{daysBetween(due, today)} day{daysBetween(due, today) === 1 ? '' : 's'} overdue</span>}
+                              {!due && <span className="muted">No date</span>}
+                            </span>
+                          </td>
+                          <td>{p && <StatusChip status={t.status} statuses={p.statuses} />}</td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+        ))}
+    </div>
+  );
+}

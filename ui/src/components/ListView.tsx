@@ -2,7 +2,10 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { api, type Label, type Project, type Task } from '../api';
 import { againstPlan, shortDate } from '../format';
 import { linkProps, navigate } from '../router';
-import { useAct, useFetch } from '../store';
+import { useAct, useFetch, useStore } from '../store';
+import { TaskFilters, matches, useTaskFilters } from '../features/team/filters';
+import { usePeople } from '../features/team/people';
+import { AssigneeSelect, ReassignFlag } from '../features/team/taskblocks';
 import { LabelChip, SR, StatusChip } from './bits';
 
 /** Parents first, each followed by its subtasks (depth-first, list order). */
@@ -26,7 +29,13 @@ function ordered(tasks: Task[]): { t: Task; depth: number }[] {
 
 export function ListView({ project, newTaskSignal }: { project: Project; newTaskSignal: number }) {
   const [showDeleted, setShowDeleted] = useState(false);
-  const { data: tasks } = useFetch<Task[]>(`/api/projects/${project.id}/tasks${showDeleted ? '?deleted=1' : ''}`);
+  const { data: all } = useFetch<Task[]>(`/api/projects/${project.id}/tasks${showDeleted ? '?deleted=1' : ''}`);
+  const { app } = useStore();
+  const everyone = usePeople();
+  const people = everyone.live;
+  const filters = useTaskFilters(project.id);
+  const { f, filtering } = filters;
+  const tasks = useMemo(() => (all ? all.filter((t) => matches(t, f, app?.me?.id)) : null), [all, f, app?.me?.id]);
   const { data: labels } = useFetch<Label[]>(`/api/projects/${project.id}/labels`);
   const [title, setTitle] = useState('');
   const [selected, setSelected] = useState(0);
@@ -63,8 +72,8 @@ export function ListView({ project, newTaskSignal }: { project: Project; newTask
     if (t) setTitle('');
   };
 
-  const done = (tasks ?? []).filter((t) => !t.deleted_at && project.statuses.find((s) => s.id === t.status)?.category === 'done').length;
-  const live = (tasks ?? []).filter((t) => !t.deleted_at).length;
+  const done = (all ?? []).filter((t) => !t.deleted_at && project.statuses.find((s) => s.id === t.status)?.category === 'done').length;
+  const live = (all ?? []).filter((t) => !t.deleted_at).length;
 
   return (
     <div className="view">
@@ -74,12 +83,14 @@ export function ListView({ project, newTaskSignal }: { project: Project; newTask
           placeholder={`Add a task to ${project.key}, then press Enter  (shortcut: n)`} maxLength={500} />
         <button type="submit" className="btn primary">Add task</button>
       </form>
+      <TaskFilters filters={filters} project={project} people={people} labels={labels ?? []} me={app?.me?.id} />
       <div className="toolbar">
         <label className="check">
           <input type="checkbox" checked={showDeleted} onChange={(e) => setShowDeleted(e.target.checked)} />
           Show deleted
         </label>
         <span className="push muted small">
+          {filtering && all ? `Showing ${(tasks ?? []).filter((t) => !t.deleted_at).length} of ${all.filter((t) => !t.deleted_at).length} · ` : ''}
           {live} task{live === 1 ? '' : 's'} · {done} done
         </span>
       </div>
@@ -87,13 +98,14 @@ export function ListView({ project, newTaskSignal }: { project: Project; newTask
         <table className="tasks" aria-label={`${project.name} tasks, with planned dates, deadline, finish date and how each finish compares with its planned end`}>
           <thead>
             <tr>
-              <th scope="col" style={{ width: '8%' }}>Key</th>
-              <th scope="col" style={{ width: '30%' }}>Task</th>
-              <th scope="col" style={{ width: '16%' }}>Status</th>
-              <th scope="col" style={{ width: '9%' }}>Planned start</th>
-              <th scope="col" style={{ width: '9%' }}>Planned end</th>
-              <th scope="col" style={{ width: '9%' }}>Deadline</th>
-              <th scope="col" style={{ width: '9%' }}>
+              <th scope="col" style={{ width: '7%' }}>Key</th>
+              <th scope="col" style={{ width: '26%' }}>Task</th>
+              <th scope="col" style={{ width: '14%' }}>Status</th>
+              <th scope="col" style={{ width: '11%' }}>Assignee</th>
+              <th scope="col" style={{ width: '8%' }}>Planned start</th>
+              <th scope="col" style={{ width: '8%' }}>Planned end</th>
+              <th scope="col" style={{ width: '8%' }}>Deadline</th>
+              <th scope="col" style={{ width: '8%' }}>
                 <span className="th2">Finished<span>the result date</span></span>
               </th>
               <th scope="col" style={{ width: '10%' }}>
@@ -133,6 +145,12 @@ export function ListView({ project, newTaskSignal }: { project: Project; newTask
                       )}
                     </span>
                   </td>
+                  <td>
+                    <span className="assignee-cell">
+                      <AssigneeSelect task={t} label={`Assignee of ${t.key}`} compact people={everyone} />
+                      <ReassignFlag task={t} byId={everyone.byId} />
+                    </span>
+                  </td>
                   <td className="mono date">{shortDate(t.planned_start) || <SR>None</SR>}</td>
                   <td className="mono date">{shortDate(t.planned_end) || <SR>None</SR>}</td>
                   <td className="mono date">
@@ -158,7 +176,11 @@ export function ListView({ project, newTaskSignal }: { project: Project; newTask
             })}
           </tbody>
         </table>
-        {tasks && rows.length === 0 && <p className="muted pad">No tasks yet. Add the first one above.</p>}
+        {tasks && rows.length === 0 && (
+          <p className="muted pad">
+            {filtering ? 'No tasks match these filters.' : 'No tasks yet. Add the first one above.'}
+          </p>
+        )}
       </div>
       <p className="note">
         <strong>Actual against plan.</strong> Finished is the result date, set when a task moves to a done status; you

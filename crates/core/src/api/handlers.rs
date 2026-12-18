@@ -1,14 +1,11 @@
 //! Route handlers. Each write runs one service command on a blocking
 //! thread; each read runs on the read pool.
 
-use std::convert::Infallible;
 use std::sync::Arc;
-use std::time::Duration;
 
 use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
-use axum::response::sse::{Event as SseEvent, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
@@ -367,31 +364,6 @@ pub async fn delete_label(
 ) -> ApiResult {
     command(&app, &actor, &headers, move |w| label::delete(w, &id)).await?;
     Ok(Json(json!({ "ok": true })))
-}
-
-/// The live-update probe for spike 1: the head seq, then one event per
-/// commit made through this process. The full stream (writes from other
-/// processes, Last-Event-ID, epochs) is M1.
-pub async fn live(State(app): State<Arc<App>>) -> Result<Response, ApiError> {
-    use futures_util::StreamExt;
-    use tokio::sync::broadcast::error::RecvError;
-    let svc = service(&app)?;
-    let head = blocking(move || svc.store().read(query::head)).await?;
-    let rx = app.live.subscribe();
-    let first = SseEvent::default().event("head").data(head.to_string());
-    let rest = futures_util::stream::unfold(rx, |mut rx| async move {
-        loop {
-            match rx.recv().await {
-                Ok(seq) => {
-                    return Some((Ok::<_, Infallible>(SseEvent::default().event("head").data(seq.to_string())), rx));
-                }
-                Err(RecvError::Lagged(_)) => continue,
-                Err(RecvError::Closed) => return None,
-            }
-        }
-    });
-    let stream = futures_util::stream::once(async move { Ok::<_, Infallible>(first) }).chain(rest);
-    Ok(Sse::new(stream).keep_alive(KeepAlive::new().interval(Duration::from_secs(15))).into_response())
 }
 
 #[derive(Deserialize)]

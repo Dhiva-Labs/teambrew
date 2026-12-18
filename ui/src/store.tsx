@@ -35,19 +35,26 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     };
   }, [version]);
 
-  // Live updates from this program (the spike-1 probe; the full stream is M1).
+  // Live updates (the team slice's stream, /api/events/live): every
+  // committed event, from this window, other windows or other processes
+  // (`crewline mcp`). Views refetch through useFetch when the version moves;
+  // a burst of events causes one refresh. On "reload" the history this page
+  // shows is no longer the file's (a restore), so the page reloads.
   useEffect(() => {
     if (app?.state !== 'ready') return;
-    const es = new EventSource('/api/live');
-    let first = true;
-    es.addEventListener('head', () => {
-      if (first) {
-        first = false;
-        return;
-      }
-      refresh();
-    });
-    return () => es.close();
+    const es = new EventSource('/api/events/live');
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const soon = () => {
+      clearTimeout(timer);
+      timer = setTimeout(refresh, 120);
+    };
+    es.addEventListener('change', soon);
+    es.addEventListener('refresh', soon);
+    es.addEventListener('reload', () => location.reload());
+    return () => {
+      clearTimeout(timer);
+      es.close();
+    };
   }, [app?.state, refresh]);
 
   return <Ctx.Provider value={{ app, projects, version, refresh, error, setError }}>{children}</Ctx.Provider>;

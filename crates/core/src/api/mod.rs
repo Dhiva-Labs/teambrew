@@ -121,7 +121,6 @@ pub fn routes() -> Router<Arc<App>> {
         .route("/api/tasks/{id}/restore", post(h::restore_task))
         .route("/api/tasks/{id}/move", post(h::move_task))
         .route("/api/tasks/{id}/history", get(h::task_history))
-        .route("/api/live", get(h::live))
         .route("/api/recovery/restore", post(h::recovery_restore))
         .route("/healthz", get(h::healthz))
         // Each slice registers its own full paths (docs/dev/SLICES.md).

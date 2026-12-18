@@ -1,16 +1,40 @@
 //! The team slice: people, assignee and watchers, comments, notifications, My Work, Board, filters, live updates, audit and revert. Paths under /api/team/..., /api/people/..., /api/events/... and /api/notifications/....
 //! Owned by the team slice alone (docs/dev/SLICES.md).
 
+mod handlers;
+pub mod live;
+pub mod query;
+pub mod service;
+
 use std::sync::Arc;
 
 use axum::Router;
 use axum::http::Method;
+use axum::routing::{get, patch, post};
 
 use crate::api::App;
 
 /// This slice's routes, with full paths.
 pub fn routes() -> Router<Arc<App>> {
+    use handlers as h;
     Router::new()
+        .route("/api/people", get(h::list_people).post(h::create_person))
+        .route("/api/people/{id}", patch(h::update_person).delete(h::delete_person))
+        .route("/api/people/{id}/restore", post(h::restore_person))
+        .route("/api/team/my-work", get(h::my_work))
+        .route("/api/team/board/{id}/place", post(h::place_task))
+        .route("/api/tasks/{id}/watchers", post(h::set_watching))
+        .route("/api/tasks/{id}/comments", get(h::list_comments).post(h::add_comment))
+        .route("/api/team/comments/{id}", patch(h::edit_comment).delete(h::delete_comment))
+        .route("/api/notifications", get(h::list_notifications))
+        .route("/api/notifications/count", get(h::notification_count))
+        .route("/api/notifications/read", post(h::mark_read))
+        .route("/api/notifications/settings", get(h::get_settings).post(h::put_settings))
+        .route("/api/events", get(h::audit))
+        .route("/api/events/export", get(h::export))
+        .route("/api/events/batches", get(h::batches))
+        .route("/api/events/live", get(live::stream))
+        .route("/api/events/{event_id}/revert", post(h::revert_event))
 }
 
 /// Paths this slice serves on the desktop listener without the launch secret.
@@ -19,11 +43,14 @@ pub fn is_open(_method: &Method, _path: &str) -> bool {
 }
 
 /// Tables this slice adds that are not content tables (never logged).
-pub const NOT_CONTENT: &[&str] = &[];
+pub const NOT_CONTENT: &[&str] = &["notification", "notification_setting", "team_cursor", "revert_link"];
 
 /// This slice's state on `App` (`app.slices.team`), made with Default.
 #[derive(Default)]
-pub struct State {}
+pub struct State {
+    /// The live-update pump and its subscribers.
+    pub live: live::Hub,
+}
 
 /// What a revert did, or why it waits.
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
@@ -34,16 +61,23 @@ pub struct RevertOutcome {
     /// expected, current}`. With confirm false and any of these, nothing is
     /// written.
     pub conflicts: Vec<serde_json::Value>,
+    /// The new batch the revert wrote, when it wrote one.
+    #[serde(default)]
+    pub batch_id: Option<String>,
+    /// Why nothing was written, or what was left alone, in plain words.
+    #[serde(default)]
+    pub message: Option<String>,
 }
 
 /// Reverts one event, or its whole batch, as a new command (contract,
 /// docs/dev/SLICES.md; the route is POST /api/events/{event_id}/revert with
-/// {"batch": bool, "confirm": bool}). A stub until the team slice builds it.
+/// {"batch": bool, "confirm": bool}). `event_id` is the event's id, or its
+/// seq as digits.
 pub fn revert(
-    _w: &mut crate::service::W<'_>,
-    _event_id: &str,
-    _batch: bool,
-    _confirm: bool,
+    w: &mut crate::service::W<'_>,
+    event_id: &str,
+    batch: bool,
+    confirm: bool,
 ) -> crate::Result<RevertOutcome> {
-    Err(crate::Error::Refused("Revert is not built yet.".into()))
+    service::revert::revert(w, event_id, batch, confirm)
 }
