@@ -1,6 +1,7 @@
 //! The `crewline` subcommands of release and operations: `migrate --check`,
 //! `update-check` and `reminders`. main.rs flattens them into the list.
 
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -70,9 +71,30 @@ pub enum Cmd {
     },
 }
 
+/// Refuses a data folder that belongs to another user, as `serve` does,
+/// without creating or changing anything. A command run as root (a plain
+/// `sudo crewline ...`) would otherwise leave root-owned files the service
+/// can't read: an archive, or the database's `-wal` and `-shm`. A folder
+/// that does not exist is left to the command to report.
+pub fn refuse_foreign(dir: &Path) -> anyhow::Result<()> {
+    let Ok(meta) = std::fs::metadata(dir) else { return Ok(()) };
+    let me = unsafe { libc::geteuid() };
+    if meta.uid() != me {
+        anyhow::bail!(
+            "{} belongs to another user (uid {}); run this as that user, for example \
+             `sudo -u crewline crewline ... --data-dir {}`",
+            dir.display(),
+            meta.uid(),
+            dir.display()
+        );
+    }
+    Ok(())
+}
+
 /// Opens the workspace for a command that writes only this module's tables:
 /// it must be at this build's schema (only the app migrates).
 fn open_current(dir: &Path) -> anyhow::Result<Store> {
+    refuse_foreign(dir)?;
     let path = dir.join(db::DB_FILE);
     if !path.exists() {
         anyhow::bail!("no workspace in {}", dir.display());
@@ -97,7 +119,9 @@ pub fn run(cmd: Cmd) -> anyhow::Result<ExitCode> {
                     "only `crewline migrate --check` exists: the app upgrades the workspace at its next start"
                 );
             }
-            let r = migrate_check::rehearse(&dir.resolve()?)?;
+            let d = dir.resolve()?;
+            refuse_foreign(&d)?;
+            let r = migrate_check::rehearse(&d)?;
             if json {
                 println!("{}", serde_json::to_string_pretty(&r)?);
             } else {
@@ -118,10 +142,7 @@ pub fn run(cmd: Cmd) -> anyhow::Result<ExitCode> {
                     println!("{a}");
                 }
             }
-            Ok(match r.verdict {
-                migrate_check::Verdict::UpToDate | migrate_check::Verdict::Upgrade => ExitCode::SUCCESS,
-                migrate_check::Verdict::Newer | migrate_check::Verdict::Fails => ExitCode::from(1),
-            })
+            Ok(if r.verdict.goes_through() { ExitCode::SUCCESS } else { ExitCode::from(1) })
         }
         Cmd::UpdateCheck { on, off, now, verify_file, public_key, dir, json } => {
             if let Some(file) = verify_file {

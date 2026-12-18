@@ -25,9 +25,12 @@ problem".
   window sends it only to its own address. Another user on the computer is
   refused.
 - **Files.** The data folder is 700 and every file in it 600: the database,
-  backups, snapshots and secrets. Crewline refuses a data folder that belongs
-  to another user. There is no encryption at rest; full-disk encryption
-  covers a lost laptop.
+  backups, snapshots and secrets. `crewline serve`, `backup`, `migrate
+  --check`, `update-check` and `reminders` refuse a data folder that belongs
+  to another user, so a plain `sudo crewline backup` can't leave root-owned
+  files behind; run them as the folder's owner (`sudo -u crewline ...`).
+  `doctor` only reads, and flags a folder that isn't yours. There is no
+  encryption at rest; full-disk encryption covers a lost laptop.
 - **Files from outside are hostile.** Restores and imports run the integrity
   check with SQL in the file switched off, compare the whole schema, refuse
   a newer file, and check the log's triggers, before anything is replaced.

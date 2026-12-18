@@ -138,12 +138,13 @@ pub fn stamp_to_iso(s: &str) -> String {
     format!("{}-{}-{}T{}:{}:{}.{}Z", &s[0..4], &s[4..6], &s[6..8], &s[9..11], &s[11..13], &s[13..15], ms)
 }
 
-/// Keeps the newest `keep` files whose names start with `prefix`.
+/// Keeps the newest `keep` files whose names start with `prefix`. An
+/// unfinished file (`.tmp`) is not one of them, and is left alone.
 pub fn prune(folder: &Path, prefix: &str, keep: usize) -> Result<()> {
     let mut names: Vec<String> = fs::read_dir(folder)?
         .flatten()
         .map(|e| e.file_name().to_string_lossy().to_string())
-        .filter(|n| n.starts_with(prefix))
+        .filter(|n| n.starts_with(prefix) && !n.ends_with(".tmp"))
         .collect();
     names.sort();
     let n = names.len();
@@ -170,7 +171,11 @@ pub fn vacuum_into(conn: &rusqlite::Connection, dest: &Path) -> Result<()> {
     if dest.exists() {
         fs::remove_file(dest)?;
     }
-    conn.execute("VACUUM INTO ?1", [dest.to_string_lossy()])?;
+    // A failed VACUUM INTO (a full disk) leaves what it wrote so far.
+    if let Err(e) = conn.execute("VACUUM INTO ?1", [dest.to_string_lossy()]) {
+        let _ = fs::remove_file(dest);
+        return Err(e.into());
+    }
     crate::config::tighten_file(dest)?;
     let check = db::connect_untrusted(dest)?;
     if !db::integrity_ok(&check, false)? {

@@ -1,11 +1,18 @@
 //! `crewline migrate --check` (plan, 9.5: "rehearses an upgrade on a
 //! copy"): says what the next start of this build would do to the workspace
-//! file, by doing it to a copy. The file itself is never written, and
-//! nothing is created beside it; see [`super::data::open_quietly`]. It needs
-//! no lock, so it runs while the app is open too.
+//! file, by doing it to a copy. The file itself is never written, and no
+//! `-wal` or `-shm` is made for it; see [`super::data::open_quietly`]. It
+//! needs no lock, so it runs while the app is open too.
+//!
+//! The copy goes in a hidden `.migrate-check-<time>` folder in the data
+//! folder (the same disk, whose free space was checked), and is removed when
+//! the rehearsal ends. A run that was interrupted leaves its folder; the next
+//! run removes it once it is [`SCRATCH_AGE`] old. When the disk has no room
+//! for the upgrade's snapshot, nothing is copied: the verdict is
+//! [`Verdict::NoSpace`], since the real upgrade would refuse too.
 
 use std::path::{Path, PathBuf};
-use std::time::Instant;
+use std::time::{Duration, Instant, SystemTime};
 
 use rusqlite::Connection;
 use serde::Serialize;
@@ -28,6 +35,45 @@ pub enum Verdict {
     Newer,
     /// The upgrade, or the checks every start runs, would fail.
     Fails,
+    /// The next start would refuse to upgrade: there is not enough free space
+    /// for its snapshot. Nothing was rehearsed.
+    NoSpace,
+}
+
+impl Verdict {
+    /// Will the next start open the file? `crewline migrate --check` exits 0
+    /// only then.
+    pub fn goes_through(self) -> bool {
+        matches!(self, Verdict::UpToDate | Verdict::Upgrade)
+    }
+}
+
+/// A scratch folder left by an interrupted run is removed once it is this
+/// old: one this recent may belong to a rehearsal running now.
+pub const SCRATCH_AGE: Duration = Duration::from_secs(6 * 3600);
+const SCRATCH_PREFIX: &str = ".migrate-check-";
+
+/// Removes the scratch folders of interrupted runs in `dir` whose newest
+/// file is older than `older_than`. Returns how many.
+pub fn sweep_scratch(dir: &Path, older_than: SystemTime) -> usize {
+    let Ok(entries) = std::fs::read_dir(dir) else { return 0 };
+    let mut n = 0;
+    for e in entries.flatten() {
+        if !e.file_name().to_string_lossy().starts_with(SCRATCH_PREFIX) || !e.file_type().is_ok_and(|t| t.is_dir()) {
+            continue;
+        }
+        let mut newest = e.metadata().and_then(|m| m.modified()).ok();
+        if let Ok(inner) = std::fs::read_dir(e.path()) {
+            for f in inner.flatten() {
+                let t = f.metadata().and_then(|m| m.modified()).ok();
+                newest = newest.max(t);
+            }
+        }
+        if newest.is_some_and(|t| t < older_than) && std::fs::remove_dir_all(e.path()).is_ok() {
+            n += 1;
+        }
+    }
+    n
 }
 
 #[derive(Debug, Serialize)]
@@ -107,9 +153,18 @@ fn log_digest(c: &Connection) -> Result<(i64, i64, Vec<u8>)> {
 
 /// Rehearses the upgrade of the workspace in `dir`.
 pub fn rehearse(dir: &Path) -> Result<Rehearsal> {
+    rehearse_with(dir, free_bytes(dir))
+}
+
+/// [`rehearse`], with the free bytes beside the workspace given (None:
+/// unknown).
+pub fn rehearse_with(dir: &Path, free: Option<u64>) -> Result<Rehearsal> {
     let path = db_path(dir);
     if !path.exists() {
         return Err(Error::NotFound("workspace file"));
+    }
+    if let Some(t) = SystemTime::now().checked_sub(SCRATCH_AGE) {
+        sweep_scratch(dir, t);
     }
     let conn = data::open_quietly(&path)?;
     let info = file_info(&conn)?;
@@ -117,7 +172,6 @@ pub fn rehearse(dir: &Path) -> Result<Rehearsal> {
         + std::fs::metadata(dir.join(format!("{}-wal", db::DB_FILE))).map(|m| m.len()).unwrap_or(0);
     // The same rule as ops::upgrade::snapshot_before_upgrade.
     let space_needed = size * 2 + 64 * 1024 * 1024;
-    let free = free_bytes(dir);
     let rollback: Vec<Offer> = list_snapshots(dir)
         .into_iter()
         .filter(|s| s.kind == "pre-upgrade")
@@ -161,7 +215,7 @@ pub fn rehearse(dir: &Path) -> Result<Rehearsal> {
         r.advice.push("The app will not open this file. Restore a backup with `crewline restore <file>`.".into());
         return Ok(r);
     }
-    match migrate::plan(&conn)? {
+    let snapshot_first = match migrate::plan(&conn)? {
         migrate::Plan::Newer { file, program } => {
             r.verdict = Verdict::Newer;
             r.advice.push(format!(
@@ -189,8 +243,10 @@ pub fn rehearse(dir: &Path) -> Result<Rehearsal> {
             }
             return Ok(r);
         }
-        migrate::Plan::Empty | migrate::Plan::Upgrade { .. } => {}
-    }
+        // A file with no schema yet is set up without a snapshot.
+        migrate::Plan::Empty => false,
+        migrate::Plan::Upgrade { .. } => true,
+    };
 
     r.verdict = Verdict::Upgrade;
     r.steps = migrate::STEPS
@@ -203,7 +259,21 @@ pub fn rehearse(dir: &Path) -> Result<Rehearsal> {
         })
         .collect();
 
-    let scratch = dir.join(format!(".migrate-check-{}", clock::stamp()));
+    if snapshot_first && !r.enough_space {
+        r.verdict = Verdict::NoSpace;
+        r.error = Some("not enough free space for the upgrade's snapshot".into());
+        r.advice.push(format!(
+            "The next start would refuse to upgrade schema {} to {}: it wants {} MB free for its snapshot, and {} MB \
+             are free. Free some space and run this again; nothing was rehearsed or copied.",
+            r.from,
+            r.to,
+            mb(r.space_needed),
+            r.free.map(mb).unwrap_or(0)
+        ));
+        return Ok(r);
+    }
+
+    let scratch = dir.join(format!("{SCRATCH_PREFIX}{}", clock::stamp()));
     std::fs::create_dir_all(&scratch)?;
     {
         use std::os::unix::fs::PermissionsExt;
@@ -252,14 +322,6 @@ pub fn rehearse(dir: &Path) -> Result<Rehearsal> {
             if !kept {
                 r.verdict = Verdict::Fails;
                 r.error = Some("the activity log changed during the rehearsal".into());
-            }
-            if !r.enough_space {
-                r.advice.push(format!(
-                    "Free some space first: the upgrade wants {} MB for its snapshot, and {} MB are free. \
-                     Without it the app refuses to upgrade.",
-                    mb(r.space_needed),
-                    r.free.map(mb).unwrap_or(0)
-                ));
             }
             r.advice.push("After the upgrade, `crewline restore --pre-upgrade` rolls it back to that snapshot.".into());
         }

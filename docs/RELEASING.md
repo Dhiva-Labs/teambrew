@@ -81,15 +81,32 @@ signing keys, and it never touches GitHub, CI or a build machine.
 A pre-release (`1.3.0-rc.1`) is published as a GitHub pre-release, which
 `releases/latest` skips, so installs are not told about it.
 
+## Withdrawing a release
+
+Delete (or unpublish) the bad release, then sign and publish the fix as
+usual, even with a lower version (withdraw 1.4.0, ship 1.3.3). Installs
+order release files by their signed time (`--published-at`, default now),
+not by version, so the later file is accepted, and an older file played
+back is still refused. Never pass a `--published-at` earlier than the
+newest file already published.
+
 ## If the key leaks
 
 Make a new key, put its public half in the next release (step 3 of "Once"),
 sign that release with the new key, and say so in the notes. Installs trust
-the new key once they update. Until then, whoever holds the old key could
-show them a false "update available" notice; the notice links only to this
-project's GitHub releases (`NOTES_PREFIX` in `update.rs`), so it cannot send
-anyone elsewhere, and nothing is ever installed by the check. Downloads stay
-checkable with the new key and the attestations.
+the new key once they update, and forget what files under the old key said.
+Until then, whoever holds the old key (and can serve a file in place of
+GitHub's) could:
+
+- show a false "update available" notice. It links only to this project's
+  releases on GitHub (`notes_url_ok` in `update.rs`: plain path segments
+  under `https://github.com/Dhiva-Labs/crewline/releases`), so it cannot
+  send anyone elsewhere, and nothing is ever installed by the check;
+- hold back notices of real releases signed before their forged file. A
+  file's time counts at most a day past the check that saw it, so the next
+  release published after that is shown again.
+
+Downloads stay checkable with the new key and the attestations.
 
 ## Not done yet
 

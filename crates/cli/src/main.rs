@@ -146,6 +146,7 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
         }
         Cmd::Backup { dir, out } => {
             let d = dir.resolve()?;
+            slices::release_ops::refuse_foreign(&d)?;
             let r = backup::backup(&d, out.as_deref())?;
             println!(
                 "Backup written: {} ({} KB, schema {}, {} events)",

@@ -6,8 +6,11 @@
 # Run admin commands as the service user, so the data folder stays its own:
 #   sudo -u crewline crewline doctor --data-dir /var/lib/crewline
 #   sudo -u crewline crewline backup --data-dir /var/lib/crewline
-# Crewline refuses a data folder that belongs to another user, so a plain
-# `sudo crewline ...` (as root) is refused rather than leaving root-owned files.
+# `serve`, `backup`, `migrate --check`, `update-check` and `reminders` refuse
+# a data folder that belongs to another user, so a plain `sudo crewline
+# backup` (as root) is refused rather than leaving root-owned files. `doctor`
+# only reads; as root it reports that the folder is not yours. Restore as the
+# service user too, with the service stopped.
 
 [Unit]
 Description=Crewline team server

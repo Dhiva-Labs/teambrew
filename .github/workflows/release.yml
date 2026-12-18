@@ -8,6 +8,9 @@
 #   2. writes SHA256SUMS (scripts/release-checksums.sh, without a key)
 #   3. attests each file's build provenance (actions/attest-build-provenance)
 #   4. puts everything on a draft release
+# Every action is pinned to a commit (the tag or branch it was is in the
+# comment beside it), so nothing that moves can change what it builds; bump
+# them by hand, after reading what changed.
 # What it never does: sign. The release key stays offline (plan, 9.7). The
 # owner downloads the draft's files, runs
 #   scripts/release-checksums.sh <folder> --key <key> --version 1.2.3
@@ -42,13 +45,14 @@ jobs:
       CREWLINE_CHANNEL: release
       TAG: ${{ inputs.tag || github.ref_name }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: ${{ env.TAG }}
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable branch
         with:
+          toolchain: stable
           targets: ${{ matrix.arch }}-unknown-linux-musl
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 24
       - name: musl toolchain for the bundled SQLite
@@ -67,7 +71,7 @@ jobs:
           cp desktop/resources/crewline "out/crewline-${TAG#v}-${{ matrix.arch }}-linux"
           cp desktop/dist/*.deb out/
           ls -l out
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: release-${{ matrix.arch }}
           path: out/*
@@ -84,17 +88,17 @@ jobs:
       TAG: ${{ inputs.tag || github.ref_name }}
       GH_TOKEN: ${{ github.token }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: ${{ env.TAG }}
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           pattern: release-*
           path: dist
           merge-multiple: true
       - name: Checksums (no key here; signing happens offline)
         run: ./scripts/release-checksums.sh dist
-      - uses: actions/attest-build-provenance@v2
+      - uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2
         with:
           subject-path: 'dist/*'
       - name: Draft release

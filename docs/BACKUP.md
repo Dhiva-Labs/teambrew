@@ -34,9 +34,16 @@ owner (700 and 600).
 | Desktop host, sharing (L1) | At sharing start, each launch, every 24 hours, and at "Stop sharing and quit" | 14 daily + 5 |
 | Any, by hand | `crewline backup` (`--out FILE` writes elsewhere and keeps everything) | 14 in `backups/` |
 
-`crewline doctor` warns when the newest backup is more than 48 hours old,
-and checks that the backups folder is writable and private. A server's admin
-page shows a red banner after 48 hours *(server slice)*.
+The desktop's daily backup runs unattended, so it minds the disk: it starts
+only when there is room for its copy and its archive (twice the workspace
+file, plus 64 MB), a failed one is tried again 3 hours later rather than at
+every tick, and a failed or interrupted one leaves nothing behind (what a
+crash left in `backups/` is removed at the next backup).
+
+`crewline doctor` warns when the newest backup is more than 48 hours old or
+the last daily backup failed, and checks that the backups folder is
+writable and private. A server's admin page shows a red banner after 48
+hours *(server slice)*.
 
 ## Copy them off the machine
 

@@ -1,6 +1,7 @@
 //! `/api/ops/...`: the update check's state and switch (the desktop
-//! first-launch note and the server's setup checklist show it), and each
-//! person's reminder switches.
+//! first-launch note, before setup, and the server's setup checklist show
+//! it; [`update::may_switch`] says who may use it), and each person's
+//! reminder switches.
 
 use std::sync::Arc;
 
@@ -14,22 +15,6 @@ use crate::api::App;
 use crate::api::actor::CurrentActor;
 use crate::api::handlers::{ApiResult, blocking, read, service};
 use crate::error::{Error, invalid};
-
-/// Only an owner or admin may switch the update check. On a desktop the
-/// window acts as the owner. (The server slice's role check replaces this
-/// lookup at integration.)
-fn may_admin(c: &rusqlite::Connection, user_id: Option<&str>) -> crate::Result<()> {
-    let Some(uid) = user_id else { return Err(Error::Refused("set up the workspace first".into())) };
-    let role: Option<String> = rusqlite::OptionalExtension::optional(c.query_row(
-        "SELECT role FROM user WHERE id = ?1 AND deleted_at IS NULL AND disabled = 0",
-        [uid],
-        |r| r.get(0),
-    ))?;
-    match role.as_deref() {
-        Some("owner" | "admin") => Ok(()),
-        _ => Err(Error::Refused("Only an owner or admin can change the update check.".into())),
-    }
-}
 
 pub async fn update_status(State(app): State<Arc<App>>) -> ApiResult {
     let st = read(&app, |c| update::status(c, &update::Policy::from_build())).await?;
@@ -47,11 +32,10 @@ pub async fn set_update_check(
     Json(body): Json<SwitchBody>,
 ) -> ApiResult {
     let svc = service(&app)?;
+    let kind = app.kind;
     let st = blocking(move || {
         let policy = update::Policy::from_build();
-        svc.store().read(|c| may_admin(c, actor.user_id.as_deref()))?;
-        update::set_enabled(svc.store(), &policy, body.enabled, chrono::Utc::now())?;
-        svc.store().read(|c| update::status(c, &policy))
+        update::switch_for(svc.store(), &policy, kind, actor.user_id.as_deref(), body.enabled, chrono::Utc::now())
     })
     .await?;
     Ok(Json(serde_json::to_value(st).map_err(Error::from)?))

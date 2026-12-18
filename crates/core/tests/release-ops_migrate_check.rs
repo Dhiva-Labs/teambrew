@@ -167,3 +167,59 @@ fn every_release_fixture_rehearses_and_upgrades() {
     }
     assert!(seen >= 1);
 }
+
+/// Plan 9.5: the real upgrade refuses without room for its snapshot, so the
+/// rehearsal must not say it will go through, and must not fill the disk
+/// with a copy first.
+#[test]
+fn no_room_for_the_snapshot_fails_the_check_and_copies_nothing() {
+    let d = dir_with_fixture();
+    let before = listing(d.path());
+    let r = migrate_check::rehearse_with(d.path(), Some(1024)).unwrap();
+    assert_eq!(r.verdict, Verdict::NoSpace, "{:?}", r.advice);
+    assert!(!r.verdict.goes_through(), "migrate --check exits 1");
+    assert!(!r.enough_space);
+    assert!(r.took_ms.is_none() && r.log_kept.is_none(), "nothing was rehearsed");
+    assert!(!r.steps.is_empty(), "it still names the steps");
+    assert!(r.advice.iter().any(|a| a.contains("would refuse to upgrade")), "{:?}", r.advice);
+    assert!(!r.advice.iter().any(|a| a.starts_with("The next start upgrades")), "{:?}", r.advice);
+    assert_eq!(listing(d.path()), before, "no scratch copy was made");
+
+    // With room (or when the free space can't be read), it rehearses.
+    for free in [Some(u64::MAX), None] {
+        let r = migrate_check::rehearse_with(d.path(), free).unwrap();
+        assert_eq!(r.verdict, Verdict::Upgrade, "{:?}", r.advice);
+        assert!(r.verdict.goes_through());
+    }
+    for v in [Verdict::Fails, Verdict::Newer, Verdict::NoSpace] {
+        assert!(!v.goes_through());
+    }
+    assert!(Verdict::UpToDate.goes_through());
+}
+
+#[test]
+fn an_interrupted_rehearsal_leaves_nothing_for_long() {
+    let d = dir_with_fixture();
+    let long_ago = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_600_000_000);
+    // A run stopped with Ctrl-C, long ago, left its full copy.
+    let old = d.path().join(".migrate-check-20200913T122640000Z");
+    fs::create_dir(&old).unwrap();
+    fs::copy(fixture(), old.join("crewline.db")).unwrap();
+    fs::OpenOptions::new().write(true).open(old.join("crewline.db")).unwrap().set_modified(long_ago).unwrap();
+    fs::File::open(&old).unwrap().set_modified(long_ago).unwrap();
+    // One running right now (another terminal) is left alone.
+    let busy = d.path().join(".migrate-check-29991231T000000000Z");
+    fs::create_dir(&busy).unwrap();
+    fs::write(busy.join("crewline.db"), b"being written").unwrap();
+
+    let r = migrate_check::rehearse(d.path()).unwrap();
+    assert_eq!(r.verdict, Verdict::Upgrade, "{:?}", r.advice);
+    assert!(!old.exists(), "the old copy was removed");
+    assert!(busy.exists());
+    let scratch: Vec<_> = fs::read_dir(d.path())
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().to_string())
+        .filter(|n| n.starts_with(".migrate-check-"))
+        .collect();
+    assert_eq!(scratch, vec![".migrate-check-29991231T000000000Z".to_string()], "and this run left nothing");
+}

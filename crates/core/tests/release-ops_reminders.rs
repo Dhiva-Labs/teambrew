@@ -32,6 +32,9 @@ fn utc(s: &str) -> DateTime<Utc> {
 struct FakeNotifier {
     shown: Mutex<Vec<Reminder>>,
     fail: Mutex<bool>,
+    /// Refuses this task's reminders, every time, and counts the tries.
+    refuse: Mutex<Option<String>>,
+    refused: Mutex<usize>,
 }
 
 impl Notifier for FakeNotifier {
@@ -40,6 +43,10 @@ impl Notifier for FakeNotifier {
         assert!(!tx.is_autocommit());
         if *self.fail.lock().unwrap() {
             return Err(Error::Refused("the notification list is unavailable".into()));
+        }
+        if self.refuse.lock().unwrap().as_deref() == Some(r.key.as_str()) {
+            *self.refused.lock().unwrap() += 1;
+            return Err(Error::Refused(format!("{} has no project access any more", r.user_id)));
         }
         self.shown.lock().unwrap().push(r.clone());
         Ok(())
@@ -296,10 +303,44 @@ fn a_failed_notification_rolls_back_its_marker() {
     *n.fail.lock().unwrap() = true;
     let s = sched(&n, None);
     let ran = s.tick(ws.svc.store(), ws.dir.path(), utc("2026-12-18T09:00:00Z"));
-    assert!(ran.iter().any(|r| r.job == "reminders" && r.error.is_some()));
+    let r = ran.iter().find(|r| r.job == "reminders").unwrap();
+    assert!(r.note.as_deref().unwrap_or("").contains("1 reminder failed: WEB-1 for overdue"), "{r:?}");
+    let (status, attempts): (String, i64) = Connection::open(ws.path())
+        .unwrap()
+        .query_row("SELECT status, attempts FROM reminder_sent", [], |r| Ok((r.get(0)?, r.get(1)?)))
+        .unwrap();
+    assert_eq!((status.as_str(), attempts), ("failed", 1), "no notification, and marked failed on its own");
     *n.fail.lock().unwrap() = false;
     tick(&s, ws.svc.store(), ws.dir.path(), "2026-12-18T09:05:00Z");
     assert_eq!(n.count(), 1, "tried again, and shown once");
+}
+
+#[test]
+fn one_failing_reminder_holds_back_nobody_else() {
+    let ws = common::workspace();
+    let path = ws.path();
+    let asha = ws.owner.user_id.clone().unwrap(); // Europe/London
+    let maya = add_person(&path, "Maya", "Europe/London", None);
+    let web = project(&ws, "WEB");
+    task_for(&ws, &web, "Refused", json!({"deadline": "2026-12-19", "assignee_id": asha})); // WEB-1, due tomorrow
+    task_for(&ws, &web, "Late", json!({"deadline": "2026-12-10", "assignee_id": asha})); // WEB-2, overdue
+    task_for(&ws, &web, "Maya's", json!({"deadline": "2026-12-19", "assignee_id": maya})); // WEB-3
+    let n = Arc::new(FakeNotifier::default());
+    *n.refuse.lock().unwrap() = Some("WEB-1".into());
+    let s = sched(&n, None);
+    let store = ws.svc.store();
+    let dir = ws.dir.path();
+
+    tick(&s, store, dir, "2026-12-18T09:00:00Z");
+    let mut shown: Vec<String> = n.shown.lock().unwrap().iter().map(|r| r.key.clone()).collect();
+    shown.sort();
+    assert_eq!(shown, vec!["WEB-2", "WEB-3"], "the others are shown");
+    // It is tried on later ticks, three times in all, then given up.
+    for m in ["09:05", "09:10", "09:15", "09:20"] {
+        tick(&s, store, dir, &format!("2026-12-18T{m}:00Z"));
+    }
+    assert_eq!(*n.refused.lock().unwrap(), data::MAX_ATTEMPTS as usize);
+    assert_eq!(n.count(), 2, "nothing shown twice");
 }
 
 #[test]

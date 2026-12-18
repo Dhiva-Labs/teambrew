@@ -53,16 +53,20 @@ pub fn checks_at(dir: &Path, now: DateTime<Utc>) -> Vec<Check> {
             let writable = std::fs::write(&probe, b"").is_ok();
             let _ = std::fs::remove_file(&probe);
             let mode = m.permissions().mode() & 0o777;
-            let me = unsafe { libc::geteuid() };
+            // Whoever owns the data folder should own its backups (run as
+            // root, doctor's data folder check already says it isn't yours).
+            let owner = std::fs::metadata(dir).map(|d| d.uid()).unwrap_or_else(|_| unsafe { libc::geteuid() });
             out.push(if !writable {
                 check("backups folder", Level::Fail, format!("{} is not writable", folder.display()))
-            } else if m.uid() != me || mode & 0o077 != 0 {
+            } else if m.uid() != owner || mode & 0o077 != 0 {
                 check(
                     "backups folder",
                     Level::Fail,
                     format!(
-                        "{} is {mode:o}; backups hold the whole plan, so it should be 700 and yours",
-                        folder.display()
+                        "{} is {mode:o}, uid {}; backups hold the whole plan, so it should be 700 and belong to the \
+                         data folder's owner (uid {owner})",
+                        folder.display(),
+                        m.uid()
                     ),
                 )
             } else {
@@ -168,6 +172,20 @@ pub fn checks_at(dir: &Path, now: DateTime<Utc>) -> Vec<Check> {
                 (None, None) => check("update check", Level::Ok, "on; not checked yet"),
             },
         });
+    }
+
+    // A daily backup that failed, until one succeeds.
+    if let Ok(Some(v)) = data::setting(&conn, desktop::FAILED_KEY) {
+        out.push(check(
+            "daily backup",
+            Level::Warn,
+            format!(
+                "the backup at {} failed: {}; it is tried again {} hours later, or run `crewline backup`",
+                v["at"].as_str().unwrap_or("?"),
+                v["error"].as_str().unwrap_or("?"),
+                desktop::BACKUP_RETRY.num_hours()
+            ),
+        ));
     }
 
     // The scheduler's jobs.

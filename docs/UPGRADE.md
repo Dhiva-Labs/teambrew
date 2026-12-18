@@ -53,17 +53,23 @@ docker compose exec crewline crewline migrate --check     # compose (server slic
 It runs the next start's upgrade on a copy and reports:
 
 - the schema now and after, and each step that would run
+- whether there is room for the snapshot; without it the upgrade would be
+  refused, so the rehearsal stops there and copies nothing
 - how long the upgrade took on the copy
 - whether the activity log came through unchanged (it must)
-- whether there is room for the snapshot
 - the snapshot `restore --pre-upgrade` would go back to
 
-It never writes the workspace file or creates anything beside it, and it
-needs no lock, so it is safe while Crewline runs. Install the new version's
-binary somewhere else first (for example `~/crewline-new/crewline migrate
---check --data-dir …`) to rehearse before you switch. Exit code 0 means the
-upgrade will go through; 1 means it would fail or the file is from a newer
-Crewline. `--json` gives the report as JSON.
+It never writes the workspace file, and it needs no lock, so it is safe
+while Crewline runs. The copy it rehearses on goes in a hidden
+`.migrate-check-<time>` folder in the data folder, made only when there is
+room for the upgrade's snapshot, and removed when the rehearsal ends; if
+you interrupt it, the next `migrate --check` removes the folder it left.
+Install the new version's binary somewhere else first (for example
+`~/crewline-new/crewline migrate --check --data-dir …`) to rehearse before
+you switch. Exit code 0 means the upgrade will go through; 1 means it would
+fail, would be refused for lack of free space, or the file is from a newer
+Crewline. `--json` gives the report as JSON (`verdict`: `up_to_date`,
+`upgrade`, `no_space`, `fails` or `newer`).
 
 ## Going back
 
@@ -98,8 +104,12 @@ themselves.
   install id, no cookie, a fixed User-Agent. No telemetry, ever.
 - **What it trusts:** the file is signed with Crewline's offline release key
   and checked against the key built into the program before anything in it
-  is read. An older signed file played back is refused. A build without the
-  release key (built from source) never checks.
+  is read. A file signed before the newest one already seen (an old file
+  played back) is refused. A build without the release key (built from
+  source) never checks. After a failed check it tries again 3 hours later,
+  then 6, then 12, then once a day.
+- **When it starts:** after setup (the first-launch screen on the desktop,
+  where the switch is; the setup checklist on a server), never before.
 - **It only tells you.** There is no self-updater.
 - **Turning it off:** in the app (the first-launch note on the desktop, the
   setup checklist on a server), with `crewline update-check --off`, or with

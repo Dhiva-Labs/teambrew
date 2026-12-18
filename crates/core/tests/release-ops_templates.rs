@@ -146,6 +146,80 @@ fn fail2ban_never_bans_anthropics_connector_addresses() {
     assert_eq!(filter.matches("<HOST>").count(), 2);
 }
 
+/// The filter's patterns, run with Python's `re` (fail2ban's own engine)
+/// over nginx "combined" lines. `<HOST>` stands for any address here.
+#[test]
+fn fail2ban_counts_sign_in_failures_with_or_without_a_query() {
+    if !have("python3") {
+        eprintln!("skipped: python3 is not installed");
+        return;
+    }
+    let filter = read("packaging/fail2ban/filter.d/crewline.conf");
+    let mut regexes = Vec::new();
+    let mut inside = false;
+    for l in filter.lines() {
+        if let Some(r) = l.strip_prefix("failregex = ") {
+            regexes.push(r.trim().to_string());
+            inside = true;
+        } else if inside && l.starts_with(char::is_whitespace) && !l.trim().is_empty() {
+            regexes.push(l.trim().to_string());
+        } else {
+            inside = false;
+        }
+    }
+    assert_eq!(regexes.len(), 2, "{regexes:?}");
+    let line = |req: &str, status: u16| {
+        format!(r#"203.0.113.7 - - [18/Dec/2026:10:00:00 +0000] "{req}" {status} 52 "-" "curl/8.5""#)
+    };
+    let hits = [
+        line("POST /api/auth/signin HTTP/1.1", 401),
+        line("POST /api/auth/signin?x=1 HTTP/1.1", 401),
+        line("POST /api/auth/signin? HTTP/1.1", 401),
+        line("POST /api/auth/two-factor HTTP/2.0", 429),
+        line("POST /api/auth/two-factor?a HTTP/2.0", 429),
+        line("GET /mcp HTTP/1.1", 401),
+        line("POST /mcp/sse?token=x HTTP/1.1", 401),
+    ];
+    let misses = [
+        line("POST /api/auth/signin HTTP/1.1", 200),
+        line("POST /api/auth/signin?x=1 HTTP/1.1", 204),
+        line("GET /api/auth/signin HTTP/1.1", 401),
+        line("POST /api/auth/signout HTTP/1.1", 401),
+        line("POST /api/auth/signinx HTTP/1.1", 401),
+        line("GET /mcpx HTTP/1.1", 401),
+        line("GET /api/projects HTTP/1.1", 401),
+    ];
+    let lines: Vec<&String> = hits.iter().chain(misses.iter()).collect();
+    let input = serde_json::json!({ "regexes": regexes, "lines": lines }).to_string();
+    let script = r#"
+import json, re, sys
+d = json.load(sys.stdin)
+rs = [re.compile(r.replace('<HOST>', r'(?P<host>\S+)')) for r in d['regexes']]
+out = []
+for l in d['lines']:
+    m = [x for x in (r.search(l) for r in rs) if x]
+    out.append(m[0].group('host') if m else None)
+print(json.dumps(out))
+"#;
+    let mut child = Command::new("python3")
+        .args(["-I", "-c", script])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    use std::io::Write;
+    child.stdin.take().unwrap().write_all(input.as_bytes()).unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert!(out.status.success());
+    let got: Vec<Option<String>> = serde_json::from_slice(&out.stdout).unwrap();
+    for (l, g) in hits.iter().zip(&got) {
+        assert_eq!(g.as_deref(), Some("203.0.113.7"), "should count: {l}");
+    }
+    for (l, g) in misses.iter().zip(&got[hits.len()..]) {
+        assert_eq!(g, &None, "should not count: {l}");
+    }
+}
+
 #[test]
 fn the_snap_is_strict_and_keeps_data_in_snap_user_common() {
     let snap = read("packaging/snap/snapcraft.yaml");
@@ -176,6 +250,16 @@ fn the_release_workflow_attests_and_never_holds_the_key() {
     assert!(!code.iter().any(|l| l.contains("--key")), "signing happens offline");
     let secrets: Vec<&&str> = code.iter().filter(|l| l.contains("secrets.")).collect();
     assert!(secrets.is_empty(), "the release workflow reads a secret: {secrets:?}");
+    // Every action is pinned to a commit, never a tag or branch that can
+    // move under the release build.
+    let uses: Vec<&str> =
+        code.iter().filter_map(|l| l.trim_start().trim_start_matches("- ").strip_prefix("uses: ")).collect();
+    assert!(uses.len() >= 6, "{uses:?}");
+    for u in uses {
+        let (_, rev) = u.split_once('@').unwrap_or_else(|| panic!("{u} names no revision"));
+        let sha = rev.split_whitespace().next().unwrap();
+        assert!(sha.len() == 40 && sha.bytes().all(|b| b.is_ascii_hexdigit()), "{u} is not pinned to a commit");
+    }
 }
 
 #[test]

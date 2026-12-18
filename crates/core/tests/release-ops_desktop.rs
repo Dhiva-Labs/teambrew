@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex};
 use chrono::{DateTime, Duration, Utc};
 use crewline_core::error::Result;
 use crewline_core::features::release_ops::desktop;
-use crewline_core::features::release_ops::jobs::{Hooks, Notifier, Reminder};
+use crewline_core::features::release_ops::jobs::{Hooks, Notifier, Reminder, Scheduler};
 use crewline_core::ops::doctor::{self, Level};
 use crewline_core::service::project::{self, NewProject};
 use crewline_core::service::task::{self, NewTask};
@@ -162,4 +162,130 @@ fn no_backup_before_the_workspace_is_set_up() {
     assert!(!r.backup_written());
     assert!(r.ran.iter().all(|x| x.error.is_none()), "{:?}", r.ran);
     assert!(backups(d.path()).is_empty());
+}
+
+fn set_mtime(p: &Path, t: std::time::SystemTime) {
+    let f = if p.is_dir() { fs::File::open(p) } else { fs::OpenOptions::new().write(true).open(p) }.unwrap();
+    f.set_modified(t).unwrap();
+}
+
+fn backup_only(free_bytes: fn(&Path) -> Option<u64>) -> Scheduler {
+    Scheduler::new(Hooks::default()).with(desktop::DesktopBackupJob { free_bytes })
+}
+
+fn is_root() -> bool {
+    unsafe { libc::geteuid() == 0 }
+}
+
+#[test]
+fn a_failed_backup_waits_hours_not_a_tick_and_doctor_says_so() {
+    if is_root() {
+        eprintln!("skipped: root writes into a read-only folder");
+        return;
+    }
+    use std::os::unix::fs::PermissionsExt;
+    let ws = common::workspace();
+    let dir = ws.dir.path().to_path_buf();
+    let store = ws.svc.store();
+    let s = backup_only(|_| None);
+    let folder = dir.join("backups");
+    fs::set_permissions(&folder, fs::Permissions::from_mode(0o500)).unwrap();
+    let t0 = Utc::now();
+
+    let r = s.tick(store, &dir, t0).remove(0);
+    assert!(r.error.is_some(), "{r:?}");
+    // The next ticks do not try again: no full copy every five minutes.
+    fs::set_permissions(&folder, fs::Permissions::from_mode(0o700)).unwrap();
+    for m in [5, 60, 175] {
+        let r = s.tick(store, &dir, t0 + Duration::minutes(m)).remove(0);
+        assert_eq!((r.done, r.error.as_deref()), (0, None), "{r:?}");
+        assert!(r.note.as_deref().unwrap_or("").contains("the next try is after"), "{r:?}");
+    }
+    assert!(backups(&dir).is_empty());
+    let checks = crewline_core::features::release_ops::doctor::checks_at(&dir, t0 + Duration::minutes(10));
+    let failed = checks.iter().find(|c| c.name == "daily backup").expect("doctor names the failed backup");
+    assert_eq!(failed.level, Level::Warn);
+    assert!(failed.detail.contains("failed"), "{failed:?}");
+
+    // Three hours on, it tries again, and the warning goes.
+    let r = s.tick(store, &dir, t0 + desktop::BACKUP_RETRY).remove(0);
+    assert_eq!((r.done, r.error.as_deref()), (1, None), "{r:?}");
+    assert_eq!(backups(&dir).len(), 1);
+    let checks = crewline_core::features::release_ops::doctor::checks_at(&dir, t0 + Duration::hours(4));
+    assert!(checks.iter().all(|c| c.name != "daily backup"), "{checks:?}");
+    // Nothing a failed attempt wrote is left.
+    let hidden: Vec<_> = fs::read_dir(&folder)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().to_string())
+        .filter(|n| n.ends_with(".tmp"))
+        .collect();
+    assert!(hidden.is_empty(), "{hidden:?}");
+}
+
+#[test]
+fn no_backup_starts_without_room_for_it() {
+    let ws = common::workspace();
+    let dir = ws.dir.path().to_path_buf();
+    let r = backup_only(|_| Some(10 * 1024 * 1024)).tick(ws.svc.store(), &dir, Utc::now()).remove(0);
+    let e = r.error.expect("refused");
+    assert!(e.contains("Not enough free space for today's backup: 10 MB free"), "{e}");
+    assert_eq!(fs::read_dir(dir.join("backups")).unwrap().count(), 0, "nothing was written");
+    // The rule: room for the copy and the archive, and 64 MB to spare.
+    assert_eq!(desktop::backup_space_needed(100 * 1024 * 1024), 264 * 1024 * 1024);
+}
+
+#[test]
+fn what_an_interrupted_backup_left_is_removed_and_never_counted() {
+    let ws = common::workspace();
+    let dir = ws.dir.path().to_path_buf();
+    let folder = dir.join("backups");
+    let now = Utc::now();
+    for i in 0..14 {
+        let old = now - Duration::days(30 + i);
+        fs::write(folder.join(format!("crewline-backup-{}.tar", stamp(old))), b"old").unwrap();
+    }
+    // A crash left these, long ago.
+    let long_ago = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_600_000_000);
+    let stale = [".crewline-backup-20200913T122640000Z.db.tmp", "crewline-backup-20200913T122640000Z.tar.tmp"];
+    for n in stale {
+        fs::write(folder.join(n), vec![0u8; 4096]).unwrap();
+        set_mtime(&folder.join(n), long_ago);
+    }
+    // A `crewline backup` writing right now: left alone, and not a backup.
+    let busy = format!("crewline-backup-{}.tar.tmp", stamp(now - Duration::minutes(1)));
+    fs::write(folder.join(&busy), b"half an archive").unwrap();
+
+    let r = backup_only(|_| None).tick(ws.svc.store(), &dir, now).remove(0);
+    assert_eq!((r.done, r.error.as_deref()), (1, None), "{r:?}");
+    for n in stale {
+        assert!(!folder.join(n).exists(), "{n} was left");
+    }
+    assert!(folder.join(&busy).exists());
+    let kept = backups(&dir);
+    assert_eq!(kept.len(), 14, "fourteen real backups: {kept:?}");
+    assert!(r.note.as_deref().unwrap().ends_with(&kept[13]), "the new one is kept: {kept:?}");
+}
+
+#[test]
+fn a_backup_that_fails_leaves_nothing_behind() {
+    let ws = common::workspace();
+    let dir = ws.dir.path();
+    let leftovers = |d: &Path| -> Vec<String> {
+        fs::read_dir(d)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().to_string())
+            .filter(|n| n.contains("crewline-backup-") || n.ends_with(".tmp"))
+            .collect()
+    };
+    // The archive can't be made (something is in the way of its temp file),
+    // after the database copy was written.
+    let out = tempfile::tempdir().unwrap();
+    fs::create_dir(out.path().join("b.tar.tmp")).unwrap();
+    assert!(crewline_core::ops::backup::backup(dir, Some(&out.path().join("b.tar"))).is_err());
+    assert_eq!(leftovers(out.path()), vec!["b.tar.tmp".to_string()], "only what was in the way");
+    // The archive was written but can't take its name.
+    let out = tempfile::tempdir().unwrap();
+    fs::create_dir(out.path().join("b.tar")).unwrap();
+    assert!(crewline_core::ops::backup::backup(dir, Some(&out.path().join("b.tar"))).is_err());
+    assert!(leftovers(out.path()).is_empty(), "{:?}", leftovers(out.path()));
 }

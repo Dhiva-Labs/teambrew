@@ -216,21 +216,42 @@ impl Job for ReminderJob {
             Ok(todo)
         })?;
         let mut shown = 0;
+        let mut failed: Vec<String> = Vec::new();
         for r in &todo {
             let reference = format!("{}@{}", r.task_id, r.due);
             let m = Marker { user_id: &r.user_id, kind: &r.kind, reference: &reference, channel: "app" };
             // The marker and the notification commit together, or neither.
-            let done = cx.store.write(|tx| {
+            let outcome = cx.store.write(|tx| {
                 if !data::claim(tx, m, &at)? {
                     return Ok(false);
                 }
                 notifier.notify(tx, r)?;
                 data::finish(tx, m, "sent", None, &at)?;
                 Ok(true)
-            })?;
-            shown += usize::from(done);
+            });
+            match outcome {
+                Ok(done) => shown += usize::from(done),
+                // One reminder that fails must not hold back the others:
+                // mark it failed on its own, so it is tried again on later
+                // ticks, MAX_ATTEMPTS times in all, and go on.
+                Err(e) => {
+                    let msg = e.to_string();
+                    cx.store.write(|tx| {
+                        if data::claim(tx, m, &at)? {
+                            data::finish(tx, m, "failed", Some(&msg), &at)?;
+                        }
+                        Ok(())
+                    })?;
+                    failed.push(format!("{} for {}: {msg}", r.key, r.kind));
+                }
+            }
         }
-        Ok(JobReport { done: shown, note: None })
+        let note = match failed.as_slice() {
+            [] => None,
+            [one] => Some(format!("1 reminder failed: {one}")),
+            [first, ..] => Some(format!("{} reminders failed, the first: {first}", failed.len())),
+        };
+        Ok(JobReport { done: shown, note })
     }
 }
 

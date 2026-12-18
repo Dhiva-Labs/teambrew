@@ -20,6 +20,14 @@ struct Server {
 
 fn serve(ws: common::Ws) -> (Server, tempfile::TempDir) {
     let common::Ws { dir, lock, svc, .. } = ws;
+    serve_parts(dir, lock, svc)
+}
+
+fn serve_parts(
+    dir: tempfile::TempDir,
+    lock: crewline_core::ops::DataLock,
+    svc: crewline_core::service::Service,
+) -> (Server, tempfile::TempDir) {
     let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
     let listener = rt.block_on(tokio::net::TcpListener::bind("127.0.0.1:0")).unwrap();
     let port = listener.local_addr().unwrap().port();
@@ -91,4 +99,29 @@ fn the_update_check_and_reminder_switches_over_http() {
 
     assert_eq!(call(&s, "POST", "/api/ops/reminders", Some(json!({"bogus": true})), true).0, 400);
     assert_eq!(call(&s, "POST", "/api/ops/reminders", Some(json!({"overdue": "no"})), true).0, 400);
+}
+
+/// The first-launch screen shows the update check's switch before there is
+/// an owner (plan, 9.1), so the switch must not wait for setup.
+#[test]
+fn the_switch_answers_before_setup() {
+    let dir = tempfile::tempdir().unwrap();
+    crewline_core::config::prepare_data_dir(dir.path()).unwrap();
+    let lock = crewline_core::ops::DataLock::try_acquire(dir.path()).unwrap();
+    let store = match crewline_core::ops::upgrade::open_desktop(&lock).unwrap() {
+        crewline_core::ops::upgrade::Opened::Ready { store, .. } => store,
+        _ => panic!("a new file opens"),
+    };
+    let svc = crewline_core::service::Service::new(Arc::new(store));
+    let (s, _dir) = serve_parts(dir, lock, svc);
+
+    let (code, st) = call(&s, "GET", "/api/ops/update-check", None, true);
+    assert_eq!(code, 200, "{st}");
+    // A test build has no release key, so the switch is refused for that
+    // reason only: not because nobody has set the workspace up yet.
+    let (code, e) = call(&s, "POST", "/api/ops/update-check", Some(json!({"enabled": false})), true);
+    assert_eq!(code, 409, "{e}");
+    let msg = e.to_string();
+    assert!(msg.contains("no release key"), "{msg}");
+    assert!(!msg.contains("set up the workspace"), "{msg}");
 }
