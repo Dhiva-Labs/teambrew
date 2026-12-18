@@ -20,6 +20,9 @@ use crate::service::{Actor, SyncMeta, Via, fields};
 /// A push set bigger than this asks again before a hold applies (6.13).
 pub const CONFIRM_ABOVE: usize = 5;
 
+/// Another resolution of the group committed first: this one runs nothing.
+const SETTLED: &str = "This change was settled from somewhere else";
+
 const HOLD_SQL: &str = "SELECT id, group_id, kind, created_at, device_id, command, project_id, reason,
     authority_values, preview, resolved_at, resolution, user_id FROM sync_hold";
 
@@ -268,19 +271,29 @@ impl Authority {
         }
         let op = format!("hold-{id}-apply");
         let uid = user_id.to_string();
+        let planned: Vec<&str> = group_holds.iter().map(|(h, _)| h.id.as_str()).collect();
         let out = self
             .svc
             .command_outcome(&actor, Some(&op), |w| {
+                // Claim the holds read above, in this transaction: if another
+                // resolution (another device, a browser, another hold of the
+                // group) settled any of them since, nothing runs.
+                let mut claimed = 0;
+                for hid in &planned {
+                    claimed += w.tx.execute(
+                        "UPDATE sync_hold SET resolved_at = ?1, resolved_by = ?2, resolution = ?3, resolution_op_id = ?4
+                         WHERE id = ?5 AND resolved_at IS NULL",
+                        rusqlite::params![w.at, uid, how.as_str(), op, hid],
+                    )?;
+                }
+                if claimed != planned.len() {
+                    return Err(Error::Conflict(SETTLED.into()));
+                }
                 let from = w.events.len();
                 let mut keys = BTreeMap::new();
                 for (cmd, args) in &plan {
                     keys.extend(catalogue::run(w, &hooks, cmd, args)?.keys);
                 }
-                w.tx.execute(
-                    "UPDATE sync_hold SET resolved_at = ?1, resolved_by = ?2, resolution = ?3, resolution_op_id = ?4
-                     WHERE group_id = ?5 AND resolved_at IS NULL",
-                    rusqlite::params![w.at, uid, how.as_str(), op, group],
-                )?;
                 let mut events = Vec::new();
                 for seq in &w.events[from..] {
                     let eid: String =
@@ -288,11 +301,19 @@ impl Authority {
                     events.push(EventRef { seq: *seq, id: eid });
                 }
                 Ok((events, keys))
-            })
-            .map_err(|e| match e {
-                Error::Invalid(m) | Error::Conflict(m) | Error::Refused(m) => SyncError::new(409, "conflict", m),
-                other => SyncError::from(other),
-            })?;
+            });
+        let out = match out {
+            Ok(out) => out,
+            // Answered as an already resolved hold: with what settled it.
+            Err(Error::Conflict(m)) if m == SETTLED => {
+                let hold = self.svc.store().read(|c| load(c, id)).map_err(SyncError::from)?;
+                return Ok(ResolveResponse { hold, events: Vec::new(), keys: BTreeMap::new() });
+            }
+            Err(Error::Invalid(m) | Error::Conflict(m) | Error::Refused(m)) => {
+                return Err(SyncError::new(409, "conflict", m));
+            }
+            Err(other) => return Err(SyncError::from(other)),
+        };
         let (events, keys) = out.value;
         let hold = self.svc.store().read(|c| load(c, id)).map_err(SyncError::from)?;
         Ok(ResolveResponse { hold, events, keys })

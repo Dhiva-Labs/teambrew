@@ -7,7 +7,7 @@ mod common;
 #[path = "sync-s2_support/mod.rs"]
 mod support;
 
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Barrier, Mutex};
 
 use crewline_core::clock;
 use crewline_core::features::sync_s2::client::Submitted;
@@ -272,4 +272,39 @@ fn a_pushed_client_at_must_be_a_short_time() {
     assert_eq!(auth.count("SELECT coalesce(max(length(client_at)), 0) FROM activity_event"), 24);
     // The rejections were recorded, so the queue behind them moved on.
     assert_eq!(auth.count("SELECT last_device_seq FROM sync_client"), 5);
+}
+
+#[test]
+fn resolutions_at_the_same_time_settle_once() {
+    let auth = support::authority();
+    let ravi = auth.add_person("Ravi");
+    let web = auth.project("WEB", false);
+    let dev = support::device(&auth, &ravi, "A");
+    for run in 0..40 {
+        let t = auth.task(&web, &format!("T{run}"), json!({"planned_start": "2027-06-01", "planned_end": "2027-06-02"}));
+        dev.sync();
+        dev.offline(true);
+        dev.submit("move_task", json!({"id": t, "planned_start": "2027-06-10", "planned_end": "2027-06-11"}));
+        auth.edit(&auth.owner, &t, json!({"planned_start": "2027-06-20", "planned_end": "2027-06-21"}));
+        dev.offline(false);
+        assert_eq!(dev.sync().held, 1);
+        let hold = auth.authority.holds(&ravi, true).unwrap().remove(0);
+        // A browser and the device, at once.
+        let barrier = Barrier::new(2);
+        let resolve = |how: Resolution| {
+            barrier.wait();
+            auth.authority.resolve(&ravi, &hold.id, &ResolveRequest { resolution: how, confirm: None }).unwrap()
+        };
+        let (apply, discard) = std::thread::scope(|s| {
+            let a = s.spawn(|| resolve(Resolution::ApplyMine));
+            let d = s.spawn(|| resolve(Resolution::Discard));
+            (a.join().unwrap(), d.join().unwrap())
+        });
+        let stored = auth.authority.holds(&ravi, false).unwrap().into_iter().find(|h| h.id == hold.id).unwrap();
+        let moved = auth.row(&t)["planned_start"] == "2027-06-10";
+        assert_eq!(moved, stored.resolution.as_deref() == Some("apply_mine"), "run {run}: {:?}", stored.resolution);
+        assert_eq!(apply.hold.resolution, stored.resolution, "run {run}");
+        assert_eq!(discard.hold.resolution, stored.resolution, "run {run}");
+        assert_eq!(apply.events.is_empty(), !moved, "run {run}");
+    }
 }
