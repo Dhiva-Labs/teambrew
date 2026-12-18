@@ -34,7 +34,9 @@
 //!   device's receipts go and its `sync_client` rows stay.
 //! - **The copy's pull.** [`client::ConfirmedCopy::pull`] reaches S1's
 //!   private `TeamWorker::pull` by nudging the worker and waiting for its
-//!   step (S2 calls it after an online apply, a resolution and an undo).
+//!   step (S2 calls it after an online apply, a resolution and an undo,
+//!   never while it holds its push lock, and rebuilds the working copy over
+//!   what it brought).
 //!   S1's own step calls [`client::TeamCopy::push_outbox`] (step 4), then
 //!   its pull, then [`client::TeamCopy::after_pull`]`(changed)` and
 //!   [`client::TeamCopy::refresh_holds`]; never [`client::TeamCopy::sync`],
