@@ -346,6 +346,32 @@ impl Outbox {
         Ok(())
     }
 
+    /// Takes back a command the authority never accepted (nothing in its
+    /// push ran): the row goes, and its device_seq is handed out again when
+    /// it was the last one, so the lineage has no gap (12.5).
+    pub fn withdraw(&self, client_op_id: &str) -> Result<()> {
+        let mut conn = self.lock();
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let row: Option<(String, i64)> = tx
+            .query_row("SELECT client_id, device_seq FROM command WHERE client_op_id = ?1", [client_op_id], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
+            .optional()?;
+        if let Some((client_id, seq)) = row {
+            tx.execute("DELETE FROM command WHERE client_op_id = ?1", [client_op_id])?;
+            let current: String = tx.query_row("SELECT value FROM meta WHERE key = 'client_id'", [], |r| r.get(0))?;
+            let next: i64 =
+                tx.query_row("SELECT CAST(value AS INTEGER) FROM meta WHERE key = 'next_device_seq'", [], |r| {
+                    r.get(0)
+                })?;
+            if client_id == current && seq + 1 == next {
+                tx.execute("UPDATE meta SET value = ?1 WHERE key = 'next_device_seq'", [seq.to_string()])?;
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
     /// Records a push's results in one transaction (12.5, step 2).
     /// `connected_ms` is how long this device has been connected since the
     /// last try, added to a retrying command's online time.

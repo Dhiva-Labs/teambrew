@@ -49,6 +49,12 @@ pub struct PushReport {
     pub reachable: bool,
     /// Set when the authority is locked or sealed (409 `locked`).
     pub locked: Option<String>,
+    /// Any other error the authority answered the push with; nothing in
+    /// that push ran and the outbox is as it was. S1's step acts on the
+    /// code: `epoch_changed` resets, `revoked` and `copy_not_allowed` wipe,
+    /// `update_needed` stops with the update message.
+    #[serde(skip)]
+    pub error: Option<SyncError>,
 }
 
 pub struct TeamCopy {
@@ -311,7 +317,7 @@ impl TeamCopy {
             }
             // Nothing in the request ran (6.11): the form shows why, and
             // nothing stays queued.
-            self.outbox.remove(op)?;
+            self.outbox.withdraw(op)?;
             if e.code == "locked" {
                 return Err(Error::Refused(self.set_locked(&e)));
             }
@@ -373,7 +379,7 @@ impl TeamCopy {
     /// result, then pulls and recovers or discards the working copy.
     pub fn sync(&self) -> Result<PushReport> {
         let mut report = self.push_outbox()?;
-        if report.reachable {
+        if report.reachable && report.error.is_none() {
             let changed = self.pull_quietly();
             report.reachable = self.reachable();
             if report.reachable {
@@ -459,7 +465,8 @@ impl TeamCopy {
                         report.locked = self.locked();
                         break;
                     }
-                    return Err(Error::Refused(e.message));
+                    report.error = Some(e);
+                    break;
                 }
             }
         }
@@ -479,7 +486,7 @@ impl TeamCopy {
             Err(CallError::Sync(e)) if e.code == "locked" => {
                 self.set_locked(&e);
             }
-            Err(CallError::Sync(e)) => return Err(Error::Refused(e.message)),
+            Err(CallError::Sync(e)) => report.error = Some(e),
         }
         report.locked = self.locked();
         Ok(())

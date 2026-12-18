@@ -303,6 +303,7 @@ fn an_online_edit_a_locked_authority_refuses_leaves_nothing_queued() {
     let web = auth.project("WEB", false);
     let t = auth.task(&web, "Draft", json!({}));
     let dev = support::device(&auth, &ravi, "A");
+    let client = dev.copy.outbox.client_id().unwrap();
     lock_authority(&auth);
     let e = dev
         .copy
@@ -325,6 +326,39 @@ fn an_online_edit_a_locked_authority_refuses_leaves_nothing_queued() {
     let s = dev.submit("update_task", json!({"id": t, "patch": {"title": "After the move"}}));
     assert!(matches!(s, Submitted::Applied { .. }), "{s:?}");
     assert_eq!(auth.row(&t)["title"], "After the move");
+    // The refused edit gave its device_seq back: no gap, no new lineage.
+    assert_eq!(dev.copy.outbox.client_id().unwrap(), client);
+    assert_eq!(auth.count(&format!("SELECT last_device_seq FROM sync_client WHERE client_id = '{client}'")), 1);
+    assert_eq!(auth.count("SELECT count(*) FROM sync_client"), 1);
+}
+
+#[test]
+fn commands_from_an_older_build_are_rejected_and_the_queue_moves_on() {
+    use crewline_core::features::sync_s2::client::outbox::NewRow;
+    use crewline_core::features::sync_s2::protocol::Command;
+    let auth = support::authority();
+    let ravi = auth.add_person("Ravi");
+    let web = auth.project("WEB", false);
+    let t = auth.task(&web, "Draft", json!({}));
+    let dev = support::device(&auth, &ravi, "A");
+    // An outbox an older build left: a cmd_v this team no longer accepts,
+    // a command it no longer knows, then a current one.
+    let mut old = Command::new("update_task", json!({"id": t, "patch": {"title": "From an old build"}}));
+    old.cmd_v = 0;
+    let gone = Command::new("archive_everything", json!({"id": t}));
+    let now = Command::new("update_task", json!({"id": t, "patch": {"progress": 40}}));
+    for (cmd, summary) in [(&old, "Rename"), (&gone, "Archive"), (&now, "Progress")] {
+        let op = clock::new_id();
+        let row = NewRow { client_op_id: &op, command: cmd, batch_ref: &op, summary, state: "queued" };
+        dev.copy.outbox.enqueue(&row).unwrap();
+    }
+    let r = dev.sync();
+    assert_eq!((r.rejected, r.applied, r.retry), (2, 1, 0), "{r:?}");
+    let failed = dev.copy.outbox.failed(false).unwrap();
+    assert_eq!(failed.len(), 2);
+    assert!(failed.iter().all(|f| f.reason.starts_with("This change was made by an older Crewline")), "{failed:?}");
+    let row = auth.row(&t);
+    assert_eq!((row["title"].clone(), row["progress"].clone()), (json!("Draft"), json!(40)));
 }
 
 #[test]
