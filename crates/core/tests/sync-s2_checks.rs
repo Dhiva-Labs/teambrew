@@ -308,3 +308,77 @@ fn resolutions_at_the_same_time_settle_once() {
         assert_eq!(apply.events.is_empty(), !moved, "run {run}");
     }
 }
+
+/// The team slice refusing every notice, as team::notify could for a person
+/// who left the workspace.
+struct RefusingTeam;
+
+impl Team for RefusingTeam {
+    fn add_comment(&self, w: &mut W<'_>, id: &str, task_id: &str, body: &str) -> crewline_core::Result<()> {
+        FallbackTeam.add_comment(w, id, task_id, body)
+    }
+
+    fn revert(&self, w: &mut W<'_>, event_id: &str, batch: bool) -> crewline_core::Result<RevertOutcome> {
+        FallbackTeam.revert(w, event_id, batch)
+    }
+
+    fn notify(&self, _w: &mut W<'_>, _user: &str, _kind: &str, _task: &str, _seq: i64) -> crewline_core::Result<()> {
+        Err(crewline_core::Error::Refused("that person is not in this workspace".into()))
+    }
+}
+
+#[test]
+fn a_notice_that_cannot_be_written_does_not_stop_the_edit() {
+    let auth = support::authority_with(Hooks { team: Arc::new(RefusingTeam), ..Hooks::default() });
+    let ravi = auth.add_person("Ravi");
+    let mia = auth.add_person("Mia");
+    let web = auth.project("WEB", false);
+    let t = auth.task(&web, "Draft", json!({}));
+    let u = auth.task(&web, "Next", json!({}));
+    let dev = support::device(&auth, &ravi, "A");
+    dev.offline(true);
+    dev.submit("update_task", json!({"id": t, "patch": {"title": "Ravi's title"}}));
+    dev.submit("update_task", json!({"id": u, "patch": {"title": "Next, renamed"}}));
+    auth.edit(&mia, &t, json!({"title": "Mia's title"}));
+    dev.offline(false);
+    let r = dev.sync();
+    assert_eq!((r.applied, r.rejected), (2, 0), "{r:?}");
+    assert!(r.error.is_none(), "{:?}", r.error);
+    assert!(dev.copy.outbox.is_empty().unwrap());
+    assert_eq!(auth.row(&t)["title"], "Ravi's title");
+    assert_eq!(auth.row(&u)["title"], "Next, renamed");
+}
+
+#[test]
+fn a_permanent_error_outside_the_run_rejects_only_that_command() {
+    let auth = support::authority();
+    let ravi = auth.add_person("Ravi");
+    let web = auth.project("WEB", false);
+    let t = auth.task(&web, "Launch", json!({"planned_start": "2027-06-01", "planned_end": "2027-06-02"}));
+    let u = auth.task(&web, "Next", json!({}));
+    let dev = support::device(&auth, &ravi, "A");
+    dev.offline(true);
+    dev.submit("move_task", json!({"id": t, "planned_start": "2027-06-10", "planned_end": "2027-06-11"}));
+    dev.submit("update_task", json!({"id": u, "patch": {"title": "Next, renamed"}}));
+    auth.edit(&auth.owner, &t, json!({"planned_start": "2027-06-20", "planned_end": "2027-06-21"}));
+    // The move is held, but its hold can't be written.
+    auth.svc
+        .store()
+        .write(|tx| {
+            tx.execute_batch(
+                "CREATE TRIGGER no_holds BEFORE INSERT ON sync_hold BEGIN SELECT RAISE(ABORT, 'no room for holds'); END;",
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    dev.offline(false);
+    let r = dev.sync();
+    assert_eq!((r.rejected, r.applied), (1, 1), "{r:?}");
+    assert!(r.error.is_none(), "{:?}", r.error);
+    let failed = dev.copy.outbox.failed(false).unwrap();
+    assert!(failed[0].reason.contains("no room for holds"), "{}", failed[0].reason);
+    assert!(dev.copy.outbox.is_empty().unwrap());
+    assert_eq!(auth.row(&t)["planned_start"], "2027-06-20");
+    assert_eq!(auth.row(&u)["title"], "Next, renamed");
+    assert_eq!(auth.count("SELECT last_device_seq FROM sync_client"), 2);
+}

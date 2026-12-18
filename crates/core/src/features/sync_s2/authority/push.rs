@@ -228,7 +228,25 @@ impl Authority {
                 match &pc.command {
                     None => rejected(pc, "This change could not be read"),
                     Some(_) if bad_time => rejected(pc, "This change's time could not be read"),
-                    Some(cmd) => run_one(w, &self.hooks, device, client_id, pc, cmd)?,
+                    Some(cmd) => {
+                        // A permanent error anywhere in the checks, the run or
+                        // the hold is this command's answer (12.6, step 4), so
+                        // it never fails the push and stalls the queue.
+                        let from = w.events.len();
+                        w.tx.execute_batch("SAVEPOINT sync_one")?;
+                        match run_one(w, &self.hooks, device, client_id, pc, cmd) {
+                            Ok(r) => {
+                                w.tx.execute_batch("RELEASE sync_one")?;
+                                r
+                            }
+                            Err(e) if is_temporary(&e) => return Err(e),
+                            Err(e) => {
+                                w.tx.execute_batch("ROLLBACK TO sync_one; RELEASE sync_one")?;
+                                w.events.truncate(from);
+                                rejected(pc, &e.to_string())
+                            }
+                        }
+                    }
                 }
             };
             // The effect is written, not committed (13.3).
@@ -795,7 +813,18 @@ fn notify_overwritten(w: &mut W<'_>, hooks: &Hooks, cmd: &Command) -> Result<()>
         let ch: Value = serde_json::from_str(&changes).unwrap_or(Value::Null);
         let hit = ch.as_array().is_some_and(|a| a.iter().any(|c| texts.iter().any(|t| c["field"] == *t)));
         if hit && !told.contains(&actor) {
-            hooks.team.notify(w, &actor, "overwritten", id, seq)?;
+            // A notice that can't be written (the person left the workspace)
+            // is skipped: the edit still applies, as rule 8 says.
+            let from = w.events.len();
+            w.tx.execute_batch("SAVEPOINT sync_notify")?;
+            match hooks.team.notify(w, &actor, "overwritten", id, seq) {
+                Ok(()) => w.tx.execute_batch("RELEASE sync_notify")?,
+                Err(e) if is_temporary(&e) => return Err(e),
+                Err(_) => {
+                    w.tx.execute_batch("ROLLBACK TO sync_notify; RELEASE sync_notify")?;
+                    w.events.truncate(from);
+                }
+            }
             told.push(actor);
         }
     }
@@ -807,7 +836,8 @@ fn held(pc: &PushCommand) -> PushResult {
 }
 
 /// 12.7: the checks, in order, then the run. The first that fires decides.
-/// Returns Err only for a temporary failure.
+/// An error the run itself gives is a rejection here; any other permanent
+/// error is made one by the caller, and a temporary one makes it `retry`.
 fn run_one(
     w: &mut W<'_>,
     hooks: &Hooks,
