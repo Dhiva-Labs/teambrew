@@ -272,36 +272,34 @@ impl Authority {
         let op = format!("hold-{id}-apply");
         let uid = user_id.to_string();
         let planned: Vec<&str> = group_holds.iter().map(|(h, _)| h.id.as_str()).collect();
-        let out = self
-            .svc
-            .command_outcome(&actor, Some(&op), |w| {
-                // Claim the holds read above, in this transaction: if another
-                // resolution (another device, a browser, another hold of the
-                // group) settled any of them since, nothing runs.
-                let mut claimed = 0;
-                for hid in &planned {
-                    claimed += w.tx.execute(
-                        "UPDATE sync_hold SET resolved_at = ?1, resolved_by = ?2, resolution = ?3, resolution_op_id = ?4
+        let out = self.svc.command_outcome(&actor, Some(&op), |w| {
+            // Claim the holds read above, in this transaction: if another
+            // resolution (another device, a browser, another hold of the
+            // group) settled any of them since, nothing runs.
+            let mut claimed = 0;
+            for hid in &planned {
+                claimed += w.tx.execute(
+                    "UPDATE sync_hold SET resolved_at = ?1, resolved_by = ?2, resolution = ?3, resolution_op_id = ?4
                          WHERE id = ?5 AND resolved_at IS NULL",
-                        rusqlite::params![w.at, uid, how.as_str(), op, hid],
-                    )?;
-                }
-                if claimed != planned.len() {
-                    return Err(Error::Conflict(SETTLED.into()));
-                }
-                let from = w.events.len();
-                let mut keys = BTreeMap::new();
-                for (cmd, args) in &plan {
-                    keys.extend(catalogue::run(w, &hooks, cmd, args)?.keys);
-                }
-                let mut events = Vec::new();
-                for seq in &w.events[from..] {
-                    let eid: String =
-                        w.tx.query_row("SELECT id FROM activity_event WHERE seq = ?1", [seq], |r| r.get(0))?;
-                    events.push(EventRef { seq: *seq, id: eid });
-                }
-                Ok((events, keys))
-            });
+                    rusqlite::params![w.at, uid, how.as_str(), op, hid],
+                )?;
+            }
+            if claimed != planned.len() {
+                return Err(Error::Conflict(SETTLED.into()));
+            }
+            let from = w.events.len();
+            let mut keys = BTreeMap::new();
+            for (cmd, args) in &plan {
+                keys.extend(catalogue::run(w, &hooks, cmd, args)?.keys);
+            }
+            let mut events = Vec::new();
+            for seq in &w.events[from..] {
+                let eid: String =
+                    w.tx.query_row("SELECT id FROM activity_event WHERE seq = ?1", [seq], |r| r.get(0))?;
+                events.push(EventRef { seq: *seq, id: eid });
+            }
+            Ok((events, keys))
+        });
         let out = match out {
             Ok(out) => out,
             // Answered as an already resolved hold: with what settled it.

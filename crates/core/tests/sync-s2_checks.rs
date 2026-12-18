@@ -281,7 +281,8 @@ fn resolutions_at_the_same_time_settle_once() {
     let web = auth.project("WEB", false);
     let dev = support::device(&auth, &ravi, "A");
     for run in 0..40 {
-        let t = auth.task(&web, &format!("T{run}"), json!({"planned_start": "2027-06-01", "planned_end": "2027-06-02"}));
+        let t =
+            auth.task(&web, &format!("T{run}"), json!({"planned_start": "2027-06-01", "planned_end": "2027-06-02"}));
         dev.sync();
         dev.offline(true);
         dev.submit("move_task", json!({"id": t, "planned_start": "2027-06-10", "planned_end": "2027-06-11"}));

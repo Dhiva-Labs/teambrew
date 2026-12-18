@@ -131,8 +131,10 @@ fn an_online_edit_pulls_through_the_worker_without_a_deadlock() {
     worker.copy.set(Arc::downgrade(&copy)).ok().unwrap();
     let title = |copy: &TeamCopy| {
         let id = t.clone();
-        copy.read(false, move |c| Ok(serde_json::to_value(crewline_core::service::query::task(c, &id)?)?["title"].clone()))
-            .unwrap()
+        copy.read(false, move |c| {
+            Ok(serde_json::to_value(crewline_core::service::query::task(c, &id)?)?["title"].clone())
+        })
+        .unwrap()
     };
 
     let started = Instant::now();
