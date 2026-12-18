@@ -228,7 +228,7 @@ fn hostile_databases_are_refused() {
         ("a newer schema", "PRAGMA user_version = 999", "newer Crewline"),
         (
             "two workspaces",
-            "INSERT INTO workspace VALUES ('w2', 'Other', 'UTC', '1,2,3,4,5', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')",
+            "INSERT INTO workspace (id, name, timezone, working_days, created_at, updated_at) VALUES ('w2', 'Other', 'UTC', '1,2,3,4,5', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')",
             "exactly one workspace",
         ),
     ];
@@ -640,10 +640,11 @@ fn imported_history_naming_rows_elsewhere_is_not_reverted() {
         assert!(matches!(&e, Error::Refused(m) if m.contains("did not come with")), "{e}");
     }
     let plain = copy("entity_type = 'task' AND action = 'updated' AND changes LIKE '%description%'");
-    let e = revert(&plain);
-    assert!(matches!(&e, Error::Refused(m) if m.contains("not built yet")), "{e}");
+    let out = tgt.svc.command(&tgt.owner, None, |w| mi::revert_imported_event(w, &plain, false)).unwrap();
+    assert!(out.reverted, "{out:?}");
     let t = tgt.svc.store().read(|c| query::task(c, &s.task)).unwrap();
     assert_ne!(t.project_id, ops);
+    assert_eq!(t.description, "");
 
     // A value of the wrong shape is refused when the bundle is opened.
     let bad = tmp.path().join("bad.bundle");
@@ -817,6 +818,6 @@ fn a_reimport_that_only_brings_history_back_is_recorded() {
             )?)
         })
         .unwrap();
-    let e = tgt.svc.command(&tgt.owner, None, |w| mi::revert_imported_event(w, &one, false)).unwrap_err();
-    assert!(matches!(&e, Error::Refused(m) if m.contains("not built yet")), "{e}");
+    let out = tgt.svc.command(&tgt.owner, None, |w| mi::revert_imported_event(w, &one, false)).unwrap();
+    assert!(!out.conflicts.is_empty() || out.reverted, "{out:?}");
 }

@@ -656,9 +656,21 @@ fn a_single_imported_event_goes_to_revert() {
     let batch = r.import_batch_id.clone().unwrap();
     assert_eq!(tgt.ws.svc.store().read(|c| mi::import_batch_of(c, &batch)).unwrap(), Some(batch.clone()));
     // Imported events revert like native ones, through the team slice's
-    // revert (a stub on this branch, which refuses).
-    let e = revert(&imported).unwrap_err();
-    assert!(matches!(&e, Error::Refused(m) if m.contains("Revert is not built yet")), "{e}");
+    // revert, with its later-change warning when fields changed since.
+    let out = revert(&imported).unwrap();
+    assert!(!out.reverted && !out.conflicts.is_empty(), "{out:?}");
+    let rename: String = tc
+        .query_row(
+            "SELECT id FROM activity_event
+             WHERE origin_event_id IS NOT NULL AND entity_type = 'task' AND entity_id = ?1
+               AND action = 'updated' AND changes LIKE '%\"title\"%'",
+            [&src.wireframes],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let out = revert(&rename).unwrap();
+    assert!(out.reverted, "{out:?}");
+    assert_eq!(task_of(&tgt, &src.wireframes).title, "Wireframes");
     tgt.ws.svc.command(&tgt.ws.owner, None, |w| mi::undo_import(w, &batch, true)).unwrap();
     let e = revert(&imported).unwrap_err();
     assert!(matches!(&e, Error::Refused(m) if m.contains("undone")), "{e}");
@@ -902,7 +914,7 @@ fn history_comes_back_with_a_reimport() {
             |r| r.get(0),
         )
         .unwrap();
-    let revert = || tgt.ws.svc.command(&tgt.ws.owner, None, |w| mi::revert_imported_event(w, &one, false)).unwrap_err();
+    let revert = || tgt.ws.svc.command(&tgt.ws.owner, None, |w| mi::revert_imported_event(w, &one, false));
     let undone_flags = || {
         let h = tgt.ws.svc.store().read(|c| history::task_history(c, &src.audit)).unwrap();
         let flags: Vec<bool> = h.iter().filter_map(|e| e.imported.as_ref().map(|p| p.undone)).collect();
@@ -910,30 +922,30 @@ fn history_comes_back_with_a_reimport() {
         flags
     };
     let undo = |batch: &str| tgt.ws.svc.command(&tgt.ws.owner, None, |w| mi::undo_import(w, batch, true)).unwrap();
-    let not_built = |e: &Error| matches!(e, Error::Refused(m) if m.contains("not built yet"));
     let was_undone = |e: &Error| matches!(e, Error::Refused(m) if m.contains("undone"));
 
     assert!(undone_flags().iter().all(|u| !u));
     undo(r1.import_batch_id.as_deref().unwrap());
     assert!(undone_flags().iter().all(|u| *u));
-    assert!(was_undone(&revert()));
+    assert!(was_undone(&revert().unwrap_err()));
 
     // Imported again: the project and its history are back.
     let r2 = import(&tgt, &b, &choices(&src));
     assert_eq!(r2.events_imported, 0);
     assert!(undone_flags().iter().all(|u| !u), "the history is live again");
-    let e = revert();
-    assert!(not_built(&e), "single-event undo reaches revert again: {e}");
+    let out = revert().unwrap();
+    assert!(!out.conflicts.is_empty() || out.reverted, "single-event undo reaches revert again: {out:?}");
 
     // Undoing the second import undoes that history again, and a third
     // import brings it back once more.
     undo(r2.import_batch_id.as_deref().unwrap());
     assert!(undone_flags().iter().all(|u| *u));
-    assert!(was_undone(&revert()));
+    assert!(was_undone(&revert().unwrap_err()));
     let r3 = import(&tgt, &b, &choices(&src));
     assert!(r3.import_batch_id.is_some());
     assert!(undone_flags().iter().all(|u| !u));
-    assert!(not_built(&revert()));
+    let out = revert().unwrap();
+    assert!(!out.conflicts.is_empty() || out.reverted, "{out:?}");
     assert!(task_of(&tgt, &src.audit).deleted_at.is_none());
 }
 
