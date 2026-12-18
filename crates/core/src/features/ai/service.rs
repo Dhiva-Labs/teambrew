@@ -8,12 +8,12 @@ use std::time::{Duration, Instant};
 
 use rusqlite::OptionalExtension;
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 
 use super::tokens::{self, Access, Channel};
 use crate::clock;
 use crate::error::{Error, Result, invalid};
-use crate::service::{Actor, Change, Service, Via, W, fields};
+use crate::service::{Actor, Change, Service, Via, W};
 
 /// What a person asks for when making a token.
 #[derive(Clone, Debug, Deserialize)]
@@ -288,9 +288,10 @@ pub fn take_confirmation(w: &W<'_>, id: &str, token_id: &str, tool: &str) -> Res
     Ok((serde_json::from_str(&args)?, serde_json::from_str(&preview)?))
 }
 
-/// Adds a comment to a task, as the actor. A plain version until the team
-/// slice's comment service lands (hook: switch to it at merge, so mentions
-/// and notifications follow).
+/// Adds a comment to a task, as the actor, through the team slice's comment
+/// service, so mentions notify and watchers hear of it like a comment made
+/// in the app. A mention Claude writes as `@Name` (a person's full name)
+/// becomes the team slice's `<@id>`, longest names first.
 pub fn add_comment(w: &mut W<'_>, task_id: &str, body: &str) -> Result<String> {
     crate::service::require_workspace(w)?;
     let body = body.trim();
@@ -300,32 +301,36 @@ pub fn add_comment(w: &mut W<'_>, task_id: &str, body: &str) -> Result<String> {
     if body.chars().count() > 20_000 {
         return Err(invalid("A comment is at most 20,000 characters."));
     }
-    let task = fields::read(w.tx, "task", fields::TASK, task_id)?.ok_or(Error::NotFound("task"))?;
-    if !task["deleted_at"].is_null() {
-        return Err(Error::Refused("That task is deleted.".into()));
+    let body = mentions_as_ids(&crate::service::query::people(w.tx)?, body);
+    crate::features::team::service::comments::add(w, task_id, &body)
+}
+
+/// `@Asha Rao` -> `<@id>` for each person named in full after an `@` (and
+/// not followed by more of a word), longest names first, ignoring case.
+pub fn mentions_as_ids(people: &[crate::service::query::Person], body: &str) -> String {
+    let mut by_len: Vec<&crate::service::query::Person> = people.iter().filter(|p| !p.name.trim().is_empty()).collect();
+    by_len.sort_by_key(|p| std::cmp::Reverse(p.name.chars().count()));
+    let mut out = String::with_capacity(body.len());
+    let mut rest = body;
+    while let Some(i) = rest.find('@') {
+        out.push_str(&rest[..i]);
+        let after = &rest[i + 1..];
+        let hit = by_len.iter().find(|p| {
+            let n = p.name.len();
+            after.get(..n).is_some_and(|s| s.eq_ignore_ascii_case(&p.name))
+                && !after[n..].starts_with(|c: char| c.is_alphanumeric() || c == '_')
+        });
+        match hit {
+            Some(p) => {
+                out.push_str(&format!("<@{}>", p.id));
+                rest = &after[p.name.len()..];
+            }
+            None => {
+                out.push('@');
+                rest = after;
+            }
+        }
     }
-    let project_id = task["project_id"].as_str().unwrap_or_default().to_string();
-    let mut row = Map::new();
-    row.insert("project_id".into(), json!(project_id));
-    row.insert("task_id".into(), json!(task_id));
-    if let Some(a) = &w.actor_id {
-        row.insert("author_id".into(), json!(a));
-    }
-    row.insert("body".into(), json!(body));
-    row.insert("mentions".into(), json!([]));
-    let id = clock::new_id();
-    fields::insert(
-        w.tx,
-        "comment",
-        fields::COMMENT,
-        &row,
-        &[
-            ("id", id.clone().into()),
-            ("workspace_id", w.workspace_id.clone().into()),
-            ("created_at", w.at.clone().into()),
-            ("updated_at", w.at.clone().into()),
-        ],
-    )?;
-    w.event("comment", &id, Some(&project_id), "created", &fields::created(fields::COMMENT, &row))?;
-    Ok(id)
+    out.push_str(rest);
+    out
 }

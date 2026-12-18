@@ -206,6 +206,7 @@ accepted wherever a task or project is named; people by name, `me`, or
 | `get_activity` | read | Changes newest first, with old and new values and the AI agent, for a task, a project or everything visible. Paged by seq. |
 | `create_task`, `create_project`, `add_comment` | add | |
 | `update_task`, `assign_task`, `set_status` | change | |
+| `watch_task` | change | Start or stop watching a task, for the token's person or someone named. |
 | `move_task` | change | Shift planned dates by days, set new ones, or move to another project. |
 | `move_tasks` | change | Shift many tasks (by keys, or a filter) in one batch with one undo. |
 | `shift_project` | change | Shift every unfinished task of a project (optionally from a date). |
@@ -292,66 +293,46 @@ for verified cells (`ui/src/features/ai/reach.ts`).
 - **The LAN listener's `/mcp`** (L1): its allowed hosts are its LAN names,
   it refuses `stdio` tokens (already true of `/mcp`), and a token made
   through it is always `http`.
-- **Live updates** of AI changes in an open app within a second: the team
-  slice's live stream (`data_version` watcher).
 
-What the merge has to connect, checked against the other branches on
-2026-12-18:
+Connected at the merge (2026-12-18):
 
-- **Server guard, `/mcp`.** The server slice's guard asks for a session on
-  every route that is not open. `/mcp` checks its own bearer token, Host,
-  Origin and limits, so the guard must let it through: add
-  `|| path == "/mcp"` to `features::server::guard::open_route`. (Not
-  through `features::ai::is_open`: the desktop guard reads that too, and
-  the desktop listener keeps `/mcp` behind the launch secret.)
-- **Server guard, REST tokens.** A request with `Authorization: Bearer`
-  and no session goes to `features::ai::http::rest_actor` (from the guard,
-  or from `features::server::auth::actor_from_parts`); its answer is the
-  actor or the refusal to send.
-- **Client address.** The server guard puts its own `Client { ip }`
-  extension on each request (from the trusted proxy's header). Either set
-  `features::ai::http::ClientAddr(ip)` beside it, or make `client_addr` in
-  `http.rs` read `Client`.
-- **Public address.** At start, the server calls
-  `features::ai::set_public_url(&app, &cfg.public_url)`, which sets
-  `/mcp`'s allowed hosts and origins and the links in tool results.
-- **Disabling a person.** `features::server::service::set_disabled` has a
-  hook comment for it: call `features::ai::revoke_for_user(w, user_id,
-  "person disabled")` there, in the same command. Tokens of a disabled
-  person already fail on their next call, over stdio and HTTP, either way.
-- **"Revoke every API token and calendar link"** after a restore (D19):
-  `features::ai::revoke_all(w, reason)` in that command.
-- **Roles.** A token never does more than its person may: its own access
-  and project limit, inside its person's role. `features::ai::rights` holds
-  the server slice's rules, read from `user.role` and `membership`, and is
-  the only place the ai slice decides roles: `tokens::check` reads the
-  person's visible projects into the token (so every read tool, `search_page`,
-  `list_projects`, `get_activity`, `get_workload`, `task_in_scope` and
-  `project_in_scope` keep to them), `may` in `tools.rs` asks for the project
-  role inside each write (commenter to comment, editor to change), and
-  `GET /api/ai/search` searches only the caller's visible projects
-  (`http::search_as`). At merge, replace the bodies in `rights.rs` with
-  calls to `roles::principal_for`, `roles::visible_projects` and
-  `roles::project_role`.
-- **REST revert with a token.** `revert_batch` refuses batches with
-  events that have no project (people, workspace). The team slice's
-  `POST /api/events/{id}/revert` could undo a change to a person, so
-  `/api/events` is read-only for tokens (`TOKEN_READ_ONLY_ROUTES`); open it
-  to tokens only if that route refuses the same batches when its actor is a
-  token (`via = api`).
-- **Workspace lock.** The moves slice stores it as `instance.lock` and
-  `instance.moved_to`, which `lock_message` already reads, and its
-  `check_write` in `W::event` refuses every MCP write with "This workspace
-  moved to <url>: reconnect Claude there". `lock_message` may switch to
-  `features::moves::lock_state` at merge; the answers stay the same.
-- **Revert.** `revert_batch` calls `features::team::revert`, a stub until
-  the team slice lands.
-- **Dependency pushes.** Moves shift every selected task first, then call
-  `features::schedule::push_from` for each, and count what it moves in the
-  confirm threshold; a stub (moves nothing) until the schedule slice lands.
-- **Comments.** `add_comment` writes a plain comment row; at merge it should
-  call the team slice's comment service so mentions and notifications
-  follow.
+- **Server guard, `/mcp`.** `/mcp` is outside `/api`, so the server's guard
+  lets it through with only its Host and Origin checks, and `/mcp` checks
+  its own bearer token, Host, Origin and limits. A session cookie alone is
+  answered 401 there.
+- **Server guard, REST tokens.** A request with `Authorization: Bearer` and
+  no session cookie goes to `features::ai::http::rest_actor` from the
+  server's guard; the token's person then goes through the same role check
+  (`roles::authorize`) as a signed-in person, and the handler acts as the
+  token (`via = api`, the token's name as the agent).
+- **Client address.** The guard sets `ClientAddr(ip)` beside its own
+  `Client`, so the failed-token limits count the caller a trusted proxy
+  names.
+- **Public address.** `serve::open_app` calls
+  `features::ai::set_public_url`, which sets `/mcp`'s allowed hosts and
+  origins and the links in tool results.
+- **Disabling or removing a person** revokes their tokens in the same
+  command (`set_disabled`, and the team slice's remove).
+- **Roles.** `features::ai::rights` asks the server slice's
+  `roles::principal_for`, `visible_projects` and `project_role`; a member
+  who leads a project they made leads it here too.
+- **Revert.** `revert_batch` runs the team slice's revert, and its preview
+  counts and names what the undo deletes.
+- **Dependency pushes.** `move_task`, `move_tasks` and `shift_project` push
+  successors through the schedule slice's engine, and the pushes count
+  toward the more-than-5 confirmation (`tests/integration_ai.rs`).
+- **Comments and watching.** `add_comment` goes through the team slice's
+  comment service: an `@Full Name` becomes a mention, which notifies.
+  `watch_task` starts or stops watching through the team slice's watchers.
+- **Live updates.** A change `crewline mcp` makes reaches an open app's
+  live stream within about a second (`crates/cli/tests/live_from_mcp.rs`).
+
+Still open:
+
+- **"Revoke every API token and calendar link"** after a restore (D19) and
+  `crewline restore --revoke-tokens`: `features::ai::revoke_all(w, reason)`
+  and `features::calendar::revoke_all_feeds` exist; the restore command and
+  the admin page's button do not call them yet.
 - **REST prefixes.** A slice whose content routes should take tokens adds
   its prefix to `TOKEN_ROUTES` in `http.rs`, and to `TOKEN_READ_ONLY_ROUTES`
   when a token should only read there (people, a person's own settings).

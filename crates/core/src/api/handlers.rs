@@ -266,7 +266,17 @@ pub async fn update_task(
 ) -> ApiResult {
     let id = task_id(&app, id).await?;
     let id2 = id.clone();
-    command(&app, &actor, &headers, move |w| task::update(w, &id2, &patch)).await?;
+    command(&app, &actor, &headers, move |w| {
+        let dates = patch.contains_key("planned_start") || patch.contains_key("planned_end");
+        task::update(w, &id2, &patch)?;
+        // New planned dates push the task's successors when its project has
+        // auto-schedule on, in the same batch (the schedule slice's engine).
+        if dates {
+            crate::features::schedule::push_from(w, &id2)?;
+        }
+        Ok(())
+    })
+    .await?;
     to_json(read(&app, move |c| query::task(c, &id)).await?)
 }
 

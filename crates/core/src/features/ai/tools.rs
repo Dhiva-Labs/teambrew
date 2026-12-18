@@ -432,6 +432,22 @@ pub fn definitions() -> Vec<ToolDef> {
             ),
         },
         ToolDef {
+            name: "watch_task",
+            title: "Watch a task",
+            description: "Start or stop watching a task. Watchers are told of its comments and date changes. By default the token's person; name someone to add or remove them instead.",
+            read_only: false,
+            destructive: false,
+            idempotent: true,
+            schema: obj(
+                json!({
+                    "task": { "type": "string" },
+                    "watch": { "type": "boolean", "description": "true to watch (the default), false to stop" },
+                    "person": { "type": "string", "description": "A person's name, or \"me\" (the default)" }
+                }),
+                &["task"],
+            ),
+        },
+        ToolDef {
             name: "set_status",
             title: "Set a task's status",
             description: "Move a task to another status of its project (by name or id). Entering a done status sets the finished date.",
@@ -1789,6 +1805,20 @@ fn write_tool(ctx: &Ctx<'_>, name: &str, a: &Map<String, Value>) -> Result<Value
                 Some(n) => format!("Assigned {} to {n}", t.key),
                 None => format!("Unassigned {}", t.key),
             };
+            Ok(Done { message: msg, direct: vec![t.id], extra: Map::new() })
+        }),
+        "watch_task" => change(ctx, name, a, false, |w, a| {
+            let t = task_w(w, ctx, req(a, "task")?)?;
+            let watch = a.get("watch").and_then(Value::as_bool).unwrap_or(true);
+            let who = match a.get("person").and_then(Value::as_str) {
+                Some(x) => {
+                    person(w.tx, ctx, x)?.ok_or_else(|| invalid("Name the person to watch it, or leave person out"))?
+                }
+                None => ctx.token.user_id.clone(),
+            };
+            crate::features::team::service::board::set_watching(w, &t.id, &who, watch)?;
+            let n = query::people(w.tx)?.into_iter().find(|x| x.id == who).map(|x| x.name).unwrap_or_default();
+            let msg = if watch { format!("{n} watches {}", t.key) } else { format!("{n} no longer watches {}", t.key) };
             Ok(Done { message: msg, direct: vec![t.id], extra: Map::new() })
         }),
         "set_status" => change(ctx, name, a, false, |w, a| {
