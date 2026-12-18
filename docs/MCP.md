@@ -335,9 +335,10 @@ What the merge has to connect, checked against the other branches on
   `roles::project_role`.
 - **REST revert with a token.** `revert_batch` refuses batches with
   events that have no project (people, workspace). The team slice's
-  `POST /api/events/{id}/revert` is in `TOKEN_ROUTES`; when its actor is a
-  token (`via = api`), it should refuse the same batches, so a token cannot
-  undo a change to a person.
+  `POST /api/events/{id}/revert` could undo a change to a person, so
+  `/api/events` is read-only for tokens (`TOKEN_READ_ONLY_ROUTES`); open it
+  to tokens only if that route refuses the same batches when its actor is a
+  token (`via = api`).
 - **Workspace lock.** The moves slice stores it as `instance.lock` and
   `instance.moved_to`, which `lock_message` already reads, and its
   `check_write` in `W::event` refuses every MCP write with "This workspace

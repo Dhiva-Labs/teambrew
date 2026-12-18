@@ -620,7 +620,7 @@ async fn a_token_is_never_more_than_its_person() {
     let ws = workspace();
     let web = project(&ws, "WEB", "Website");
     let ops = project(&ws, "OPS", "Office move");
-    task(&ws, &web, "Draft the homepage copy", json!({}));
+    task(&ws, &web, "Draft the homepage copy", json!({ "planned_start": "2027-04-01", "planned_end": "2027-04-02" }));
     task(&ws, &ops, "Book the movers for the homepage shoot", json!({}));
 
     let guest = person_with_role(&ws, "Gus Guest", "guest");
@@ -659,6 +659,15 @@ async fn a_token_is_never_more_than_its_person() {
     let no = mc.err("update_task", json!({ "task": "WEB-1", "title": "Changed" })).await;
     assert!(no.contains("does not allow changes"), "{no}");
     mc.ok("update_task", json!({ "task": "OPS-1", "title": "Book the movers" })).await;
+    // The bulk and cross-project paths ask for the role too.
+    for (tool, args) in [
+        ("move_tasks", json!({ "project": "WEB", "shift_days": 1 })),
+        ("shift_project", json!({ "project": "WEB", "days": 1 })),
+        ("move_task", json!({ "task": "OPS-1", "to_project": "WEB" })),
+    ] {
+        let no = mc.err(tool, args).await;
+        assert!(no.contains("does not allow changes"), "{tool}: {no}");
+    }
 
     // A viewer may not even comment.
     let vic = person_with_role(&ws, "Vic Viewer", "member");

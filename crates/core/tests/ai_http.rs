@@ -389,6 +389,9 @@ async fn the_rest_bearer_hook_maps_a_token_to_its_person() {
         ("DELETE", "/api/people/x"),
         ("POST", "/api/people/x/restore"),
         ("POST", "/api/notifications/settings"),
+        // The log's revert can undo a change to a person; tokens undo
+        // through revert_batch over /mcp, which keeps to projects.
+        ("POST", "/api/events/x/revert"),
     ] {
         let r = rest_actor(&s.app, &parts(m, path, Some(&rw))).await.unwrap().unwrap_err();
         assert_eq!(r.status(), 403, "{m} {path}");
@@ -398,7 +401,7 @@ async fn the_rest_bearer_hook_maps_a_token_to_its_person() {
         ("PATCH", "/api/tasks/WEB-1"),
         ("GET", "/api/ai/search"),
         ("GET", "/api/state"),
-        ("POST", "/api/events/x/revert"),
+        ("GET", "/api/events"),
         ("GET", "/api/people"),
         ("GET", "/api/notifications/settings"),
         ("POST", "/api/notifications/read"),

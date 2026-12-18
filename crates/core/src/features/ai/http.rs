@@ -276,8 +276,10 @@ pub const TOKEN_ROUTES: &[&str] = &[
 /// Prefixes in `TOKEN_ROUTES` a token may only read. People are accounts:
 /// a person may change their own name and the email they sign in with, so a
 /// token that could write here would work as an account credential. A
-/// person's notification settings are theirs, not planning content.
-pub const TOKEN_READ_ONLY_ROUTES: &[&str] = &["/api/people", "/api/notifications/settings"];
+/// person's notification settings are theirs, not planning content. The
+/// log's revert can undo a change to a person (an email among them), so a
+/// token undoes through `revert_batch` over /mcp, which keeps to projects.
+pub const TOKEN_READ_ONLY_ROUTES: &[&str] = &["/api/people", "/api/notifications/settings", "/api/events"];
 
 fn under(path: &str, prefix: &str) -> bool {
     path == prefix || path.strip_prefix(prefix).is_some_and(|r| r.starts_with('/'))

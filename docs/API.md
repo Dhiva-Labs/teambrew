@@ -31,11 +31,13 @@ The desktop listener never accepts tokens; on the desktop, Claude uses
   `/api/admin`, `/api/server`, `/api/calendar` and feeds, `/api/moves`,
   setup, recovery, and listing, making or revoking tokens. A path segment
   naming a credential (`feed-token`, `sessions`, `password`, ...) is refused
-  under any prefix. `/api/people` and `/api/notifications/settings` are
-  read-only for a token (`TOKEN_READ_ONLY_ROUTES`): a person may change their
-  own name and sign-in email under `/api/people`, so a token that could write
-  there would be an account credential. A token is never a full account
-  credential;
+  under any prefix. `/api/people`, `/api/notifications/settings` and
+  `/api/events` are read-only for a token (`TOKEN_READ_ONLY_ROUTES`): a
+  person may change their own name and sign-in email under `/api/people`, so
+  a token that could write there would be an account credential, and the
+  log's revert could undo a change to a person. A token undoes a batch with
+  `revert_batch` over `/mcp`, which keeps to project content. A token is
+  never a full account credential;
 - the same failed-token and per-token limits as `/mcp` apply (docs/MCP.md);
 - every accepted call notes the token's "last used" time.
 

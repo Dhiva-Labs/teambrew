@@ -3,7 +3,9 @@
 //! - stdio (`crewline mcp`): one data folder's workspace file, the token
 //!   from `CREWLINE_TOKEN`, checked on every call and inside every write.
 //!   The file is opened again when it is replaced (a restore renames a new
-//!   file over it), so a call never reads or writes the old one
+//!   file over it), and a write checks the file inside its transaction and
+//!   after its commit, so a change that lands only in the old file is never
+//!   answered as made
 //! - Streamable HTTP (`/mcp` on a team server): the token comes with each
 //!   request, already checked by the gate in `http`, and checked again here
 //!
