@@ -1,0 +1,132 @@
+/* Styles for project export, merge import and pending email match confirmation (M7). */
+
+.mv-imported-wrap {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.mv-imported-note {
+  font-style: italic;
+}
+
+.banner.mi-match {
+  background: var(--selected);
+  color: var(--ink);
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+
+.mi-view {
+  max-width: 960px;
+}
+
+.mi-project-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.mi-project-list li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+  border: 1px solid var(--border-soft);
+  border-radius: 8px;
+}
+
+.mi-project-list label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 1;
+  cursor: pointer;
+}
+
+.mi-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.mi-table th,
+.mi-table td {
+  text-align: left;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--border-soft);
+  vertical-align: middle;
+}
+
+.mi-table th {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-3);
+}
+
+.mi-key-input {
+  width: 92px;
+  text-transform: uppercase;
+}
+
+.mi-badge {
+  display: inline-block;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  background: var(--chip);
+  color: var(--ink-2);
+}
+
+.mi-badge.renamed {
+  background: var(--risk-bg);
+  color: var(--risk-ink);
+}
+
+.mi-badge.ok {
+  background: var(--selected);
+  color: var(--link);
+}
+
+.mi-import-card {
+  border: 1px solid var(--border-soft);
+  border-radius: 8px;
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.mi-import-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.mi-import-head h3 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.mi-conflicts {
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--risk-bg);
+  color: var(--risk-ink);
+  font-size: 13px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.mi-conflicts ul {
+  margin: 0;
+  padding-left: 18px;
+}

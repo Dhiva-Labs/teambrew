@@ -91,6 +91,8 @@ function verb(e: LogEvent, names: Names): string {
   switch (e.action) {
     case 'created':
       return `created this ${what}`;
+    case 'imported':
+      return `imported this ${what}`;
     case 'updated':
       return `changed this ${what}`;
     case 'deleted':
@@ -200,7 +202,8 @@ function restOf(group: LogEvent[], batches: Record<string, BatchInfo> | null): B
   return { others, more: Math.max(0, hiddenTotal - others.length) };
 }
 
-const canRevert = (e: LogEvent) => !NOT_UNDOABLE.has(e.entity_type) && !(e.entity_type === 'workspace' && e.action === 'created');
+const canRevert = (e: LogEvent) =>
+  !NOT_UNDOABLE.has(e.entity_type) && !(e.entity_type === 'workspace' && e.action === 'created') && !e.imported?.undone;
 
 function EventItem({ e, names, people, showSubject, revert, rest }: {
   e: LogEvent;
@@ -220,14 +223,14 @@ function EventItem({ e, names, people, showSubject, revert, rest }: {
       </span>
       <div className="who">
         <span className="name">{e.actor_name ?? 'System'}</span>
-        {e.agent ? (
+        {e.imported?.ai ? null : e.agent ? (
           <AiBadge agent={e.agent} />
         ) : e.via === 'mcp' ? (
           <span className="ai-badge" title="Made through MCP">AI</span>
         ) : null}
         <span className="via">via {VIA[e.via] ?? e.via}</span>
         <ImportedMark event={e} />
-        {e.agent && <span className="muted small">{e.agent}</span>}
+        {e.agent && !e.imported?.ai && <span className="muted small">{e.agent}</span>}
       </div>
       <div className="what">
         <div className="headline">

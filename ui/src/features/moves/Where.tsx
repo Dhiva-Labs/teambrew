@@ -297,6 +297,17 @@ export function WherePage() {
         </section>
       )}
 
+      <section className="panel form" aria-labelledby="h-where-projects">
+        <h2 id="h-where-projects">Joining a workspace that already has data</h2>
+        <p className="muted small">
+          To move chosen projects into a desktop or team server that already holds other projects, export a project
+          bundle and import it as one undoable batch.
+        </p>
+        <div className="row">
+          <a className="btn" {...linkProps('/settings/projects')}>Export or import projects…</a>
+        </div>
+      </section>
+
       <p className="muted small"><a {...linkProps('/settings')}>Back to Settings</a></p>
       <UnlockDialog open={unlocking} onClose={() => setUnlocking(false)} movedTo={status.lock?.moved_to ?? null} />
       <ReplaceDialog open={replacing} onClose={() => setReplacing(false)} mode="replace" hasWorkspace={status.state === 'ready'} locked={locked} />
