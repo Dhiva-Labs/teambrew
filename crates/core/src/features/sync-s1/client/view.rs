@@ -35,6 +35,7 @@ use axum::http::{HeaderValue, Method, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
+use rusqlite::Connection;
 use serde_json::{Value, json};
 
 use super::Paths;
@@ -139,17 +140,27 @@ fn settings_of(app: &App) -> Option<(Paths, CopySettings)> {
     Some((paths, s))
 }
 
-/// Is the courtesy lock on? (`offline_max_days` days without contact.)
-fn locked(app: &App, s: &CopySettings) -> bool {
-    let Some(svc) = app.service() else { return false };
-    let days: Option<i64> = svc
-        .store()
-        .read(|c| Ok(c.query_row("SELECT offline_max_days FROM workspace LIMIT 1", [], |r| r.get(0)).ok().flatten()))
-        .ok()
-        .flatten();
+/// Is the courtesy lock on for the copy `c`? `workspace.offline_max_days`
+/// (as the copy holds it) days without contact. The copy view and
+/// `crewline mcp --team` both ask this, so the lock covers every reader of
+/// the copy, not only the window.
+pub fn courtesy_locked(c: &Connection, s: &CopySettings) -> bool {
+    let days: Option<i64> =
+        c.query_row("SELECT offline_max_days FROM workspace LIMIT 1", [], |r| r.get(0)).ok().flatten();
     let (Some(days), Some(last)) = (days, s.last_contact_at.as_deref()) else { return false };
     let Ok(last) = chrono::DateTime::parse_from_rfc3339(last) else { return false };
     chrono::Utc::now().signed_duration_since(last) > chrono::Duration::days(days)
+}
+
+/// What a locked copy answers.
+pub fn locked_sentence(team: &str) -> String {
+    format!("This offline copy is locked until you connect to {team}.")
+}
+
+/// Is the courtesy lock on for the copy this view serves?
+fn locked(app: &App, s: &CopySettings) -> bool {
+    let Some(svc) = app.service() else { return false };
+    svc.store().read(|c| Ok(courtesy_locked(c, s))).unwrap_or(false)
 }
 
 fn as_of(app: &App) -> Option<String> {
@@ -182,7 +193,7 @@ pub async fn copy_guard(State(app): State<Arc<App>>, req: Request<Body>, next: N
         let s2 = settings.clone();
         tokio::task::spawn_blocking(move || locked(&app2, &s2)).await.unwrap_or(false)
     } {
-        refuse(StatusCode::LOCKED, "copy_locked", format!("This offline copy is locked until you connect to {team}."))
+        refuse(StatusCode::LOCKED, "copy_locked", locked_sentence(&team))
     } else {
         next.run(req).await
     };

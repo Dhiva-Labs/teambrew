@@ -242,3 +242,86 @@ fn copy_level_for_each_role_policy_and_state() {
     check("read_only", [Ok(ReadOnly), Ok(ReadOnly), Ok(ReadOnly), Err(Guest), Err(Disabled), Err(NoSignIn)]);
     check("not_allowed", [Err(Policy), Err(Policy), Err(Policy), Err(Guest), Err(Disabled), Err(NoSignIn)]);
 }
+
+/// A copy kept through `expired` or `epoch_changed` goes when the sign-in
+/// that follows answers `copy_not_allowed` (SYNC.md, 6.2 and 9.4): handled
+/// as `revoked`, and the old device row is revoked on the authority too.
+#[test]
+fn a_refused_re_sign_in_deletes_the_copy_kept_through_expiry_or_a_restore() {
+    use crewline_core::features::sync_s1::protocol::Epoch;
+    use support::View;
+
+    fn refused_and_wiped(a: &Authority, d: &mut Device, email: &str, device_id: &str, reason: &str, revoked: &str) {
+        match d.sign_in(email, Choice::ReadOnly) {
+            Err(SignInError::Refused(b)) => {
+                assert_eq!(b.code, "copy_not_allowed");
+                assert_eq!(b.extra["reason"], json!(reason));
+            }
+            other => panic!("the sign-in is refused: {other:?}"),
+        }
+        assert!(!d.has_copy(), "the copy is deleted");
+        assert!(d.token().is_none());
+        assert!(d.archives().is_empty());
+        let s = d.settings_on_disk();
+        assert_eq!(s.choice, Choice::Off);
+        assert_eq!(s.state, CopyState::Off);
+        assert!(s.archives.is_empty());
+        let row = a.device_row(device_id);
+        assert!(row["revoked_at"].is_string(), "the old row is revoked: {row:?}");
+        assert_eq!(row["revoked_reason"], json!(revoked));
+        assert_eq!(row["revoked_by"], json!("system"));
+    }
+    let age = |a: &Authority, device_id: &str| {
+        let old = (chrono::Utc::now() - chrono::Duration::days(31)).to_rfc3339();
+        a.raw("UPDATE device SET last_seen_at = ?1 WHERE id = ?2", &[&old, &device_id]);
+    };
+
+    // 1. Unused for 31 days, then made a guest: `expired` keeps the copy,
+    // and the sign-in after it deletes it.
+    let a = Authority::start();
+    let ravi = a.add_person("Ravi", "ravi@example.test", "member");
+    let web = a.add_project("WEB", "Website");
+    a.add_task(&web, "One");
+    let mut d = synced(&a, "ravi@example.test", Choice::ReadEdit);
+    let device_id = d.device_id();
+    let view = View::open(&mut d);
+    assert_eq!(view.get("/api/projects").status, 200);
+    age(&a, &device_id);
+    a.set_role(&ravi, "guest");
+    let st = d.step();
+    assert_eq!(st.state, CopyState::SigninNeeded, "{st:?}");
+    assert!(d.has_copy(), "expired keeps the copy");
+    refused_and_wiped(&a, &mut d, "ravi@example.test", &device_id, "guest", "made_guest");
+    assert_ne!(view.get("/api/projects").status, 200, "the copy view no longer serves it");
+    let s = d.settings_on_disk();
+    assert_eq!(s.why_not, Some(NoCopy::Guest));
+    assert!(s.message.unwrap().contains("guest"));
+
+    // 2. A restore, then made a guest: `epoch_changed` keeps the copy.
+    let a = Authority::start();
+    let ravi = a.add_person("Ravi", "ravi@example.test", "member");
+    a.set_epoch(&Epoch { counter: 1, nonce: "aaaa".into() });
+    let web = a.add_project("WEB", "Website");
+    a.add_task(&web, "One");
+    let mut d = synced(&a, "ravi@example.test", Choice::ReadOnly);
+    let device_id = d.device_id();
+    let backup = a.backup("nightly.db");
+    a.restore(&backup, Some(Epoch { counter: 2, nonce: "bbbb".into() }));
+    a.set_role(&ravi, "guest");
+    let st = d.step();
+    assert_eq!(st.state, CopyState::SigninNeeded, "{st:?}");
+    assert!(d.has_copy(), "a restore keeps the copy");
+    refused_and_wiped(&a, &mut d, "ravi@example.test", &device_id, "guest", "made_guest");
+
+    // 3. Unused for 31 days, then copies turned off for the workspace.
+    let a = Authority::start();
+    a.add_person("Ravi", "ravi@example.test", "member");
+    let mut d = synced(&a, "ravi@example.test", Choice::ReadOnly);
+    let device_id = d.device_id();
+    age(&a, &device_id);
+    a.set_policy(json!({ "offline_copies": "not_allowed" }));
+    assert_eq!(d.step().state, CopyState::SigninNeeded);
+    assert!(d.has_copy());
+    refused_and_wiped(&a, &mut d, "ravi@example.test", &device_id, "policy", "policy");
+    assert_eq!(d.settings_on_disk().why_not, Some(NoCopy::Policy));
+}

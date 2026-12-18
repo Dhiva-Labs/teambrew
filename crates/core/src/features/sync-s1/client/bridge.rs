@@ -20,6 +20,8 @@
 //! - a token whose person differs from the copy's: refused
 //! - a token never checked online for this copy: refused until one contact
 //!   ("revocation lands at the next contact")
+//! - the courtesy lock (`offline_max_days` without contact): refused, as the
+//!   copy view refuses its reads
 //!
 //! Each call opens the replica read-only and closes it, so a swap is never
 //! seen half done (SYNC.md, 7.5).
@@ -139,6 +141,10 @@ pub fn open(dir: &Path, instance_id: &str, token: Option<&str>) -> std::result::
                 "Can't reach {team}, and this token has not been checked with {team} yet. Connect once, then try again."
             ));
         }
+    }
+    // The courtesy lock covers this reader too (SYNC.md, 7.6).
+    if super::view::courtesy_locked(&conn, &settings) {
+        return Err(super::view::locked_sentence(&team));
     }
     let info = CopyInfo {
         team,

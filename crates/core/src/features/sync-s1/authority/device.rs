@@ -124,7 +124,29 @@ pub fn sign_in(
         })?;
         Ok((level::copy_level(c, user_id)?, epoch::team_name(c), person, epoch::instance_id(c)?, epoch::current(c)?))
     })?;
-    let allowed = allowed.map_err(|no| SyncError::copy_not_allowed(no, &team))?;
+    let allowed = match allowed {
+        Ok(l) => l,
+        Err(no) => {
+            // A re-sign-in after `expired` or `epoch_changed` never reached
+            // the check's copy_level step, so its row is still live: it is
+            // revoked here, as the check would have (SYNC.md, 6.1 and 9.4).
+            if let Some(id) = &form.device_id {
+                let live: Option<String> = svc.store().read(|c| {
+                    Ok(c.query_row(
+                        "SELECT id FROM device WHERE id = ?1 AND user_id = ?2 AND revoked_at IS NULL",
+                        [id, user_id],
+                        |r| r.get(0),
+                    )
+                    .optional()?)
+                })?;
+                if let Some(id) = live {
+                    let system = Actor { user_id: None, via: Via::System, agent: None };
+                    svc.command(&system, None, |w| revoke(w, &id, Some("system"), no_copy_reason(no)))?;
+                }
+            }
+            return Err(SyncError::copy_not_allowed(no, &team));
+        }
+    };
     let level = form.offline_level.min(allowed);
     let token = new_token();
     let hash = sha256_hex(&token);
@@ -251,13 +273,8 @@ pub fn check(svc: &Service, token: Option<&str>, protocol: u32, peer: Option<IpA
     let allowed = match allowed {
         Ok(l) => l,
         Err(no) => {
-            let reason = match no {
-                NoCopy::Guest => "made_guest",
-                NoCopy::Disabled | NoCopy::NoSignIn => "disabled",
-                NoCopy::Policy => "policy",
-            };
             let system = Actor { user_id: None, via: Via::System, agent: None };
-            svc.command(&system, None, |w| revoke(w, &row.id, Some("system"), reason))?;
+            svc.command(&system, None, |w| revoke(w, &row.id, Some("system"), no_copy_reason(no)))?;
             return Err(SyncError::copy_not_allowed(no, &team));
         }
     };
@@ -283,6 +300,16 @@ pub fn check(svc: &Service, token: Option<&str>, protocol: u32, peer: Option<IpA
         team,
         protocol,
     })
+}
+
+/// `revoked_reason` for a device revoked because its person may no longer
+/// keep a copy.
+fn no_copy_reason(no: NoCopy) -> &'static str {
+    match no {
+        NoCopy::Guest => "made_guest",
+        NoCopy::Disabled | NoCopy::NoSignIn => "disabled",
+        NoCopy::Policy => "policy",
+    }
 }
 
 /// Revokes one device, in the caller's command: `revoked_at`, `revoked_by`

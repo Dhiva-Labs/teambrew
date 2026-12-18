@@ -134,3 +134,86 @@ fn without_a_copy_every_call_cannot_reach_the_team() {
     let ans = bridge::call_offline(d.dir.path(), &id, Some(API_TOKEN), "list_projects", &Map::new());
     assert_eq!(ans, Answer::Refused("Can't reach Northwind.".into()));
 }
+
+/// The courtesy lock covers `crewline mcp --team` as it covers the copy
+/// view (SYNC.md, 7.6): after `offline_max_days` without contact, every
+/// offline call is refused.
+#[test]
+fn bridge_honours_the_courtesy_lock() {
+    let (a, mut d, ravi) = synced();
+    a.set_policy(json!({ "offline_max_days": 2 }));
+    assert_eq!(d.step().state, CopyState::Ready);
+    let dir = d.dir.path().to_path_buf();
+    let id = d.worker.settings.instance_id.clone();
+    bridge::record_token_check(&dir, &id, API_TOKEN, &ravi).unwrap();
+    d.offline(true);
+    assert!(matches!(
+        bridge::call_offline(&dir, &id, Some(API_TOKEN), "list_projects", &Map::new()),
+        Answer::Ok { .. }
+    ));
+
+    // Thirty days without contact, on the person's own clock.
+    let mut s = d.settings_on_disk();
+    s.last_contact_at = Some((chrono::Utc::now() - chrono::Duration::days(30)).to_rfc3339());
+    s.save(&d.paths()).unwrap();
+    let locked = Answer::Refused("This offline copy is locked until you connect to Northwind.".into());
+    for tool in ["list_projects", "get_task", "my_work", "create_task"] {
+        assert_eq!(
+            bridge::call_offline(&dir, &id, Some(API_TOKEN), tool, &args(json!({ "task": "WEB-1" }))),
+            locked,
+            "{tool}"
+        );
+    }
+
+    // A contact lifts it.
+    d.offline(false);
+    assert_eq!(d.step().state, CopyState::Ready);
+    assert!(matches!(
+        bridge::call_offline(&dir, &id, Some(API_TOKEN), "list_projects", &Map::new()),
+        Answer::Ok { .. }
+    ));
+}
+
+/// Another person signing in on the same computer gets a copy of their own:
+/// rebuilt with their user_id, the last person's device row revoked, and
+/// the bridge and `my_work` answering for the new person.
+#[test]
+fn another_person_signing_in_rebuilds_the_copy_as_theirs() {
+    let (a, mut d, ravi) = synced();
+    let mia = a.add_person("Mia", "mia@example.test", "member");
+    let web = a.read(|c| Ok(c.query_row("SELECT id FROM project WHERE key = 'WEB'", [], |r| r.get::<_, String>(0))?));
+    let t = a.add_task(&web, "Mia's task");
+    a.update_task(&t, json!({ "assignee_id": mia }));
+    assert_eq!(d.step().state, CopyState::Ready);
+    let ravis_device = d.device_id();
+    assert_eq!(d.copy().1.user_id, ravi);
+
+    let st = d.sign_in("mia@example.test", Choice::ReadOnly).unwrap();
+    assert_eq!(st.state, CopyState::Ready, "{st:?}");
+    assert_eq!(d.worker.settings.user_id.as_deref(), Some(mia.as_str()));
+    assert_eq!(d.copy().1.user_id, mia, "the copy is rebuilt as Mia's");
+    assert_ne!(d.device_id(), ravis_device);
+    let row = a.device_row(&ravis_device);
+    assert_eq!(row["revoked_reason"], json!("signed_out"), "Ravi's row is not left live: {row:?}");
+    assert!(d.archives().is_empty());
+
+    // Mia's own checked token reads her copy offline.
+    let id = d.worker.settings.instance_id.clone();
+    bridge::record_token_check(d.dir.path(), &id, API_TOKEN, &mia).unwrap();
+    d.offline(true);
+    let Answer::Ok { json: v, .. } = bridge::call_offline(d.dir.path(), &id, Some(API_TOKEN), "my_work", &Map::new())
+    else {
+        panic!("Mia's token reads her copy")
+    };
+    let titles: Vec<&str> = v["results"].as_array().unwrap().iter().map(|t| t["title"].as_str().unwrap()).collect();
+    assert_eq!(titles, ["Mia's task"]);
+
+    // A copy whose person is not the one signed in is rebuilt at the next
+    // contact, never pulled into.
+    let c = rusqlite::Connection::open(d.paths().replica()).unwrap();
+    c.execute("UPDATE replica_meta SET user_id = ?1", [&ravi]).unwrap();
+    drop(c);
+    d.offline(false);
+    assert_eq!(d.step().state, CopyState::Ready);
+    assert_eq!(d.copy().1.user_id, mia);
+}

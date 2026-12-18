@@ -70,7 +70,7 @@ pub fn produce(c: &Connection, caller: &Caller, emit: &mut dyn FnMut(&SnapshotLi
     let mut q = stmt.query([head.seq])?;
     let mut events = 0u64;
     while let Some(r) = q.next()? {
-        if let Some(event) = feed::event_json(r, &fields)? {
+        if let Some(event) = feed::event_json(r, &fields, protocol)? {
             events += 1;
             if !emit(&SnapshotLine::Event { event }) {
                 return Ok(());
@@ -95,10 +95,14 @@ pub fn produce_in_transaction(
 
 /// Streams the snapshot on its own read-only connection, never one of the
 /// store's pooled readers, so a device that reads slowly can't hold up the
-/// authority's other reads. At most [`super::MAX_SNAPSHOTS`] stream at once.
+/// authority's other reads. At most [`super::MAX_SNAPSHOTS`] stream at once,
+/// and one whose device stops reading ends after
+/// [`super::SNAPSHOT_STALL`], freeing its place and its read transaction.
 pub async fn handler(State(app): State<Arc<App>>, caller: DeviceCaller) -> Result<Response, SyncError> {
     let svc = service(&app)?;
-    let permit = super::settings(&app)
+    let settings = super::settings(&app);
+    let stall = settings.snapshot_stall();
+    let permit = settings
         .snapshots
         .clone()
         .try_acquire_owned()
@@ -107,17 +111,28 @@ pub async fn handler(State(app): State<Arc<App>>, caller: DeviceCaller) -> Resul
     conn.pragma_update(None, "query_only", "ON").map_err(SyncError::from)?;
     let (tx, rx) = tokio::sync::mpsc::channel::<String>(64);
     let caller: Caller = caller.0;
+    let rt = tokio::runtime::Handle::current();
     tokio::task::spawn_blocking(move || {
         let _permit = permit;
+        let mut stalled = false;
         let out = produce_in_transaction(&conn, &caller, &mut |line| match serde_json::to_string(line) {
             Ok(mut s) => {
                 s.push('\n');
-                tx.blocking_send(s).is_ok()
+                match rt.block_on(tx.send_timeout(s, stall)) {
+                    Ok(()) => true,
+                    Err(tokio::sync::mpsc::error::SendTimeoutError::Timeout(_)) => {
+                        stalled = true;
+                        false
+                    }
+                    Err(tokio::sync::mpsc::error::SendTimeoutError::Closed(_)) => false,
+                }
             }
             Err(_) => false,
         });
         if let Err(e) = out {
             eprintln!("crewline: snapshot stopped: {e}");
+        } else if stalled {
+            eprintln!("crewline: a snapshot stopped: its device read nothing for {} s", stall.as_secs());
         }
     });
     let stream =

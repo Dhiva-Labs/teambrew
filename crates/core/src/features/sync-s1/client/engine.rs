@@ -14,6 +14,8 @@
 //! What a refusal does (plan, 2.8 "Why a device token is refused"):
 //! - `revoked`, `copy_not_allowed`: [`TeamWorker::wipe`] deletes the token,
 //!   the copy and its archives, after "Export pending changes" (empty in S1).
+//!   A sign-in answered `copy_not_allowed` wipes too, so a copy kept through
+//!   `expired` or `epoch_changed` never outlives the person's access.
 //! - `expired`, `unauthorized`: sign in again; the copy stays.
 //! - `epoch_changed`: sign in again; the next pull then answers `reset`,
 //!   which archives the copy, rebuilds it and offers "Export what the server
@@ -337,12 +339,13 @@ impl TeamWorker {
         if res.status != 200 {
             let body = error_body(res.status, &res.body);
             if body.code == "copy_not_allowed" {
-                self.settings.why_not = body.extra.get("reason").and_then(|r| serde_json::from_value(r.clone()).ok());
-                self.settings.choice = Choice::Off;
-                self.settings.state = CopyState::Off;
-                self.settings.message = Some(body.error.clone());
+                // Handled as `revoked` (SYNC.md, 6.2 and 9.4): a copy kept
+                // through an `expired` or `epoch_changed` answer goes too.
+                self.not_allowed(&body);
+                self.emit();
+            } else {
+                self.save()?;
             }
-            self.save()?;
             return Err(SignInError::Refused(body));
         }
         let out: SignInResponse = serde_json::from_slice(&res.body).map_err(Error::from)?;
@@ -355,6 +358,16 @@ impl TeamWorker {
                 StepError::Local(e) => SignInError::Local(e),
                 _ => SignInError::Local(Error::Refused("a lower epoch".into())),
             });
+        }
+        if self.settings.user_id.as_deref().is_some_and(|u| u != out.user.id) {
+            // Another person signed in on this computer. The copy, its
+            // archives and the device row were the last person's: the row is
+            // revoked with its own token (best effort) and the files go, so
+            // nothing of theirs is served as the new person's.
+            if let Ok(Some(old)) = self.secrets.get(&self.settings.instance_id) {
+                let _ = self.transport.send(Request::post("/api/sync/v1/device/revoke", Some(&old), p, b"{}".to_vec()));
+            }
+            self.delete_copy();
         }
         self.secrets.set(&self.settings.instance_id, &out.token)?;
         self.settings.device_id = Some(out.device_id);
@@ -409,8 +422,14 @@ impl TeamWorker {
             self.settings.message = Some(format!("Sign in to {} to refresh this offline copy.", self.team()));
             return Ok(());
         };
+        // A copy of another protocol, instance or person is rebuilt, never
+        // pulled into: its replica_meta would keep the old values.
         let need_snapshot = match replica::open_read(&self.paths.replica()) {
-            Ok((_, m)) => m.protocol != protocol || m.instance_id != self.settings.instance_id,
+            Ok((_, m)) => {
+                m.protocol != protocol
+                    || m.instance_id != self.settings.instance_id
+                    || self.settings.user_id.as_deref() != Some(m.user_id.as_str())
+            }
             Err(_) => true,
         };
         if need_snapshot {
@@ -420,6 +439,7 @@ impl TeamWorker {
         self.pull(&token, protocol)?;
         self.settings.state = CopyState::Ready;
         self.settings.last_contact_at = Some(clock::now());
+        self.compare_archive();
         if self.settings.lost.is_none() {
             self.settings.message = None;
         }
@@ -431,20 +451,7 @@ impl TeamWorker {
         let team = self.team();
         match r.body.code.as_str() {
             "revoked" => self.wipe(&format!("This computer's offline copy of {team} was revoked.")),
-            "copy_not_allowed" => {
-                let reason: Option<NoCopy> =
-                    r.body.extra.get("reason").and_then(|v| serde_json::from_value(v.clone()).ok());
-                let words = match reason {
-                    Some(NoCopy::Guest) => {
-                        format!("You're now a guest in {team}, so this computer's copy was deleted.")
-                    }
-                    Some(NoCopy::Policy) => format!("Offline copies are turned off for {team}."),
-                    _ => r.body.error.clone(),
-                };
-                self.wipe(&words);
-                self.settings.why_not = reason;
-                let _ = self.save();
-            }
+            "copy_not_allowed" => self.not_allowed(&r.body),
             "expired" => {
                 self.settings.state = CopyState::SigninNeeded;
                 self.settings.message = Some("Sign in to refresh this offline copy.".into());
@@ -474,6 +481,27 @@ impl TeamWorker {
         }
     }
 
+    /// A `copy_not_allowed` answer, from any call or a sign-in: the person
+    /// may no longer keep a copy, so it goes as on `revoked` (SYNC.md, 9.4),
+    /// and the choices are greyed out with the reason.
+    fn not_allowed(&mut self, body: &ErrorBody) {
+        let team = self.team();
+        let reason: Option<NoCopy> = body.extra.get("reason").and_then(|v| serde_json::from_value(v.clone()).ok());
+        let had_copy = self.paths.replica().exists()
+            || !self.settings.archives.is_empty()
+            || matches!(self.secrets.get(&self.settings.instance_id), Ok(Some(_)));
+        let words = match reason {
+            Some(NoCopy::Guest) if had_copy => {
+                format!("You're now a guest in {team}, so this computer's copy was deleted.")
+            }
+            Some(NoCopy::Policy) => format!("Offline copies are turned off for {team}."),
+            _ => body.error.clone(),
+        };
+        self.wipe(&words);
+        self.settings.why_not = reason;
+        let _ = self.save();
+    }
+
     fn check_status(&self, status: u16, body: &[u8]) -> std::result::Result<(), StepError> {
         if status == 200 {
             return Ok(());
@@ -485,6 +513,21 @@ impl TeamWorker {
 
     /// Downloads a snapshot into `.building`, then swaps it in.
     fn snapshot(&mut self, token: &str, protocol: u32) -> std::result::Result<ReplicaMeta, StepError> {
+        let meta = self.download(token, protocol)?;
+        self.swap_in()?;
+        self.took(&meta);
+        Ok(meta)
+    }
+
+    /// What a new copy says about the person and level.
+    fn took(&mut self, meta: &ReplicaMeta) {
+        self.settings.level = Some(meta.level);
+        self.settings.user_id = Some(meta.user_id.clone());
+    }
+
+    /// Downloads a snapshot into `.building`, finished and checked, but not
+    /// swapped in: the confirmed copy is untouched until [`Self::swap_in`].
+    fn download(&mut self, token: &str, protocol: u32) -> std::result::Result<ReplicaMeta, StepError> {
         let device_id = self.settings.device_id.clone().unwrap_or_default();
         let mut builder = replica::Builder::create(&self.paths.building(), &device_id)?;
         self.paths.ensure_dirs()?;
@@ -514,11 +557,7 @@ impl TeamWorker {
         if let Some(name) = builder.workspace_name() {
             self.settings.team_name = name;
         }
-        let meta = builder.finish()?;
-        self.swap_in()?;
-        self.settings.level = Some(meta.level);
-        self.settings.user_id = Some(meta.user_id.clone());
-        Ok(meta)
+        Ok(builder.finish()?)
     }
 
     /// Swaps `.building` in, closing and reopening the copy view.
@@ -604,32 +643,62 @@ impl TeamWorker {
 
     // ------------------------------------------------------------- reset
 
-    /// A reset (SYNC.md, 9.2): archive the copy, build a fresh one, and
-    /// compare the two for "Export what the server lost". Another workspace
-    /// at this address stops the worker instead.
+    /// A reset (SYNC.md, 9.2): build a fresh copy, archive the old one, swap
+    /// the new one in, then compare the two for "Export what the server
+    /// lost" ([`Self::compare_archive`], at the end of the step). Another
+    /// workspace at this address stops the worker instead.
+    ///
+    /// The new copy downloads first, so a download that fails leaves the
+    /// confirmed copy in place and readable (the next pull answers `reset`
+    /// again). The archive is saved in the settings before the swap, so a
+    /// crash between the two never orphans it.
     fn reset(&mut self, why: ResetWhy, token: &str, protocol: u32) -> std::result::Result<(), StepError> {
         if why == ResetWhy::Instance {
             self.stop("This address now answers for a different workspace.");
             return Err(StepError::Local(Error::Refused("another workspace answers here".into())));
         }
         // "Export pending changes" comes first; S1 has no outbox, so it is empty.
-        let archived = archive::archive_copy(&self.paths)?;
-        if let Some((file, epoch)) = &archived {
+        let meta = self.download(token, protocol)?;
+        if let Some(app) = &self.view {
+            set_mode(app, Mode::Recovery(refreshing()));
+        }
+        let archived = match archive::archive_copy(&self.paths) {
+            Ok(a) => a,
+            Err(e) => {
+                let _ = remove_db(&self.paths.building());
+                if let Some(app) = &self.view {
+                    reopen_view(app, &self.paths.replica());
+                }
+                return Err(e.into());
+            }
+        };
+        if let Some((file, epoch)) = archived {
             self.settings.archives.push(ArchiveEntry {
-                file: file.clone(),
-                epoch: epoch.clone(),
+                file,
+                epoch,
                 archived_at: clock::now(),
                 why,
+                compare_pending: true,
             });
         }
         self.settings.pending_reset = None;
-        self.snapshot(token, protocol)?;
-        if let Some((file, _)) = archived {
-            let report = archive::export_lost(&self.paths.dir.join(&file), &self.paths.replica(), &self.team())?;
-            if report.is_empty() {
-                self.settings.lost = None;
-            } else {
-                let team = self.team();
+        self.save()?;
+        self.swap_in()?;
+        self.took(&meta);
+        Ok(())
+    }
+
+    /// Compares the newest archive a reset left uncompared with the copy now
+    /// in place (SYNC.md, 9.2 step 7), and offers "Export what the server
+    /// lost" if anything is missing. Runs once a step has the new copy in,
+    /// whether the reset's own swap or a later rebuild put it there.
+    fn compare_archive(&mut self) {
+        let Some(entry) = self.settings.archives.iter().rev().find(|a| a.compare_pending) else { return };
+        let file = entry.file.clone();
+        let team = self.team();
+        match archive::export_lost(&self.paths.dir.join(&file), &self.paths.replica(), &team) {
+            Ok(report) if report.is_empty() => self.settings.lost = None,
+            Ok(report) => {
                 self.settings.message = Some(format!(
                     "{team} was restored from an earlier copy. {} changes this computer had seen are not on {team} now.",
                     report.events.len()
@@ -637,8 +706,11 @@ impl TeamWorker {
                 self.settings.lost =
                     Some(LostSummary { archive: file, events: report.events.len(), rows: report.rows.len() });
             }
+            Err(e) => eprintln!("crewline: could not compare the archived offline copy: {e}"),
         }
-        Ok(())
+        for a in &mut self.settings.archives {
+            a.compare_pending = false;
+        }
     }
 
     /// "Export what the server lost" for the newest (or the named) archive,
@@ -666,6 +738,17 @@ impl TeamWorker {
     /// that never reconnects keeps what it had.
     pub fn wipe(&mut self, message: &str) {
         let _ = self.secrets.delete(&self.settings.instance_id);
+        self.delete_copy();
+        self.settings.choice = Choice::Off;
+        self.settings.level = None;
+        self.settings.state = CopyState::Off;
+        self.settings.message = Some(message.to_string());
+        let _ = self.save();
+    }
+
+    /// Takes the copy away from the view, then deletes the replica, a
+    /// half-built one, and this team's archives.
+    fn delete_copy(&mut self) {
         if let Some(app) = &self.view {
             set_mode(
                 app,
@@ -677,12 +760,7 @@ impl TeamWorker {
         let _ = archive::delete_archives(&self.paths);
         self.settings.archives.clear();
         self.settings.lost = None;
-        self.settings.choice = Choice::Off;
-        self.settings.level = None;
-        self.settings.state = CopyState::Off;
         self.settings.pending_reset = None;
-        self.settings.message = Some(message.to_string());
-        let _ = self.save();
     }
 
     /// Turns the copy off (SYNC.md, 7.7): revokes this device on the

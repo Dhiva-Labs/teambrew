@@ -87,7 +87,7 @@ fn pull_in(c: &Connection, caller: &Caller, req: &PullRequest, page_size: usize)
     let mut events = Vec::new();
     let mut q = stmt.query([from, to_seq])?;
     while let Some(r) = q.next()? {
-        if let Some(e) = feed::event_json(r, &fields)? {
+        if let Some(e) = feed::event_json(r, &fields, caller.protocol)? {
             events.push(e);
         }
     }

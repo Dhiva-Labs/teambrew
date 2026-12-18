@@ -63,6 +63,12 @@ pub struct ArchiveEntry {
     pub epoch: Epoch,
     pub archived_at: String,
     pub why: ResetWhy,
+    /// Not yet compared with the copy that replaced it ("Export what the
+    /// server lost", SYNC.md 9.3). Set when the archive is made and cleared
+    /// once the new copy is in and compared, so a reset cut short between
+    /// the two still offers the export after the next rebuild.
+    #[serde(default)]
+    pub compare_pending: bool,
 }
 
 /// What a reset found missing on the authority (SYNC.md, 9.3).

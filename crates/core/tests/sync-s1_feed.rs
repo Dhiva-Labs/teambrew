@@ -251,3 +251,122 @@ fn no_token_and_bad_tokens_are_refused() {
         assert_eq!(v["code"], json!("unauthorized"));
     }
 }
+
+/// The event feed follows the row feed's allow-list (SYNC.md, 5.2): a
+/// workspace event's change to a column the feed leaves out (the calendar
+/// slice's `google_domain`) never travels, by snapshot or by pull. An event
+/// left with no changes is dropped; one with others keeps only those.
+#[test]
+fn event_changes_to_columns_the_feed_leaves_out_never_travel() {
+    use crewline_core::service::Change;
+    fn workspace_event(a: &Authority, domain: &str, name: Option<&str>) {
+        let (domain, name) = (domain.to_string(), name.map(str::to_string));
+        a.run(move |w| {
+            let mut changes = vec![Change { field: "google_domain".into(), old: Value::Null, new: json!(domain) }];
+            if let Some(n) = name {
+                changes.push(Change { field: "name".into(), old: json!("Northwind"), new: json!(n) });
+            }
+            let id = w.workspace_id.clone();
+            w.event("workspace", &id, None, "updated", &changes)?;
+            Ok(())
+        });
+    }
+    let leaks = |d: &Device| {
+        d.copy_count(
+            "SELECT count(*) FROM activity_event WHERE changes LIKE '%google_domain%' OR changes LIKE '%corp.example%'",
+        )
+    };
+    let a = Authority::start();
+    a.add_person("Ravi", "ravi@example.test", "member");
+    workspace_event(&a, "first.corp.example", None);
+    workspace_event(&a, "second.corp.example", Some("Northwind Ltd"));
+
+    // By snapshot.
+    let mut d = Device::new(&a, "ravi");
+    d.sign_in("ravi@example.test", Choice::ReadOnly).unwrap();
+    for l in snapshot_lines(&d) {
+        if let SnapshotLine::Event { event } = l {
+            for ch in event["changes"].as_array().unwrap() {
+                assert_ne!(ch["field"], json!("google_domain"), "{event:?}");
+            }
+        }
+    }
+    assert_eq!(leaks(&d), 0);
+    let renamed = "SELECT count(*) FROM activity_event WHERE entity_type = 'workspace' AND action = 'updated'";
+    assert_eq!(d.copy_count(renamed), 1, "only the event with an allowed change travels");
+
+    // By pull.
+    workspace_event(&a, "third.corp.example", None);
+    workspace_event(&a, "fourth.corp.example", Some("Northwind Group"));
+    assert_eq!(d.step().state, crewline_core::features::sync_s1::client::settings::CopyState::Ready);
+    assert_eq!(leaks(&d), 0);
+    assert_eq!(d.copy_count(renamed), 2);
+    let kept: String = d
+        .copy()
+        .0
+        .query_row(
+            "SELECT changes FROM activity_event WHERE entity_type = 'workspace' AND action = 'updated' ORDER BY seq DESC LIMIT 1",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let kept: Value = serde_json::from_str(&kept).unwrap();
+    assert_eq!(kept, json!([{ "field": "name", "old": "Northwind", "new": "Northwind Group" }]));
+}
+
+/// Devices that open a snapshot and stop reading never hold the authority's
+/// places for good: each stream ends after the stall limit, its read
+/// transaction with it, and the next snapshot streams.
+#[test]
+fn snapshots_whose_devices_stop_reading_give_back_their_places() {
+    use tower::ServiceExt;
+    let a = Authority::start();
+    a.add_person("Ravi", "ravi@example.test", "member");
+    let web = a.add_project("WEB", "Website");
+    for i in 0..150 {
+        a.add_task(&web, &format!("Task {i}"));
+    }
+    let mut d = Device::new(&a, "ravi");
+    d.sign_in("ravi@example.test", Choice::ReadOnly).unwrap();
+    let token = d.token().unwrap();
+    authority::settings(&a.app).set_snapshot_stall(std::time::Duration::from_millis(300));
+    // The sign-in's own snapshot gives back its place as it ends.
+    std::thread::sleep(std::time::Duration::from_millis(200));
+
+    let router = axum::Router::new().merge(authority::routes()).with_state(a.app.clone());
+    let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
+    let open = |router: axum::Router| {
+        let req = axum::http::Request::builder()
+            .uri("/api/sync/v1/snapshot")
+            .header("authorization", format!("Bearer {token}"))
+            .header("crewline-sync-protocol", PROTOCOL.to_string())
+            .body(axum::body::Body::empty())
+            .unwrap();
+        rt.block_on(router.oneshot(req)).unwrap()
+    };
+    let lines = |res: axum::response::Response| -> Vec<SnapshotLine> {
+        let bytes = rt.block_on(axum::body::to_bytes(res.into_body(), usize::MAX)).unwrap();
+        bytes.split(|b| *b == b'\n').filter(|l| !l.is_empty()).map(|l| serde_json::from_slice(l).unwrap()).collect()
+    };
+
+    // Four devices start a snapshot and read none of it.
+    let held: Vec<_> = (0..authority::MAX_SNAPSHOTS).map(|_| open(router.clone())).collect();
+    for r in &held {
+        assert_eq!(r.status(), 200);
+    }
+    assert_eq!(open(router.clone()).status(), 503, "a fifth waits while they hold their places");
+
+    // Past the stall limit their streams have ended, and a snapshot streams again.
+    std::thread::sleep(std::time::Duration::from_millis(1200));
+    let res = open(router.clone());
+    assert_eq!(res.status(), 200);
+    let got = lines(res);
+    assert!(matches!(got.last(), Some(SnapshotLine::End { .. })), "the new snapshot is whole");
+    assert!(got.len() > 300);
+    // A stalled stream ends without its end line, so its device drops it.
+    for r in held {
+        let got = lines(r);
+        assert!(!got.is_empty() && got.len() < 300, "{}", got.len());
+        assert!(!matches!(got.last(), Some(SnapshotLine::End { .. })));
+    }
+}

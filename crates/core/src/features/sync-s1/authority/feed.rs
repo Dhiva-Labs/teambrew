@@ -8,6 +8,9 @@
 //!   deleted ones included: deletes are soft, so they travel as rows.
 //! - Events: only those entity types. A `user` event keeps only its changes
 //!   to name, colour, timezone and deleted_at, and is dropped if none remain.
+//!   Every other event keeps only changes to columns its table sends, and is
+//!   dropped if that cut leaves none: the row feed and the event feed are one
+//!   allow-list.
 //!   Credential and access events (credential, session, api_token, invite,
 //!   reset_link, feed_token, device, two_factor, user_access, google_link)
 //!   never travel, so a copy holds no token hash.
@@ -259,31 +262,37 @@ pub fn sql_value(v: ValueRef<'_>) -> Value {
     }
 }
 
+/// The change fields an event of `entity_type` may carry to a device: a
+/// `user` event's [`USER_EVENT_FIELDS`], and for every other feed type the
+/// columns its table sends. So a logged column the row feed leaves out
+/// (`workspace.google_domain`, say) never travels in an event either.
+pub fn event_change_fields(protocol: u32, entity_type: &str) -> &'static [&'static str] {
+    if entity_type == "user" { USER_EVENT_FIELDS } else { columns_of(protocol, entity_type).unwrap_or(&[]) }
+}
+
 /// An event as the wire carries it, or None when the filter drops it.
-/// `changes` is parsed JSON.
-pub fn event_json(r: &Row<'_>, fields: &[&str]) -> rusqlite::Result<Option<Map<String, Value>>> {
+/// `changes` is parsed JSON, cut down to [`event_change_fields`]. An event
+/// is dropped when the cut leaves none of its changes (a `user` event with
+/// none at all is dropped too, as before).
+pub fn event_json(r: &Row<'_>, fields: &[&str], protocol: u32) -> rusqlite::Result<Option<Map<String, Value>>> {
     let mut m = row_json(r, fields)?;
     let changes = m.get("changes").and_then(Value::as_str).map(|s| serde_json::from_str(s).unwrap_or(Value::Null));
-    m.insert("changes".into(), changes.unwrap_or(Value::Array(Vec::new())));
+    let changes = match changes {
+        Some(Value::Array(a)) => a,
+        _ => Vec::new(),
+    };
     let et = m.get("entity_type").and_then(Value::as_str).unwrap_or_default().to_string();
     if !FEED_EVENT_TYPES.contains(&et.as_str()) {
         return Ok(None);
     }
-    if et == "user" {
-        let kept: Vec<Value> = m["changes"]
-            .as_array()
-            .map(|a| {
-                a.iter()
-                    .filter(|ch| ch["field"].as_str().is_some_and(|f| USER_EVENT_FIELDS.contains(&f)))
-                    .cloned()
-                    .collect()
-            })
-            .unwrap_or_default();
-        if kept.is_empty() {
-            return Ok(None);
-        }
-        m.insert("changes".into(), Value::Array(kept));
+    let allowed = event_change_fields(protocol, &et);
+    let had = changes.len();
+    let kept: Vec<Value> =
+        changes.into_iter().filter(|ch| ch["field"].as_str().is_some_and(|f| allowed.contains(&f))).collect();
+    if kept.is_empty() && (had > 0 || et == "user") {
+        return Ok(None);
     }
+    m.insert("changes".into(), Value::Array(kept));
     Ok(Some(m))
 }
 

@@ -237,3 +237,37 @@ fn backfill_matches_log_on_upgrade() {
     assert_eq!(seq("SELECT row_seq FROM task WHERE id = 't2'"), 9);
     assert_eq!(seq("SELECT updated_at = '2026-12-01T10:00:00.000Z' FROM task WHERE id = 't2'"), 1);
 }
+
+/// Taking a task number changes `project.next_task_number` with no event,
+/// so it must leave `updated_at` alone: a copy kept current by pulls then
+/// ends at the authority's state, as one built by a snapshot does (SYNC.md,
+/// 6.8).
+#[test]
+fn a_new_task_leaves_its_projects_updated_at_alone() {
+    use crewline_core::features::sync_s1::client::settings::Choice;
+    let a = Authority::start();
+    a.add_person("Ravi", "ravi@example.test", "member");
+    let web = a.add_project("WEB", "Website");
+    let mut d = support::Device::new(&a, "ravi");
+    d.sign_in("ravi@example.test", Choice::ReadOnly).unwrap();
+    let before = {
+        let id = web.clone();
+        a.read(move |c| {
+            Ok(c.query_row("SELECT updated_at FROM project WHERE id = ?1", [&id], |r| r.get::<_, String>(0))?)
+        })
+    };
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    a.add_task(&web, "One");
+    assert_eq!(d.step().state, crewline_core::features::sync_s1::client::settings::CopyState::Ready);
+    let id = web.clone();
+    let (on_authority, number): (String, i64) = a.read(move |c| {
+        Ok(c.query_row("SELECT updated_at, next_task_number FROM project WHERE id = ?1", [&id], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })?)
+    });
+    assert_eq!(number, 2, "the number was taken");
+    assert_eq!(on_authority, before, "taking a number is not a change to the project");
+    let in_copy: String =
+        d.copy().0.query_row("SELECT updated_at FROM project WHERE id = ?1", [&web], |r| r.get(0)).unwrap();
+    assert_eq!(in_copy, on_authority, "the copy ends at the authority's state");
+}

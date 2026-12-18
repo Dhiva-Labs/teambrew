@@ -24,8 +24,9 @@ pub mod pull;
 pub mod snapshot;
 
 use std::net::IpAddr;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, RwLock};
+use std::time::Duration;
 
 use axum::Json;
 use axum::Router;
@@ -65,10 +66,16 @@ pub struct Settings {
     /// Snapshots streaming at once. Each holds its own connection and read
     /// transaction for as long as the device reads, so they are capped.
     pub(crate) snapshots: Arc<tokio::sync::Semaphore>,
+    snapshot_stall_ms: AtomicU64,
 }
 
 /// How many snapshots an authority streams at once; more answer 503.
 pub const MAX_SNAPSHOTS: usize = 4;
+
+/// A snapshot whose device reads nothing for this long is ended, so it
+/// gives back its place, its read transaction and the WAL it pins. The
+/// device's own limit is the same (SYNC.md, 7.3: 60 s without a byte).
+pub const SNAPSHOT_STALL: Duration = Duration::from_secs(60);
 
 impl Default for Settings {
     fn default() -> Settings {
@@ -77,6 +84,7 @@ impl Default for Settings {
             protocols: RwLock::new(ProtocolRange::served()),
             page_size: AtomicUsize::new(pull::PAGE_SIZE),
             snapshots: Arc::new(tokio::sync::Semaphore::new(MAX_SNAPSHOTS)),
+            snapshot_stall_ms: AtomicU64::new(SNAPSHOT_STALL.as_millis() as u64),
         }
     }
 }
@@ -107,6 +115,16 @@ impl Settings {
 
     pub fn set_page_size(&self, n: usize) {
         self.page_size.store(n.max(1), Ordering::Relaxed);
+    }
+
+    /// How long a snapshot waits for its device to read before it ends
+    /// ([`SNAPSHOT_STALL`]; tests set less).
+    pub fn snapshot_stall(&self) -> Duration {
+        Duration::from_millis(self.snapshot_stall_ms.load(Ordering::Relaxed))
+    }
+
+    pub fn set_snapshot_stall(&self, d: Duration) {
+        self.snapshot_stall_ms.store(d.as_millis().max(1) as u64, Ordering::Relaxed);
     }
 }
 

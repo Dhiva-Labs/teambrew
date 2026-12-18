@@ -26,6 +26,8 @@ ALTER TABLE workspace ADD COLUMN offline_max_days INTEGER;                      
 
 -- 4. updated_at triggers: recreated so that stamping row_seq or bumping
 -- access_version never rewrites updated_at. Must come before the backfill.
+-- Nor does taking a task number: project.next_task_number changes with no
+-- event (task creation), so an updated_at it moved would never reach a copy.
 DROP TRIGGER workspace_updated_at;
 CREATE TRIGGER workspace_updated_at AFTER UPDATE ON workspace FOR EACH ROW
   WHEN NEW.updated_at IS OLD.updated_at AND NEW.row_seq IS OLD.row_seq
@@ -36,7 +38,7 @@ CREATE TRIGGER user_updated_at AFTER UPDATE ON user FOR EACH ROW
   BEGIN UPDATE user SET updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = NEW.id; END;
 DROP TRIGGER project_updated_at;
 CREATE TRIGGER project_updated_at AFTER UPDATE ON project FOR EACH ROW
-  WHEN NEW.updated_at IS OLD.updated_at AND NEW.row_seq IS OLD.row_seq
+  WHEN NEW.updated_at IS OLD.updated_at AND NEW.row_seq IS OLD.row_seq AND NEW.next_task_number IS OLD.next_task_number
   BEGIN UPDATE project SET updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = NEW.id; END;
 DROP TRIGGER task_updated_at;
 CREATE TRIGGER task_updated_at AFTER UPDATE ON task FOR EACH ROW

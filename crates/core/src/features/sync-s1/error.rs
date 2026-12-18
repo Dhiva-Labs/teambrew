@@ -76,7 +76,7 @@ impl SyncError {
     }
 
     pub fn forbidden(message: impl Into<String>) -> SyncError {
-        SyncError::new(StatusCode::FORBIDDEN, "invalid", message)
+        SyncError::new(StatusCode::FORBIDDEN, "forbidden", message)
     }
 
     pub fn unavailable(message: impl Into<String>) -> SyncError {
@@ -115,3 +115,20 @@ impl IntoResponse for SyncError {
 }
 
 pub type SyncResult<T> = Result<T, SyncError>;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// SYNC.md, 6.2 and 6.10: a member asking for every device, or revoking
+    /// another person's, gets 403 `forbidden`.
+    #[test]
+    fn forbidden_answers_its_own_code() {
+        let e = SyncError::forbidden("Only owners and admins see every device.");
+        assert_eq!(e.status, StatusCode::FORBIDDEN);
+        assert_eq!(e.body().code, "forbidden");
+        let body = serde_json::to_value(e.body()).unwrap();
+        assert_eq!(body["code"], json!("forbidden"));
+        assert_eq!(body["error"], json!("Only owners and admins see every device."));
+    }
+}

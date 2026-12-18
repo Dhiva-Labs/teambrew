@@ -5,9 +5,13 @@
 #[path = "sync-s1_support/mod.rs"]
 mod support;
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use crewline_core::features::sync_s1::client::archive;
 use crewline_core::features::sync_s1::client::settings::{Choice, CopyState};
-use crewline_core::features::sync_s1::protocol::{Epoch, ResetWhy};
+use crewline_core::features::sync_s1::client::transport::{InProcess, Request, Response, Transport, Unreachable};
+use crewline_core::features::sync_s1::protocol::{Epoch, Hello, ResetWhy};
 use serde_json::json;
 use support::{Authority, Device};
 
@@ -153,4 +157,116 @@ fn lower_epoch_is_refused() {
     let st = d.step();
     assert_eq!(st.message.as_deref(), Some("Two computers claim Northwind; the owner picks one."));
     assert!(d.archives().is_empty());
+}
+
+/// Fails the next snapshot download, as a dropped connection would.
+struct FailSnapshotOnce {
+    inner: Arc<InProcess>,
+    armed: AtomicBool,
+}
+
+impl Transport for FailSnapshotOnce {
+    fn hello(&self) -> Result<Hello, Unreachable> {
+        self.inner.hello()
+    }
+
+    fn send(&self, req: Request) -> Result<Response, Unreachable> {
+        if req.path == "/api/sync/v1/snapshot" && self.armed.swap(false, Ordering::SeqCst) {
+            return Err(Unreachable("the connection dropped".into()));
+        }
+        self.inner.send(req)
+    }
+
+    fn kept_on(&self) -> String {
+        self.inner.kept_on()
+    }
+}
+
+/// A reset whose download fails keeps the confirmed copy readable, and the
+/// next turn still archives it and offers "Export what the server lost"
+/// (SYNC.md, 9.2).
+#[test]
+fn a_reset_whose_snapshot_fails_keeps_the_copy_and_still_offers_the_lost_export() {
+    use crewline_core::features::sync_s1::client::engine::TeamWorker;
+    let a = Authority::start();
+    a.add_person("Ravi", "ravi@example.test", "member");
+    a.set_epoch(&epoch(1, "aaaa"));
+    let web = a.add_project("WEB", "Website");
+    let t = a.add_task(&web, "Kept task");
+    let mut d = Device::new(&a, "ravi");
+    let flaky = Arc::new(FailSnapshotOnce { inner: d.transport.clone(), armed: AtomicBool::new(false) });
+    d.worker = TeamWorker::open(d.dir.path(), &a.instance_id(), flaky.clone(), d.secrets.clone()).unwrap();
+    d.sign_in("ravi@example.test", Choice::ReadOnly).unwrap();
+    let backup = a.backup("nightly.db");
+    a.update_task(&t, json!({ "title": "Renamed after the backup" }));
+    assert_eq!(d.step().state, CopyState::Ready);
+    a.restore(&backup, Some(epoch(2, "bbbb")));
+    assert_eq!(d.step().state, CopyState::SigninNeeded);
+
+    // The sign-in's pull answers reset, and the new copy's download fails.
+    flaky.armed.store(true, Ordering::SeqCst);
+    let st = d.sign_in("ravi@example.test", Choice::ReadOnly).unwrap();
+    assert_ne!(st.state, CopyState::Ready, "{st:?}");
+    assert!(d.has_copy(), "the confirmed copy is still in place");
+    let (_, meta) = d.copy();
+    assert_eq!(meta.epoch, epoch(1, "aaaa"), "and still readable, as it was");
+    assert_eq!(d.copy_count("SELECT count(*) FROM task WHERE title = 'Renamed after the backup'"), 1);
+    assert!(d.archives().is_empty(), "nothing was archived yet");
+    assert!(d.settings_on_disk().archives.is_empty());
+
+    // The next turn resets for real: archive, rebuild, compare.
+    let st = d.step();
+    assert_eq!(st.state, CopyState::Ready, "{st:?}");
+    assert_eq!(d.copy().1.epoch, epoch(2, "bbbb"));
+    assert_eq!(d.archives().len(), 1);
+    let s = d.settings_on_disk();
+    assert_eq!(s.archives.len(), 1);
+    assert!(d.archives()[0].ends_with(&s.archives[0].file), "the archive on disk is the one on record");
+    assert!(!s.archives[0].compare_pending);
+    let lost = st.lost.expect("Export what the server lost is offered");
+    assert_eq!(lost.events, 1, "{lost:?}");
+    assert!(st.message.unwrap().contains("restored from an earlier copy"));
+}
+
+/// A reset cut short after its archive was saved, before the new copy went
+/// in (a crash), still offers the lost export once the copy is rebuilt.
+#[test]
+fn a_reset_cut_short_after_its_archive_compares_at_the_rebuild() {
+    use crewline_core::features::sync_s1::client::engine::TeamWorker;
+    use crewline_core::features::sync_s1::client::settings::ArchiveEntry;
+    let a = Authority::start();
+    a.add_person("Ravi", "ravi@example.test", "member");
+    a.set_epoch(&epoch(1, "aaaa"));
+    let web = a.add_project("WEB", "Website");
+    a.add_task(&web, "Kept task");
+    let mut d = Device::new(&a, "ravi");
+    d.sign_in("ravi@example.test", Choice::ReadOnly).unwrap();
+    let backup = a.backup("nightly.db");
+    a.add_task(&web, "Made after the backup");
+    assert_eq!(d.step().state, CopyState::Ready);
+    a.restore(&backup, Some(epoch(2, "bbbb")));
+    assert_eq!(d.step().state, CopyState::SigninNeeded);
+
+    // What reset() leaves on disk if the app stops right after saving the
+    // archive: the archive on record, no confirmed copy.
+    let (file, old) = archive::archive_copy(&d.paths()).unwrap().expect("a copy to archive");
+    let mut s = d.settings_on_disk();
+    s.archives.push(ArchiveEntry {
+        file,
+        epoch: old,
+        archived_at: crewline_core::clock::now(),
+        why: ResetWhy::Epoch,
+        compare_pending: true,
+    });
+    s.pending_reset = None;
+    s.save(&d.paths()).unwrap();
+    assert!(!d.has_copy());
+    d.worker = TeamWorker::open(d.dir.path(), &a.instance_id(), d.transport.clone(), d.secrets.clone()).unwrap();
+
+    let st = d.sign_in("ravi@example.test", Choice::ReadOnly).unwrap();
+    assert_eq!(st.state, CopyState::Ready, "{st:?}");
+    assert_eq!(d.copy().1.epoch, epoch(2, "bbbb"));
+    let lost = st.lost.expect("Export what the server lost is offered after the rebuild");
+    assert_eq!(lost.events, 1, "{lost:?}");
+    assert!(!d.settings_on_disk().archives[0].compare_pending);
 }
