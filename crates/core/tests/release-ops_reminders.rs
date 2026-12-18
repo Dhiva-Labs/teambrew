@@ -304,12 +304,10 @@ fn a_failed_notification_rolls_back_its_marker() {
     let s = sched(&n, None);
     let ran = s.tick(ws.svc.store(), ws.dir.path(), utc("2026-12-18T09:00:00Z"));
     let r = ran.iter().find(|r| r.job == "reminders").unwrap();
-    assert!(r.note.as_deref().unwrap_or("").contains("1 reminder failed: WEB-1 for overdue"), "{r:?}");
-    let (status, attempts): (String, i64) = Connection::open(ws.path())
-        .unwrap()
-        .query_row("SELECT status, attempts FROM reminder_sent", [], |r| Ok((r.get(0)?, r.get(1)?)))
-        .unwrap();
-    assert_eq!((status.as_str(), attempts), ("failed", 1), "no notification, and marked failed on its own");
+    assert!(r.error.as_deref().unwrap_or("").contains("1 failed: WEB-1 for overdue"), "{r:?}");
+    let markers: i64 =
+        Connection::open(ws.path()).unwrap().query_row("SELECT count(*) FROM reminder_sent", [], |r| r.get(0)).unwrap();
+    assert_eq!(markers, 0, "no notification, no marker");
     *n.fail.lock().unwrap() = false;
     tick(&s, ws.svc.store(), ws.dir.path(), "2026-12-18T09:05:00Z");
     assert_eq!(n.count(), 1, "tried again, and shown once");
@@ -331,16 +329,25 @@ fn one_failing_reminder_holds_back_nobody_else() {
     let store = ws.svc.store();
     let dir = ws.dir.path();
 
-    tick(&s, store, dir, "2026-12-18T09:00:00Z");
+    let reminders = |at: &str| s.tick(store, dir, utc(at)).into_iter().find(|r| r.job == "reminders").unwrap();
+    let r = reminders("2026-12-18T09:00:00Z");
+    assert!(r.error.as_deref().unwrap_or("").contains("2 reminders shown, 1 failed: WEB-1"), "{r:?}");
     let mut shown: Vec<String> = n.shown.lock().unwrap().iter().map(|r| r.key.clone()).collect();
     shown.sort();
     assert_eq!(shown, vec!["WEB-2", "WEB-3"], "the others are shown");
-    // It is tried on later ticks, three times in all, then given up.
-    for m in ["09:05", "09:10", "09:15", "09:20"] {
-        tick(&s, store, dir, &format!("2026-12-18T{m}:00Z"));
+    // It is tried again on every tick (doctor shows the error) and the
+    // others are never shown twice.
+    for m in ["09:05", "09:10", "09:15"] {
+        let r = reminders(&format!("2026-12-18T{m}:00Z"));
+        assert!(r.error.as_deref().unwrap_or("").contains("0 reminders shown, 1 failed: WEB-1"), "{r:?}");
     }
-    assert_eq!(*n.refused.lock().unwrap(), data::MAX_ATTEMPTS as usize);
+    assert_eq!(*n.refused.lock().unwrap(), 4);
     assert_eq!(n.count(), 2, "nothing shown twice");
+    // Once the notifier takes it, it is shown, once.
+    *n.refuse.lock().unwrap() = None;
+    assert_eq!(reminders("2026-12-18T09:20:00Z").error, None);
+    assert_eq!(n.count(), 3);
+    assert_eq!(reminders("2026-12-18T09:25:00Z").done, 0);
 }
 
 #[test]

@@ -22,7 +22,7 @@ use serde::Serialize;
 use super::data::{self, Marker};
 use super::jobs::{Cx, DigestItem, Hooks, Job, JobReport, Reminder};
 use super::when::{self, date_part, iso, person_zone, slot_day};
-use crate::error::Result;
+use crate::error::{Error, Result};
 use crate::service::query;
 
 /// A person who may get reminders.
@@ -231,27 +231,18 @@ impl Job for ReminderJob {
             });
             match outcome {
                 Ok(done) => shown += usize::from(done),
-                // One reminder that fails must not hold back the others:
-                // mark it failed on its own, so it is tried again on later
-                // ticks, MAX_ATTEMPTS times in all, and go on.
-                Err(e) => {
-                    let msg = e.to_string();
-                    cx.store.write(|tx| {
-                        if data::claim(tx, m, &at)? {
-                            data::finish(tx, m, "failed", Some(&msg), &at)?;
-                        }
-                        Ok(())
-                    })?;
-                    failed.push(format!("{} for {}: {msg}", r.key, r.kind));
-                }
+                // One reminder that fails must not hold back the others. Its
+                // marker rolled back with it, so the next tick tries it again.
+                Err(e) => failed.push(format!("{} for {}: {e}", r.key, r.kind)),
             }
         }
-        let note = match failed.as_slice() {
-            [] => None,
-            [one] => Some(format!("1 reminder failed: {one}")),
-            [first, ..] => Some(format!("{} reminders failed, the first: {first}", failed.len())),
-        };
-        Ok(JobReport { done: shown, note })
+        match failed.as_slice() {
+            [] => Ok(JobReport { done: shown, note: None }),
+            [one] => Err(Error::Refused(format!("{shown} reminders shown, 1 failed: {one}"))),
+            [first, ..] => {
+                Err(Error::Refused(format!("{shown} reminders shown, {} failed; the first: {first}", failed.len())))
+            }
+        }
     }
 }
 

@@ -61,7 +61,12 @@ signing keys, and it never touches GitHub, CI or a build machine.
    draft's), signs it into `SHA256SUMS.sig`, and writes
    `crewline-release.json`, the update check's file: the version, the time,
    the notes' address and the security flag, signed. `--security` makes
-   every install's notice say the release fixes a security problem.
+   every install's notice say the release fixes a security problem. The
+   time it signs is the offline machine's clock (`date -u`), and installs
+   refuse a file signed earlier than one they have already seen, so check
+   that clock first: a file signed with a time before the previous
+   release's is refused everywhere until it is signed again with the right
+   time (or pass `--published-at`).
 5. **Check.** On any machine, with the public key:
 
    ```bash
