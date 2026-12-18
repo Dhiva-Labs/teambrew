@@ -134,6 +134,48 @@ fn reissue_on_address_change_keeps_the_pin() {
     assert!(verify(&v, &chain[0], &chain[1..], "192.168.1.20").is_err());
 }
 
+fn pem(label: &str, der: &[u8]) -> String {
+    let b64 = data_encoding::BASE64.encode(der);
+    let lines: Vec<&str> = b64.as_bytes().chunks(64).map(|c| std::str::from_utf8(c).unwrap()).collect();
+    format!("-----BEGIN {label}-----\n{}\n-----END {label}-----\n", lines.join("\n"))
+}
+
+#[test]
+fn a_leaf_that_tls_json_does_not_describe_is_made_again_on_open() {
+    let d = tempfile::tempdir().unwrap();
+    let lan = d.path().join("lan");
+    let m = TlsManager::create(d.path(), &opts()).unwrap();
+    m.ensure_leaf(&names(&["192.168.1.20"])).unwrap();
+    let first = m.leaf_der();
+    // A tls.json from before it named its leaf still keeps that leaf.
+    let meta = lan.join("tls.json");
+    let mut j: serde_json::Value = serde_json::from_slice(&std::fs::read(&meta).unwrap()).unwrap();
+    assert!(j.as_object_mut().unwrap().remove("leaf_sha256").is_some());
+    std::fs::write(&meta, serde_json::to_vec_pretty(&j).unwrap()).unwrap();
+    assert_eq!(TlsManager::open(d.path()).unwrap().leaf_der(), first);
+    m.ensure_leaf(&names(&["192.168.1.21"])).unwrap();
+    m.ensure_leaf(&names(&["192.168.1.20"])).unwrap();
+    let current = m.leaf_der();
+    // A reissue for a new address that stopped after the key and the
+    // certificate, before tls.json: a sound pair for 192.168.1.57 on disk,
+    // while tls.json still describes the leaf for 192.168.1.20.
+    let today = Utc::now().date_naive();
+    let moved =
+        m.issue_leaf_dated(&names(&["192.168.1.57"]), today - Duration::days(1), today + Duration::days(397)).unwrap();
+    std::fs::write(lan.join("leaf.key.pem"), pem("PRIVATE KEY", &moved.key_pkcs8)).unwrap();
+    std::fs::write(lan.join("leaf.cert.pem"), pem("CERTIFICATE", &moved.cert)).unwrap();
+    drop(m);
+    // Back on the old address, ensure_leaf trusts tls.json, so the leaf
+    // served must be one tls.json describes.
+    let m = TlsManager::open(d.path()).unwrap();
+    m.ensure_leaf(&names(&["192.168.1.20"])).unwrap();
+    assert_ne!(m.leaf_der(), moved.cert);
+    assert_ne!(m.leaf_der(), current);
+    let chain = m.chain();
+    verify(&PinnedVerifier::new(m.ca_pin()), &chain[0], &chain[1..], "192.168.1.20").unwrap();
+    assert_eq!(m.leaf_names(), names(&["192.168.1.20"]));
+}
+
 #[test]
 fn a_leaf_issued_after_reload_verifies_against_the_ca_exported_before() {
     let d = tempfile::tempdir().unwrap();

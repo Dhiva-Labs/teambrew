@@ -101,6 +101,15 @@ struct Meta {
     permitted_dns: Option<String>,
     leaf_names: Vec<String>,
     leaf_not_after: String,
+    /// SHA-256 of the leaf certificate these names and dates describe
+    /// (hex). tls.json is written last, so a leaf on disk that does not
+    /// match it was left by a crash part-way through a reissue.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    leaf_sha256: Option<String>,
+}
+
+fn cert_sha256(der: &[u8]) -> String {
+    data_encoding::HEXLOWER.encode(ring::digest::digest(&ring::digest::SHA256, der).as_ref())
 }
 
 /// The leaf the listener presents now.
@@ -299,6 +308,7 @@ impl TlsManager {
             permitted_dns: if opts.name_constraints { Some(local.clone().unwrap_or(NO_DNS_NAME.into())) } else { None },
             leaf_names: vec![],
             leaf_not_after: String::new(),
+            leaf_sha256: None,
         };
         // The leaf and meta go first, so a crash leaves no CA without them.
         let _ = fs::remove_file(dir.join(META));
@@ -323,13 +333,15 @@ impl TlsManager {
         // Issuing needs only the CA's name, key usages and key id method,
         // which are fixed; the dates and constraints are in the certificate.
         let params = ca_params(&meta.ca_cn, today(), today(), None);
-        let leaf = read_leaf(&dir);
+        // `reissue` writes the key, then the certificate, then tls.json. A
+        // crash between them leaves a key beside a certificate it does not
+        // match, or a certificate tls.json does not describe (so
+        // `ensure_leaf` would trust the wrong names and dates). Such a leaf,
+        // or one that will not load, is made again here: served, it could
+        // fail every handshake while sharing looked on.
+        let leaf = read_leaf(&dir).filter(|l| meta.leaf_sha256.as_ref().is_none_or(|h| *h == cert_sha256(&l.cert)));
         let names = meta.leaf_names.clone();
         let mgr = Self::assemble(dir, ca_key, params, ca_der, meta);
-        // `reissue` writes the key, then the certificate, then tls.json; a
-        // crash between them leaves a key beside a certificate it does not
-        // match. Such a leaf (or one that will not load) is made again here:
-        // served, it would fail every handshake while sharing looked on.
         if !leaf.is_some_and(|l| mgr.install(l).is_ok()) {
             mgr.reissue(&names)?;
         }
@@ -460,6 +472,7 @@ impl TlsManager {
             let mut m = self.meta.write().map_err(|_| Error::Refused("TLS state poisoned".into()))?;
             m.leaf_names = names;
             m.leaf_not_after = na.to_string();
+            m.leaf_sha256 = Some(cert_sha256(&leaf.cert));
             m.clone()
         };
         write_private(&self.dir.join(META), &serde_json::to_vec_pretty(&meta)?)?;
