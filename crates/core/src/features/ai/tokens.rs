@@ -100,6 +100,9 @@ pub struct TokenInfo {
     pub channel: Channel,
     /// Project ids it is limited to; None for every project.
     pub projects: Option<Vec<String>>,
+    /// Project ids its person may see (a guest's projects); None for every
+    /// project. A token never reaches more than its person (`rights`).
+    pub person_projects: Option<Vec<String>>,
 }
 
 impl TokenInfo {
@@ -109,8 +112,16 @@ impl TokenInfo {
         Actor { user_id: Some(self.user_id.clone()), via, agent: Some(self.name.clone()) }
     }
 
+    /// Whether both the token's limit and its person's rights reach the project.
     pub fn can_see(&self, project_id: &str) -> bool {
-        self.projects.as_ref().is_none_or(|p| p.iter().any(|x| x == project_id))
+        let within = |l: &Option<Vec<String>>| l.as_ref().is_none_or(|p| p.iter().any(|x| x == project_id));
+        within(&self.projects) && within(&self.person_projects)
+    }
+
+    /// The projects it reaches: its own limit within its person's; None for
+    /// every project.
+    pub fn scope(&self) -> Option<Vec<String>> {
+        super::rights::intersect(self.projects.as_deref(), self.person_projects.as_deref())
     }
 
     pub fn can_write(&self) -> bool {
@@ -201,6 +212,7 @@ pub fn check(conn: &Connection, token_hash: &str, channel: Channel) -> Result<st
     if chan != channel {
         return Ok(Err(Refusal::WrongChannel(chan)));
     }
+    let person_projects = super::rights::visible_projects(conn, &user_id)?;
     Ok(Ok(TokenInfo {
         id,
         user_id,
@@ -208,8 +220,16 @@ pub fn check(conn: &Connection, token_hash: &str, channel: Channel) -> Result<st
         name,
         access: Access::parse(&access).unwrap_or(Access::ReadOnly),
         channel: chan,
-        projects: projects.and_then(|p| serde_json::from_str(&p).ok()),
+        projects: project_limit(projects.as_deref()),
+        person_projects,
     }))
+}
+
+/// A token's project limit as stored: NULL is every project, a JSON list of
+/// ids is those. Anything else (a damaged row, a format this build does not
+/// know) fails closed: no project at all.
+pub fn project_limit(stored: Option<&str>) -> Option<Vec<String>> {
+    stored.map(|p| serde_json::from_str::<Vec<String>>(p).unwrap_or_default())
 }
 
 /// Checks a token as given (the secret itself).
@@ -279,7 +299,7 @@ pub fn list_for_user(conn: &Connection, user_id: &str) -> Result<Vec<TokenView>>
                 continue;
             }
         }
-        let projects = match projects.and_then(|p| serde_json::from_str::<Vec<String>>(&p).ok()) {
+        let projects = match project_limit(projects.as_deref()) {
             None => None,
             Some(ids) => {
                 let mut v = Vec::new();
@@ -312,4 +332,39 @@ pub fn list_for_user(conn: &Connection, user_id: &str) -> Result<Vec<TokenView>>
         });
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_project_limit_that_does_not_parse_reaches_nothing() {
+        assert_eq!(project_limit(None), None, "NULL is every project");
+        assert_eq!(project_limit(Some(r#"["a","b"]"#)), Some(vec!["a".to_string(), "b".to_string()]));
+        for damaged in [r#""WEB""#, "null", "{}", "not json", r#"[1,2]"#, ""] {
+            assert_eq!(project_limit(Some(damaged)), Some(vec![]), "{damaged} must fail closed");
+        }
+    }
+
+    #[test]
+    fn a_token_reaches_only_what_both_it_and_its_person_reach() {
+        let mut t = TokenInfo {
+            id: "t".into(),
+            user_id: "u".into(),
+            user_name: "U".into(),
+            name: "n".into(),
+            access: Access::ReadWrite,
+            channel: Channel::Stdio,
+            projects: None,
+            person_projects: None,
+        };
+        assert!(t.can_see("a") && t.scope().is_none());
+        t.person_projects = Some(vec!["a".into()]);
+        assert!(t.can_see("a") && !t.can_see("b"));
+        assert_eq!(t.scope(), Some(vec!["a".to_string()]));
+        t.projects = Some(vec!["b".into()]);
+        assert!(!t.can_see("a") && !t.can_see("b"));
+        assert_eq!(t.scope(), Some(vec![]));
+    }
 }

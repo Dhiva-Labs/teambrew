@@ -56,6 +56,18 @@ claude mcp add --transport stdio crewline --env CREWLINE_TOKEN=<token> -- /opt/C
 - It works with the app open or closed. It opens the workspace file through
   the same service layer, never takes the data-folder lock and never
   upgrades the file.
+- It follows the file, not the first one it opened. Before every call it
+  compares the path's device and inode with the file it has open. When a
+  restore (`crewline restore`, the app's recovery restore, the moves
+  slice's "Replace with a backup or a new workspace") has renamed a new
+  file over it, or when there was no workspace or it could not be served,
+  it opens the folder's file again. So a token is always checked against
+  the file at the path, and "Revoke every API token" after a restore stops
+  a running `crewline mcp` too. A change checks the file again inside its
+  write transaction ("The workspace file was replaced ... so nothing was
+  changed"), and once more after its commit, because a restore does not wait
+  for `crewline mcp`: a change that the swap overtook is answered as an
+  error saying the workspace does not have it.
 - Every call checks, in this order: the schema version against this
   program, then the token. Every change checks both again inside its write
   transaction, plus the workspace lock and write access. The answers:
@@ -67,6 +79,7 @@ claude mcp add --transport stdio crewline --env CREWLINE_TOKEN=<token> -- /opt/C
   | The workspace moved (the moves slice's lock) | "This workspace moved to <url>: reconnect Claude there." Reads still work. |
   | No workspace file in the folder | "No local workspace here (...). Open the Crewline app once to make one, or, to reach a team, use the command on its Connect Claude screen." |
   | A team server's file | "This is a team server's workspace file. Connect Claude to the server's https://<server>/mcp instead." |
+  | The file was replaced while a change ran | "The workspace file was replaced (restored from a backup, or swapped) ...". The next call opens the new file. |
   | No token, a wrong one, a revoked or expired one, a disabled person, an `http` token | the reason, in plain words |
 
   These come back as tool errors (`isError: true`) rather than a crash, so
@@ -151,7 +164,9 @@ OAuth (M6) gives each person their own identity.
 - Channel (D9): `stdio` tokens work only through `crewline mcp`; `http`
   tokens only over HTTP (`/mcp` and, through the server slice's hook, the
   REST API). The desktop window makes `stdio` tokens by default and may make
-  `http` ones; a team server makes only `http` tokens.
+  `http` ones, for when the workspace is shared on the network or moved to a
+  server; nothing on the desktop takes an `http` token yet, and the screen
+  says so. A team server makes only `http` tokens.
 - A token stops working at once when revoked, when it expires, or when its
   person is disabled or deleted (checked on every call and inside every
   write). `revoke_for_user` and `revoke_all` also mark them revoked (for
@@ -162,7 +177,15 @@ OAuth (M6) gives each person their own identity.
 - A read-only token sees only the read tools in `tools/list`. A
   project-limited token sees and changes only those projects, cannot make
   projects, and is refused by the REST hook (REST routes cannot all tell
-  which project they touch).
+  which project they touch). A limit stored in a form this build cannot read
+  reaches no project at all, never every project.
+- A token is never more than its person (plan, 11.6; `rights.rs`, the
+  server slice's role rules): a guest's token sees and changes only the
+  guest's projects and cannot make projects; in a project, a viewer's token
+  only reads, a commenter's may also comment, and an editor's or lead's may
+  change. Owners and admins lead every project; a member with no membership
+  row is an editor. Tasks elsewhere that a task depends on, or blocks, are
+  shown only as `{"key": null, "hidden": ...}`.
 
 ## Tools
 
@@ -187,7 +210,7 @@ accepted wherever a task or project is named; people by name, `me`, or
 | `move_tasks` | change | Shift many tasks (by keys, or a filter) in one batch with one undo. |
 | `shift_project` | change | Shift every unfinished task of a project (optionally from a date). |
 | `delete_task` | destructive | Soft delete with its subtasks; always needs confirming. |
-| `revert_batch` | destructive | Undo the batch of an event, through the team slice's revert. |
+| `revert_batch` | destructive | Undo the batch of an event, through the team slice's revert. Needs confirming when it deletes anything or touches more than 5 tasks; refused for batches that changed people or workspace settings. |
 
 Prompts: `weekly_status` (project), `whats_overdue`, `plan_checklist`
 (project, checklist).
@@ -199,7 +222,9 @@ tokens) and claude.ai's (about 150,000 characters).
 
 **Confirm ids.** A change that would touch more than 5 tasks, counting the
 tasks the schedule slice's push engine moves along dependencies, and every
-delete, runs inside a savepoint, is rolled back, and answers with a preview
+change that deletes anything (`delete_task`, and a `revert_batch` that undoes
+a batch which made a task, a project or a comment; other rows it deletes are
+listed in `also_deletes`), runs inside a savepoint, is rolled back, and answers with a preview
 (`would`, `tasks_changed`, `tasks_pushed_by_dependencies`, per task the
 fields with old and new values) and a `confirm_id`. Calling the tool again
 with only `{"confirm_id": "..."}` replays the stored arguments and applies
@@ -213,7 +238,16 @@ works over both transports and without sessions.
 
 **Project-limited tokens** change only their projects: a change whose
 dependency pushes, or a `revert_batch` whose batch, would reach another
-project is refused and nothing is changed.
+project is refused and nothing is changed. `revert_batch` never undoes a
+batch that changed people or workspace settings (events with no project);
+that is done in Crewline itself.
+
+**What a result counts.** `tasks_changed` and `changed` are the tasks the
+call named, with what goes with them (a deleted task's subtasks, a moved
+task's subtasks, every task of an undone batch); `tasks_pushed_by_dependencies`
+and `pushed` are only what dependency pushes moved. `move_tasks` lists named
+tasks it left out: `skipped_finished` (pass `include_done: true` to move
+them), `skipped_not_matching_filters` and `skipped_without_dates`.
 
 **Logging.** Every change is one `Service::command` with `via = mcp`, the
 token's person as the actor and the token's name as `agent`. History and
@@ -287,12 +321,23 @@ What the merge has to connect, checked against the other branches on
   person already fail on their next call, over stdio and HTTP, either way.
 - **"Revoke every API token and calendar link"** after a restore (D19):
   `features::ai::revoke_all(w, reason)` in that command.
-- **Roles.** A token never does more than its person may. Here that is the
-  token's own access and project limit, and a project membership of viewer
-  or commenter blocks writes (`may_edit` in `tools.rs`). On a server, swap
-  in `features::server::roles::{principal_for, visible_projects,
-  require_project}` there and in `project_in_scope`, so guests and roles
-  limit Claude as they limit the person.
+- **Roles.** A token never does more than its person may: its own access
+  and project limit, inside its person's role. `features::ai::rights` holds
+  the server slice's rules, read from `user.role` and `membership`, and is
+  the only place the ai slice decides roles: `tokens::check` reads the
+  person's visible projects into the token (so every read tool, `search_page`,
+  `list_projects`, `get_activity`, `get_workload`, `task_in_scope` and
+  `project_in_scope` keep to them), `may` in `tools.rs` asks for the project
+  role inside each write (commenter to comment, editor to change), and
+  `GET /api/ai/search` searches only the caller's visible projects
+  (`http::search_as`). At merge, replace the bodies in `rights.rs` with
+  calls to `roles::principal_for`, `roles::visible_projects` and
+  `roles::project_role`.
+- **REST revert with a token.** `revert_batch` refuses batches with
+  events that have no project (people, workspace). The team slice's
+  `POST /api/events/{id}/revert` is in `TOKEN_ROUTES`; when its actor is a
+  token (`via = api`), it should refuse the same batches, so a token cannot
+  undo a change to a person.
 - **Workspace lock.** The moves slice stores it as `instance.lock` and
   `instance.moved_to`, which `lock_message` already reads, and its
   `check_write` in `W::event` refuses every MCP write with "This workspace
@@ -307,4 +352,5 @@ What the merge has to connect, checked against the other branches on
   call the team slice's comment service so mentions and notifications
   follow.
 - **REST prefixes.** A slice whose content routes should take tokens adds
-  its prefix to `TOKEN_ROUTES` in `http.rs`.
+  its prefix to `TOKEN_ROUTES` in `http.rs`, and to `TOKEN_READ_ONLY_ROUTES`
+  when a token should only read there (people, a person's own settings).

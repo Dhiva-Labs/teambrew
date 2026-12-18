@@ -9,7 +9,7 @@ mod common;
 use std::sync::Arc;
 
 pub use common::{Ws, workspace};
-use crewline_core::features::ai::mcp::{CrewlineMcp, open_for_stdio, serve_stdio};
+use crewline_core::features::ai::mcp::{CrewlineMcp, serve_stdio};
 use crewline_core::features::ai::service::{self as ai_service, NewToken};
 use crewline_core::features::ai::tokens::{self, Channel};
 use crewline_core::service::project::{self, NewProject};
@@ -43,9 +43,69 @@ pub fn task(ws: &Ws, project_id: &str, title: &str, rest: Value) -> String {
 
 /// Makes a token for the owner and returns the secret.
 pub fn token(ws: &Ws, name: &str, access: &str, channel: Channel, projects: Option<Vec<String>>) -> String {
+    let uid = ws.owner.user_id.clone().unwrap();
+    token_for(ws, &uid, name, access, channel, projects)
+}
+
+/// Adds a person with a workspace role (`member`, `guest`, ...) and returns
+/// their id. Raw SQL for test set-up, logged as the team and server slices
+/// log it.
+pub fn person_with_role(ws: &Ws, name: &str, role: &str) -> String {
+    let id = crewline_core::clock::new_id();
+    ws.svc
+        .command(&ws.owner, None, |w| {
+            w.tx.execute(
+                "INSERT INTO user (id, workspace_id, name, colour, role, created_at, updated_at)
+                 VALUES (?1, ?2, ?3, '#3b82f6', ?4, ?5, ?5)",
+                rusqlite::params![id, w.workspace_id, name, role, w.at],
+            )?;
+            w.event("user", &id, None, "created", &[])?;
+            w.event(
+                "user_access",
+                &id,
+                None,
+                "updated",
+                &[crewline_core::service::Change { field: "role".into(), old: Value::Null, new: json!(role) }],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    id
+}
+
+/// A project membership (`lead`, `editor`, `commenter`, `viewer`).
+pub fn member_of(ws: &Ws, project_id: &str, user_id: &str, role: &str) {
+    let id = crewline_core::clock::new_id();
+    ws.svc
+        .command(&ws.owner, None, |w| {
+            w.tx.execute(
+                "INSERT INTO membership (id, workspace_id, project_id, user_id, role, created_at, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6)",
+                rusqlite::params![id, w.workspace_id, project_id, user_id, role, w.at],
+            )?;
+            w.event(
+                "membership",
+                &id,
+                Some(project_id),
+                "created",
+                &[crewline_core::service::Change { field: "role".into(), old: Value::Null, new: json!(role) }],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+}
+
+/// Makes a token for `user_id` and returns the secret.
+pub fn token_for(
+    ws: &Ws,
+    uid: &str,
+    name: &str,
+    access: &str,
+    channel: Channel,
+    projects: Option<Vec<String>>,
+) -> String {
     let secret = tokens::new_secret();
     let hash = tokens::hash(&secret);
-    let uid = ws.owner.user_id.clone().unwrap();
     let input = NewToken {
         name: name.into(),
         access: Some(access.into()),
@@ -55,7 +115,7 @@ pub fn token(ws: &Ws, name: &str, access: &str, channel: Channel, projects: Opti
     };
     ws.svc
         .command(&ws.owner, None, |w| {
-            ai_service::create_token(w, &uid, &input, &hash, Channel::Stdio, &[Channel::Stdio, Channel::Http])
+            ai_service::create_token(w, uid, &input, &hash, Channel::Stdio, &[Channel::Stdio, Channel::Http])
         })
         .unwrap();
     secret
@@ -103,8 +163,12 @@ pub struct StdioClient {
 
 impl StdioClient {
     pub async fn start(ws: &Ws, secret: Option<&str>) -> StdioClient {
-        let (svc, problem) = open_for_stdio(ws.dir.path());
-        Self::start_with(CrewlineMcp::stdio(svc, problem, secret.map(str::to_string))).await
+        Self::start_dir(ws.dir.path(), secret).await
+    }
+
+    /// The server `crewline mcp --data-dir <dir>` runs.
+    pub async fn start_dir(dir: &std::path::Path, secret: Option<&str>) -> StdioClient {
+        Self::start_with(CrewlineMcp::stdio_dir(dir, secret.map(str::to_string))).await
     }
 
     pub async fn start_with(handler: CrewlineMcp) -> StdioClient {

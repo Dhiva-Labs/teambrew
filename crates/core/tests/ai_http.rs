@@ -382,6 +382,13 @@ async fn the_rest_bearer_hook_maps_a_token_to_its_person() {
         ("GET", "/api/projectsx"),
         ("GET", "/api/projects/../auth/sessions"),
         ("GET", "/api/projects/%2e%2e/auth"),
+        // People are accounts: a person may change their own sign-in email,
+        // so a token only reads them. Notification settings are the person's.
+        ("PATCH", "/api/people/0190feed-2fa0-7abc-8def-000000000001"),
+        ("POST", "/api/people"),
+        ("DELETE", "/api/people/x"),
+        ("POST", "/api/people/x/restore"),
+        ("POST", "/api/notifications/settings"),
     ] {
         let r = rest_actor(&s.app, &parts(m, path, Some(&rw))).await.unwrap().unwrap_err();
         assert_eq!(r.status(), 403, "{m} {path}");
@@ -392,6 +399,9 @@ async fn the_rest_bearer_hook_maps_a_token_to_its_person() {
         ("GET", "/api/ai/search"),
         ("GET", "/api/state"),
         ("POST", "/api/events/x/revert"),
+        ("GET", "/api/people"),
+        ("GET", "/api/notifications/settings"),
+        ("POST", "/api/notifications/read"),
         // Ids and keys never trip the credential words.
         ("GET", "/api/tasks/0190feed-2fa0-7abc-8def-000000000001"),
         ("GET", "/api/projects/TOKEN/tasks"),
@@ -495,4 +505,42 @@ async fn disabling_the_person_stops_the_next_http_call() {
         .0;
     let refused = crewline_core::features::ai::http::rest_actor(&s.app, &p).await.unwrap().unwrap_err();
     assert_eq!(refused.status(), 401);
+}
+
+/// A team server's Connect Claude facts never hold its own paths, and the
+/// search behind `/api/ai/search` reaches only what the person may see. (A
+/// server request is refused before either until the server slice builds
+/// sign-in, so both are checked through the functions the routes call.)
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_server_keeps_its_paths_and_search_keeps_to_the_persons_projects() {
+    use crewline_core::features::ai::http::{SearchQuery, connect_facts, search_as};
+    let ws = workspace();
+    let web = project(&ws, "WEB", "Website");
+    let ops = project(&ws, "OPS", "Office move");
+    task(&ws, &web, "Draft the homepage copy", json!({}));
+    task(&ws, &ops, "Homepage budget for the movers", json!({}));
+    let guest = person_with_role(&ws, "Gus Guest", "guest");
+    member_of(&ws, &web, &guest, "viewer");
+    let owner = ws.owner.user_id.clone().unwrap();
+    let s = serve(ws, AppKind::Server, Some("https://plan.example.com")).await;
+
+    let c = connect_facts(&s.app, Some("Northwind Studio".into()));
+    assert_eq!(c["kind"], "server");
+    assert!(c["program"].is_null() && c["data_dir"].is_null() && c["package"].is_null(), "{c}");
+    assert_eq!(c["mcp_url"], "https://plan.example.com/mcp");
+
+    let keys = |v: &Value| -> Vec<String> {
+        v["tasks"].as_array().unwrap().iter().map(|t| t["key"].as_str().unwrap().to_string()).collect()
+    };
+    let q = |text: &str, project: Option<&str>| SearchQuery {
+        q: Some(text.into()),
+        project: project.map(str::to_string),
+        ..SearchQuery::default()
+    };
+    let all = s.svc.store().read(|c| search_as(c, &owner, &q("homepage", None))).unwrap();
+    assert_eq!(keys(&all).len(), 2, "{all}");
+    let mine = s.svc.store().read(|c| search_as(c, &guest, &q("homepage", None))).unwrap();
+    assert_eq!(keys(&mine), vec!["WEB-1"], "{mine}");
+    let other = s.svc.store().read(|c| search_as(c, &guest, &q("homepage", Some("OPS"))));
+    assert!(matches!(other, Err(crewline_core::Error::NotFound("project"))), "{other:?}");
 }

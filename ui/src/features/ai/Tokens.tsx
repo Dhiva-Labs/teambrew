@@ -66,10 +66,18 @@ function ShownOnce({ made, info, onDone }: { made: Made; info: ConnectInfo | nul
           <CopyBlock text={desktopConfig(info, made.secret)} what="the Claude Desktop config with the token" />
         </>
       )}
-      {made.token.channel === 'http' && (
+      {made.token.channel === 'http' && info?.kind === 'server' && (
         <p className="small">
           Use it as the header <span className="mono">Authorization: Bearer &lt;token&gt;</span>, or set{' '}
           <span className="mono">CREWLINE_TOKEN</span> for the command above.
+        </p>
+      )}
+      {made.token.channel === 'http' && info?.kind !== 'server' && (
+        <p className="small">
+          Nothing on this computer takes an <span className="mono">http</span> token:{' '}
+          <span className="mono">crewline mcp</span> refuses it, and the desktop app has no{' '}
+          <span className="mono">/mcp</span>. It works over HTTP once this workspace is shared on your network or moved
+          to a team server, as the header <span className="mono">Authorization: Bearer &lt;token&gt;</span>.
         </p>
       )}
       <div className="row">
@@ -197,7 +205,13 @@ export function ApiTokensPanel({ info = null }: { info?: ConnectInfo | null }) {
               </label>
               <label className="check ai-radio">
                 <input type="radio" name="tok-channel" checked={chosenChannel === 'http'} onChange={() => setChannel('http')} />
-                <span>http<span className="muted small"> Only over HTTP: the REST API and <span className="mono">/mcp</span></span></span>
+                <span>
+                  http
+                  <span className="muted small">
+                    {' '}Only over HTTP: the REST API and <span className="mono">/mcp</span>. Nothing on this computer
+                    takes one yet: it is for sharing this workspace on your network or moving it to a team server
+                  </span>
+                </span>
               </label>
             </fieldset>
           ) : (

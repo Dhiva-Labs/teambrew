@@ -14,6 +14,7 @@
 pub mod http;
 pub mod limits;
 pub mod mcp;
+pub mod rights;
 pub mod search;
 pub mod service;
 pub mod tokens;

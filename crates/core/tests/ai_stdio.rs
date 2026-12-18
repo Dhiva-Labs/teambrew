@@ -544,3 +544,201 @@ async fn the_read_tools_answer() {
     let u = c.err("revert_batch", json!({ "event_id": m["undo"]["event_id"] })).await;
     assert!(u.contains("Revert is not built yet") || u.contains("Undid"), "{u}");
 }
+
+fn titles(path: &std::path::Path) -> Vec<String> {
+    let c = Connection::open(path).unwrap();
+    let mut st = c.prepare("SELECT title FROM task ORDER BY title").unwrap();
+    st.query_map([], |r| r.get(0)).unwrap().collect::<rusqlite::Result<Vec<String>>>().unwrap()
+}
+
+/// `crewline restore` while `crewline mcp` runs: restore takes the data
+/// folder's lock, which `crewline mcp` never holds, and renames a new file
+/// over the old one. The running server must follow it, never keep writing
+/// to the old file, and check its token against the restored file.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_restore_under_a_running_crewline_mcp_is_followed() {
+    use crewline_core::ops::{backup, restore};
+    let ws = workspace();
+    let web = project(&ws, "WEB", "Website");
+    task(&ws, &web, "In the backup", json!({}));
+    let rw = token(&ws, "Claude", "read_write", Channel::Stdio, None);
+    let archive = backup::backup(ws.dir.path(), None).unwrap().path;
+    let mut c = StdioClient::start(&ws, Some(&rw)).await;
+    c.initialize("2025-06-18").await;
+    c.ok("create_task", json!({ "project": "WEB", "title": "Lost by the restore" })).await;
+
+    let prepared = restore::prepare(ws.dir.path(), restore::Source::File(archive)).unwrap();
+    restore::commit(&ws.lock, prepared).unwrap();
+    assert_eq!(titles(&ws.path()), vec!["In the backup"]);
+
+    // The next change lands in the restored file, where a fresh
+    // `crewline mcp` sees it too.
+    let made = c.ok("create_task", json!({ "project": "WEB", "title": "After the restore" })).await;
+    assert_eq!(made["task"]["key"], "WEB-2", "{made}");
+    assert_eq!(titles(&ws.path()), vec!["After the restore", "In the backup"]);
+    let mut fresh = StdioClient::start(&ws, Some(&rw)).await;
+    fresh.initialize("2025-06-18").await;
+    let found = fresh.ok("search_tasks", json!({ "query": "restore" })).await;
+    assert_eq!(found["tasks"][0]["key"], "WEB-2", "{found}");
+
+    // Revoking the token in the restored file (as "Revoke every API token"
+    // does after a restore) stops the running server at its next call. The
+    // test's own service is on the old file now, so revoke through a new one.
+    let now = other_service(&ws);
+    now.command(&ws.owner, None, |w| crewline_core::features::ai::service::revoke_all(w, "restored")).unwrap();
+    assert!(c.err("create_task", json!({ "project": "WEB", "title": "x" })).await.contains("revoked"));
+    assert!(c.err("list_projects", json!({})).await.contains("revoked"));
+    assert_eq!(titles(&ws.path()), vec!["After the restore", "In the backup"]);
+}
+
+/// A workspace made, or restored into an empty folder, after `crewline mcp`
+/// started is served from the next call; the first answer is not kept.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_workspace_made_after_start_is_served() {
+    use crewline_core::ops::{DataLock, backup, restore};
+    let ws = workspace();
+    project(&ws, "WEB", "Website");
+    let rw = token(&ws, "Claude", "read_only", Channel::Stdio, None);
+    let archive = backup::backup(ws.dir.path(), None).unwrap().path;
+
+    let empty = tempfile::tempdir().unwrap();
+    crewline_core::config::prepare_data_dir(empty.path()).unwrap();
+    let mut c = StdioClient::start_dir(empty.path(), Some(&rw)).await;
+    c.initialize("2025-06-18").await;
+    assert!(c.err("list_projects", json!({})).await.starts_with("No local workspace here"));
+    let lock = DataLock::try_acquire(empty.path()).unwrap();
+    restore::commit(&lock, restore::prepare(empty.path(), restore::Source::File(archive)).unwrap()).unwrap();
+    let list = c.ok("list_projects", json!({})).await;
+    assert_eq!(list["projects"][0]["key"], "WEB", "{list}");
+}
+
+/// A token is never more than its person (plan, 11.6): a guest's token
+/// reaches only the guest's projects, a commenter may comment but not
+/// change, and a viewer may do neither.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_token_is_never_more_than_its_person() {
+    let ws = workspace();
+    let web = project(&ws, "WEB", "Website");
+    let ops = project(&ws, "OPS", "Office move");
+    task(&ws, &web, "Draft the homepage copy", json!({}));
+    task(&ws, &ops, "Book the movers for the homepage shoot", json!({}));
+
+    let guest = person_with_role(&ws, "Gus Guest", "guest");
+    member_of(&ws, &web, &guest, "editor");
+    let g = token_for(&ws, &guest, "Gus's Claude", "read_write", Channel::Stdio, None);
+    let mut c = StdioClient::start(&ws, Some(&g)).await;
+    c.initialize("2025-06-18").await;
+    let list = c.ok("list_projects", json!({})).await;
+    let keys: Vec<&str> = list["projects"].as_array().unwrap().iter().map(|p| p["key"].as_str().unwrap()).collect();
+    assert_eq!(keys, vec!["WEB"], "{list}");
+    let found = c.ok("search_tasks", json!({ "query": "homepage" })).await;
+    let found: Vec<&str> = found["tasks"].as_array().unwrap().iter().map(|t| t["key"].as_str().unwrap()).collect();
+    assert_eq!(found, vec!["WEB-1"]);
+    assert!(c.err("get_task", json!({ "task": "OPS-1" })).await.contains("not found"));
+    assert!(c.err("get_project", json!({ "project": "OPS" })).await.contains("not found"));
+    let work = c.ok("get_workload", json!({})).await;
+    assert!(!work.to_string().contains("OPS"), "{work}");
+    let act = c.ok("get_activity", json!({})).await;
+    assert!(!act["events"].as_array().unwrap().is_empty());
+    for e in act["events"].as_array().unwrap() {
+        let what = e["what"].as_str().unwrap();
+        assert!(!what.contains("OPS") && !what.contains("Gus"), "a guest sees only its projects' events: {e}");
+    }
+    c.ok("create_task", json!({ "project": "WEB", "title": "Guest's task" })).await;
+    assert!(c.err("create_task", json!({ "project": "OPS", "title": "x" })).await.contains("not found"));
+    assert!(c.err("create_project", json!({ "key": "NEW", "name": "New" })).await.contains("Guests"));
+
+    // A member who is a commenter in WEB, and has no row in OPS (an editor there).
+    let mia = person_with_role(&ws, "Mia Member", "member");
+    member_of(&ws, &web, &mia, "commenter");
+    let m = token_for(&ws, &mia, "Mia's Claude", "read_write", Channel::Stdio, None);
+    let mut mc = StdioClient::start(&ws, Some(&m)).await;
+    mc.initialize("2025-06-18").await;
+    let said = mc.ok("add_comment", json!({ "task": "WEB-1", "body": "Shorter, please." })).await;
+    assert!(said["done"].as_str().unwrap().contains("Commented on WEB-1"), "{said}");
+    let no = mc.err("update_task", json!({ "task": "WEB-1", "title": "Changed" })).await;
+    assert!(no.contains("does not allow changes"), "{no}");
+    mc.ok("update_task", json!({ "task": "OPS-1", "title": "Book the movers" })).await;
+
+    // A viewer may not even comment.
+    let vic = person_with_role(&ws, "Vic Viewer", "member");
+    member_of(&ws, &web, &vic, "viewer");
+    let v = token_for(&ws, &vic, "Vic's Claude", "read_write", Channel::Stdio, None);
+    let mut vc = StdioClient::start(&ws, Some(&v)).await;
+    vc.initialize("2025-06-18").await;
+    let no = vc.err("add_comment", json!({ "task": "WEB-1", "body": "x" })).await;
+    assert!(no.contains("does not allow comments"), "{no}");
+    vc.ok("get_task", json!({ "task": "WEB-1" })).await;
+}
+
+/// Named tasks a move leaves out are said, and a delete counts its subtasks
+/// as changed, not as pushed by dependencies.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn moves_and_deletes_report_what_they_did() {
+    let ws = workspace();
+    let web = project(&ws, "WEB", "Website");
+    for n in 1..=4 {
+        task(&ws, &web, &format!("Task {n}"), json!({ "planned_start": "2027-02-01", "planned_end": "2027-02-02" }));
+    }
+    let rw = token(&ws, "Claude", "read_write", Channel::Stdio, None);
+    let mut c = StdioClient::start(&ws, Some(&rw)).await;
+    c.initialize("2025-06-18").await;
+    c.ok("set_status", json!({ "task": "WEB-4", "status": "Done" })).await;
+    let moved = c.ok("move_tasks", json!({ "tasks": ["WEB-1", "WEB-4"], "shift_days": 2 })).await;
+    assert_eq!(moved["tasks_changed"], 1, "{moved}");
+    assert_eq!(moved["skipped_finished"], json!(["WEB-4"]), "{moved}");
+    let t4 = ws.svc.store().read(|c| crewline_core::service::query::task(c, "WEB-4")).unwrap();
+    assert_eq!(t4.planned_start.as_deref(), Some("2027-02-01"));
+    let none = c.err("move_tasks", json!({ "tasks": ["WEB-4"], "shift_days": 2 })).await;
+    assert!(none.contains("Finished, so not moved: WEB-4"), "{none}");
+    let both = c.ok("move_tasks", json!({ "tasks": ["WEB-1", "WEB-4"], "shift_days": 1, "include_done": true })).await;
+    assert_eq!(both["tasks_changed"], 2, "{both}");
+
+    let parent = ws.svc.store().read(|c| crewline_core::service::query::task(c, "WEB-2")).unwrap().id;
+    task(&ws, &web, "Sub A", json!({ "parent_id": parent }));
+    task(&ws, &web, "Sub B", json!({ "parent_id": parent }));
+    let p = c.ok("delete_task", json!({ "task": "WEB-2" })).await;
+    assert_eq!(p["needs_confirmation"], true, "{p}");
+    assert_eq!((p["tasks_changed"].clone(), p["tasks_pushed_by_dependencies"].clone()), (json!(3), json!(0)), "{p}");
+    let done = c.ok("delete_task", json!({ "confirm_id": p["confirm_id"] })).await;
+    assert_eq!((done["tasks_changed"].clone(), done["tasks_pushed_by_dependencies"].clone()), (json!(3), json!(0)));
+}
+
+/// A dependency on a task in a project the token cannot reach shows that
+/// there is one, never its key.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn dependencies_across_projects_hide_what_a_token_cannot_see() {
+    let ws = workspace();
+    let web = project(&ws, "WEB", "Website");
+    let ops = project(&ws, "OPS", "Office move");
+    let site =
+        task(&ws, &web, "Launch the site", json!({ "planned_start": "2027-03-01", "planned_end": "2027-03-02" }));
+    let movers = task(&ws, &ops, "Book the movers", json!({}));
+    ws.svc
+        .command(&ws.owner, None, |w| {
+            let id = crewline_core::clock::new_id();
+            w.tx.execute(
+                "INSERT INTO dependency (id, workspace_id, project_id, predecessor_id, successor_id, created_at, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6)",
+                rusqlite::params![id, w.workspace_id, web, movers, site, w.at],
+            )?;
+            w.event("dependency", &id, Some(&web), "created", &[])?;
+            Ok(())
+        })
+        .unwrap();
+    let all = token(&ws, "All", "read_only", Channel::Stdio, None);
+    let mut c = StdioClient::start(&ws, Some(&all)).await;
+    c.initialize("2025-06-18").await;
+    let t = c.ok("get_task", json!({ "task": "WEB-1" })).await;
+    assert_eq!(t["waits_on"][0]["key"], "OPS-1", "{t}");
+
+    let limited = token(&ws, "WEB only", "read_only", Channel::Stdio, Some(vec!["WEB".into()]));
+    let mut c = StdioClient::start(&ws, Some(&limited)).await;
+    c.initialize("2025-06-18").await;
+    let t = c.ok("get_task", json!({ "task": "WEB-1" })).await;
+    assert!(t["waits_on"][0]["key"].is_null(), "{t}");
+    assert!(!t.to_string().contains("OPS"), "{t}");
+    let tl = c.ok("get_timeline", json!({ "project": "WEB", "from": "2027-01-01", "to": "2027-12-31" })).await;
+    assert_eq!(tl["tasks"][0]["key"], "WEB-1", "{tl}");
+    assert!(!tl.to_string().contains("OPS"), "{tl}");
+}

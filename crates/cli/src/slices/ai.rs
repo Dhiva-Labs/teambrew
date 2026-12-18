@@ -29,15 +29,16 @@ pub fn run(cmd: Cmd) -> anyhow::Result<ExitCode> {
                 None => config::default_data_dir()?,
             };
             let token = std::env::var("CREWLINE_TOKEN").ok();
-            let (svc, problem) = mcp::open_for_stdio(&dir);
-            if let Some(p) = &problem {
-                // Claude gets the same message on every call.
-                eprintln!("crewline mcp: {p}");
-            }
             if token.as_deref().is_none_or(|t| t.trim().is_empty()) {
                 eprintln!("crewline mcp: CREWLINE_TOKEN is not set; every call will say so");
             }
-            let handler = mcp::CrewlineMcp::stdio(svc, problem, token);
+            // Every call looks at the workspace file again: one made, fixed
+            // or restored after this starts is the one served.
+            let handler = mcp::CrewlineMcp::stdio_dir(&dir, token);
+            if let Some(p) = handler.problem() {
+                // Claude gets this on every call until it is fixed.
+                eprintln!("crewline mcp: {p}");
+            }
             let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build()?;
             rt.block_on(mcp::serve_stdio(handler, tokio::io::stdin(), tokio::io::stdout()))?;
             Ok(ExitCode::SUCCESS)

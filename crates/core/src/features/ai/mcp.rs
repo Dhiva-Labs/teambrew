@@ -1,7 +1,9 @@
 //! The MCP server, on rmcp (docs/MCP.md says why). One handler serves both
 //! transports:
-//! - stdio (`crewline mcp`): one workspace file, the token from
-//!   `CREWLINE_TOKEN`, checked on every call and inside every write
+//! - stdio (`crewline mcp`): one data folder's workspace file, the token
+//!   from `CREWLINE_TOKEN`, checked on every call and inside every write.
+//!   The file is opened again when it is replaced (a restore renames a new
+//!   file over it), so a call never reads or writes the old one
 //! - Streamable HTTP (`/mcp` on a team server): the token comes with each
 //!   request, already checked by the gate in `http`, and checked again here
 //!
@@ -9,7 +11,8 @@
 //! metadata, `server/discover`) and the older ones with `initialize`.
 
 use std::borrow::Cow;
-use std::sync::{Arc, Weak};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, Weak};
 
 use rmcp::model::{
     CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, GetPromptRequestParams, GetPromptResponse,
@@ -22,7 +25,7 @@ use serde_json::{Map, Value, json};
 use tokio::io::{AsyncRead, AsyncWrite};
 
 use super::tokens::{self, Channel};
-use super::tools::{self, Ctx, Outcome};
+use super::tools::{self, Ctx, FileId, Outcome, file_id};
 use crate::api::App;
 use crate::ops::upgrade::VERSION;
 use crate::service::Service;
@@ -42,9 +45,9 @@ pub struct Authed {
 }
 
 enum Source {
-    /// `crewline mcp`: the opened workspace (or why there is none) and the
-    /// token from the environment.
-    Stdio { svc: Option<Arc<Service>>, problem: Option<String>, token: Option<String> },
+    /// `crewline mcp`: the data folder (None: never reopened), the workspace
+    /// open in it (or why there is none) and the token from the environment.
+    Stdio { dir: Option<PathBuf>, open: Mutex<Opened>, token: Option<String> },
     /// `/mcp` on a team server. Weak, because the app keeps the HTTP
     /// service that keeps this handler.
     Http { app: Weak<App> },
@@ -55,18 +58,68 @@ pub struct CrewlineMcp {
     source: Arc<Source>,
 }
 
+/// The workspace `crewline mcp` has open, or why there is none.
+struct Opened {
+    svc: Option<Arc<Service>>,
+    problem: Option<String>,
+    /// The identity of the file `svc` has open.
+    file: Option<FileId>,
+}
+
+impl Opened {
+    /// Opens the data folder's workspace, and notes which file that is: the
+    /// path is looked at before and after, so a file replaced meanwhile is
+    /// never taken for the one opened.
+    fn open(dir: &Path) -> Opened {
+        let path = crate::ops::db_path(dir);
+        for _ in 0..3 {
+            let before = file_id(&path);
+            let (svc, problem) = open_for_stdio(dir);
+            if file_id(&path) == before {
+                return Opened { svc, problem, file: before };
+            }
+        }
+        Opened {
+            svc: None,
+            problem: Some("The workspace file is being replaced. Try again in a moment.".into()),
+            file: None,
+        }
+    }
+}
+
 struct Caller {
     svc: Arc<Service>,
     token_hash: String,
     channel: Channel,
     base_url: Option<String>,
+    file: Option<FileId>,
 }
 
 impl CrewlineMcp {
-    /// The stdio server. `problem` is why there is no workspace to serve,
-    /// answered to every call.
+    /// The stdio server for a data folder (`crewline mcp`). Every call looks
+    /// at the workspace file first: when it was replaced (a restore), or
+    /// when there was none or it could not be served, it is opened again.
+    pub fn stdio_dir(dir: &Path, token: Option<String>) -> CrewlineMcp {
+        let open = Opened::open(dir);
+        CrewlineMcp { source: Arc::new(Source::Stdio { dir: Some(dir.to_path_buf()), open: Mutex::new(open), token }) }
+    }
+
+    /// The stdio server for an already open service (tests). `problem` is
+    /// why there is no workspace to serve, answered to every call. A service
+    /// is still opened again if its file is replaced.
     pub fn stdio(svc: Option<Arc<Service>>, problem: Option<String>, token: Option<String>) -> CrewlineMcp {
-        CrewlineMcp { source: Arc::new(Source::Stdio { svc, problem, token }) }
+        let path = svc.as_ref().map(|s| s.store().path().to_path_buf());
+        let file = path.as_deref().and_then(file_id);
+        let dir = path.and_then(|p| p.parent().map(Path::to_path_buf));
+        CrewlineMcp { source: Arc::new(Source::Stdio { dir, open: Mutex::new(Opened { svc, problem, file }), token }) }
+    }
+
+    /// Why `crewline mcp` cannot serve its workspace right now, if it cannot.
+    pub fn problem(&self) -> Option<String> {
+        match &*self.source {
+            Source::Stdio { open, .. } => open.lock().unwrap_or_else(|e| e.into_inner()).problem.clone(),
+            Source::Http { .. } => None,
+        }
     }
 
     pub fn http(app: Weak<App>) -> CrewlineMcp {
@@ -75,17 +128,28 @@ impl CrewlineMcp {
 
     fn caller(&self, cx: &RequestContext<RoleServer>) -> Result<Caller, String> {
         match &*self.source {
-            Source::Stdio { svc, problem, token } => {
-                if let Some(p) = problem {
-                    return Err(p.clone());
-                }
-                let svc = svc.clone().ok_or_else(|| "No workspace is open.".to_string())?;
+            Source::Stdio { dir, open, token } => {
+                let (svc, file) = {
+                    let mut o = open.lock().unwrap_or_else(|e| e.into_inner());
+                    if let Some(dir) = dir
+                        && (o.svc.is_none() || file_id(&crate::ops::db_path(dir)) != o.file)
+                    {
+                        // Replaced (a restore), made since, or not servable
+                        // before: open it again. The old service closes
+                        // once calls still using it finish.
+                        *o = Opened::open(dir);
+                    }
+                    if let Some(p) = &o.problem {
+                        return Err(p.clone());
+                    }
+                    (o.svc.clone().ok_or_else(|| "No workspace is open.".to_string())?, o.file)
+                };
                 let token = token.as_deref().map(str::trim).filter(|t| !t.is_empty());
                 let token = token.ok_or_else(|| tokens::Refusal::Missing.message())?;
                 if !tokens::well_formed(token) {
                     return Err(tokens::Refusal::Malformed.message());
                 }
-                Ok(Caller { svc, token_hash: tokens::hash(token), channel: Channel::Stdio, base_url: None })
+                Ok(Caller { svc, token_hash: tokens::hash(token), channel: Channel::Stdio, base_url: None, file })
             }
             Source::Http { app } => {
                 let authed = cx
@@ -101,6 +165,7 @@ impl CrewlineMcp {
                     token_hash: authed.token_hash,
                     channel: Channel::Http,
                     base_url: super::public_url(&app),
+                    file: None,
                 })
             }
         }
@@ -125,6 +190,7 @@ impl CrewlineMcp {
                 token_hash: caller.token_hash.clone(),
                 channel: caller.channel,
                 base_url: caller.base_url.clone(),
+                file: caller.file,
             };
             tools::call(&ctx, &name, &args)
         })
@@ -335,7 +401,8 @@ pub fn open_for_stdio(dir: &std::path::Path) -> (Option<Arc<Service>>, Option<St
     });
     match checked {
         // A schema mismatch is checked again on every call, so a later
-        // upgrade or restore is noticed; keep the store open for that.
+        // upgrade in place is noticed; keep the store open for that. (A
+        // file replaced by a restore is opened again; see `caller`.)
         Ok(Some(p)) if p.contains("restart Claude") || p.contains("Open the Crewline app once") => {
             (Some(Arc::new(Service::new(Arc::new(store)))), None)
         }

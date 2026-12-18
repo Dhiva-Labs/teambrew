@@ -2,12 +2,13 @@
 // blocks, the facts /api/ai/connect gives, and the commands built from them.
 import { useState } from 'react';
 
-/** What GET /api/ai/connect answers. */
+/** What GET /api/ai/connect answers. program, package and data_dir are
+ * for the desktop's stdio command; a server never sends its own paths. */
 export type ConnectInfo = {
   kind: 'desktop' | 'server';
   program: string | null;
-  package: 'deb' | 'snap' | 'dev' | 'other';
-  data_dir: string;
+  package: 'deb' | 'snap' | 'dev' | 'other' | null;
+  data_dir: string | null;
   mcp_url: string | null;
   public_url: string | null;
   workspace: string | null;
@@ -46,11 +47,15 @@ export function shq(s: string): string {
   return /^[A-Za-z0-9_@%+=:,./-]+$/.test(s) ? s : `'${s.replace(/'/g, `'\\''`)}'`;
 }
 
+function dataDir(info: ConnectInfo): string {
+  return info.data_dir ?? '<data folder>';
+}
+
 /** The Claude Code command for this computer's workspace over stdio. The
  * name comes before --env, whose values run on until the next option. */
 export function stdioCommand(info: ConnectInfo, token: string): string {
   const program = info.program ?? 'crewline';
-  return `claude mcp add --transport stdio crewline --env CREWLINE_TOKEN=${token} -- ${shq(program)} mcp --data-dir ${shq(info.data_dir)}`;
+  return `claude mcp add --transport stdio crewline --env CREWLINE_TOKEN=${token} -- ${shq(program)} mcp --data-dir ${shq(dataDir(info))}`;
 }
 
 export function httpCommand(url: string): string {
@@ -64,7 +69,7 @@ export function desktopConfig(info: ConnectInfo, token: string): string {
       mcpServers: {
         crewline: {
           command: info.program ?? 'crewline',
-          args: ['mcp', '--data-dir', info.data_dir],
+          args: ['mcp', '--data-dir', dataDir(info)],
           env: { CREWLINE_TOKEN: token },
         },
       },
@@ -79,9 +84,9 @@ export function desktopConfig(info: ConnectInfo, token: string): string {
 export function mcpJson(info: ConnectInfo): string {
   const tok = '${CREWLINE_TOKEN}';
   const entry =
-    info.kind === 'server' && info.mcp_url
-      ? { type: 'http', url: info.mcp_url, headers: { Authorization: `Bearer ${tok}` } }
-      : { type: 'stdio', command: info.program ?? 'crewline', args: ['mcp', '--data-dir', info.data_dir], env: { CREWLINE_TOKEN: tok } };
+    info.kind === 'server'
+      ? { type: 'http', url: info.mcp_url ?? 'https://<server>/mcp', headers: { Authorization: `Bearer ${tok}` } }
+      : { type: 'stdio', command: info.program ?? 'crewline', args: ['mcp', '--data-dir', dataDir(info)], env: { CREWLINE_TOKEN: tok } };
   return JSON.stringify({ mcpServers: { crewline: entry } }, null, 2);
 }
 

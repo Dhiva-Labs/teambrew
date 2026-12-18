@@ -12,6 +12,7 @@ use std::collections::{BTreeMap, HashMap};
 use rusqlite::{Connection, OptionalExtension};
 use serde_json::{Map, Value, json};
 
+use super::rights::{self, ProjectRole};
 use super::search::{self, Filter};
 use super::service as ai_service;
 use super::tokens::{self, Channel, TokenInfo};
@@ -41,6 +42,41 @@ pub struct Ctx<'a> {
     pub channel: Channel,
     /// The server's public address, for links; None on the desktop.
     pub base_url: Option<String>,
+    /// `crewline mcp`: the identity of the workspace file the service has
+    /// open, checked again inside every write, so a write never lands in a
+    /// file that a restore has replaced. None over HTTP.
+    pub file: Option<FileId>,
+}
+
+/// A file's identity on disk (device and inode), to notice a file replaced
+/// under the same path. Where there is none (not Unix), a file that exists
+/// counts as the same file; there an open file cannot be renamed over.
+pub type FileId = (u64, u64);
+
+pub fn file_id(path: &std::path::Path) -> Option<FileId> {
+    let m = std::fs::metadata(path).ok()?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        Some((m.dev(), m.ino()))
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = m;
+        Some((0, 0))
+    }
+}
+
+/// Said when the workspace file was replaced while a call ran.
+pub const FILE_REPLACED: &str = "The workspace file was replaced (restored from a backup, or swapped) while this ran, so nothing was changed. Call again: Crewline now opens the new file.";
+
+/// Said when the file was replaced just as a change was written: the change
+/// went to the old file only, so the workspace does not have it.
+pub const FILE_REPLACED_AFTER: &str = "The workspace file was replaced (restored from a backup, or swapped) just as this change was written, so the workspace does not have it. Call again: Crewline now opens the new file.";
+
+/// Whether the file `ctx` was opened on is still the one at its path.
+fn same_file(ctx: &Ctx<'_>) -> bool {
+    ctx.file.is_none_or(|id| file_id(ctx.svc.store().path()) == Some(id))
 }
 
 /// A tool's answer: text for Claude, and whether it is an error.
@@ -124,6 +160,9 @@ pub fn preflight(conn: &Connection, token_hash: &str, channel: Channel) -> std::
 
 /// The same checks inside a write transaction, plus write access and the lock.
 fn in_tx_checks(w: &W<'_>, ctx: &Ctx<'_>) -> Result<()> {
+    if !same_file(ctx) {
+        return Err(Error::Refused(FILE_REPLACED.into()));
+    }
     if let Some(m) = schema_problem(w.tx)? {
         return Err(Error::Refused(m));
     }
@@ -460,7 +499,7 @@ pub fn definitions() -> Vec<ToolDef> {
         ToolDef {
             name: "revert_batch",
             title: "Undo a change",
-            description: "Undo a whole batch of changes, given the id of any event in it (from get_activity or a change's undo field). More than 5 tasks first answers with a preview and a confirm_id.",
+            description: "Undo a whole batch of changes, given the id of any event in it (from get_activity or a change's undo field). Undoing something that was made deletes it. More than 5 tasks, or anything it would delete, first answers with a preview and a confirm_id.",
             read_only: false,
             destructive: true,
             idempotent: false,
@@ -755,7 +794,7 @@ fn paged(items: Vec<Value>, offset: usize, limit: usize, more: bool) -> (Vec<Val
 }
 
 fn search_page(conn: &Connection, ctx: &Ctx<'_>, f: &Filter, offset: usize, limit: usize) -> Result<Value> {
-    let scope = ctx.token.projects.clone();
+    let scope = ctx.token.scope();
     let hits = search::search(conn, f, scope.as_deref(), offset, limit + 1)?;
     let more = hits.len() > limit;
     let names = Names::load(conn)?;
@@ -817,6 +856,9 @@ pub fn call(ctx: &Ctx<'_>, name: &str, args: &Map<String, Value>) -> Outcome {
     super::service::touch(ctx.svc, &ctx.token.id);
     let r = if def.read_only { read_tool(ctx, name, args) } else { write_tool(ctx, name, args) };
     match r {
+        // `crewline mcp` takes no lock, so a restore can rename a new file
+        // over this one between the check inside the write and its commit.
+        Ok(_) if !def.read_only && !same_file(ctx) => Outcome::err(FILE_REPLACED_AFTER),
         Ok(v) => Outcome::ok(v),
         Err(Error::Invalid(m)) | Err(Error::Conflict(m)) | Err(Error::Refused(m)) => Outcome::err(m),
         Err(Error::NotFound(what)) => Outcome::err(format!("That {what} was not found (or this token cannot see it).")),
@@ -949,13 +991,16 @@ fn clip(s: &str, max: usize) -> String {
 fn get_task(c: &Connection, ctx: &Ctx<'_>, a: &Map<String, Value>) -> Result<Value> {
     let t = task_in_scope(c, ctx, req(a, "task")?)?;
     let names = Names::load(c)?;
-    let key_of = |id: &str| -> Option<String> {
+    // Another task's key: Some(None) when it lies in a project this token
+    // or its person cannot see (dependencies may cross projects).
+    let key_of = |id: &str| -> Option<Option<String>> {
         c.query_row(
-            "SELECT p.key || '-' || t.number FROM task t JOIN project p ON p.id = t.project_id WHERE t.id = ?1",
+            "SELECT p.key || '-' || t.number, t.project_id FROM task t JOIN project p ON p.id = t.project_id WHERE t.id = ?1",
             [id],
-            |r| r.get(0),
+            |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
         )
         .ok()
+        .map(|(k, pid)| ctx.token.can_see(&pid).then_some(k))
     };
     let label_names: Vec<String> = t
         .labels
@@ -986,6 +1031,9 @@ fn get_task(c: &Connection, ctx: &Ctx<'_>, a: &Map<String, Value>) -> Result<Val
         })?;
         for row in rows {
             let (k, title, status, pid, done) = row?;
+            if !ctx.token.can_see(&pid) {
+                continue;
+            }
             subtasks.push(json!({ "key": k, "title": title, "status": names.status(&pid, &status), "finished": done }));
         }
     }
@@ -996,8 +1044,10 @@ fn get_task(c: &Connection, ctx: &Ctx<'_>, a: &Map<String, Value>) -> Result<Val
         let mut out = Vec::new();
         for row in rows {
             let (other, ty, lag) = row?;
-            if let Some(k) = key_of(&other) {
-                out.push(json!({ "key": k, "type": ty, "lag_days": lag }));
+            match key_of(&other) {
+                Some(Some(k)) => out.push(json!({ "key": k, "type": ty, "lag_days": lag })),
+                Some(None) => out.push(json!({ "key": null, "hidden": "in a project this token cannot see" })),
+                None => {}
             }
         }
         Ok(out)
@@ -1055,7 +1105,7 @@ fn get_task(c: &Connection, ctx: &Ctx<'_>, a: &Map<String, Value>) -> Result<Val
         "actual_start": t.actual_start, "finished": t.completed_at,
         "estimate_hours": t.estimate_hours, "progress": t.progress, "milestone": t.milestone,
         "labels": label_names,
-        "parent": t.parent_id.as_deref().and_then(key_of),
+        "parent": t.parent_id.as_deref().and_then(key_of).flatten(),
         "subtasks": subtasks,
         "waits_on": waits_on, "blocks": blocks,
         "deleted": t.deleted_at.is_some(),
@@ -1139,11 +1189,20 @@ fn get_timeline(c: &Connection, ctx: &Ctx<'_>, a: &Map<String, Value>) -> Result
     for row in rows {
         let (id, key, title, status, ps, pe, dl, ms, who, done, progress) = row?;
         let mut st2 = c.prepare(
-            "SELECT p.key || '-' || t.number, d.lag_days FROM dependency d JOIN task t ON t.id = d.predecessor_id
+            "SELECT p.key || '-' || t.number, d.lag_days, t.project_id FROM dependency d JOIN task t ON t.id = d.predecessor_id
                JOIN project p ON p.id = t.project_id WHERE d.successor_id = ?1 AND d.deleted_at IS NULL",
         )?;
         let after: Vec<Value> = st2
-            .query_map([&id], |r| Ok(json!({ "key": r.get::<_, String>(0)?, "lag_days": r.get::<_, i64>(1)? })))?
+            .query_map([&id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?, r.get::<_, String>(2)?)))?
+            .map(|row| {
+                row.map(|(k, lag, pid)| {
+                    if ctx.token.can_see(&pid) {
+                        json!({ "key": k, "lag_days": lag })
+                    } else {
+                        json!({ "key": null, "hidden": "in a project this token cannot see" })
+                    }
+                })
+            })
             .collect::<rusqlite::Result<_>>()?;
         items.push(json!({
             "key": key, "title": title, "status": names.status(&p.id, &status), "planned_start": ps, "planned_end": pe,
@@ -1238,8 +1297,8 @@ fn get_activity(c: &Connection, ctx: &Ctx<'_>, a: &Map<String, Value>) -> Result
         params.push(p.id.into());
         sql.push_str(&format!(" AND e.project_id = ?{}", params.len()));
     }
-    if let Some(scope) = &ctx.token.projects {
-        params.push(serde_json::to_string(scope)?.into());
+    if let Some(scope) = ctx.token.scope() {
+        params.push(serde_json::to_string(&scope)?.into());
         sql.push_str(&format!(" AND e.project_id IN (SELECT value FROM json_each(?{}))", params.len()));
     }
     params.push(((limit + 1) as i64).into());
@@ -1354,19 +1413,46 @@ fn touched(w: &W<'_>, start: usize) -> Result<Vec<(String, Value)>> {
         .collect())
 }
 
+/// Rows other than tasks that the command deleted since `start` (an undone
+/// batch can delete a project or a comment it had made), as
+/// `{type, id, project}`.
+fn other_deletes(w: &W<'_>, start: usize) -> Result<Vec<Value>> {
+    let seqs: Vec<i64> = w.events[start..].to_vec();
+    let mut st = w.tx.prepare(
+        "SELECT e.entity_type, e.entity_id, p.key FROM activity_event e LEFT JOIN project p ON p.id = e.project_id
+          WHERE e.action = 'deleted' AND e.entity_type != 'task' AND e.seq IN (SELECT value FROM json_each(?1))
+          ORDER BY e.seq",
+    )?;
+    let rows = st.query_map([serde_json::to_string(&seqs)?], |r| {
+        Ok(json!({ "type": r.get::<_, String>(0)?, "id": r.get::<_, String>(1)?, "project": r.get::<_, Option<String>>(2)? }))
+    })?;
+    Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+}
+
 /// What a preview promised: each task's id, field changes and deleted flag,
-/// sorted by id. A confirm applies only if the replay gives the same.
-fn fingerprint(all: &[(String, Value)]) -> String {
+/// sorted by id, and the other rows deleted. A confirm applies only if the
+/// replay gives the same.
+fn fingerprint(all: &[(String, Value)], removed: &[Value]) -> String {
     let mut v: Vec<Value> =
         all.iter().map(|(id, x)| json!([id, x.get("changes"), x.get("deleted").is_some()])).collect();
     v.sort_by(|a, b| a[0].as_str().cmp(&b[0].as_str()));
-    tokens::hash(&Value::Array(v).to_string())
+    let mut r: Vec<String> = removed.iter().map(|x| format!("{}:{}", x["type"], x["id"])).collect();
+    r.sort();
+    tokens::hash(&json!([v, r]).to_string())
+}
+
+/// Splits what a command touched into the tasks it changed directly and
+/// the ones dependency pushes moved.
+fn split(all: &[(String, Value)], done: &Done) -> (Vec<Value>, Vec<Value>) {
+    let direct = all.iter().filter(|(id, _)| done.direct.contains(id)).map(|x| x.1.clone()).collect();
+    let pushed = all.iter().filter(|(id, _)| !done.direct.contains(id)).map(|x| x.1.clone()).collect();
+    (direct, pushed)
 }
 
 /// Every project the command's events touched (dependency pushes and undone
 /// batches included) must be in a project-limited token's reach.
 fn reach_check(w: &W<'_>, ctx: &Ctx<'_>, start: usize) -> Result<()> {
-    if ctx.token.projects.is_none() {
+    if ctx.token.scope().is_none() {
         return Ok(());
     }
     let seqs: Vec<i64> = w.events[start..].to_vec();
@@ -1379,15 +1465,15 @@ fn reach_check(w: &W<'_>, ctx: &Ctx<'_>, start: usize) -> Result<()> {
         .collect::<rusqlite::Result<Vec<_>>>()?;
     if pids.iter().any(|p| !ctx.token.can_see(p)) {
         return Err(Error::Refused(
-            "This would also change tasks in projects this token cannot reach (through dependencies, or in the batch being undone), so nothing was changed.".into(),
+            "This would also change tasks in projects this token or its person cannot reach (through dependencies, or in the batch being undone), so nothing was changed.".into(),
         ));
     }
     Ok(())
 }
 
 /// Runs a change in one command: checks inside the transaction, then either
-/// applies it, or (more than 5 tasks, or `always_confirm`) rolls it back to a
-/// savepoint and answers with a preview and a confirm id. With a confirm
+/// applies it, or (more than 5 tasks, any delete, or `always_confirm`) rolls
+/// it back to a savepoint and answers with a preview and a confirm id. With a confirm
 /// id, the previewed arguments are replayed, and applied only if they change
 /// exactly the tasks and fields the preview showed; otherwise nothing changes
 /// and the answer is a new preview with a new confirm id.
@@ -1419,14 +1505,15 @@ where
         let done = f(w, &run)?;
         reach_check(w, ctx, start)?;
         let all = touched(w, start)?;
-        let print = fingerprint(&all);
+        let removed = other_deletes(w, start)?;
+        let print = fingerprint(&all, &removed);
+        let deletes = !removed.is_empty() || all.iter().any(|(_, v)| v.get("deleted").is_some());
         let ask = match &promised {
             Some(p) => *p != print,
-            None => always_confirm || all.len() > CONFIRM_ABOVE,
+            None => always_confirm || deletes || all.len() > CONFIRM_ABOVE,
         };
         if ask {
-            let direct: Vec<Value> = all.iter().filter(|(id, _)| done.direct.contains(id)).map(|x| x.1.clone()).collect();
-            let pushed: Vec<Value> = all.iter().filter(|(id, _)| !done.direct.contains(id)).map(|x| x.1.clone()).collect();
+            let (direct, pushed) = split(&all, &done);
             w.tx.execute_batch("ROLLBACK TO ai_preview; RELEASE ai_preview")?;
             w.events.truncate(start);
             let mut preview = json!({
@@ -1438,6 +1525,9 @@ where
             let (pushed, _) = paged(pushed, 0, MAX_BULK, false);
             preview["changed"] = json!(direct);
             preview["pushed"] = json!(pushed);
+            if !removed.is_empty() {
+                preview["also_deletes"] = json!(removed);
+            }
             let mut saved = preview.clone();
             saved["fingerprint"] = json!(print);
             let id = ai_service::save_confirmation(w, &ctx.token.id, tool, &Value::Object(run.clone()), &saved)?;
@@ -1445,10 +1535,12 @@ where
                 preview["changed_since_preview"] = json!(true);
                 "The tasks this would change are not the ones previewed: something changed in Crewline since. This is a new preview."
                     .to_string()
-            } else if always_confirm && all.len() <= CONFIRM_ABOVE {
-                "This change needs confirming.".to_string()
-            } else {
+            } else if all.len() > CONFIRM_ABOVE {
                 format!("This would change {} tasks, more than {CONFIRM_ABOVE}.", all.len())
+            } else if deletes {
+                "This deletes something, so it needs confirming.".to_string()
+            } else {
+                "This change needs confirming.".to_string()
             };
             preview["needs_confirmation"] = json!(true);
             preview["confirm_id"] = json!(id);
@@ -1466,8 +1558,8 @@ where
 
 fn finish(ctx: &Ctx<'_>, w: &W<'_>, start: usize, done: Done) -> Result<Value> {
     let all = touched(w, start)?;
-    let direct: Vec<Value> = all.iter().filter(|(id, _)| done.direct.contains(id)).map(|x| x.1.clone()).collect();
-    let pushed: Vec<Value> = all.iter().filter(|(id, _)| !done.direct.contains(id)).map(|x| x.1.clone()).collect();
+    let removed = other_deletes(w, start)?;
+    let (direct, pushed) = split(&all, &done);
     let first_event: Option<String> = match w.events.get(start) {
         Some(seq) => w.tx.query_row("SELECT id FROM activity_event WHERE seq = ?1", [seq], |r| r.get(0)).optional()?,
         None => None,
@@ -1483,6 +1575,9 @@ fn finish(ctx: &Ctx<'_>, w: &W<'_>, start: usize, done: Done) -> Result<Value> {
         "pushed": pushed,
         "logged_as": format!("{} with the AI badge ({})", ctx.token.user_name, ctx.token.name),
     });
+    if !removed.is_empty() {
+        v["also_deleted"] = json!(removed);
+    }
     if let Some(e) = first_event {
         v["undo"] = json!({ "tool": "revert_batch", "event_id": e });
     }
@@ -1496,31 +1591,41 @@ fn finish(ctx: &Ctx<'_>, w: &W<'_>, start: usize, done: Done) -> Result<Value> {
 }
 
 /// The project-role check before a write (never more than the person's
-/// rights, 11.6): a viewer or commenter of a project cannot change it.
-/// Workspace roles and guests are the server slice's check (hook).
-fn may_edit(w: &W<'_>, ctx: &Ctx<'_>, project_id: &str) -> Result<()> {
+/// rights, 11.6), read inside the write transaction: commenting needs a
+/// commenter, every other change an editor (`rights`, the server slice's
+/// rules).
+fn may(w: &W<'_>, ctx: &Ctx<'_>, project_id: &str, need: ProjectRole) -> Result<()> {
     if !ctx.token.can_see(project_id) {
         return Err(Error::NotFound("project"));
     }
-    let role: Option<String> =
-        w.tx.query_row(
-            "SELECT role FROM membership WHERE project_id = ?1 AND user_id = ?2 AND deleted_at IS NULL",
-            [project_id, &ctx.token.user_id],
-            |r| r.get(0),
-        )
-        .optional()?;
-    if matches!(role.as_deref(), Some("viewer") | Some("commenter")) {
-        return Err(Error::Refused("Your role in this project does not allow changes.".into()));
+    match rights::project_role(w.tx, &ctx.token.user_id, project_id)? {
+        None => Err(Error::NotFound("project")),
+        Some(r) if r < need => Err(Error::Refused(
+            if need == ProjectRole::Commenter {
+                "Your role in this project does not allow comments."
+            } else {
+                "Your role in this project does not allow changes."
+            }
+            .into(),
+        )),
+        Some(_) => Ok(()),
     }
-    Ok(())
+}
+
+fn may_edit(w: &W<'_>, ctx: &Ctx<'_>, project_id: &str) -> Result<()> {
+    may(w, ctx, project_id, ProjectRole::Editor)
 }
 
 fn task_w(w: &W<'_>, ctx: &Ctx<'_>, key: &str) -> Result<query::Task> {
+    task_w_as(w, ctx, key, ProjectRole::Editor)
+}
+
+fn task_w_as(w: &W<'_>, ctx: &Ctx<'_>, key: &str, need: ProjectRole) -> Result<query::Task> {
     let t = task_in_scope(w.tx, ctx, key)?;
     if t.deleted_at.is_some() {
         return Err(Error::Refused(format!("{} is deleted.", t.key)));
     }
-    may_edit(w, ctx, &t.project_id)?;
+    may(w, ctx, &t.project_id, need)?;
     Ok(t)
 }
 
@@ -1542,6 +1647,15 @@ fn shift_task(w: &mut W<'_>, t: &query::Task, days: i64, deadlines: bool) -> Res
     }
     task::update(w, &t.id, &patch)?;
     Ok(true)
+}
+
+/// Every task under `id` (subtasks, their subtasks, ...).
+fn subtree(c: &Connection, id: &str) -> Result<Vec<String>> {
+    let mut st = c.prepare(
+        "WITH RECURSIVE sub(id) AS (SELECT id FROM task WHERE parent_id = ?1
+           UNION ALL SELECT t.id FROM task t JOIN sub ON t.parent_id = sub.id) SELECT id FROM sub",
+    )?;
+    Ok(st.query_map([id], |r| r.get::<_, String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?)
 }
 
 /// Lets the push engine (schedule slice) move what depends on each shifted
@@ -1596,6 +1710,9 @@ fn write_tool(ctx: &Ctx<'_>, name: &str, a: &Map<String, Value>) -> Result<Value
                     "This token is limited to some projects, so it cannot make new ones.".into(),
                 ));
             }
+            if rights::is_guest(w.tx, &ctx.token.user_id)? {
+                return Err(Error::Refused("Guests cannot make projects.".into()));
+            }
             let key = req(a, "key")?.to_ascii_uppercase();
             let id = project::create(
                 w,
@@ -1612,7 +1729,7 @@ fn write_tool(ctx: &Ctx<'_>, name: &str, a: &Map<String, Value>) -> Result<Value
             Ok(Done { message: format!("Created project {key}"), direct: vec![], extra })
         }),
         "add_comment" => change(ctx, name, a, false, |w, a| {
-            let t = task_w(w, ctx, req(a, "task")?)?;
+            let t = task_w_as(w, ctx, req(a, "task")?, ProjectRole::Commenter)?;
             let body = a.get("body").and_then(Value::as_str).unwrap_or_default();
             ai_service::add_comment(w, &t.id, body)?;
             Ok(Done { message: format!("Commented on {}", t.key), direct: vec![], extra: Map::new() })
@@ -1734,12 +1851,7 @@ fn write_tool(ctx: &Ctx<'_>, name: &str, a: &Map<String, Value>) -> Result<Value
             let mut direct = vec![t.id.clone()];
             if s(a, "to_project").is_some() {
                 // Subtasks move with their parent: they count as direct changes.
-                let mut st = w.tx.prepare(
-                    "WITH RECURSIVE sub(id) AS (SELECT id FROM task WHERE parent_id = ?1
-                       UNION ALL SELECT t.id FROM task t JOIN sub ON t.parent_id = sub.id) SELECT id FROM sub",
-                )?;
-                let subs = st.query_map([&t.id], |r| r.get::<_, String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
-                direct.extend(subs);
+                direct.extend(subtree(w.tx, &t.id)?);
             }
             let mut m = msgs.join(", ");
             if let Some(f) = m.get(0..1) {
@@ -1765,18 +1877,39 @@ fn write_tool(ctx: &Ctx<'_>, name: &str, a: &Map<String, Value>) -> Result<Value
                 return Err(invalid("Say which tasks: give tasks (keys) or at least one filter."));
             }
             let mut f = filter_from(w.tx, ctx, a)?;
+            let mut named = Vec::new();
             if !keys.is_empty() {
-                let mut ids = Vec::new();
                 for k in &keys {
-                    ids.push(task_w(w, ctx, k)?.id);
+                    named.push(task_w(w, ctx, k)?);
                 }
-                f.ids = Some(ids);
+                f.ids = Some(named.iter().map(|t| t.id.clone()).collect());
             }
-            let scope = ctx.token.projects.clone();
+            let scope = ctx.token.scope();
             let hits = search::search(w.tx, &f, scope.as_deref(), 0, MAX_BULK + 1)?;
             if hits.len() > MAX_BULK {
                 return Err(invalid(format!("That selects more than {MAX_BULK} tasks. Narrow the filter.")));
             }
+            // Named tasks the selection left out, so the answer says why.
+            let (mut finished, mut unmatched) = (Vec::new(), Vec::new());
+            for t in named.iter().filter(|t| !hits.iter().any(|h| h.id == t.id)) {
+                if t.completed_at.is_some() && !f.include_done {
+                    finished.push(t.key.clone());
+                } else {
+                    unmatched.push(t.key.clone());
+                }
+            }
+            let left_out = |extra: &mut Map<String, Value>| {
+                if !finished.is_empty() {
+                    extra.insert("skipped_finished".into(), json!(finished));
+                    extra.insert(
+                        "skipped_finished_note".into(),
+                        json!("Finished tasks are not moved; pass include_done: true to move them too."),
+                    );
+                }
+                if !unmatched.is_empty() {
+                    extra.insert("skipped_not_matching_filters".into(), json!(unmatched));
+                }
+            };
             let mut direct = Vec::new();
             let mut skipped = Vec::new();
             for h in &hits {
@@ -1790,16 +1923,24 @@ fn write_tool(ctx: &Ctx<'_>, name: &str, a: &Map<String, Value>) -> Result<Value
             }
             push_all(w, &direct)?;
             if direct.is_empty() {
-                return Err(invalid(if hits.is_empty() {
+                let mut why = if hits.is_empty() {
                     "No tasks match that.".to_string()
                 } else {
                     format!("None of the {} matching tasks has planned dates to move.", hits.len())
-                }));
+                };
+                if !finished.is_empty() {
+                    why.push_str(&format!(
+                        " Finished, so not moved: {}; pass include_done: true to move them too.",
+                        finished.join(", ")
+                    ));
+                }
+                return Err(invalid(why));
             }
             let mut extra = Map::new();
             if !skipped.is_empty() {
                 extra.insert("skipped_without_dates".into(), json!(skipped));
             }
+            left_out(&mut extra);
             Ok(Done { message: format!("Moved {} tasks by {days} days in one batch", direct.len()), direct, extra })
         }),
         "shift_project" => change(ctx, name, a, false, |w, a| {
@@ -1835,10 +1976,13 @@ fn write_tool(ctx: &Ctx<'_>, name: &str, a: &Map<String, Value>) -> Result<Value
         }),
         "delete_task" => change(ctx, name, a, true, |w, a| {
             let t = task_w(w, ctx, req(a, "task")?)?;
+            // Its subtasks go with it: they are changed directly, not pushed.
+            let mut direct = subtree(w.tx, &t.id)?;
+            direct.insert(0, t.id.clone());
             task::delete(w, &t.id)?;
             Ok(Done {
                 message: format!("Deleted {} {} and its subtasks (soft: it can be restored)", t.key, t.title),
-                direct: vec![t.id],
+                direct,
                 extra: Map::new(),
             })
         }),
@@ -1856,6 +2000,7 @@ fn write_tool(ctx: &Ctx<'_>, name: &str, a: &Map<String, Value>) -> Result<Value
                     ));
                 }
             }
+            let from = w.events.len();
             let out = crate::features::team::revert(w, &eid, true, b(a, "force"))?;
             if !out.reverted {
                 return Err(Error::Conflict(format!(
@@ -1863,8 +2008,143 @@ fn write_tool(ctx: &Ctx<'_>, name: &str, a: &Map<String, Value>) -> Result<Value
                     serde_json::to_string(&out.conflicts).unwrap_or_default()
                 )));
             }
-            Ok(Done { message: "Undid the batch".into(), direct: vec![], extra: Map::new() })
+            // Undoing a batch changes every task in it directly; and it may
+            // touch only project content, never people or workspace rows.
+            let seqs = serde_json::to_string(&w.events[from..])?;
+            let outside: i64 = w.tx.query_row(
+                "SELECT count(*) FROM activity_event WHERE project_id IS NULL AND seq IN (SELECT value FROM json_each(?1))",
+                [&seqs],
+                |r| r.get(0),
+            )?;
+            if outside > 0 {
+                return Err(Error::Refused(
+                    "That batch also changes people or workspace settings, which an API token cannot undo. Undo it in Crewline instead.".into(),
+                ));
+            }
+            let mut st = w.tx.prepare(
+                "SELECT DISTINCT entity_id FROM activity_event WHERE entity_type = 'task' AND seq IN (SELECT value FROM json_each(?1))",
+            )?;
+            let direct = st.query_map([&seqs], |r| r.get::<_, String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
+            Ok(Done { message: "Undid the batch".into(), direct, extra: Map::new() })
         }),
         _ => Err(invalid(format!("There is no tool called {name}."))),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use super::*;
+    use crate::service::Actor;
+    use crate::service::setup::{SetupInput, setup};
+
+    struct Ws {
+        _dir: tempfile::TempDir,
+        _lock: crate::ops::DataLock,
+        svc: Service,
+        owner: Actor,
+    }
+
+    fn workspace() -> Ws {
+        let dir = tempfile::tempdir().unwrap();
+        crate::config::prepare_data_dir(dir.path()).unwrap();
+        let lock = crate::ops::DataLock::try_acquire(dir.path()).unwrap();
+        let store = match crate::ops::upgrade::open_desktop(&lock).unwrap() {
+            crate::ops::upgrade::Opened::Ready { store, .. } => store,
+            _ => panic!("a new file opens"),
+        };
+        let svc = Service::new(Arc::new(store));
+        let system = Actor { user_id: None, via: Via::App, agent: None };
+        let made = svc
+            .command(&system, None, |w| {
+                setup(
+                    w,
+                    &SetupInput { your_name: "Asha Rao".into(), workspace_name: "Northwind".into(), timezone: None },
+                )
+            })
+            .unwrap();
+        let owner = Actor { user_id: Some(made.owner_id), via: Via::App, agent: None };
+        Ws { _dir: dir, _lock: lock, svc, owner }
+    }
+
+    fn ctx(ws: &Ws) -> Ctx<'_> {
+        let secret = tokens::new_secret();
+        let hash = tokens::hash(&secret);
+        let uid = ws.owner.user_id.clone().unwrap();
+        let input = ai_service::NewToken {
+            name: "Claude".into(),
+            access: Some("read_write".into()),
+            channel: Some("stdio".into()),
+            projects: None,
+            expires_in_days: None,
+        };
+        ws.svc
+            .command(&ws.owner, None, |w| {
+                ai_service::create_token(w, &uid, &input, &hash, Channel::Stdio, &[Channel::Stdio])
+            })
+            .unwrap();
+        let token = ws.svc.store().read(|c| Ok(preflight(c, &hash, Channel::Stdio))).unwrap().unwrap();
+        Ctx { svc: &ws.svc, token, token_hash: hash, channel: Channel::Stdio, base_url: None, file: None }
+    }
+
+    /// Any change that deletes something asks first, even one that does not
+    /// always ask (an undone batch that had made a task, or a comment, deletes
+    /// it), and the preview names what goes.
+    #[test]
+    fn a_change_that_deletes_anything_asks_first() {
+        let ws = workspace();
+        let new =
+            |key: &str| NewProject { key: key.into(), name: key.into(), colour: None, description: None, status: None };
+        let (ops, tid) = ws
+            .svc
+            .command(&ws.owner, None, |w| {
+                let web = project::create(w, &new("WEB"))?;
+                let ops = project::create(w, &new("OPS"))?;
+                let tid = task::create(w, &web, &NewTask { title: "Draft".into(), rest: Map::new() })?;
+                Ok((ops, tid))
+            })
+            .unwrap();
+        let ctx = ctx(&ws);
+        let p = change(&ctx, "revert_batch", &Map::new(), false, |w, _| {
+            task::delete(w, &tid)?;
+            Ok(Done { message: "Undid the batch".into(), direct: vec![tid.clone()], extra: Map::new() })
+        })
+        .unwrap();
+        assert_eq!(p["needs_confirmation"], true, "{p}");
+        assert_eq!(p["tasks_changed"], 1);
+        let t = ws.svc.store().read(|c| query::task(c, &tid)).unwrap();
+        assert!(t.deleted_at.is_none(), "a preview changes nothing");
+
+        // Undoing a batch that made a project deletes the project: no task
+        // changes, and still it asks, naming what goes.
+        let drop_ops = |w: &mut W<'_>, _: &Map<String, Value>| -> Result<Done> {
+            project::set_deleted(w, &ops, true)?;
+            Ok(Done { message: "Undid the batch".into(), direct: vec![], extra: Map::new() })
+        };
+        let p = change(&ctx, "revert_batch", &Map::new(), false, drop_ops).unwrap();
+        assert_eq!(p["needs_confirmation"], true, "{p}");
+        assert_eq!(p["also_deletes"][0]["type"], "project", "{p}");
+        assert_eq!(p["also_deletes"][0]["project"], "OPS", "{p}");
+        let deleted = |ws: &Ws| ws.svc.store().read(|c| query::project(c, "OPS")).unwrap().deleted_at.is_some();
+        assert!(!deleted(&ws));
+
+        // Confirmed, it applies what the preview showed.
+        let mut a = Map::new();
+        a.insert("confirm_id".into(), p["confirm_id"].clone());
+        let done = change(&ctx, "revert_batch", &a, false, drop_ops).unwrap();
+        assert!(done.get("needs_confirmation").is_none(), "{done}");
+        assert_eq!(done["also_deleted"][0]["id"], json!(ops));
+        assert!(deleted(&ws));
+
+        // A change that deletes nothing and touches few tasks applies at once.
+        let mut rest = Map::new();
+        rest.insert("title".into(), json!("Draft the copy"));
+        let v = change(&ctx, "update_task", &Map::new(), false, |w, _| {
+            task::update(w, &tid, &rest)?;
+            Ok(Done { message: "Updated".into(), direct: vec![tid.clone()], extra: Map::new() })
+        })
+        .unwrap();
+        assert!(v.get("needs_confirmation").is_none(), "{v}");
     }
 }

@@ -273,8 +273,23 @@ pub const TOKEN_ROUTES: &[&str] = &[
     "/api/schedule",
 ];
 
-/// Whether a bearer token may call `path` (a prefix matches whole segments).
-pub fn token_route(path: &str) -> bool {
+/// Prefixes in `TOKEN_ROUTES` a token may only read. People are accounts:
+/// a person may change their own name and the email they sign in with, so a
+/// token that could write here would work as an account credential. A
+/// person's notification settings are theirs, not planning content.
+pub const TOKEN_READ_ONLY_ROUTES: &[&str] = &["/api/people", "/api/notifications/settings"];
+
+fn under(path: &str, prefix: &str) -> bool {
+    path == prefix || path.strip_prefix(prefix).is_some_and(|r| r.starts_with('/'))
+}
+
+/// Whether a bearer token may call `method path` (a prefix matches whole
+/// segments).
+pub fn token_route(method: &Method, path: &str) -> bool {
+    let read = matches!(*method, Method::GET | Method::HEAD);
+    if !read && TOKEN_READ_ONLY_ROUTES.iter().any(|p| under(path, p)) {
+        return false;
+    }
     if path.split('/').any(|seg| seg == ".." || seg == "." || seg.contains('%')) {
         return false;
     }
@@ -300,7 +315,7 @@ pub fn token_route(path: &str) -> bool {
     if path.split('/').any(|seg| seg.split(['-', '_']).any(|w| WORDS.contains(&w))) {
         return false;
     }
-    TOKEN_ROUTES.iter().any(|p| path == *p || path.strip_prefix(p).is_some_and(|r| r.starts_with('/')))
+    TOKEN_ROUTES.iter().any(|p| under(path, p))
 }
 
 /// Hook for the server slice: who a REST request with `Authorization:
@@ -321,10 +336,10 @@ pub async fn rest_actor(app: &Arc<App>, parts: &axum::http::request::Parts) -> O
                 ))
             } else if !info.can_write() && !matches!(parts.method, Method::GET | Method::HEAD) {
                 Err(plain(StatusCode::FORBIDDEN, "This token is read-only."))
-            } else if !token_route(parts.uri.path()) {
+            } else if !token_route(&parts.method, parts.uri.path()) {
                 Err(plain(
                     StatusCode::FORBIDDEN,
-                    "An API token reaches only projects, tasks and other planning content, not accounts, sign-in, admin, feeds or tokens.",
+                    "An API token reaches only projects, tasks and other planning content, not accounts, people, sign-in, admin, feeds or tokens.",
                 ))
             } else {
                 Ok(info.actor(Via::Api))
@@ -389,40 +404,85 @@ async fn revoke_token(
     to_json(json!({ "ok": true }))
 }
 
-/// What the Connect Claude screen prints: the program's absolute path, the
-/// data folder, and the /mcp address on a server.
-async fn connect_info(State(app): State<Arc<App>>, CurrentActor(actor): CurrentActor) -> ApiResult {
-    person(&actor)?;
-    let program = std::env::current_exe().ok().map(|p| p.canonicalize().unwrap_or(p));
-    let program_s = program.as_ref().map(|p| p.display().to_string());
-    let package = match program_s.as_deref() {
-        Some(p) if p.starts_with("/opt/Crewline/") => "deb",
-        Some(p) if p.starts_with("/snap/") => "snap",
-        Some(p) if p.contains("/target/debug/") || p.contains("/target/release/") => "dev",
-        _ => "other",
+/// What the Connect Claude screen prints. On the desktop: the program's
+/// absolute path and the data folder, for the stdio command. On a server
+/// only the /mcp address: its paths are the server's internals, and nobody
+/// runs a command there to reach it.
+pub fn connect_facts(app: &App, workspace: Option<String>) -> serde_json::Value {
+    let public = super::public_url(app);
+    let (program, package, data_dir) = if app.kind == AppKind::Desktop {
+        let program = std::env::current_exe().ok().map(|p| p.canonicalize().unwrap_or(p));
+        let program_s = program.as_ref().map(|p| p.display().to_string());
+        let package = match program_s.as_deref() {
+            Some(p) if p.starts_with("/opt/Crewline/") => "deb",
+            Some(p) if p.starts_with("/snap/") => "snap",
+            Some(p) if p.contains("/target/debug/") || p.contains("/target/release/") => "dev",
+            _ => "other",
+        };
+        let data_dir = app.dir.canonicalize().unwrap_or(app.dir.clone()).display().to_string();
+        (program_s, Some(package), Some(data_dir))
+    } else {
+        (None, None, None)
     };
-    let data_dir = app.dir.canonicalize().unwrap_or(app.dir.clone()).display().to_string();
-    let public = super::public_url(&app);
-    let workspace = read(&app, crate::service::query::workspace).await?.map(|w| w.name);
-    to_json(json!({
+    json!({
         "kind": if app.kind == AppKind::Server { "server" } else { "desktop" },
-        "program": program_s,
+        "program": program,
         "package": package,
         "data_dir": data_dir,
         "mcp_url": public.as_ref().map(|u| format!("{u}/mcp")),
         "public_url": public,
         "workspace": workspace,
         "version": crate::ops::upgrade::VERSION,
-    }))
+    })
 }
 
-#[derive(Deserialize)]
-struct SearchQuery {
-    q: Option<String>,
-    project: Option<String>,
-    include_done: Option<String>,
-    limit: Option<usize>,
-    cursor: Option<usize>,
+async fn connect_info(State(app): State<Arc<App>>, CurrentActor(actor): CurrentActor) -> ApiResult {
+    person(&actor)?;
+    let workspace = read(&app, crate::service::query::workspace).await?.map(|w| w.name);
+    to_json(connect_facts(&app, workspace))
+}
+
+#[derive(Deserialize, Default)]
+pub struct SearchQuery {
+    pub q: Option<String>,
+    pub project: Option<String>,
+    pub include_done: Option<String>,
+    pub limit: Option<usize>,
+    pub cursor: Option<usize>,
+}
+
+/// One page of `GET /api/ai/search` as `user_id` may see it: only the
+/// projects the person's role reaches (a guest's own projects), never more
+/// (plan, 11.6). A project they cannot see is not found.
+pub fn search_as(c: &rusqlite::Connection, user_id: &str, q: &SearchQuery) -> crate::Result<serde_json::Value> {
+    let limit = q.limit.unwrap_or(25).clamp(1, 100);
+    let offset = q.cursor.unwrap_or(0);
+    let scope = super::rights::visible_projects(c, user_id)?;
+    let sees = |id: &str| scope.as_ref().is_none_or(|s| s.iter().any(|x| x == id));
+    let project_id = match q.project.as_deref().filter(|p| !p.is_empty()) {
+        Some(p) => {
+            let p = crate::service::query::project(c, p)?;
+            if !sees(&p.id) {
+                return Err(Error::NotFound("project"));
+            }
+            Some(p.id)
+        }
+        None => None,
+    };
+    let f = Filter {
+        text: q.q.clone(),
+        project_id,
+        include_done: matches!(q.include_done.as_deref(), Some("1") | Some("true")),
+        ..Filter::default()
+    };
+    if f.text.as_deref().is_some_and(|t| t.chars().count() > 500) {
+        return Err(invalid("A search is at most 500 characters."));
+    }
+    let hits = search::search(c, &f, scope.as_deref(), offset, limit + 1)?;
+    let more = hits.len() > limit;
+    let hits: Vec<_> = hits.into_iter().take(limit).collect();
+    let next = more.then_some(offset + hits.len());
+    Ok(json!({ "tasks": search::hits_json(&hits), "next_cursor": next }))
 }
 
 /// `GET /api/ai/search?q=&project=&include_done=&limit=&cursor=`
@@ -431,30 +491,8 @@ async fn search_tasks(
     CurrentActor(actor): CurrentActor,
     Query(q): Query<SearchQuery>,
 ) -> ApiResult {
-    if actor.user_id.is_none() {
+    let Some(uid) = actor.user_id.clone() else {
         return Err(ApiError(Error::Refused("Set up the workspace first.".into())));
-    }
-    let limit = q.limit.unwrap_or(25).clamp(1, 100);
-    let offset = q.cursor.unwrap_or(0);
-    let hits = read(&app, move |c| {
-        let project_id = match q.project.as_deref().filter(|p| !p.is_empty()) {
-            Some(p) => Some(crate::service::query::project(c, p)?.id),
-            None => None,
-        };
-        let f = Filter {
-            text: q.q.clone(),
-            project_id,
-            include_done: matches!(q.include_done.as_deref(), Some("1") | Some("true")),
-            ..Filter::default()
-        };
-        if f.text.as_deref().is_some_and(|t| t.chars().count() > 500) {
-            return Err(invalid("A search is at most 500 characters."));
-        }
-        search::search(c, &f, None, offset, limit + 1)
-    })
-    .await?;
-    let more = hits.len() > limit;
-    let hits: Vec<_> = hits.into_iter().take(limit).collect();
-    let next = more.then_some(offset + hits.len());
-    to_json(json!({ "tasks": search::hits_json(&hits), "next_cursor": next }))
+    };
+    to_json(read(&app, move |c| search_as(c, &uid, &q)).await?)
 }

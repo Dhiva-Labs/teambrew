@@ -123,6 +123,18 @@ test('Connect Claude: commands, reach table and tokens', async ({ page, browserN
   await row.getByRole('button', { name: 'Cancel' }).click();
   await expect(row).toBeVisible();
 
+  // An http token made on the desktop: nothing here takes one, and the
+  // shown-once text says so instead of pointing at the stdio command.
+  await panel.getByLabel('Name').fill('E2E http');
+  await panel.getByRole('radio', { name: /^http/ }).check();
+  await panel.getByRole('button', { name: 'Create token' }).click();
+  const once = panel.getByRole('status').filter({ hasText: 'only time the token is shown' });
+  await expect(once).toContainText('Nothing on this computer takes an http token');
+  await expect(once).not.toContainText('for the command above');
+  await expect(once.getByLabel('the Claude Code command with the token', { exact: true })).toHaveCount(0);
+  await once.getByRole('button', { name: 'I have copied it' }).click();
+  await expect(panel.getByRole('row', { name: /E2E http/ })).toContainText('http');
+
   // Dark theme renders the page too.
   await page.evaluate(() => document.documentElement.setAttribute('data-theme', 'dark'));
   await expect(page.locator('.ai-badge').first()).toBeVisible();
