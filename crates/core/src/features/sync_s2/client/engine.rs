@@ -252,6 +252,7 @@ impl TeamCopy {
             }
         }
         let summary = commands::summary(&c, cmd);
+        drop(c);
         self.outbox.enqueue(&NewRow {
             client_op_id: op,
             command: cmd,
@@ -259,7 +260,22 @@ impl TeamCopy {
             summary: &summary,
             state: "sending",
         })?;
-        let _guard = lock(&self.pushing);
+        let done = {
+            // One push at a time, but never across the pull: S1's worker
+            // answers the pull with its own step, whose push_outbox takes
+            // this lock.
+            let _guard = lock(&self.pushing);
+            self.push_online(op)?
+        };
+        if matches!(done, Some(Submitted::Applied { .. })) {
+            self.pull_quietly();
+        }
+        Ok(done)
+    }
+
+    /// Sends the one online command and reads its answer. The caller holds
+    /// `pushing`.
+    fn push_online(&self, op: &str) -> Result<Option<Submitted>> {
         let mut renumbered = false;
         loop {
             let row = self.outbox.row(op)?.ok_or(Error::NotFound("command"))?;
@@ -274,7 +290,6 @@ impl TeamCopy {
                     return match r.status {
                         Status::Applied => {
                             self.outbox.remove(op)?;
-                            self.pull_quietly();
                             Ok(Some(Submitted::Applied { client_op_id: op.into(), events: r.events, keys: r.keys }))
                         }
                         Status::Held => {
