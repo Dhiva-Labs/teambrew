@@ -2,6 +2,7 @@
 
 pub mod ai;
 pub mod calendar;
+pub mod lan;
 pub mod moves;
 pub mod schedule;
 pub mod server;
