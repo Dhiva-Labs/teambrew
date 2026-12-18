@@ -35,6 +35,7 @@ impl IntoResponse for ApiError {
             Error::Invalid(m) => (StatusCode::BAD_REQUEST, m.clone()),
             Error::NotFound(what) => (StatusCode::NOT_FOUND, format!("That {what} was not found.")),
             Error::Conflict(m) | Error::Refused(m) => (StatusCode::CONFLICT, m.clone()),
+            Error::Forbidden(m) => (StatusCode::FORBIDDEN, m.clone()),
             other => {
                 eprintln!("crewline: error: {other}");
                 (StatusCode::INTERNAL_SERVER_ERROR, "Something went wrong; the change was not saved.".into())

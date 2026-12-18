@@ -152,6 +152,19 @@ pub async fn create_feed(
         Some(p) => Some(crate::api::handlers::project_id(&app, p).await?),
         None => None,
     };
+    // A project's feed shows its tasks: only to someone who may see them.
+    if let Some(p) = pid.clone() {
+        let a = actor.clone();
+        read(&app, move |c| {
+            crate::features::server::roles::check_project(
+                c,
+                &a,
+                &p,
+                crate::features::server::roles::ProjectRole::Viewer,
+            )
+        })
+        .await?;
+    }
     let token = util::new_secret().map_err(ApiError)?;
     let hash = util::sha256_hex(&token);
     let h2 = hash.clone();
@@ -290,8 +303,13 @@ fn mapping_for(b: &ImportBody, headers: &[String]) -> Result<Vec<Option<String>>
     Ok(m)
 }
 
-pub async fn import_preview(State(app): State<Arc<App>>, Json(b): Json<ImportBody>) -> ApiResult {
+pub async fn import_preview(
+    State(app): State<Arc<App>>,
+    CurrentActor(actor): CurrentActor,
+    Json(b): Json<ImportBody>,
+) -> ApiResult {
     let pid = crate::api::handlers::project_id(&app, b.project.clone()).await?;
+    may_import(&app, &actor, &pid).await?;
     let parsed = export::parse_csv(&b.csv).map_err(ApiError)?;
     let mapping = mapping_for(&b, &parsed.headers)?;
     let out = read(&app, move |c| {
@@ -336,10 +354,19 @@ pub async fn import(
     Json(b): Json<ImportBody>,
 ) -> ApiResult {
     let pid = crate::api::handlers::project_id(&app, b.project.clone()).await?;
+    may_import(&app, &actor, &pid).await?;
     let parsed = export::parse_csv(&b.csv).map_err(ApiError)?;
     let mapping = mapping_for(&b, &parsed.headers)?;
     let out = command(&app, &actor, &headers, move |w| cal::import(w, &pid, &mapping, &parsed.rows)).await?;
     to_json(out)
+}
+
+/// A CSV import writes tasks into the project: editors and above (the
+/// server slice's role rules; the desktop's owner always may).
+async fn may_import(app: &Arc<App>, actor: &crate::service::Actor, project_id: &str) -> Result<(), ApiError> {
+    use crate::features::server::roles::{ProjectRole, check_project};
+    let (a, p) = (actor.clone(), project_id.to_string());
+    read(app, move |c| check_project(c, &a, &p, ProjectRole::Editor)).await
 }
 
 // ---- Google Calendar ----

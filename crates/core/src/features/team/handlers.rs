@@ -21,15 +21,50 @@ fn me(actor: &crate::service::Actor) -> Result<String, ApiError> {
     actor.user_id.clone().ok_or_else(|| ApiError(Error::Refused("Set up the workspace first.".into())))
 }
 
+/// The projects the actor may see (the server slice's role rules): None
+/// for every project; a guest's own projects otherwise.
+async fn scope(app: &Arc<App>, actor: &crate::service::Actor) -> Result<Option<Vec<String>>, ApiError> {
+    let a = actor.clone();
+    read(app, move |c| crate::features::server::roles::scope_for(c, &a)).await
+}
+
+/// What of the log the actor reads: their projects, and the account and
+/// token events only when they are an owner or admin.
+async fn log_limits(app: &Arc<App>, actor: &crate::service::Actor, f: &mut AuditFilter) -> Result<(), ApiError> {
+    use crate::features::server::roles::{self, WsRole};
+    f.within = scope(app, actor).await?;
+    let a = actor.clone();
+    let admin = read(app, move |c| {
+        Ok(a.user_id.is_none() || roles::principal_for(c, &a)?.is_some_and(|p| p.role >= WsRole::Admin))
+    })
+    .await?;
+    if !admin {
+        f.hide_types = query::ACCESS_TYPES.iter().map(|s| s.to_string()).collect();
+    }
+    Ok(())
+}
+
 #[derive(Deserialize)]
 pub struct Deleted {
     #[serde(default)]
     deleted: Option<String>,
 }
 
-pub async fn list_people(State(app): State<Arc<App>>, Query(q): Query<Deleted>) -> ApiResult {
+pub async fn list_people(
+    State(app): State<Arc<App>>,
+    CurrentActor(actor): CurrentActor,
+    Query(q): Query<Deleted>,
+) -> ApiResult {
     let all = matches!(q.deleted.as_deref(), Some("1") | Some("true"));
-    to_json(read(&app, move |c| query::people(c, all)).await?)
+    let mut people = read(&app, move |c| query::people(c, all)).await?;
+    // A guest sees who is in the workspace by name, but not their email
+    // addresses (a client, say; plan, section 8).
+    if scope(&app, &actor).await?.is_some() {
+        for p in people.iter_mut().filter(|p| actor.user_id.as_deref() != Some(p.id.as_str())) {
+            p.email = None;
+        }
+    }
+    to_json(people)
 }
 
 async fn person(app: &Arc<App>, id: String) -> ApiResult {
@@ -83,7 +118,10 @@ pub async fn restore_person(
 
 pub async fn my_work(State(app): State<Arc<App>>, CurrentActor(actor): CurrentActor) -> ApiResult {
     let uid = me(&actor)?;
-    to_json(read(&app, move |c| query::my_work(c, &uid)).await?)
+    let within = scope(&app, &actor).await?;
+    let mut tasks = read(&app, move |c| query::my_work(c, &uid)).await?;
+    tasks.retain(|t| crate::features::server::roles::in_scope(&within, Some(&t.project_id)));
+    to_json(tasks)
 }
 
 #[derive(Deserialize)]
@@ -264,7 +302,12 @@ pub async fn put_settings(
     to_json(read(&app, move |c| query::settings(c, &uid)).await?)
 }
 
-pub async fn audit(State(app): State<Arc<App>>, Query(f): Query<AuditFilter>) -> ApiResult {
+pub async fn audit(
+    State(app): State<Arc<App>>,
+    CurrentActor(actor): CurrentActor,
+    Query(mut f): Query<AuditFilter>,
+) -> ApiResult {
+    log_limits(&app, &actor, &mut f).await?;
     to_json(read(&app, move |c| query::audit(c, &f)).await?)
 }
 
@@ -276,7 +319,12 @@ pub struct BatchQuery {
 }
 
 /// GET /api/events/batches?ids=a,b: what else each batch changed.
-pub async fn batches(State(app): State<Arc<App>>, Query(q): Query<BatchQuery>) -> ApiResult {
+pub async fn batches(
+    State(app): State<Arc<App>>,
+    CurrentActor(actor): CurrentActor,
+    Query(q): Query<BatchQuery>,
+) -> ApiResult {
+    let within = scope(&app, &actor).await?;
     let ids: Vec<String> = q
         .ids
         .split(',')
@@ -285,7 +333,16 @@ pub async fn batches(State(app): State<Arc<App>>, Query(q): Query<BatchQuery>) -
         .take(query::MAX_BATCHES)
         .map(str::to_string)
         .collect();
-    to_json(read(&app, move |c| query::batches(c, &ids)).await?)
+    let mut out = read(&app, move |c| query::batches(c, &ids)).await?;
+    if within.is_some() {
+        // A guest learns only what the batch did in their own projects.
+        for b in out.values_mut() {
+            b.events.retain(|e| crate::features::server::roles::in_scope(&within, e.event.project_id.as_deref()));
+            b.total = b.events.len() as i64;
+        }
+        out.retain(|_, b| b.total > 1);
+    }
+    to_json(out)
 }
 
 #[derive(Deserialize)]
@@ -297,7 +354,12 @@ pub struct ExportQuery {
 }
 
 /// The log as a download: CSV, or JSON lines.
-pub async fn export(State(app): State<Arc<App>>, Query(q): Query<ExportQuery>) -> Result<Response, ApiError> {
+pub async fn export(
+    State(app): State<Arc<App>>,
+    CurrentActor(actor): CurrentActor,
+    Query(mut q): Query<ExportQuery>,
+) -> Result<Response, ApiError> {
+    log_limits(&app, &actor, &mut q.filter).await?;
     let csv = q.format.as_deref() != Some("jsonl");
     let rows = read(&app, move |c| query::export_rows(c, &q.filter)).await?;
     let body = if csv { query::to_csv(&rows) } else { query::to_json_lines(&rows).map_err(ApiError)? };
@@ -328,6 +390,31 @@ pub async fn revert_event(
     headers: HeaderMap,
     Json(b): Json<RevertBody>,
 ) -> ApiResult {
+    if b.batch {
+        // A whole batch can reach into several projects (a dependency push):
+        // editor in each, and admin for anything of no project.
+        let (a, e) = (actor.clone(), event_id.clone());
+        read(&app, move |c| may_revert_batch(c, &a, &e)).await?;
+    }
     let out = command(&app, &actor, &headers, move |w| super::revert(w, &event_id, b.batch, b.confirm)).await?;
     to_json(out)
+}
+
+fn may_revert_batch(c: &rusqlite::Connection, actor: &crate::service::Actor, event_id: &str) -> crate::Result<()> {
+    use crate::features::server::roles::{ProjectRole, WsRole, check_project, check_workspace};
+    let seq = event_id.parse::<i64>().ok();
+    let mut st = c.prepare(
+        "SELECT DISTINCT b.project_id FROM activity_event e JOIN activity_event b ON b.batch_id = e.batch_id
+          WHERE e.id = ?1 OR (?2 IS NOT NULL AND e.seq = ?2)",
+    )?;
+    let projects = st
+        .query_map(rusqlite::params![event_id, seq], |r| r.get::<_, Option<String>>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    for p in projects {
+        match p {
+            Some(p) => check_project(c, actor, &p, ProjectRole::Editor)?,
+            None => check_workspace(c, actor, WsRole::Admin)?,
+        }
+    }
+    Ok(())
 }

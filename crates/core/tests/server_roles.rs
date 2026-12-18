@@ -2,7 +2,9 @@
 //! "A viewer is refused by the API"). The walk finds every write route
 //! registered in the source (the core's and every slice's `.route(...)`)
 //! and proves a viewer is refused each one, and that the owner is not, so
-//! the test can't pass by refusing everything.
+//! the test can't pass by refusing everything. A second walk takes every
+//! read route and proves a guest reads nothing of a project they are not
+//! in, where the owner reads it.
 
 mod server_util;
 
@@ -27,6 +29,15 @@ fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
 /// Every (method, path) registered with `.route("path", <methods>)` in the
 /// core's source, writes only.
 fn write_routes() -> Vec<(Method, String)> {
+    routes_with(&[("post", Method::POST), ("patch", Method::PATCH), ("put", Method::PUT), ("delete", Method::DELETE)])
+}
+
+/// Every GET route registered in the core's source.
+fn read_routes() -> Vec<(Method, String)> {
+    routes_with(&[("get", Method::GET)])
+}
+
+fn routes_with(kinds: &[(&str, Method)]) -> Vec<(Method, String)> {
     let mut files = Vec::new();
     rust_files(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut files);
     let mut out = Vec::new();
@@ -55,9 +66,7 @@ fn write_routes() -> Vec<(Method, String)> {
                 }
             }
             let methods = &rest[..stop];
-            for (name, m) in
-                [("post", Method::POST), ("patch", Method::PATCH), ("put", Method::PUT), ("delete", Method::DELETE)]
-            {
+            for (name, m) in kinds.iter().cloned() {
                 let found = methods.match_indices(&format!("{name}(")).any(|(k, _)| {
                     k == 0 || !methods[..k].chars().last().is_some_and(|c| c.is_ascii_alphanumeric() || c == '_')
                 });
@@ -77,6 +86,13 @@ struct Ids {
     task: String,
     label: String,
     user: String,
+    /// A second task of the project, the predecessor of `task`.
+    other_task: String,
+    dependency: String,
+    baseline: String,
+    comment: String,
+    /// An event of the project (the task's creation).
+    event: String,
 }
 
 /// Fills a route's parameters with real ids, by the segment before each.
@@ -88,9 +104,13 @@ fn fill(path: &str, ids: &Ids) -> String {
             let prev = if i > 0 { segs[i - 1] } else { "" };
             out.push(match (prev, *s) {
                 ("projects", _) | (_, "{project_id}") => ids.project.clone(),
-                ("tasks", _) => ids.task.clone(),
+                ("tasks", _) | ("board", _) => ids.task.clone(),
                 ("labels", _) => ids.label.clone(),
                 ("users", _) => ids.user.clone(),
+                ("dependencies", _) => ids.dependency.clone(),
+                ("baselines", _) => ids.baseline.clone(),
+                ("comments", _) => ids.comment.clone(),
+                (_, "{event_id}") => ids.event.clone(),
                 _ => "00000000-0000-7000-8000-000000000000".to_string(),
             });
         } else {
@@ -115,11 +135,43 @@ async fn world(s: &Srv) -> (String, Ids) {
         .await;
     assert_eq!(l.status, StatusCode::OK, "{:?}", l.body);
     let me = s.me(&owner).await;
+    let task: String = t.body["id"].as_str().unwrap().into();
+    let t2 = s
+        .post(
+            &format!("/api/projects/{project}/tasks"),
+            Some(&owner),
+            json!({ "title": "Sitemap", "planned_start": "2026-12-07", "planned_end": "2026-12-08" }),
+        )
+        .await;
+    assert_eq!(t2.status, StatusCode::OK, "{:?}", t2.body);
+    let other_task: String = t2.body["id"].as_str().unwrap().into();
+    let d = s
+        .post("/api/schedule/dependencies", Some(&owner), json!({ "predecessor_id": other_task, "successor_id": task }))
+        .await;
+    assert_eq!(d.status, StatusCode::OK, "{:?}", d.body);
+    let b =
+        s.post(&format!("/api/schedule/projects/{project}/baselines"), Some(&owner), json!({ "name": "Plan" })).await;
+    assert_eq!(b.status, StatusCode::OK, "{:?}", b.body);
+    let cm = s.post(&format!("/api/tasks/{task}/comments"), Some(&owner), json!({ "body": "First pass" })).await;
+    assert_eq!(cm.status, StatusCode::OK, "{:?}", cm.body);
+    let event: String = s
+        .db()
+        .query_row(
+            "SELECT id FROM activity_event WHERE entity_type = 'task' AND entity_id = ?1 AND action = 'created'",
+            [&task],
+            |r| r.get(0),
+        )
+        .unwrap();
     let ids = Ids {
         project,
-        task: t.body["id"].as_str().unwrap().into(),
         label: l.body["id"].as_str().unwrap().into(),
         user: me["user"]["id"].as_str().unwrap().into(),
+        dependency: d.body["id"].as_str().unwrap().into(),
+        baseline: b.body["id"].as_str().unwrap().into(),
+        comment: cm.body["id"].as_str().unwrap().into(),
+        task,
+        other_task,
+        event,
     };
     (owner, ids)
 }
@@ -130,7 +182,38 @@ fn body_for(m: &Method, path: &str, ids: &Ids) -> Option<Value> {
     if path.ends_with("/move") {
         return Some(json!({ "project_id": ids.project }));
     }
+    // Writes whose project is in the body name the world's project, so the
+    // handler's own role check runs.
+    match path {
+        "/api/schedule/dependencies" => {
+            return Some(json!({ "predecessor_id": ids.task, "successor_id": ids.other_task }));
+        }
+        "/api/calendar/import" | "/api/calendar/import/preview" => {
+            return Some(json!({ "project": ids.project, "csv": "Title\nImported\n" }));
+        }
+        _ => {}
+    }
     (*m != Method::DELETE).then(|| json!({}))
+}
+
+/// Writes that act on one project, named in the path or (for the routes
+/// `body_for` fills) in the body: a member who only views it is refused.
+fn project_scoped(p: &str) -> bool {
+    [
+        "/api/projects/{",
+        "/api/tasks/{",
+        "/api/labels/{",
+        "/api/schedule/projects/{",
+        "/api/schedule/tasks/{",
+        "/api/schedule/dependencies",
+        "/api/schedule/baselines/{",
+        "/api/team/board/{",
+        "/api/team/comments/{",
+        "/api/events/{",
+        "/api/calendar/import",
+    ]
+    .iter()
+    .any(|x| p.starts_with(x))
 }
 
 #[test]
@@ -191,15 +274,24 @@ async fn a_member_who_views_a_project_is_refused_its_writes() {
         s.join(&owner, "mo@example.com", "member", json!([{ "project_id": ids.project, "role": "viewer" }])).await;
     let mut checked = 0;
     for (m, p) in write_routes() {
-        let scoped = ["/api/projects/{", "/api/tasks/{", "/api/labels/{"].iter().any(|x| p.starts_with(x));
-        if !scoped {
+        if !project_scoped(&p) {
             continue;
         }
         let r = s.call(m.clone(), &fill(&p, &ids), Some(&viewer), body_for(&m, &p, &ids)).await;
         assert_eq!(r.status, StatusCode::FORBIDDEN, "{m} {p} -> {:?}", r.body);
         checked += 1;
     }
-    assert!(checked >= 10, "{checked}");
+    assert!(checked >= 25, "{checked}");
+    // Nothing changed: no new task, link or comment.
+    let c = s.db();
+    let n: (i64, i64, i64) = c
+        .query_row(
+            "SELECT (SELECT count(*) FROM task), (SELECT count(*) FROM dependency), (SELECT count(*) FROM comment)",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .unwrap();
+    assert_eq!(n, (2, 1, 1));
     // As a member, they may start a project of their own (judgment: members
     // see every project in v1, and create them), and they lead it.
     let r = s.post("/api/projects", Some(&viewer), json!({ "name": "Ops", "key": "OPS" })).await;
@@ -391,4 +483,170 @@ async fn a_move_is_checked_against_its_destination_whatever_the_body() {
     // The owner moves it with the same body.
     let r = s.send_raw(Method::POST, &path, &raw, Some(&owner)).await;
     assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
+}
+
+/// Extra query strings for read routes that need them, so the walk reads
+/// real answers rather than "missing parameter".
+fn queries(path: &str, hidden_key: &str) -> Vec<String> {
+    let range = "from=2026-11-01&to=2027-02-28";
+    match path {
+        "/api/schedule/calendar" => vec![format!("?{range}"), format!("?{range}&project={hidden_key}")],
+        "/api/events" | "/api/events/export" => {
+            vec![String::new(), format!("?project={hidden_key}"), "?format=jsonl".into(), "?ai=1".into()]
+        }
+        "/api/ai/search" => vec!["?q=ZQXMARK".into(), format!("?q=launch&project={hidden_key}")],
+        "/api/calendar/report" | "/api/calendar/report.csv" => vec![format!("?{range}"), String::new()],
+        "/api/calendar/export.ics" | "/api/calendar/export/tasks.csv" => {
+            vec![String::new(), format!("?project={hidden_key}")]
+        }
+        "/api/schedule/workload" => vec!["?from=2026-12-01&weeks=8".into()],
+        _ => vec![String::new()],
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_guest_reads_nothing_of_a_project_they_are_not_in() {
+    use axum::body::Body;
+    use axum::extract::ConnectInfo;
+    use axum::http::{Request, header};
+    use futures_util::StreamExt;
+    use tower::ServiceExt;
+
+    let s = server();
+    let (owner, ids) = world(&s).await;
+    let me = ids.user.clone();
+    // A project the guest is not in, everything in it named with the mark.
+    const MARK: &str = "ZQX";
+    let hidden = s.project(&owner, "ZQX").await;
+    let r = s
+        .call(Method::PATCH, &format!("/api/projects/{hidden}"), Some(&owner), Some(json!({ "name": "ZQXMARK plans" })))
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
+    let mk = |title: &str, start: &str| json!({ "title": title, "assignee_id": me, "planned_start": start, "planned_end": start, "deadline": "2027-01-29" });
+    let ht = s.post(&format!("/api/projects/{hidden}/tasks"), Some(&owner), mk("ZQXMARK launch", "2026-12-21")).await;
+    let hidden_task = ht.body["id"].as_str().unwrap().to_string();
+    let hp = s.post(&format!("/api/projects/{hidden}/tasks"), Some(&owner), mk("ZQXMARK prep", "2026-12-14")).await;
+    let hidden_prep = hp.body["id"].as_str().unwrap().to_string();
+    // Linked across projects: WEB's task waits for a hidden one.
+    let d = s
+        .post(
+            "/api/schedule/dependencies",
+            Some(&owner),
+            json!({ "predecessor_id": hidden_prep, "successor_id": ids.task }),
+        )
+        .await;
+    assert_eq!(d.status, StatusCode::OK, "{:?}", d.body);
+    let hd = s
+        .post(
+            "/api/schedule/dependencies",
+            Some(&owner),
+            json!({ "predecessor_id": hidden_prep, "successor_id": hidden_task }),
+        )
+        .await;
+    let hl = s
+        .post(
+            &format!("/api/projects/{hidden}/labels"),
+            Some(&owner),
+            json!({ "name": "ZQXMARK-label", "colour": "#3A63C9" }),
+        )
+        .await;
+    let hb = s
+        .post(&format!("/api/schedule/projects/{hidden}/baselines"), Some(&owner), json!({ "name": "ZQXMARK base" }))
+        .await;
+    let hc =
+        s.post(&format!("/api/tasks/{hidden_task}/comments"), Some(&owner), json!({ "body": "ZQXMARK note" })).await;
+    for r in [&hd, &hl, &hb, &hc] {
+        assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
+    }
+    let hidden_event: String = s
+        .db()
+        .query_row("SELECT id FROM activity_event WHERE entity_id = ?1 AND action = 'created'", [&hidden_task], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    let hidden_ids = Ids {
+        project: hidden.clone(),
+        task: hidden_task.clone(),
+        label: hl.body["id"].as_str().unwrap().into(),
+        user: ids.user.clone(),
+        other_task: hidden_prep.clone(),
+        dependency: hd.body["id"].as_str().unwrap().into(),
+        baseline: hb.body["id"].as_str().unwrap().into(),
+        comment: hc.body["id"].as_str().unwrap().into(),
+        event: hidden_event,
+    };
+    let guest =
+        s.join(&owner, "client@example.com", "guest", json!([{ "project_id": ids.project, "role": "viewer" }])).await;
+
+    let text = |r: &Reply| match &r.body {
+        Value::String(t) => t.clone(),
+        v => v.to_string(),
+    };
+    let mut walked = 0;
+    let mut owner_saw = 0;
+    for (m, p) in read_routes() {
+        // The stream never ends (checked below); feeds and /mcp take their
+        // own tokens.
+        if p == "/api/events/live" || !p.starts_with("/api/") {
+            continue;
+        }
+        for set in [&ids, &hidden_ids] {
+            for q in queries(&p, "ZQX") {
+                let path = format!("{}{q}", fill(&p, set));
+                let g = s.call(m.clone(), &path, Some(&guest), None).await;
+                assert!(!text(&g).contains(MARK), "a guest read {path} -> {} {}", g.status, text(&g));
+                walked += 1;
+                if text(&s.call(m.clone(), &path, Some(&owner), None).await).contains(MARK) {
+                    owner_saw += 1;
+                }
+            }
+        }
+    }
+    assert!(walked >= 80, "{walked}");
+    assert!(owner_saw >= 15, "the walk reads real answers: the owner saw the mark on {owner_saw}");
+    // The guest still reads their own project, links and all.
+    let tl = s.get(&format!("/api/schedule/projects/{}/timeline", ids.project), Some(&guest)).await;
+    assert_eq!(tl.status, StatusCode::OK, "{:?}", tl.body);
+    assert_eq!(tl.body["dependencies"].as_array().unwrap().len(), 1, "only the link inside WEB: {:?}", tl.body);
+    let otl = s.get(&format!("/api/schedule/projects/{}/timeline", ids.project), Some(&owner)).await;
+    assert_eq!(otl.body["dependencies"].as_array().unwrap().len(), 2);
+
+    // The live stream: a change in the hidden project never reaches the
+    // guest's window; one in their project does.
+    let mut req = Request::builder()
+        .method(Method::GET)
+        .uri("/api/events/live")
+        .header(header::HOST, s.cfg.authority.clone())
+        .header(header::COOKIE, format!("crewline={guest}"))
+        .body(Body::empty())
+        .unwrap();
+    req.extensions_mut().insert(ConnectInfo("127.0.0.1:50001".parse::<std::net::SocketAddr>().unwrap()));
+    let res = s.router.clone().oneshot(req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let mut body = res.into_body().into_data_stream();
+    let first = tokio::time::timeout(std::time::Duration::from_secs(5), body.next()).await.unwrap().unwrap().unwrap();
+    assert!(String::from_utf8_lossy(&first).contains("hello"));
+    let r = s
+        .call(Method::PATCH, &format!("/api/tasks/{hidden_task}"), Some(&owner), Some(json!({ "title": "ZQXMARK v2" })))
+        .await;
+    assert_eq!(r.status, StatusCode::OK);
+    let r = s
+        .call(
+            Method::PATCH,
+            &format!("/api/tasks/{}", ids.task),
+            Some(&owner),
+            Some(json!({ "title": "Wireframes v2" })),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK);
+    let mut got = String::new();
+    let end = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+    while !got.contains(&ids.task) {
+        match tokio::time::timeout_at(end, body.next()).await {
+            Ok(Some(Ok(b))) => got.push_str(&String::from_utf8_lossy(&b)),
+            _ => break,
+        }
+    }
+    assert!(got.contains(&ids.task), "the guest's project's change arrives: {got}");
+    assert!(!got.contains(&hidden_task) && !got.contains(&hidden), "nothing of the hidden project: {got}");
 }

@@ -191,6 +191,69 @@ pub fn require_workspace_role(c: &Connection, actor: &crate::service::Actor, nee
     }
 }
 
+// --- For other slices' handlers (docs/dev/SLICES.md, rule 5) ---
+//
+// The guard decides what the path alone says. A handler whose project is in
+// the body, or whose answer lists things from many projects, asks here.
+// They take the request's actor: on the desktop that is the owner, who
+// passes every check; an actor with no person (the desktop before setup,
+// the system) is not limited. A refusal is `Error::Forbidden` (403).
+
+/// The projects `actor` may see: None for every project, or the ids a
+/// guest may see (none for an unknown or disabled person).
+pub fn scope_for(c: &Connection, actor: &crate::service::Actor) -> Result<Option<Vec<String>>> {
+    if actor.user_id.is_none() {
+        return Ok(None);
+    }
+    match principal_for(c, actor)? {
+        Some(p) => visible_projects(c, &p),
+        None => Ok(Some(Vec::new())),
+    }
+}
+
+/// Whether `scope` (from [`scope_for`]) takes in `project_id`.
+pub fn in_scope(scope: &Option<Vec<String>>, project_id: Option<&str>) -> bool {
+    match (scope, project_id) {
+        (None, _) => true,
+        (Some(ids), Some(p)) => ids.iter().any(|i| i == p),
+        (Some(_), None) => false,
+    }
+}
+
+fn denied(d: Denied) -> Error {
+    Error::Forbidden(d.0)
+}
+
+/// Refuses unless `actor` has at least `need` in the project; a project
+/// they may not see is not found (as `require_project` answers).
+pub fn check_project(c: &Connection, actor: &crate::service::Actor, project_id: &str, need: ProjectRole) -> Result<()> {
+    if actor.user_id.is_none() {
+        return Ok(());
+    }
+    require_project_role(c, actor, project_id, need).map_err(denied)
+}
+
+/// [`check_project`] for the project a task is in (by key or id); a task in
+/// a project they may not see is not found.
+pub fn check_task(c: &Connection, actor: &crate::service::Actor, task: &str, need: ProjectRole) -> Result<()> {
+    if actor.user_id.is_none() {
+        return Ok(());
+    }
+    let pid = project_of_task(c, task).map_err(|e| denied(Denied::from(e)))?;
+    match principal_for(c, actor)? {
+        Some(p) => require_in(c, &p, &pid, need, "task").map_err(denied),
+        None => Err(Error::Forbidden("Sign in first.".into())),
+    }
+}
+
+/// Refuses unless `actor` has at least `need` in the workspace.
+pub fn check_workspace(c: &Connection, actor: &crate::service::Actor, need: WsRole) -> Result<()> {
+    if actor.user_id.is_none() {
+        return Ok(());
+    }
+    require_workspace_role(c, actor, need).map_err(denied)
+}
+
 /// Refuses unless `who` has at least `need` in the project. A project they
 /// may not see answers as one that does not exist.
 pub fn require_project(c: &Connection, who: &Principal, project_id: &str, need: ProjectRole) -> Result<(), Denied> {
@@ -253,6 +316,27 @@ fn project_of_task(c: &Connection, id_or_key: &str) -> Result<String> {
     c.query_row("SELECT project_id FROM task WHERE id = ?1", [id_or_key], |r| r.get(0))
         .optional()?
         .ok_or(Error::NotFound("task"))
+}
+
+/// The project of a row another slice keeps (a dependency, a baseline, a
+/// comment): the project its events are logged under.
+fn project_of_row(c: &Connection, table: &str, what: &'static str, id: &str) -> Result<String> {
+    c.query_row(&format!("SELECT project_id FROM {table} WHERE id = ?1"), [id], |r| r.get(0))
+        .optional()?
+        .ok_or(Error::NotFound(what))
+}
+
+/// The project of a logged event, by its id or its seq; None for an event
+/// of no project (a person, the workspace).
+fn project_of_event(c: &Connection, id: &str) -> Result<Option<String>> {
+    let seq = id.parse::<i64>().ok();
+    c.query_row(
+        "SELECT project_id FROM activity_event WHERE id = ?1 OR (?2 IS NOT NULL AND seq = ?2)",
+        rusqlite::params![id, seq],
+        |r| r.get(0),
+    )
+    .optional()?
+    .ok_or(Error::NotFound("event"))
 }
 
 fn project_of_label(c: &Connection, id: &str) -> Result<String> {
@@ -354,6 +438,53 @@ pub fn authorize(
         (Some("labels"), Some(l), _) => {
             let pid = project_of_label(c, l)?;
             require_in(c, who, &pid, if write { ProjectRole::Editor } else { ProjectRole::Viewer }, "label")
+        }
+        // Other slices' routes whose path names the project, a task or a
+        // row of one. Owners and admins lead every project (and a row that
+        // does not exist is then the handler's 404).
+        (Some("schedule" | "team" | "events" | "calendar"), _, _) if who.role >= WsRole::Admin => Ok(()),
+        (Some("schedule"), Some("projects"), Some(p)) => {
+            let pid = project_of(c, p)?;
+            require_project(c, who, &pid, if write { ProjectRole::Editor } else { ProjectRole::Viewer })
+        }
+        (Some("schedule"), Some("tasks"), Some(t)) => {
+            let pid = project_of_task(c, t)?;
+            require_in(c, who, &pid, if write { ProjectRole::Editor } else { ProjectRole::Viewer }, "task")
+        }
+        (Some("schedule"), Some("dependencies"), Some(d)) => {
+            let pid = project_of_row(c, "dependency", "dependency", d)?;
+            require_in(c, who, &pid, ProjectRole::Editor, "dependency")
+        }
+        (Some("schedule"), Some("baselines"), Some(b)) => {
+            let pid = project_of_row(c, "baseline", "baseline", b)?;
+            require_in(c, who, &pid, ProjectRole::Editor, "baseline")
+        }
+        // Holidays and the working week are the workspace's settings.
+        (Some("schedule"), Some("holidays" | "working-days"), _) if write => require_workspace(who, WsRole::Admin),
+        // Views of the whole workspace: not for guests.
+        (Some("schedule"), Some("portfolio" | "workload"), _) => require_workspace(who, WsRole::Member),
+        (Some("team"), Some("board"), Some(t)) => {
+            let pid = project_of_task(c, t)?;
+            require_in(c, who, &pid, ProjectRole::Editor, "task")
+        }
+        (Some("team"), Some("comments"), Some(cm)) => {
+            let pid = project_of_row(c, "comment", "comment", cm)?;
+            require_in(c, who, &pid, ProjectRole::Commenter, "comment")
+        }
+        // Reverting an event: editor in its project (the handler checks every
+        // project of a whole batch); an event of no project (a person, the
+        // workspace) is the admins'.
+        (Some("events"), Some(e), Some("revert")) => match project_of_event(c, e)? {
+            Some(pid) => require_in(c, who, &pid, ProjectRole::Editor, "event"),
+            None => require_workspace(who, WsRole::Admin),
+        },
+        // The Google client and the workspace's Google policy, and the whole
+        // workspace as JSON: the admins'.
+        (Some("calendar"), Some("google"), Some("policy" | "client")) => require_workspace(who, WsRole::Admin),
+        (Some("calendar"), Some("export"), Some("workspace.json")) => require_workspace(who, WsRole::Admin),
+        // Reports and exports across every project: not for guests.
+        (Some("calendar"), Some("report" | "report.csv" | "people" | "export.ics" | "export"), _) => {
+            require_workspace(who, WsRole::Member)
         }
         // Other slices' routes: guests write only where a slice lets them
         // through its own checks; members pass here and the slice checks

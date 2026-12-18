@@ -223,7 +223,30 @@ pub struct AuditFilter {
     pub to: Option<String>,
     pub before: Option<i64>,
     pub limit: Option<i64>,
+    /// Only events in these projects (set by the handler for a guest, from
+    /// the server slice's role rules; never from the query string).
+    #[serde(skip)]
+    pub within: Option<Vec<String>>,
+    /// Entity types left out (set by the handler: sign-in and token events
+    /// are the admins' to read on a team server).
+    #[serde(skip)]
+    pub hide_types: Vec<String>,
 }
+
+/// The log's account and access events (sessions, passwords, invites,
+/// tokens, feed and Google links): an admin's to read, not a member's.
+pub const ACCESS_TYPES: &[&str] = &[
+    "credential",
+    "session",
+    "api_token",
+    "invite",
+    "reset_link",
+    "feed_token",
+    "device",
+    "two_factor",
+    "google_link",
+    "instance",
+];
 
 /// One event of the audit log: the core's event, plus what it reverted.
 #[derive(Debug, Serialize)]
@@ -323,6 +346,14 @@ fn audit_where(c: &Connection, f: &AuditFilter) -> Result<(String, Vec<rusqlite:
     };
     if let Some(p) = f.person.as_deref().filter(|s| !s.is_empty()) {
         push("e.actor_id = ?", V::Text(p.into()));
+    }
+    if let Some(ids) = &f.within {
+        let list = serde_json::to_string(ids)?;
+        push("e.project_id IN (SELECT value FROM json_each(?))", V::Text(list));
+    }
+    if !f.hide_types.is_empty() {
+        let list = serde_json::to_string(&f.hide_types)?;
+        push("e.entity_type NOT IN (SELECT value FROM json_each(?))", V::Text(list));
     }
     if let Some(p) = f.project.as_deref().filter(|s| !s.is_empty()) {
         let id = query::project(c, p).map(|x| x.id).unwrap_or_else(|_| p.to_string());

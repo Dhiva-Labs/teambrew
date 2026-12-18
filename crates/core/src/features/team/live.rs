@@ -268,12 +268,24 @@ fn change_event(id: &str, c: &Change) -> SseEvent {
     SseEvent::default().event("change").id(id).data(serde_json::to_string(c).unwrap_or_default())
 }
 
-/// GET /api/events/live: the stream. Replaces M0's /api/live probe.
-pub async fn stream(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<Response, ApiError> {
+/// GET /api/events/live: the stream. Replaces M0's /api/live probe. A
+/// guest's stream carries only events of their own projects (the server
+/// slice's role rules).
+pub async fn stream(
+    State(app): State<Arc<App>>,
+    crate::api::CurrentActor(actor): crate::api::CurrentActor,
+    headers: HeaderMap,
+) -> Result<Response, ApiError> {
     use futures_util::StreamExt;
     use tokio::sync::broadcast::error::RecvError;
 
     let svc = service(&app)?;
+    let within = {
+        let s2 = svc.clone();
+        blocking(move || s2.store().read(|c| crate::features::server::roles::scope_for(c, &actor))).await?
+    };
+    let shows = move |c: &Change| crate::features::server::roles::in_scope(&within, c.project_id.as_deref());
+    let shows2 = shows.clone();
     // Subscribe first, then read the head: every event after that head is
     // then either replayed below or received here.
     let rx = app.slices.team.live.subscribe();
@@ -311,12 +323,12 @@ pub async fn stream(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<R
             }
             let missed = changes_after(c, lseq, MAX_REPLAY)?;
             let upto = missed.last().map(|m| m.seq).unwrap_or(lseq);
-            Ok((missed.iter().map(|m| change_event(&sse_id(&ep, m), m)).collect(), upto))
+            Ok((missed.iter().filter(|m| shows2(m)).map(|m| change_event(&sse_id(&ep, m), m)).collect(), upto))
         })
     })
     .await?;
 
-    let rest = futures_util::stream::unfold((rx, from_seq), |(mut rx, mut sent)| async move {
+    let rest = futures_util::stream::unfold((rx, from_seq, shows), |(mut rx, mut sent, shows)| async move {
         loop {
             match rx.recv().await {
                 Ok(Msg::Change(id, c)) => {
@@ -324,17 +336,20 @@ pub async fn stream(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<R
                         continue;
                     }
                     sent = c.seq;
-                    return Some((Ok::<_, Infallible>(change_event(&id, &c)), (rx, sent)));
+                    if !shows(&c) {
+                        continue;
+                    }
+                    return Some((Ok::<_, Infallible>(change_event(&id, &c)), (rx, sent, shows)));
                 }
                 Ok(Msg::Reload(why)) => {
-                    return Some((Ok(SseEvent::default().event("reload").data(why)), (rx, sent)));
+                    return Some((Ok(SseEvent::default().event("reload").data(why)), (rx, sent, shows)));
                 }
                 Ok(Msg::Refresh(why)) => {
-                    return Some((Ok(SseEvent::default().event("refresh").data(why)), (rx, sent)));
+                    return Some((Ok(SseEvent::default().event("refresh").data(why)), (rx, sent, shows)));
                 }
                 Err(RecvError::Lagged(_)) => {
                     // Too slow to keep up: the window refetches everything.
-                    return Some((Ok(SseEvent::default().event("refresh").data("lagged")), (rx, sent)));
+                    return Some((Ok(SseEvent::default().event("refresh").data("lagged")), (rx, sent, shows)));
                 }
                 Err(RecvError::Closed) => return None,
             }
