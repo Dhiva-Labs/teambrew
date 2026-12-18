@@ -2,7 +2,7 @@
 #   npm run dist        (after scripts/build-static.sh)
 appId: com.dhivalabs.crewline
 productName: Crewline
-artifactName: crewline-desktop_${version}-m0-dev_${arch}.${ext}
+artifactName: crewline-desktop_${version}-pre.1_${arch}.${ext}
 directories:
   output: dist
 files:
