@@ -1,1 +1,77 @@
 /* The calendar slice's styles (docs/dev/SLICES.md). Imported by its index.tsx. */
+
+.cal-text { margin: 0; max-width: 720px; }
+.cal-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.cal-wrap { flex-wrap: wrap; align-items: flex-end; }
+.cal-select { min-width: 240px; max-width: 360px; }
+.cal-end { align-self: flex-end; }
+.cal-meta { display: block; }
+.cal-links { border: 1px solid var(--border-soft); border-radius: 8px; }
+.cal-url { display: block; padding: 8px 10px; border-radius: 6px; background: var(--chip); overflow-wrap: anywhere; font-size: 12.5px; }
+.cal-secret, .cal-confirm, .cal-waiting, .cal-done {
+  display: flex; flex-direction: column; gap: 10px; padding: 14px 16px;
+  border: 1px solid var(--border); border-radius: 8px; background: var(--bar);
+}
+.cal-confirm h3, .cal-setup h3, .cal-policy h3, .cal-block h3 { margin: 0; font-size: 14px; font-weight: 600; }
+.cal-confirm p, .cal-waiting p, .cal-done p { margin: 0; }
+.cal-setup, .cal-connect, .cal-connected, .cal-policy, .cal-block, .cal-preview { display: flex; flex-direction: column; gap: 12px; }
+.cal-policy { padding-top: 14px; border-top: 1px solid var(--border-soft); }
+.cal-steps { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 6px; max-width: 720px; }
+.cal-redirect { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
+.cal-details summary { cursor: pointer; color: var(--ink-2); font-size: 13px; min-height: 28px; }
+.cal-details .grid { margin-top: 10px; }
+.cal-what { gap: 2px; }
+.cal-projects { display: flex; flex-direction: column; padding-left: 24px; }
+.cal-client { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.cal-banner { padding: 10px 14px; border-radius: 8px; }
+.cal-settings .panel h2 { font-size: 16px; }
+
+/* Done report */
+.done-report { gap: 12px; }
+.cal-totals { display: flex; flex-wrap: wrap; gap: 6px 20px; margin: 0; font-size: 14px; color: var(--ink-2); }
+.cal-totals strong { color: var(--ink); font-size: 18px; margin-right: 4px; }
+.cal-group { display: flex; flex-direction: column; gap: 8px; }
+.cal-group-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin: 6px 0 0; font-size: 14px; font-weight: 600; }
+.cal-group-sum { font-weight: 400; }
+table.cal-table { min-width: 760px; }
+.cal-sub { margin: 10px 0 0; font-size: 16px; font-weight: 600; }
+.cal-empty { margin: 0; }
+.cal-open { display: flex; flex-direction: column; gap: 6px; }
+.cal-open-list li { flex-wrap: wrap; }
+.cal-print-only { display: none; }
+.done-report .task-link .key, .cal-open .task-link .key { margin-right: 0.45em; }
+
+/* Export and import */
+.cal-export { gap: 18px; }
+.cal-block + .cal-block { padding-top: 16px; border-top: 1px solid var(--border-soft); }
+.cal-filters { grid-template-columns: repeat(auto-fit, minmax(min(170px, 100%), 1fr)); }
+table.cal-map { min-width: 560px; }
+.cal-sample { max-width: 360px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cal-problems { margin: 0; padding-left: 20px; color: var(--risk-ink); }
+
+/* Printing the Done report ("Print or save as PDF"): only the report. */
+@media print {
+  /* Paper is white whatever the theme: the light values, for the report. */
+  body.print-done {
+    --bg: #ffffff; --panel: #ffffff; --bar: #fbfaf7; --border: #c9c3b8; --border-soft: #e2ddd3;
+    --input-border: #c9c3b8; --ink: #1c1b19; --ink-2: #4a463f; --ink-3: #5e5a52; --link: #1c1b19;
+    --chip: #ece8e0; --chip-active: #e6e2d8; --hover: transparent; --late: #8a2a12; --ok-ink: #1f5233;
+    --risk-ink: #7a3e0c; --good: #2e7d4f; --danger: #b3261e;
+    color-scheme: light;
+  }
+  body.print-done .sidebar,
+  body.print-done .topbar,
+  body.print-done .statusbar,
+  body.print-done .banner,
+  body.print-done .no-print,
+  body.print-done .content .view > :not(.done-report) { display: none !important; }
+  body.print-done, body.print-done .shell, body.print-done .main, body.print-done .content { background: #fff; color: #000; display: block; }
+  body.print-done .view { padding: 0; }
+  body.print-done .done-report { border: 0; padding: 0; }
+  body.print-done .cal-print-only { display: inline; }
+  body.print-done .table-wrap { overflow: visible; border-color: #999; }
+  body.print-done table.cal-table { min-width: 0; font-size: 11px; }
+  body.print-done table.tasks td, body.print-done table.tasks tbody th { height: auto; padding: 4px 6px; }
+  body.print-done .cal-group, body.print-done tr { break-inside: avoid; }
+  body.print-done a { color: inherit; text-decoration: none; }
+}

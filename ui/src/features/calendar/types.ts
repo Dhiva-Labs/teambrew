@@ -1,0 +1,199 @@
+// The calendar slice's API shapes (crates/core/src/features/calendar).
+
+export type FeedLink = {
+  id: string;
+  project_id: string | null;
+  project_key: string | null;
+  project_name: string | null;
+  created_at: string;
+  last_used_at: string | null;
+};
+
+export type Feeds = { server: boolean; feeds: FeedLink[] };
+
+export type GoogleLink = {
+  id: string;
+  google_email: string;
+  calendar_id: string | null;
+  selection: 'mine' | 'projects';
+  projects: string[];
+  // disconnecting: Disconnect couldn't reach Google; the link has stopped,
+  // and Crewline finishes it once Google answers.
+  status: 'active' | 'reconnect' | 'paused' | 'disconnecting';
+  // Paused: 'calendar_deleted' or 'other_copy'. Disconnecting: why it was
+  // disconnected ('disconnected', 'policy', 'person_disabled' and so on).
+  paused_reason: string | null;
+  last_push_at: string | null;
+  last_full_check_at: string | null;
+  last_error: string | null;
+};
+
+export type GoogleStatus = {
+  mode: 'desktop' | 'server';
+  client: {
+    client_id: string;
+    kind: 'desktop' | 'web';
+    public_url: string | null;
+    redirect_uri: string | null;
+    has_secret: boolean;
+  } | null;
+  policy: { google_calendar: 'off' | 'my_tasks' | 'members_choose'; google_domain: string | null };
+  calendar_name: string;
+  link: GoogleLink | null;
+};
+
+export type Disconnected = {
+  events_removed: number;
+  revoked: boolean;
+  /** Google couldn't be reached: the link stopped, and Crewline finishes later. */
+  pending: boolean;
+  message: string;
+};
+
+export type FlowStatus =
+  | { state: 'waiting' }
+  | { state: 'confirm'; email: string }
+  | { state: 'failed'; message: string };
+
+export type DoneRow = {
+  task_id: string;
+  key: string;
+  title: string;
+  project_id: string;
+  project_key: string;
+  project_name: string;
+  project_colour: string;
+  assignee_id: string | null;
+  assignee_name: string | null;
+  planned_end: string | null;
+  deadline: string | null;
+  completed_at: string;
+  against: 'planned_end' | 'deadline' | null;
+  days_late: number | null;
+};
+
+export type Totals = { done: number; on_time: number; late: number; no_date: number; on_time_rate: number | null };
+
+export type Group = { id: string | null; name: string; colour: string | null; totals: Totals; tasks: DoneRow[] };
+
+export type OpenRow = {
+  task_id: string;
+  key: string;
+  title: string;
+  project_key: string;
+  project_name: string;
+  assignee_name: string | null;
+  status_name: string;
+  planned_end: string | null;
+  deadline: string | null;
+  due: string;
+  days_over: number;
+};
+
+export type DoneReportData = {
+  from: string;
+  to: string;
+  today: string;
+  totals: Totals;
+  by_project: Group[];
+  by_person: Group[];
+  tasks: DoneRow[];
+  overdue: OpenRow[];
+  due_soon: OpenRow[];
+  soon_days: number;
+  workspace: string;
+};
+
+export type ImportPreview = {
+  headers: string[];
+  sample: string[][];
+  rows: number;
+  mapping: (string | null)[];
+  fields: string[];
+  has_title: boolean;
+  ready: number;
+  problems: { row: number; message: string }[];
+  problem_count: number;
+  too_many: boolean;
+  max_rows: number;
+};
+
+export type ImportResult = {
+  created: number;
+  skipped: { row: number; message: string }[];
+  task_ids: string[];
+  batch_id: string;
+  event_id: string | null;
+};
+
+/** Plain names for the task fields a CSV column can fill. */
+export const IMPORT_FIELD_NAMES: Record<string, string> = {
+  title: 'Title',
+  description: 'Description',
+  status: 'Status',
+  priority: 'Priority',
+  planned_start: 'Planned start',
+  planned_end: 'Planned end',
+  deadline: 'Deadline',
+  actual_start: 'Actual start',
+  completed_at: 'Finished',
+  estimate_hours: 'Estimate (hours)',
+  progress: 'Progress (%)',
+  milestone: 'Milestone',
+  labels: 'Labels',
+  assignee: 'Assignee',
+};
+
+/** A date as YYYY-MM-DD in this computer's time. */
+export function isoDay(d: Date): string {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+/** "3 days late", "On time", "2 days early", "No planned date". */
+export function resultText(days: number | null): string {
+  if (days === null) return 'No planned date';
+  if (days === 0) return 'On time';
+  const n = Math.abs(days);
+  return `${n} day${n === 1 ? '' : 's'} ${days > 0 ? 'late' : 'early'}`;
+}
+
+/** 2026-12-17T14:30:05Z -> "17 Dec, 14:30". */
+export function when(at: string | null): string {
+  if (!at) return 'never';
+  const d = new Date(at);
+  return d.toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hour12: false });
+}
+
+/** Builds a query string, leaving out empty values. */
+export function qs(params: Record<string, string | null | undefined>): string {
+  const p = new URLSearchParams();
+  for (const [k, v] of Object.entries(params)) if (v) p.set(k, v);
+  const s = p.toString();
+  return s ? `?${s}` : '';
+}
+
+/** Downloads a file from the app's own address. A fetch, so the request
+ * carries what the window adds to it; then a save through a blob link. */
+export async function downloadFile(path: string): Promise<void> {
+  const res = await fetch(path, { headers: { Accept: '*/*' } });
+  if (!res.ok) {
+    let msg = `Download failed (${res.status})`;
+    try {
+      msg = (await res.json()).error ?? msg;
+    } catch {
+      // not JSON
+    }
+    throw new Error(msg);
+  }
+  const blob = await res.blob();
+  const cd = res.headers.get('content-disposition') ?? '';
+  const name = /filename="([^"]+)"/.exec(cd)?.[1] ?? 'crewline-download';
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10_000);
+}

@@ -34,7 +34,13 @@ use Kind::*;
 /// and counters. Every other column of a content table is logged.
 pub const BOOKKEEPING: &[&str] = &["id", "workspace_id", "created_at", "updated_at", "next_task_number"];
 
-pub const WORKSPACE: &[Col] = &[c("name", Text), c("timezone", Text), c("working_days", Text)];
+pub const WORKSPACE: &[Col] = &[
+    c("name", Text),
+    c("timezone", Text),
+    c("working_days", Text),
+    c("google_calendar", Text),
+    c("google_domain", Text),
+];
 
 /// The public fields of a person. Role and sign-in are access fields and are
 /// written only through `user_access` events (plan, section 5).
