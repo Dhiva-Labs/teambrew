@@ -253,52 +253,69 @@ impl TeamCopy {
             summary: &summary,
             state: "sending",
         })?;
-        let row = self.outbox.row(op)?.ok_or(Error::NotFound("command"))?;
-        let req = PushRequest { client_id: row.client_id.clone(), commands: vec![row.to_push()] };
         let _guard = lock(&self.pushing);
-        match self.transport.push(&req) {
-            Ok(resp) => {
-                self.set_reachable(true);
-                let Some(r) = resp.results.into_iter().find(|r| r.client_op_id == op) else {
+        let mut renumbered = false;
+        loop {
+            let row = self.outbox.row(op)?.ok_or(Error::NotFound("command"))?;
+            let req = PushRequest { client_id: row.client_id.clone(), commands: vec![row.to_push()] };
+            let e = match self.transport.push(&req) {
+                Ok(resp) => {
+                    self.answered();
+                    let Some(r) = resp.results.into_iter().find(|r| r.client_op_id == op) else {
+                        self.outbox.set_state(op, "queued")?;
+                        return Ok(None);
+                    };
+                    return match r.status {
+                        Status::Applied => {
+                            self.outbox.remove(op)?;
+                            self.pull_quietly();
+                            Ok(Some(Submitted::Applied { client_op_id: op.into(), events: r.events, keys: r.keys }))
+                        }
+                        Status::Held => {
+                            self.outbox.remove(op)?;
+                            let hold = r.hold.ok_or_else(|| Error::Invalid("a held answer without its hold".into()))?;
+                            self.outbox.cache_hold(&hold)?;
+                            Ok(Some(Submitted::Held { client_op_id: op.into(), hold: Box::new(hold) }))
+                        }
+                        Status::Rejected => {
+                            self.outbox.remove(op)?;
+                            Ok(Some(Submitted::Rejected {
+                                client_op_id: op.into(),
+                                reason: r.reason.unwrap_or_else(|| "Rejected".into()),
+                            }))
+                        }
+                        Status::Retry => {
+                            self.outbox.record(&[r], 0)?;
+                            Ok(None)
+                        }
+                    };
+                }
+                Err(CallError::Unreachable(_)) => {
+                    self.set_reachable(false);
                     self.outbox.set_state(op, "queued")?;
                     return Ok(None);
-                };
-                match r.status {
-                    Status::Applied => {
-                        self.outbox.remove(op)?;
-                        self.pull_quietly();
-                        Ok(Some(Submitted::Applied { client_op_id: op.into(), events: r.events, keys: r.keys }))
-                    }
-                    Status::Held => {
-                        self.outbox.remove(op)?;
-                        let hold = r.hold.ok_or_else(|| Error::Invalid("a held answer without its hold".into()))?;
-                        self.outbox.cache_hold(&hold)?;
-                        Ok(Some(Submitted::Held { client_op_id: op.into(), hold: Box::new(hold) }))
-                    }
-                    Status::Rejected => {
-                        self.outbox.remove(op)?;
-                        Ok(Some(Submitted::Rejected {
-                            client_op_id: op.into(),
-                            reason: r.reason.unwrap_or_else(|| "Rejected".into()),
-                        }))
-                    }
-                    Status::Retry => {
-                        self.outbox.record(&[r], 0)?;
-                        Ok(None)
-                    }
                 }
+                Err(CallError::Sync(e)) => e,
+            };
+            // A lineage the authority can't continue: a new client_id, then
+            // the same command once more (client_op_id dedupes it).
+            if !renumbered && matches!(e.code.as_str(), "client_state_mismatch" | "out_of_order") {
+                renumbered = true;
+                self.outbox.renumber(&clock::new_id())?;
+                continue;
             }
-            Err(CallError::Unreachable(_)) => {
-                self.set_reachable(false);
+            // A busy authority is no answer: the command stays queued.
+            if e.status >= 500 {
                 self.outbox.set_state(op, "queued")?;
-                Ok(None)
+                return Ok(None);
             }
-            Err(CallError::Sync(e)) => {
-                self.outbox.set_state(op, "queued")?;
-                drop(_guard);
-                self.on_push_error(&e)?;
-                Ok(None)
+            // Nothing in the request ran (6.11): the form shows why, and
+            // nothing stays queued.
+            self.outbox.remove(op)?;
+            if e.code == "locked" {
+                return Err(Error::Refused(self.set_locked(&e)));
             }
+            return Err(Error::Refused(e.message));
         }
     }
 
@@ -325,6 +342,19 @@ impl TeamCopy {
         }
     }
 
+    /// The authority answered a push: it is reachable, and not locked.
+    fn answered(&self) {
+        self.set_reachable(true);
+        *lock(&self.locked) = None;
+    }
+
+    /// 409 `locked`: new edits stop until a push is answered again.
+    fn set_locked(&self, e: &SyncError) -> String {
+        let why = format!("{} is read-only: {}", self.team, e.message);
+        *lock(&self.locked) = Some(why.clone());
+        why
+    }
+
     /// 12.5, step 4: what a push error means for the outbox.
     fn on_push_error(&self, e: &SyncError) -> Result<()> {
         match e.code.as_str() {
@@ -332,7 +362,7 @@ impl TeamCopy {
             // lineage: a new client_id, and client_op_id dedupes the rest.
             "client_state_mismatch" | "out_of_order" => self.outbox.renumber(&clock::new_id()),
             "locked" => {
-                *lock(&self.locked) = Some(format!("{} is read-only: {}", self.team, e.message));
+                self.set_locked(e);
                 Ok(())
             }
             _ => Err(Error::Refused(e.message.clone())),
@@ -361,6 +391,9 @@ impl TeamCopy {
         loop {
             let rows = self.outbox.sendable(protocol::MAX_PUSH)?;
             if rows.is_empty() {
+                if self.locked().is_some() && report.sent == 0 {
+                    self.probe_lock(&mut report)?;
+                }
                 break;
             }
             let client_id = self.outbox.client_id()?;
@@ -376,9 +409,11 @@ impl TeamCopy {
                 *last = Some(Instant::now());
                 ms
             };
-            match self.transport.push(&req) {
+            let answer = self.transport.push(&req);
+            super::fault::hit("after_push_response");
+            match answer {
                 Ok(resp) => {
-                    self.set_reachable(true);
+                    self.answered();
                     report.sent += resp.results.len();
                     let mut stop = false;
                     for r in &resp.results {
@@ -429,6 +464,25 @@ impl TeamCopy {
             }
         }
         Ok(report)
+    }
+
+    /// Locked, with nothing to send: an empty push asks whether the lock
+    /// is still there (a cancelled move lifts it), and sends nothing.
+    fn probe_lock(&self, report: &mut PushReport) -> Result<()> {
+        let req = PushRequest { client_id: self.outbox.client_id()?, commands: Vec::new() };
+        match self.transport.push(&req) {
+            Ok(_) => self.answered(),
+            Err(CallError::Unreachable(_)) => {
+                self.set_reachable(false);
+                report.reachable = false;
+            }
+            Err(CallError::Sync(e)) if e.code == "locked" => {
+                self.set_locked(&e);
+            }
+            Err(CallError::Sync(e)) => return Err(Error::Refused(e.message)),
+        }
+        report.locked = self.locked();
+        Ok(())
     }
 
     fn record(&self, results: &[PushResult], connected_ms: i64) -> Result<()> {

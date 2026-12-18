@@ -17,6 +17,65 @@
 //! guard to pass `/api/sync/v1/` through, and the view's routes belong on a
 //! copy-view listener (S1's `start_view`). Tests mount them on their own
 //! router.
+//!
+//! # Hooks the integration wave wires
+//!
+//! Joining S1 (`features/sync-s1`, module `sync_s1`):
+//! - **One slice.** `protocol`, `error` and the step-14 schema join S1's
+//!   (`PROTOCOL` becomes 2 there; S2's codes join S1's `SyncError`). The
+//!   migration renumbers to the step SYNC.md gives (12) when the
+//!   placeholders 10 to 13 are replaced.
+//! - **Who calls.** [`State::auth`] gets a [`hooks::CallerAuth`] over S1's
+//!   `authority::auth::DeviceCaller` and the server's session lookup. S1's
+//!   `Caller` has no device name and its `level` is an enum: the adapter
+//!   reads `device.name` and maps the level to `read_only` / `read_edit`.
+//! - **Revocation.** S1's `authority::device::revoke` calls
+//!   [`authority::on_device_revoked`]`(w.tx, id)` in its command, so the
+//!   device's receipts go and its `sync_client` rows stay.
+//! - **The copy's pull.** [`client::ConfirmedCopy::pull`] reaches S1's
+//!   private `TeamWorker::pull` by nudging the worker and waiting for its
+//!   step (S2 calls it after an online apply, a resolution and an undo).
+//!   S1's own step calls [`client::TeamCopy::push_outbox`] (step 4), then
+//!   its pull, then [`client::TeamCopy::after_pull`]`(changed)` and
+//!   [`client::TeamCopy::refresh_holds`]; never [`client::TeamCopy::sync`],
+//!   which pulls itself and would re-enter the worker.
+//! - **State S1 learns.** `set_reachable` after each hello, pull or poke;
+//!   `set_level` after each pull or sign-in (5.1).
+//! - **Resets and wipes.** S1's `engine::reset` calls
+//!   [`client::TeamCopy::reset`] first (it returns the pending export to
+//!   offer, then drops the working copy and renumbers the outbox under a new
+//!   client_id), archives and rebuilds, then calls `push_outbox`. `wipe` and
+//!   `turn_off` offer [`client::pending::export_pending`] (it replaces S1's
+//!   empty one) and then call [`client::TeamCopy::delete_files`].
+//! - **The copy view.** S1's `start_view` sets [`State::copy`], merges
+//!   [`client::view::routes`], and layers [`client::view::intercept`] in
+//!   place of the read-only write guard on a "Read and edit" copy. While a
+//!   working copy exists the view serves it (`replica_meta.kind =
+//!   'working'`, which S1's `open_read` refuses today: it reads the working
+//!   copy through [`client::TeamCopy::read`] instead).
+//! - **Transport.** A [`client::transport::PushTransport`] over S1's
+//!   `client::transport::Transport` (device token, `Crewline-Sync-Protocol`,
+//!   L1's pinned client), mapping 6.2 error bodies to
+//!   [`client::CallError::Sync`] and no answer to `Unreachable`.
+//!
+//! Other slices:
+//! - **Schedule** implements [`hooks::Schedule`] (`set_dates`,
+//!   `move_tasks`, `shift`, the dependency writes with a device-chosen id,
+//!   `take_baseline`), and **team** implements [`hooks::Team`]
+//!   (`comments::add` with an id, `team::revert`, `team::notify` with kind
+//!   `overwritten`), set on [`State::hooks`] and passed to `TeamCopy::open`.
+//!   Until then `service::fallback` stands in, and `team::revert` is the
+//!   base branch's stub, so History's Revert from a copy is refused.
+//! - **Server**: its guard passes `/api/sync/v1/push`, `/preview` and
+//!   `/holds` to these routes; `Service::prune_receipts` already keeps
+//!   receipts with a `client_id`.
+//! - **Moves and L1**: push answers 409 `locked` while `instance.lock` or
+//!   `sealed_at` is set; nothing to wire.
+//! - **AI**: `crewline mcp --team` reads through [`client::mcp`] for
+//!   `include_pending`.
+//! - **UI**: `ui/src/features/sync_s2` exports `<ChangesToReview />`,
+//!   `<SyncHeader />` and `<PendingBadge />` for the copy view's routes
+//!   and the authority's `/review`.
 
 pub mod authority;
 pub mod client;

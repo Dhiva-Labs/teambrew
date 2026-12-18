@@ -51,6 +51,12 @@ fn child_crash() {
         level: "read_edit".into(),
     };
     let link = Arc::new(InProcess::new(authority, identity.clone()));
+    if mode == "push" {
+        // Online: send the outbox; the kill comes inside the push.
+        let copy = TeamCopy::open(paths, "Northwind", identity, Arc::new(Offline), link, Hooks::default()).unwrap();
+        copy.push_outbox().unwrap();
+        return;
+    }
     link.set_offline(true);
     let copy = TeamCopy::open(paths, "Northwind", identity, Arc::new(Offline), link, Hooks::default()).unwrap();
     copy.set_reachable(false);
@@ -105,6 +111,17 @@ fn run_child(s: &Setup, mode: &str, fault: &str) {
     }
     child.kill().unwrap(); // SIGKILL, at the kill point
     child.wait().unwrap();
+}
+
+/// Queues title edits offline in this process, then closes the copy.
+fn queue_offline(s: &mut Setup, titles: &[&str]) {
+    let dir = std::mem::replace(&mut s.dir, tempfile::tempdir().unwrap());
+    let dev = support::device_in(&s.auth, &s.user, "Ravi's ThinkPad", dir, Some(&s.device_id));
+    dev.offline(true);
+    for t in titles {
+        dev.submit("update_task", json!({"id": s.task, "patch": {"title": t}}));
+    }
+    s.dir = dev.dir;
 }
 
 fn reopen(s: Setup) -> (support::Auth, support::Dev, String) {
@@ -169,6 +186,107 @@ fn kill_after_working_copy_commit_runs_once() {
     dev.offline(false);
     assert_eq!(dev.sync().applied, 1);
     assert_eq!(auth.count("SELECT count(*) FROM activity_event WHERE action = 'updated' AND entity_type = 'task'"), 1);
+}
+
+#[test]
+fn rebuild_after_crash_replays_in_order() {
+    if std::env::var_os("CREWLINE_SYNC_CHILD").is_some() {
+        return;
+    }
+    let mut s = setup();
+    queue_offline(&mut s, &["v1", "v2", "v3", "v4"]);
+    run_child(&s, "submit", "after_outbox_commit");
+    let paths = Paths::new(s.dir.path(), &s.auth.instance_id()).unwrap();
+    {
+        let c = rusqlite::Connection::open(paths.working()).unwrap();
+        let applied: i64 = c.query_row("SELECT applied_local_seq FROM replica_meta", [], |r| r.get(0)).unwrap();
+        let o = Outbox::open(&paths.outbox(), &paths.instance_id, &s.user, &s.device_id).unwrap();
+        let rows = o.rows().unwrap();
+        assert_eq!(rows.len(), 5);
+        assert_eq!(applied, rows[3].local_seq, "the fifth never reached the working copy");
+    }
+    let (auth, dev, task) = reopen(s);
+    dev.offline(true);
+    // The working copy is the confirmed copy plus the five, in order.
+    let titles: Vec<String> = dev
+        .copy
+        .read(true, |c| {
+            let mut stmt = c.prepare("SELECT changes FROM activity_event WHERE pending = 1 ORDER BY seq")?;
+            let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
+            let mut out = Vec::new();
+            for ch in rows {
+                let v: serde_json::Value = serde_json::from_str(&ch?)?;
+                out.push(v[0]["new"].as_str().unwrap_or_default().to_string());
+            }
+            Ok(out)
+        })
+        .unwrap();
+    assert_eq!(titles, ["v1", "v2", "v3", "v4", "Killed mid-write"]);
+    assert_eq!(dev.task(&task)["title"], "Killed mid-write");
+    assert_eq!(dev.confirmed_task(&task)["title"], "Before the crash");
+    dev.offline(false);
+    assert_eq!(dev.sync().applied, 5);
+    assert_eq!(auth.row(&task)["title"], "Killed mid-write");
+    let seen: Vec<String> = auth
+        .svc
+        .store()
+        .read(|c| {
+            let mut stmt = c.prepare(
+                "SELECT json_extract(changes, '$[0].new') FROM activity_event
+                 WHERE entity_type = 'task' AND action = 'updated' ORDER BY seq",
+            )?;
+            let rows = stmt.query_map([], |r| r.get(0))?;
+            Ok(rows.collect::<rusqlite::Result<_>>()?)
+        })
+        .unwrap();
+    assert_eq!(seen, ["v1", "v2", "v3", "v4", "Killed mid-write"]);
+}
+
+#[test]
+fn kill_before_push_result_is_recorded_replays() {
+    if std::env::var_os("CREWLINE_SYNC_CHILD").is_some() {
+        return;
+    }
+    let mut s = setup();
+    queue_offline(&mut s, &["Sent before the crash"]);
+    run_child(&s, "push", "after_push_response");
+    // The authority applied it; the device never recorded the answer.
+    assert_eq!(s.auth.row(&s.task)["title"], "Sent before the crash");
+    assert_eq!(s.auth.count("SELECT count(*) FROM op_receipt"), 1);
+    let paths = Paths::new(s.dir.path(), &s.auth.instance_id()).unwrap();
+    {
+        let o = Outbox::open(&paths.outbox(), &paths.instance_id, &s.user, &s.device_id).unwrap();
+        assert_eq!(o.rows().unwrap().len(), 1);
+    }
+    let (auth, dev, _task) = reopen(s);
+    // The resend is replayed from its receipt: nothing runs twice.
+    let r = dev.sync();
+    assert_eq!((r.applied, r.held, r.rejected), (1, 0, 0));
+    assert!(dev.copy.outbox.rows().unwrap().is_empty());
+    assert_eq!(auth.count("SELECT count(*) FROM activity_event WHERE action = 'updated' AND entity_type = 'task'"), 1);
+    assert_eq!(auth.count("SELECT count(*) FROM op_receipt"), 1);
+    assert_eq!(auth.count("SELECT last_device_seq FROM sync_client"), 1);
+    assert!(!dev.working_path().exists());
+}
+
+#[test]
+fn authority_killed_inside_command_commits_nothing() {
+    if std::env::var_os("CREWLINE_SYNC_CHILD").is_some() {
+        return;
+    }
+    let mut s = setup();
+    queue_offline(&mut s, &["Sent into a crash"]);
+    run_child(&s, "push", "authority_after_effect");
+    // No effect, no receipt, and the lineage did not move.
+    assert_eq!(s.auth.row(&s.task)["title"], "Before the crash");
+    assert_eq!(s.auth.count("SELECT count(*) FROM op_receipt"), 0);
+    assert_eq!(s.auth.count("SELECT coalesce(max(last_device_seq), 0) FROM sync_client"), 0);
+    let (auth, dev, task) = reopen(s);
+    // The resend applies once.
+    assert_eq!(dev.sync().applied, 1);
+    assert_eq!(auth.row(&task)["title"], "Sent into a crash");
+    assert_eq!(auth.count("SELECT count(*) FROM activity_event WHERE action = 'updated' AND entity_type = 'task'"), 1);
+    assert_eq!(auth.count("SELECT count(*) FROM op_receipt"), 1);
 }
 
 #[test]

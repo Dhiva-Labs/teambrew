@@ -269,6 +269,62 @@ fn a_locked_authority_answers_locked_and_keeps_the_outbox() {
             ))
             .is_err()
     );
+    // The move is cancelled: the next push goes through, and edits work again.
+    unlock(&auth);
+    let r = dev.sync();
+    assert_eq!((r.applied, r.locked.clone()), (1, None), "{r:?}");
+    assert_eq!(auth.row(&t)["title"], "Queued");
+    let s = dev.submit("update_task", json!({"id": t, "patch": {"title": "After the lock"}}));
+    assert!(matches!(s, Submitted::Applied { .. }), "{s:?}");
+}
+
+fn lock_authority(auth: &support::Auth) {
+    // Moves' step 5 adds these columns; added here by hand.
+    auth.svc
+        .store()
+        .write(|tx| {
+            tx.execute_batch(
+                "ALTER TABLE instance ADD COLUMN lock TEXT; ALTER TABLE instance ADD COLUMN moved_to TEXT;
+                 UPDATE instance SET lock = 'moving';",
+            )?;
+            Ok(())
+        })
+        .unwrap();
+}
+
+fn unlock(auth: &support::Auth) {
+    auth.svc.store().write(|tx| Ok(tx.execute("UPDATE instance SET lock = NULL, moved_to = NULL", [])?)).unwrap();
+}
+
+#[test]
+fn an_online_edit_a_locked_authority_refuses_leaves_nothing_queued() {
+    let auth = support::authority();
+    let ravi = auth.add_person("Ravi");
+    let web = auth.project("WEB", false);
+    let t = auth.task(&web, "Draft", json!({}));
+    let dev = support::device(&auth, &ravi, "A");
+    lock_authority(&auth);
+    let e = dev
+        .copy
+        .submit(crewline_core::features::sync_s2::protocol::Command::new(
+            "update_task",
+            json!({"id": t, "patch": {"title": "While moving"}}),
+        ))
+        .unwrap_err();
+    assert_eq!(e.to_string(), "Northwind is read-only: This team is read-only now");
+    // The form keeps what was typed; nothing waits to be sent.
+    assert!(dev.copy.outbox.rows().unwrap().is_empty());
+    assert!(!dev.working_path().exists());
+    assert!(dev.copy.locked().is_some());
+    // Still locked: an empty push asks, and keeps the lock.
+    assert!(dev.sync().locked.is_some());
+    assert_eq!(auth.count("SELECT count(*) FROM sync_client"), 0);
+    // Lifted: the next sync learns it, with nothing to send.
+    unlock(&auth);
+    assert_eq!(dev.sync().locked, None);
+    let s = dev.submit("update_task", json!({"id": t, "patch": {"title": "After the move"}}));
+    assert!(matches!(s, Submitted::Applied { .. }), "{s:?}");
+    assert_eq!(auth.row(&t)["title"], "After the move");
 }
 
 #[test]

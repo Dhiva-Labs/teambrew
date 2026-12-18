@@ -47,11 +47,16 @@ pub struct Auth {
 }
 
 pub fn authority() -> Auth {
+    authority_with(Hooks::default())
+}
+
+/// An authority whose commands run with these schedule and team hooks.
+pub fn authority_with(hooks: Hooks) -> Auth {
     let ws = common::workspace();
     let svc = Arc::new(Service::new(ws.svc.store_arc()));
     let busy: Arc<Mutex<HashSet<String>>> = Arc::default();
     let b = busy.clone();
-    let mut a = Authority::new(svc.clone(), Hooks::default());
+    let mut a = Authority::new(svc.clone(), hooks);
     a.busy = Some(Arc::new(move |op: &str| b.lock().unwrap().contains(op)));
     let owner = ws.owner.user_id.clone().unwrap();
     Auth { ws, svc, authority: Arc::new(a), owner, busy, asleep: Arc::default() }
@@ -278,6 +283,18 @@ pub fn device(auth: &Auth, user_id: &str, name: &str) -> Dev {
 /// A device in `dir`; `device_id` keeps an existing identity (a copied
 /// app folder, or the same computer after a restart).
 pub fn device_in(auth: &Auth, user_id: &str, name: &str, dir: tempfile::TempDir, device_id: Option<&str>) -> Dev {
+    device_with(auth, user_id, name, dir, device_id, Hooks::default())
+}
+
+/// A device whose working copy runs commands with these hooks.
+pub fn device_with(
+    auth: &Auth,
+    user_id: &str,
+    name: &str,
+    dir: tempfile::TempDir,
+    device_id: Option<&str>,
+    hooks: Hooks,
+) -> Dev {
     let identity = DeviceIdentity {
         device_id: device_id.map(str::to_string).unwrap_or_else(clock::new_id),
         user_id: user_id.to_string(),
@@ -298,9 +315,8 @@ pub fn device_in(auth: &Auth, user_id: &str, name: &str, dir: tempfile::TempDir,
     }
     let link =
         Arc::new(Link { inner: InProcess::new(auth.authority.clone(), identity.clone()), asleep: auth.asleep.clone() });
-    let copy = Arc::new(
-        TeamCopy::open(paths, "Northwind", identity.clone(), pull.clone(), link.clone(), Hooks::default()).unwrap(),
-    );
+    let copy =
+        Arc::new(TeamCopy::open(paths, "Northwind", identity.clone(), pull.clone(), link.clone(), hooks).unwrap());
     Dev { dir, identity, link, pull, copy }
 }
 

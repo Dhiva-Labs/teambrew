@@ -217,6 +217,8 @@ impl Authority {
                     Some(cmd) => run_one(w, &self.hooks, device, client_id, pc, cmd)?,
                 }
             };
+            // The effect is written, not committed (13.3).
+            super::fault::hit("authority_after_effect");
             // 5. Record.
             record(w, client_id, pc.device_seq, &result)?;
             Ok(Outcome::Done(Box::new(result)))
@@ -870,16 +872,13 @@ fn run_one(
             && !rv.conflicts.is_empty()
         {
             rollback(w)?;
-            let items: Vec<HoldItem> = rv
-                .conflicts
-                .iter()
-                .map(|c| HoldItem {
-                    entity: format!(
-                        "{}:{}",
-                        c["entity_type"].as_str().unwrap_or("task"),
-                        c["entity_id"].as_str().unwrap_or_default()
-                    ),
-                    key: None,
+            let mut items = Vec::new();
+            for c in &rv.conflicts {
+                let (et, eid) =
+                    (c["entity_type"].as_str().unwrap_or("task"), c["entity_id"].as_str().unwrap_or_default());
+                items.push(HoldItem {
+                    entity: format!("{et}:{eid}"),
+                    key: if et == "task" { task_key(w.tx, eid)? } else { None },
                     field: c["field"].as_str().unwrap_or_default().to_string(),
                     base: c["expected"].clone(),
                     mine: Value::Null,
@@ -887,8 +886,8 @@ fn run_one(
                     by: None,
                     at: None,
                     event_id: None,
-                })
-                .collect();
+                });
+            }
             draft = Some(Draft {
                 kind: HoldKind::Field,
                 reason: reason(cmd, HoldKind::Field, &items, None),

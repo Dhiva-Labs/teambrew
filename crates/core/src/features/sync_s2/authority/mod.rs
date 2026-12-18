@@ -4,6 +4,9 @@
 pub mod holds;
 pub mod push;
 
+/// The authority's kill points share the device's switch (13.1).
+pub use super::client::fault;
+
 use std::sync::Arc;
 
 use axum::Json;
