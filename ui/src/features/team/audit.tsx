@@ -2,7 +2,7 @@
 // project's Activity feed: every event, filtered by person, project, type,
 // how it came in, field, AI and dates, with revert and export. Filters live
 // in the URL.
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { api, type Project } from '../../api';
 import { Icon } from '../../components/bits';
 import { EventList } from '../../components/EventList';
@@ -66,8 +66,48 @@ function query(f: Filter, project: Project | undefined): string {
   return q.toString();
 }
 
+/** The start of the local day `d` (YYYY-MM-DD), `add` days on, as an instant. */
+function dayStart(d: string, add = 0): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(d);
+  if (!m) return d;
+  return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]) + add).toISOString();
+}
+
+/** What the API is asked: the filters, plus the fixed project. The days are
+ *  where the person is, as the list groups them, so From and To go as the
+ *  instants that start the From day and the day after To. */
+function apiQuery(f: Filter, project: Project | undefined): string {
+  const q = new URLSearchParams();
+  if (project) q.set('project', project.id);
+  for (const k of KEYS) {
+    if (!f[k] || (project && k === 'project')) continue;
+    q.set(k, k === 'from' ? dayStart(f.from) : k === 'to' ? dayStart(f.to, 1) : f[k]);
+  }
+  return q.toString();
+}
+
 const DOWN = <path d="M12 4v12M6 11l6 6 6-6M4 20h16" />;
 const PAGE = 100;
+/** The most events the API sends at once. */
+const MAX_PAGE = 500;
+
+/** Events matching `q`, newest first: one page, or, with `keep`, every one
+ *  down to the event with seq `keep`. */
+async function loadDown(q: string, keep: number | null): Promise<AuditEvent[]> {
+  const size = keep === null ? PAGE : MAX_PAGE;
+  const out: AuditEvent[] = [];
+  let before: number | null = null;
+  for (;;) {
+    const page: AuditEvent[] = await api.get<AuditEvent[]>(
+      `/api/events?limit=${size}${before !== null ? `&before=${before}` : ''}${q ? `&${q}` : ''}`,
+    );
+    out.push(...page);
+    const last: AuditEvent | undefined = page[page.length - 1];
+    if (keep === null || page.length < size || !last || last.seq <= keep) break;
+    before = last.seq;
+  }
+  return keep === null ? out : out.filter((e) => e.seq >= keep);
+}
 
 function Select({ label, value, onChange, all, options }: {
   label: string;
@@ -95,21 +135,28 @@ export function EventLog({ project }: { project?: Project }) {
   const [f, setF] = useState<Filter>(readFilter);
   const [events, setEvents] = useState<AuditEvent[] | null>(null);
   const [more, setMore] = useState(false);
+  // What the list shows: for which query, and down to which event.
+  const shown = useRef<{ q: string; oldest: number | null }>({ q: '', oldest: null });
   const qs = query(f, project);
-  // What the API is asked: the filters, plus the fixed project.
-  const api_qs = [project ? `project=${encodeURIComponent(project.id)}` : '', qs].filter(Boolean).join('&');
+  const api_qs = apiQuery(f, project);
 
   useEffect(() => setF(readFilter()), [project?.id]);
   useEffect(() => {
     const url = `${location.pathname}${qs ? `?${qs}` : ''}`;
     if (url !== `${location.pathname}${location.search}`) history.replaceState(null, '', url);
     let live = true;
-    api
-      .get<AuditEvent[]>(`/api/events?limit=${PAGE}${api_qs ? `&${api_qs}` : ''}`)
-      .then((e) => {
-        if (live) {
-          setEvents(e);
-          setMore(e.length === PAGE);
+    // New filters start at the newest page. The same filters after a change
+    // anywhere (live updates come from every window and process) reload down
+    // to the oldest event shown, so pages read with "Show older events" stay.
+    const keep = shown.current.q === api_qs ? shown.current.oldest : null;
+    loadDown(api_qs, keep)
+      .then((list) => {
+        if (!live) return;
+        const floor = list.length ? list[list.length - 1].seq : Infinity;
+        setEvents((cur) => (keep === null || !cur ? list : [...list, ...cur.filter((x) => x.seq < floor)]));
+        if (keep === null) {
+          setMore(list.length === PAGE);
+          shown.current = { q: api_qs, oldest: list.length ? floor : null };
         }
       })
       .catch((e) => live && setError(String(e.message ?? e)));
@@ -120,9 +167,22 @@ export function EventLog({ project }: { project?: Project }) {
 
   const older = async () => {
     if (!events?.length) return;
+    const q = api_qs;
     const last = events[events.length - 1];
-    const e = await api.get<AuditEvent[]>(`/api/events?limit=${PAGE}&before=${last.seq}${api_qs ? `&${api_qs}` : ''}`);
-    setEvents([...events, ...e]);
+    let e: AuditEvent[];
+    try {
+      e = await api.get<AuditEvent[]>(`/api/events?limit=${PAGE}&before=${last.seq}${q ? `&${q}` : ''}`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+      return;
+    }
+    if (shown.current.q !== q) return; // the filters changed meanwhile
+    // A refresh may have landed meanwhile: add only what is older than the list.
+    setEvents((cur) => {
+      const floor = cur?.length ? cur[cur.length - 1].seq : Infinity;
+      return [...(cur ?? []), ...e.filter((x) => x.seq < floor)];
+    });
+    if (e.length) shown.current.oldest = Math.min(shown.current.oldest ?? Infinity, e[e.length - 1].seq);
     setMore(e.length === PAGE);
   };
 

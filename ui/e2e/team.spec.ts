@@ -336,6 +336,42 @@ test('a task History reverts its whole batch, other tasks included', async ({ pa
   await expect(restored).toHaveCount(1);
   await expect(restored.locator('.same-batch')).toContainText('Pricing table');
   await expect(history(page).locator('.event[data-action="deleted"]')).toHaveCount(1);
+
+  // Undoing the parent's creation would delete the subtask made after it:
+  // named first, and nothing changes on Cancel.
+  const created = history(page).locator('.event[data-action="created"]');
+  await created.getByRole('button', { name: /^Revert event \d+$/ }).click();
+  const warn = created.getByRole('alert');
+  await expect(warn).toContainText(`BT${b}-2 Pricing table is a subtask of this task`);
+  await expect(warn).toContainText('Reverting deletes it too.');
+  await warn.getByRole('button', { name: 'Cancel' }).click();
+  await expect(page.getByRole('link', { name: 'Pricing table', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Delete task and its subtasks' })).toBeVisible();
+});
+
+test('older log pages stay when anything changes', async ({ page, browserName }, info) => {
+  const b = B(browserName, info.repeatEachIndex);
+  await ensureSetup(page);
+  await newProject(page, `Log test ${b}`, `LG${b}`);
+  const project = await (await page.request.get(`/api/projects/LG${b}`)).json();
+  const origin = new URL(page.url()).origin;
+  const post = async (title: string) => {
+    const res = await page.request.post(`/api/projects/${project.id}/tasks`, { data: { title }, headers: { Origin: origin } });
+    expect(res.ok()).toBeTruthy();
+  };
+  for (let i = 1; i <= 105; i++) await post(`Row ${i}`);
+  await page.goto(`/p/LG${b}/activity`);
+  const feed = page.getByLabel(`Log test ${b} activity`);
+  const rows = feed.locator('.event');
+  await expect(rows).toHaveCount(100);
+  await page.getByRole('button', { name: 'Show older events' }).click();
+  await expect(rows).toHaveCount(106); // the project and 105 tasks
+  await expect(page.getByRole('button', { name: 'Show older events' })).toHaveCount(0);
+  // A change from outside this window: it arrives on top, and the older
+  // pages are still there.
+  await post('Late arrival');
+  await expect(feed.locator('.event', { hasText: 'Late arrival' })).toBeVisible();
+  await expect(rows).toHaveCount(107);
 });
 
 test('a notification kind turned off sends nothing until it is on again', async ({ page, browserName }, info) => {

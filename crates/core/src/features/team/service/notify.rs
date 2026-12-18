@@ -69,6 +69,20 @@ fn enabled(tx: &Transaction<'_>, uid: &str, kind: &str) -> Result<bool> {
     Ok(on.unwrap_or(true))
 }
 
+/// The SQL test for "person `uid` may see task `t`": anyone but a guest, or
+/// a guest who is a member of the task's project now (plan, section 8). The
+/// caller binds `uid` and joins the task as `t`.
+pub const MAY_SEE: &str = "(NOT EXISTS (SELECT 1 FROM user g WHERE g.id = {uid} AND g.role = 'guest')
+    OR EXISTS (SELECT 1 FROM membership m WHERE m.user_id = {uid} AND m.project_id = t.project_id
+               AND m.deleted_at IS NULL))";
+
+/// Whether `uid` may see `task_id` now. A notification shows the task's key
+/// and title, so nobody is notified about a task they can't see.
+fn may_see(tx: &Transaction<'_>, uid: &str, task_id: &str) -> Result<bool> {
+    let sql = format!("SELECT 1 FROM task t WHERE t.id = ?2 AND {}", MAY_SEE.replace("{uid}", "?1"));
+    Ok(tx.query_row(&sql, [uid, task_id], |r| r.get::<_, i64>(0)).optional()?.is_some())
+}
+
 #[allow(clippy::too_many_arguments)]
 fn add(
     tx: &Transaction<'_>,
@@ -81,7 +95,7 @@ fn add(
     reference: &str,
     at: &str,
 ) -> Result<usize> {
-    if !enabled(tx, uid, kind)? {
+    if !enabled(tx, uid, kind)? || !may_see(tx, uid, task_id)? {
         return Ok(0);
     }
     Ok(tx.execute(
@@ -166,10 +180,26 @@ fn set_cursor(tx: &Transaction<'_>, seq: i64, id: Option<&str>) -> Result<()> {
     Ok(())
 }
 
-/// Reads the log past the notifier's cursor and adds the notifications it
-/// causes. Returns how many were added. Safe to call from anywhere, any
-/// number of times: it runs in one write transaction.
+/// The most events one write transaction reads.
+const PAGE: usize = 2000;
+
+/// Reads the log past the notifier's cursor, to its end, and adds the
+/// notifications it causes. Returns how many were added. Safe to call from
+/// anywhere, any number of times: each page of the log is read in one write
+/// transaction, so a long backlog never holds the write lock for long.
 pub fn process(store: &Store) -> Result<usize> {
+    let mut added = 0;
+    loop {
+        let (n, read) = process_page(store)?;
+        added += n;
+        if read < PAGE {
+            return Ok(added);
+        }
+    }
+}
+
+/// One page of [`process`]: (notifications added, events read).
+fn process_page(store: &Store) -> Result<(usize, usize)> {
     store.write(|tx| {
         let cursor: Option<(i64, Option<String>)> = tx
             .query_row("SELECT seq, event_id FROM team_cursor WHERE name = 'notify'", [], |r| {
@@ -179,7 +209,7 @@ pub fn process(store: &Store) -> Result<usize> {
         let Some((seq, id)) = cursor else {
             let (h, hid) = head(tx)?;
             set_cursor(tx, h, hid.as_deref())?;
-            return Ok(0);
+            return Ok((0, 0));
         };
         if seq > 0 {
             let there: Option<String> =
@@ -188,15 +218,15 @@ pub fn process(store: &Store) -> Result<usize> {
                 // The log was replaced (a restore): start again from its end.
                 let (h, hid) = head(tx)?;
                 set_cursor(tx, h, hid.as_deref())?;
-                return Ok(0);
+                return Ok((0, 0));
             }
         }
         let evs: Vec<Ev> = {
             let mut stmt = tx.prepare(
                 "SELECT seq, id, at, project_id, actor_id, via, agent, entity_type, entity_id, action, changes
-                 FROM activity_event WHERE seq > ?1 ORDER BY seq LIMIT 2000",
+                 FROM activity_event WHERE seq > ?1 ORDER BY seq LIMIT ?2",
             )?;
-            stmt.query_map([seq], |r| {
+            stmt.query_map([seq, PAGE as i64], |r| {
                 let changes: String = r.get(10)?;
                 Ok(Ev {
                     seq: r.get(0)?,
@@ -221,7 +251,7 @@ pub fn process(store: &Store) -> Result<usize> {
         if let Some(last) = evs.last() {
             set_cursor(tx, last.seq, Some(&last.id))?;
         }
-        Ok(n)
+        Ok((n, evs.len()))
     })
 }
 

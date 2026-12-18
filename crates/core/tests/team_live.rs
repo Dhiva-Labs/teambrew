@@ -135,3 +135,40 @@ async fn every_commit_reaches_the_stream_with_replay_and_reload() {
     let mut b4 = String::new();
     read_until(&mut s4, &mut b4, "event: reload").await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_new_reminder_tells_the_windows() {
+    let r = start().await;
+    let other = Arc::new(Service::new(Arc::new(Store::open(&r.path).unwrap())));
+    let (pid, owner, o2) = (r.project.clone(), r.owner.clone(), other.clone());
+    let me = owner.user_id.clone().unwrap();
+    let t = tokio::task::spawn_blocking(move || {
+        o2.command(&owner, None, |w| {
+            task::create(
+                w,
+                &pid,
+                &NewTask {
+                    title: "Sign the lease".into(),
+                    rest: serde_json::json!({ "assignee_id": me }).as_object().unwrap().clone(),
+                },
+            )
+        })
+    })
+    .await
+    .unwrap()
+    .unwrap();
+    let mut s = open(r.port, None).await;
+    let mut buf = String::new();
+    read_until(&mut s, &mut buf, "event: hello").await;
+    // A due date set without an event (the day rolling over does the same):
+    // the reminder it makes is no activity event, so the stream says so.
+    let tomorrow = (chrono::Local::now().date_naive() + chrono::Duration::days(1)).format("%Y-%m-%d").to_string();
+    tokio::task::spawn_blocking(move || {
+        other.store().write(|tx| Ok(tx.execute("UPDATE task SET deadline = ?1 WHERE id = ?2", [&tomorrow, &t])?))
+    })
+    .await
+    .unwrap()
+    .unwrap();
+    read_until(&mut s, &mut buf, "event: refresh").await;
+    assert!(buf.contains("data: reminders"), "{buf}");
+}

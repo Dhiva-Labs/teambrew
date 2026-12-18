@@ -114,3 +114,51 @@ fn filters_export_and_batches() {
     assert!(b.events.iter().any(|e| e.event.entity_id == sub));
     assert!(b.events.windows(2).all(|w| w[0].event.seq < w[1].event.seq));
 }
+
+#[test]
+fn dates_filter_by_the_day_where_the_person_is() {
+    use chrono::{DateTime, Duration, FixedOffset, Utc};
+    let ws = common::workspace();
+    let me = ws.owner.clone();
+    ws.svc
+        .command(&me, None, |w| {
+            project::create(
+                w,
+                &NewProject { key: "WEB".into(), name: "Web".into(), colour: None, description: None, status: None },
+            )
+        })
+        .unwrap();
+    let (seq, at): (i64, String) = ws
+        .svc
+        .store()
+        .read(|c| {
+            Ok(c.query_row("SELECT seq, at FROM activity_event ORDER BY seq DESC LIMIT 1", [], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })?)
+        })
+        .unwrap();
+    let at: DateTime<Utc> = DateTime::parse_from_rfc3339(&at).unwrap().with_timezone(&Utc);
+    // A person whose day began 90 minutes before the event, in India: the
+    // app sends the bounds of their day as instants. The UTC date may differ.
+    let india = FixedOffset::east_opt(5 * 3600 + 1800).unwrap();
+    let start = (at - Duration::minutes(90)).with_timezone(&india);
+    let day =
+        |from: DateTime<FixedOffset>| json!({"from": from.to_rfc3339(), "to": (from + Duration::days(1)).to_rfc3339()});
+    let has = |f: serde_json::Value| {
+        ws.svc.store().read(|c| query::audit(c, &filter(f))).unwrap().iter().any(|e| e.event.seq == seq)
+    };
+    assert!(has(day(start)));
+    assert!(!has(day(start - Duration::days(1))), "to is exclusive");
+    assert!(has(json!({"from": at.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)})), "from is inclusive");
+    assert!(!has(json!({"from": (at + Duration::milliseconds(1)).to_rfc3339()})));
+    // A bare date is still a UTC day, inclusive at both ends.
+    let utc_day = at.format("%Y-%m-%d").to_string();
+    let next = (at + Duration::days(1)).format("%Y-%m-%d").to_string();
+    assert!(has(json!({"from": utc_day, "to": utc_day})));
+    assert!(!has(json!({"from": next, "to": next})));
+    // The export takes the same bounds.
+    let rows = ws.svc.store().read(|c| query::export_rows(c, &filter(day(start)))).unwrap();
+    assert!(rows.iter().any(|e| e.event.seq == seq));
+    let rows = ws.svc.store().read(|c| query::export_rows(c, &filter(day(start - Duration::days(1))))).unwrap();
+    assert!(rows.iter().all(|e| e.event.seq != seq));
+}

@@ -31,20 +31,37 @@ pub fn mentions(body: &str) -> Vec<String> {
 }
 
 /// Every id in `ids` that is not in `known` must be a person still in the
-/// workspace. A mention already in the comment may name someone removed
-/// since: it stays, and the comment can still be edited around it.
-pub(crate) fn check_mentions(w: &W<'_>, ids: &[String], known: &[String]) -> Result<()> {
+/// workspace who may see `project_id`: a guest only if they are a member of
+/// it (plan, section 8), as for assigning and watching. A mention notifies,
+/// and a notification shows the task's key and title. A mention already in
+/// the comment may name someone removed since: it stays, and the comment can
+/// still be edited around it.
+pub(crate) fn check_mentions(w: &W<'_>, ids: &[String], known: &[String], project_id: &str) -> Result<()> {
     for id in ids.iter().filter(|id| !known.contains(id)) {
-        let ok: Option<i64> =
-            w.tx.query_row("SELECT 1 FROM user WHERE id = ?1 AND deleted_at IS NULL", [id], |r| r.get(0)).optional()?;
-        if ok.is_none() {
-            return Err(invalid("A mentioned person is not in this workspace"));
+        let role: Option<String> =
+            w.tx.query_row("SELECT role FROM user WHERE id = ?1 AND deleted_at IS NULL", [id], |r| r.get(0))
+                .optional()?;
+        match role.as_deref() {
+            None => return Err(invalid("A mentioned person is not in this workspace")),
+            Some("guest") => {
+                let member: Option<i64> =
+                    w.tx.query_row(
+                        "SELECT 1 FROM membership WHERE user_id = ?1 AND project_id = ?2 AND deleted_at IS NULL",
+                        [id, project_id],
+                        |r| r.get(0),
+                    )
+                    .optional()?;
+                if member.is_none() {
+                    return Err(invalid("A mentioned guest is not a member of this project"));
+                }
+            }
+            Some(_) => {}
         }
     }
     Ok(())
 }
 
-fn check_body(w: &W<'_>, body: &str, known: &[String]) -> Result<(String, Value)> {
+fn check_body(w: &W<'_>, body: &str, known: &[String], project_id: &str) -> Result<(String, Value)> {
     let t = body.trim();
     if t.is_empty() {
         return Err(invalid("A comment can't be empty"));
@@ -53,7 +70,7 @@ fn check_body(w: &W<'_>, body: &str, known: &[String]) -> Result<(String, Value)
         return Err(invalid(format!("A comment is at most {MAX_BODY} characters")));
     }
     let ids = mentions(t);
-    check_mentions(w, &ids, known)?;
+    check_mentions(w, &ids, known, project_id)?;
     Ok((t.to_string(), Value::Array(ids.into_iter().map(Value::String).collect())))
 }
 
@@ -84,8 +101,8 @@ pub fn add(w: &mut W<'_>, task_id: &str, body: &str) -> Result<String> {
     if !task["deleted_at"].is_null() {
         return Err(Error::Refused("Restore the task before commenting on it".into()));
     }
-    let (body, mentioned) = check_body(w, body, &[])?;
     let project_id = task["project_id"].as_str().unwrap_or_default().to_string();
+    let (body, mentioned) = check_body(w, body, &[], &project_id)?;
     let mut row: Map<String, Value> =
         json!({ "project_id": project_id, "task_id": task_id, "body": body, "mentions": mentioned })
             .as_object()
@@ -122,7 +139,8 @@ pub fn edit(w: &mut W<'_>, id: &str, body: &str) -> Result<()> {
         .as_array()
         .map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect())
         .unwrap_or_default();
-    let (body, mentioned) = check_body(w, body, &known)?;
+    let pid = project_now(w, &old)?;
+    let (body, mentioned) = check_body(w, body, &known, pid.as_deref().unwrap_or_default())?;
     let mut new = old.clone();
     new.insert("body".into(), Value::String(body));
     new.insert("mentions".into(), mentioned);
@@ -131,7 +149,6 @@ pub fn edit(w: &mut W<'_>, id: &str, body: &str) -> Result<()> {
         return Ok(());
     }
     fields::apply(w.tx, "comment", fields::COMMENT, id, &changes, &w.at)?;
-    let pid = project_now(w, &old)?;
     w.event("comment", id, pid.as_deref(), "updated", &changes)?;
     Ok(())
 }

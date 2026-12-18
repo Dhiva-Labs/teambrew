@@ -348,7 +348,7 @@ pub fn update(w: &mut W<'_>, id: &str, patch: &Map<String, Value>) -> Result<()>
 }
 
 /// The task and all its subtasks, parents first.
-fn with_descendants(w: &W<'_>, id: &str) -> Result<Vec<String>> {
+pub(crate) fn with_descendants(w: &W<'_>, id: &str) -> Result<Vec<String>> {
     let mut stmt = w.tx.prepare(
         "WITH RECURSIVE sub(id, depth) AS (
            SELECT id, 0 FROM task WHERE id = ?1

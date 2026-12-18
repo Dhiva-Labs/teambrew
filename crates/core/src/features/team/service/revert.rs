@@ -3,17 +3,25 @@
 //! inverse is new events in a new batch, and `revert_link` records what it
 //! reverted.
 //!
-//! - created (and imported, commented): the row is deleted (soft).
+//! - created (and imported, commented): the row is deleted (soft). A task's
+//!   subtasks go with it, as "Delete task" does.
 //! - deleted: restored. restored: deleted again.
 //! - updated (and reverted, assigned): each field goes back to its old value.
 //!   Labels and watchers go back as sets: what the event added is taken off,
 //!   what it removed is put back, and later changes to other members stay.
+//!   A row deleted since is not edited: restore it first.
 //! - moved / left_project: the task (and the subtasks moved with it) goes
 //!   back to its old project, written as a move again: two events each.
 //!
+//! Each entity's own rules apply to what a revert puts back: no live task
+//! under a deleted parent, no assignee or mention who may not see the
+//! project, unique keys and names.
+//!
 //! Before writing, every field is checked: if its current value is no longer
-//! the one the event set, that is a conflict. With `confirm` false and any
-//! conflict, nothing is written and the conflicts are returned.
+//! the one the event set, that is a conflict. So is each live subtask that
+//! undoing a task's creation would delete but the reverted events did not
+//! make. With `confirm` false and any conflict, nothing is written and the
+//! conflicts are returned.
 
 use std::collections::HashSet;
 
@@ -193,10 +201,63 @@ fn conflict(w: &W<'_>, e: &Ev, field: &str, expected: &Value, current: &Value, r
     }))
 }
 
+/// The live subtasks that undoing the creation of task `e` deletes with it
+/// but that this revert did not make: added later, by anyone, or made in the
+/// same batch when only the one event is reverted. Each is a conflict, so no
+/// subtask goes without a warning.
+fn subtask_conflicts(w: &W<'_>, e: &Ev, creating: &HashSet<String>, seen: &mut HashSet<String>) -> Result<Vec<Value>> {
+    let mut out = Vec::new();
+    for sid in task::with_descendants(w, &e.entity_id)?.into_iter().skip(1) {
+        if creating.contains(&sid) || !seen.insert(sid.clone()) {
+            continue;
+        }
+        let Some(t) = fields::read(w.tx, "task", fields::TASK, &sid)? else { continue };
+        if !t["deleted_at"].is_null() {
+            continue;
+        }
+        let key: Option<String> =
+            w.tx.query_row(
+                "SELECT p.key || '-' || t.number FROM task t JOIN project p ON p.id = t.project_id WHERE t.id = ?1",
+                [&sid],
+                |r| r.get(0),
+            )
+            .optional()?;
+        let last: Option<(i64, Option<String>)> =
+            w.tx.query_row(
+                "SELECT a.seq, u.name FROM activity_event a LEFT JOIN user u ON u.id = a.actor_id
+                 WHERE a.entity_type = 'task' AND a.entity_id = ?1 ORDER BY a.seq DESC LIMIT 1",
+                [&sid],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+        out.push(json!({
+            "event_seq": e.seq,
+            "entity_type": "task",
+            "entity_id": sid,
+            "entity_key": key,
+            "field": "subtask",
+            "expected": Value::Null,
+            "current": t["title"],
+            "restore_to": "deleted",
+            "changed_in": last.as_ref().map(|l| l.0),
+            "changed_by": last.and_then(|l| l.1),
+        }));
+    }
+    Ok(out)
+}
+
 /// Fields whose current value is no longer the one the events set. For a
 /// field that several of the events touch, only the latest one counts.
+/// Undoing a task's creation also lists the subtasks it would delete that
+/// were not made by these events.
 fn conflicts(w: &W<'_>, evs: &[Ev]) -> Result<Vec<Value>> {
     let mut seen: HashSet<(String, String, String)> = HashSet::new();
+    let creating: HashSet<String> = evs
+        .iter()
+        .filter(|e| e.entity_type == "task" && kind(e) == Kind::Create)
+        .map(|e| e.entity_id.clone())
+        .collect();
+    let mut subtasks_seen: HashSet<String> = HashSet::new();
     let mut out = Vec::new();
     for e in evs {
         let Some((_, row)) = read_row(w, e)? else { continue };
@@ -206,6 +267,9 @@ fn conflicts(w: &W<'_>, evs: &[Ev]) -> Result<Vec<Value>> {
         }
         if k == Kind::Create && !row.get("deleted_at").unwrap_or(&Value::Null).is_null() {
             continue;
+        }
+        if k == Kind::Create && e.entity_type == "task" {
+            out.extend(subtask_conflicts(w, e, &creating, &mut subtasks_seen)?);
         }
         for c in &e.changes {
             let key = (e.entity_type.clone(), e.entity_id.clone(), c.field.clone());
@@ -391,14 +455,34 @@ fn check_rules(w: &W<'_>, e: &Ev, row: &Map<String, Value>, new: &Map<String, Va
             }
         }
         "comment" if changed("mentions") => {
-            super::comments::check_mentions(w, &ids(&new["mentions"]), &ids(&row["mentions"]))?;
+            let pid = super::comments::project_now(w, row)?;
+            super::comments::check_mentions(
+                w,
+                &ids(&new["mentions"]),
+                &ids(&row["mentions"]),
+                pid.as_deref().unwrap_or_default(),
+            )?;
         }
         _ => {}
     }
     Ok(())
 }
 
-fn update_back(w: &mut W<'_>, e: &Ev) -> Result<()> {
+/// Why a revert won't edit a deleted row, as each row's own edit refuses.
+fn restore_first(w: &W<'_>, e: &Ev) -> Result<String> {
+    Ok(match (e.entity_type.as_str(), task_key(w, e)?) {
+        ("user", _) => "Restore this person before reverting a change to them".into(),
+        (_, Some(key)) => format!("Restore {key} before reverting a change to it"),
+        (t, None) => format!("Restore the {t} before reverting a change to it"),
+    })
+}
+
+/// Puts back the old values of an update. A deleted row is not edited (its
+/// own edit command refuses too) unless the event itself was made while the
+/// row was already deleted, such as a label taken off a deleted task: that
+/// is undone on it as it was made. `moving` is set when a move is reverted,
+/// which takes deleted subtasks along as the move did.
+fn update_back(w: &mut W<'_>, e: &Ev, moving: bool) -> Result<()> {
     let Some((cols, row)) = read_row(w, e)? else { return Err(Error::NotFound("row")) };
     let mut new = row.clone();
     for c in &e.changes {
@@ -450,6 +534,15 @@ fn update_back(w: &mut W<'_>, e: &Ev) -> Result<()> {
         };
         new.insert(c.field.clone(), value);
     }
+    // Deleted now, and still after the revert: refused if it was deleted
+    // after the event, so the event was made on a live row.
+    if !moving
+        && !row.get("deleted_at").unwrap_or(&Value::Null).is_null()
+        && !new.get("deleted_at").unwrap_or(&Value::Null).is_null()
+        && changed_by(w, e, "deleted_at")?.is_some()
+    {
+        return Err(Error::Refused(restore_first(w, e)?));
+    }
     check_rules(w, e, &row, &new)?;
     let changes = fields::diff(&cols, &row, &new);
     if changes.is_empty() {
@@ -479,7 +572,7 @@ fn move_back(w: &mut W<'_>, e: &Ev, moving: &HashSet<String>) -> Result<()> {
     let from = row["project_id"].as_str().unwrap_or_default().to_string();
     let to = new["project_id"].as_str().unwrap_or_default().to_string();
     if from == to {
-        return update_back(w, &Ev { action: "updated".into(), ..e.clone() });
+        return update_back(w, &Ev { action: "updated".into(), ..e.clone() }, true);
     }
     let target = fields::read(w.tx, "project", fields::PROJECT, &to)?.ok_or(Error::NotFound("project"))?;
     if !target["deleted_at"].is_null() {
@@ -525,9 +618,13 @@ fn move_back(w: &mut W<'_>, e: &Ev, moving: &HashSet<String>) -> Result<()> {
     new.insert("labels".into(), Value::Array(kept));
     if let Some(p) = new["parent_id"].as_str().map(str::to_string) {
         let parent = fields::read(w.tx, "task", fields::TASK, &p)?;
-        let fine = parent.is_some_and(|t| t["project_id"].as_str() == Some(to.as_str()) || moving.contains(&p));
+        let fine =
+            parent.as_ref().is_some_and(|t| t["project_id"].as_str() == Some(to.as_str()) || moving.contains(&p));
         if !fine {
             new.insert("parent_id".into(), Value::Null);
+        } else if new["deleted_at"].is_null() && parent.is_some_and(|t| !t["deleted_at"].is_null()) {
+            // Never a live task under a deleted one, as update and restore keep it.
+            return Err(Error::Refused("The old parent task is deleted; restore it first".into()));
         }
     }
     check_task_row(w, &e.entity_id, &new, moving)?;
@@ -593,7 +690,7 @@ pub fn revert(w: &mut W<'_>, reference: &str, batch: bool, confirm: bool) -> Res
             Kind::Create | Kind::Restore => remove(w, e)?,
             Kind::Delete => bring_back(w, e, batch, &restoring)?,
             Kind::Move => move_back(w, e, &moving)?,
-            Kind::Update => update_back(w, e)?,
+            Kind::Update => update_back(w, e, false)?,
         }
     }
     if w.events.is_empty() {

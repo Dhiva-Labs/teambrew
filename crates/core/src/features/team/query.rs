@@ -148,7 +148,8 @@ pub fn notifications(c: &Connection, uid: &str, unread_only: bool, limit: i64) -
          FROM notification n
          LEFT JOIN task t ON t.id = n.task_id LEFT JOIN project p ON p.id = t.project_id
          LEFT JOIN user u ON u.id = n.actor_id
-         WHERE n.user_id = ?1 {} ORDER BY n.created_at DESC, n.id DESC LIMIT ?2",
+         WHERE n.user_id = ?1 AND {} {} ORDER BY n.created_at DESC, n.id DESC LIMIT ?2",
+        notify::MAY_SEE.replace("{uid}", "?1"),
         if unread_only { "AND n.read_at IS NULL" } else { "" }
     ))?;
     let rows = stmt.query_map(rusqlite::params![uid, limit.clamp(1, 500)], |r| {
@@ -169,8 +170,15 @@ pub fn notifications(c: &Connection, uid: &str, unread_only: bool, limit: i64) -
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
+/// Unread notifications, about tasks the person may still see: a guest
+/// taken off a project no longer sees its tasks named in their bell.
 pub fn unread_count(c: &Connection, uid: &str) -> Result<i64> {
-    Ok(c.query_row("SELECT count(*) FROM notification WHERE user_id = ?1 AND read_at IS NULL", [uid], |r| r.get(0))?)
+    let sql = format!(
+        "SELECT count(*) FROM notification n LEFT JOIN task t ON t.id = n.task_id
+         WHERE n.user_id = ?1 AND n.read_at IS NULL AND {}",
+        notify::MAY_SEE.replace("{uid}", "?1")
+    );
+    Ok(c.query_row(&sql, [uid], |r| r.get(0))?)
 }
 
 #[derive(Debug, Serialize)]
@@ -206,7 +214,11 @@ pub struct AuditFilter {
     pub field: Option<String>,
     /// "1" or "true": only changes made by an AI (an agent, or via MCP).
     pub ai: Option<String>,
-    /// YYYY-MM-DD, inclusive, in UTC.
+    /// The time range: a YYYY-MM-DD date, a UTC day, inclusive at both
+    /// ends; or an RFC 3339 instant, `from` inclusive and `to` exclusive.
+    /// The app sends instants: the start of the From day and the start of
+    /// the day after To, where the person is, so the range matches the
+    /// days its list is grouped under.
     pub from: Option<String>,
     pub to: Option<String>,
     pub before: Option<i64>,
@@ -287,6 +299,17 @@ fn yes(v: &Option<String>) -> bool {
     matches!(v.as_deref(), Some("1") | Some("true") | Some("yes"))
 }
 
+/// A from or to filter as text to compare with `e.at`: a date is a UTC day
+/// (`to` takes in all of it), an instant is put in the log's own format.
+fn bound(s: &str, end: bool) -> Option<String> {
+    let s = s.trim();
+    if crate::clock::is_date(s) {
+        return Some(if end { format!("{s}T99") } else { s.to_string() });
+    }
+    let at = chrono::DateTime::parse_from_rfc3339(s).ok()?;
+    Some(at.with_timezone(&chrono::Utc).to_rfc3339_opts(chrono::SecondsFormat::Millis, true))
+}
+
 /// The WHERE clause and its parameters for `f`.
 fn audit_where(c: &Connection, f: &AuditFilter) -> Result<(String, Vec<rusqlite::types::Value>)> {
     use rusqlite::types::Value as V;
@@ -318,11 +341,11 @@ fn audit_where(c: &Connection, f: &AuditFilter) -> Result<(String, Vec<rusqlite:
             V::Text(x.into()),
         );
     }
-    if let Some(d) = f.from.as_deref().filter(|s| crate::clock::is_date(s)) {
-        push("e.at >= ?", V::Text(d.into()));
+    if let Some(at) = f.from.as_deref().and_then(|s| bound(s, false)) {
+        push("e.at >= ?", V::Text(at));
     }
-    if let Some(d) = f.to.as_deref().filter(|s| crate::clock::is_date(s)) {
-        push("e.at < ?", V::Text(format!("{d}T99")));
+    if let Some(at) = f.to.as_deref().and_then(|s| bound(s, true)) {
+        push("e.at < ?", V::Text(at));
     }
     if let Some(b) = f.before {
         push("e.seq < ?", V::Integer(b));

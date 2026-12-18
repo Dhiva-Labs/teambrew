@@ -5,8 +5,9 @@ mod common;
 
 use std::sync::Arc;
 
-use crewline_core::features::team::query;
+use crewline_core::Error;
 use crewline_core::features::team::service::{board, comments, notify, people};
+use crewline_core::features::team::{self, query};
 use crewline_core::service::project::{self, NewProject};
 use crewline_core::service::task::{self, NewTask};
 use crewline_core::service::{Actor, Service, Via};
@@ -174,4 +175,120 @@ fn a_kind_turned_off_adds_nothing_until_it_is_on_again() {
     notify::set_enabled(svc.store(), &me, "overdue", true).unwrap();
     assert_eq!(notify::reminders(svc.store(), today).unwrap(), 1);
     assert_eq!(kinds(svc, &me), vec!["overdue"]);
+}
+
+fn web(svc: &Service, owner: &Actor) -> String {
+    svc.command(owner, None, |w| {
+        project::create(
+            w,
+            &NewProject { key: "WEB".into(), name: "Web".into(), colour: None, description: None, status: None },
+        )
+    })
+    .unwrap()
+}
+
+#[test]
+fn a_guest_is_mentioned_only_on_projects_they_belong_to() {
+    let ws = common::workspace();
+    let (svc, owner) = (&ws.svc, &ws.owner);
+    let p = web(svc, owner);
+    let t = svc
+        .command(owner, None, |w| {
+            task::create(w, &p, &NewTask { title: "Secret launch plan".into(), rest: Default::default() })
+        })
+        .unwrap();
+    let g = svc
+        .command(owner, None, |w| {
+            people::create(w, &people::NewPerson { name: "Gus".into(), email: None, colour: None })
+        })
+        .unwrap();
+    svc.store().write(|tx| Ok(tx.execute("UPDATE user SET role = 'guest' WHERE id = ?1", [&g])?)).unwrap();
+    assert!(kinds(svc, &g).is_empty());
+
+    // Not a member: the mention is refused, as assigning them is.
+    let body = format!("hey <@{g}> look");
+    let e = svc.command(owner, None, |w| comments::add(w, &t, &body)).err().unwrap();
+    assert!(matches!(&e, Error::Invalid(m) if m.contains("guest")), "{e:?}");
+    let e = svc.command(owner, None, |w| task::update(w, &t, json!({"assignee_id": g}).as_object().unwrap())).err();
+    assert!(e.is_some());
+    assert!(kinds(svc, &g).is_empty());
+
+    // A member: mentioned and told.
+    let at = "2026-12-18T00:00:00.000Z";
+    svc.store()
+        .write(|tx| {
+            Ok(tx.execute(
+                "INSERT INTO membership (id, workspace_id, project_id, user_id, role, created_at, updated_at)
+                 SELECT 'm1', workspace_id, id, ?2, 'viewer', ?3, ?3 FROM project WHERE id = ?1",
+                [&p, &g, &at.to_string()],
+            )?)
+        })
+        .unwrap();
+    let c = svc.command(owner, None, |w| comments::add(w, &t, &body)).unwrap();
+    assert_eq!(kinds(svc, &g), vec!["mentioned"]);
+
+    // Taken off the project: the bell no longer names its tasks, and no
+    // new notification about them is added, however the event was written.
+    svc.command(owner, None, |w| comments::edit(w, &c, "never mind")).unwrap();
+    svc.store().write(|tx| Ok(tx.execute("UPDATE membership SET deleted_at = ?1 WHERE id = 'm1'", [at])?)).unwrap();
+    assert!(kinds(svc, &g).is_empty());
+    assert_eq!(svc.store().read(|c| query::unread_count(c, &g)).unwrap(), 0);
+    // Reverting the edit would mention them again: refused.
+    let (_, edited) = last_event(svc);
+    let e = svc.command(owner, None, |w| team::revert(w, &edited, false, true)).err().unwrap();
+    assert!(matches!(&e, Error::Invalid(m) if m.contains("guest")), "{e:?}");
+    // Watching or a mention written past the checks (an import, a bug) still
+    // tells a guest nothing about a project they are not in.
+    svc.store()
+        .write(|tx| Ok(tx.execute("UPDATE task SET watchers = json_array(?1) WHERE id = ?2", [&g, &t])?))
+        .unwrap();
+    svc.command(owner, None, |w| comments::add(w, &t, "Shipping Friday")).unwrap();
+    assert!(kinds(svc, &g).is_empty());
+    let hidden: i64 = svc
+        .store()
+        .read(|c| Ok(c.query_row("SELECT count(*) FROM notification WHERE user_id = ?1", [&g], |r| r.get(0))?))
+        .unwrap();
+    assert_eq!(hidden, 1, "only the first mention, made while they were a member");
+}
+
+#[test]
+fn one_pass_reads_the_whole_log_however_long() {
+    let ws = common::workspace();
+    let (svc, owner) = (&ws.svc, &ws.owner);
+    let p = web(svc, owner);
+    let mei = svc
+        .command(owner, None, |w| {
+            people::create(w, &people::NewPerson { name: "Mei".into(), email: None, colour: None })
+        })
+        .unwrap();
+    assert!(kinds(svc, &mei).is_empty());
+    // A burst (a big import, an AI batch) longer than one page of the log...
+    let first = svc
+        .command(owner, None, |w| {
+            let mut first = String::new();
+            for i in 0..2100 {
+                let id = task::create(w, &p, &NewTask { title: format!("Row {i}"), rest: Default::default() })?;
+                if i == 0 {
+                    first = id;
+                }
+            }
+            Ok(first)
+        })
+        .unwrap();
+    // ...then a mention: one pass reaches it.
+    svc.command(owner, None, |w| comments::add(w, &first, &format!("<@{mei}> see this"))).unwrap();
+    assert_eq!(notify::process(svc.store()).unwrap(), 1);
+    let k: Vec<String> =
+        svc.store().read(|c| query::notifications(c, &mei, false, 100)).unwrap().into_iter().map(|n| n.kind).collect();
+    assert_eq!(k, vec!["mentioned"]);
+}
+
+fn last_event(svc: &Service) -> (i64, String) {
+    svc.store()
+        .read(|c| {
+            Ok(c.query_row("SELECT seq, id FROM activity_event ORDER BY seq DESC LIMIT 1", [], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })?)
+        })
+        .unwrap()
 }

@@ -5,7 +5,8 @@
 //! (it changes whenever another connection commits, the CLI and `crewline
 //! mcp` included), reads the log past its cursor and broadcasts each event.
 //! Before broadcasting it brings notifications up to date, so a window that
-//! refetches its bell on an event sees the new ones.
+//! refetches its bell on an event sees the new ones. Reminders are not
+//! events: when the pump adds any, it sends a "refresh" instead.
 //!
 //! SSE ids are `<epoch>:<seq>:<event_id>`. A reconnecting window sends
 //! Last-Event-ID; it is replayed what it missed only when the epoch matches
@@ -58,6 +59,9 @@ pub enum Msg {
     Change(String, Change),
     /// The file was swapped (a restore): windows reload.
     Reload(String),
+    /// Something windows show changed without an event (a reminder was
+    /// added): they refetch, as after any change.
+    Refresh(String),
 }
 
 pub struct Hub {
@@ -197,9 +201,10 @@ fn step(app: &App, p: &mut Pump, tx: &broadcast::Sender<Msg>, remind: bool) -> R
     }
     let dv: i64 = conn.query_row("PRAGMA data_version", [], |r| r.get(0))?;
     let changed = dv != p.data_version;
-    if remind || changed {
-        // A new due date, or a new day, can make a reminder due.
-        notify::reminders(svc.store(), chrono::Local::now().date_naive())?;
+    if (remind || changed) && notify::reminders(svc.store(), chrono::Local::now().date_naive())? > 0 {
+        // A new due date, or a new day, made a reminder due. Reminders are
+        // not events, so nothing else would tell the windows' bells.
+        let _ = tx.send(Msg::Refresh("reminders".into()));
     }
     if !changed {
         return Ok(());
@@ -323,6 +328,9 @@ pub async fn stream(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<R
                 }
                 Ok(Msg::Reload(why)) => {
                     return Some((Ok(SseEvent::default().event("reload").data(why)), (rx, sent)));
+                }
+                Ok(Msg::Refresh(why)) => {
+                    return Some((Ok(SseEvent::default().event("refresh").data(why)), (rx, sent)));
                 }
                 Err(RecvError::Lagged(_)) => {
                     // Too slow to keep up: the window refetches everything.

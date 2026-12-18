@@ -118,8 +118,15 @@ fn created_deleted_and_restored_rows() {
             )?)
         })
         .unwrap();
-    // Reverting the create deletes it, with its subtasks, as "Delete task" does.
+    // Reverting the create deletes it, with its subtasks, as "Delete task"
+    // does. The subtask came later, so it is named first.
     let out = revert(svc, a, &created, false, false);
+    assert!(!out.reverted);
+    assert_eq!(out.conflicts.len(), 1, "{:?}", out.conflicts);
+    assert_eq!(out.conflicts[0]["field"], "subtask");
+    assert_eq!(out.conflicts[0]["entity_id"], json!(sub));
+    assert!(svc.store().read(|c| query::task(c, &sub)).unwrap().deleted_at.is_none());
+    let out = revert(svc, a, &created, false, true);
     assert!(out.reverted);
     assert!(svc.store().read(|c| query::task(c, &sub)).unwrap().deleted_at.is_some());
     // Revert that delete as a batch: both come back.
@@ -468,4 +475,132 @@ fn a_revert_never_puts_a_task_under_a_deleted_parent() {
     let e = svc.command(a, None, |w| team::revert(w, &unparented, false, true)).err().unwrap();
     assert!(matches!(&e, Error::Refused(m) if m.contains("parent")), "{e:?}");
     assert!(svc.store().read(|c| query::task(c, &sub)).unwrap().parent_id.is_none());
+}
+
+#[test]
+fn reverting_a_create_names_the_subtasks_it_would_delete() {
+    let ws = common::workspace();
+    let (svc, a) = (&ws.svc, &ws.owner);
+    let p = proj(svc, a, "WEB");
+    let parent = new_task(svc, a, &p, "Parent3", json!({}));
+    let (_, created) = last_event(svc);
+    // Someone else adds a subtask later and works on it.
+    let mei = person(svc, a, "Mei Chen", None);
+    let as_mei = Actor { user_id: Some(mei), via: Via::Web, agent: None };
+    let child = new_task(svc, &as_mei, &p, "Child3 with work", json!({"parent_id": parent}));
+    patch(svc, &as_mei, &child, json!({"description": "Notes from the call"}));
+    let (last_seq, _) = last_event(svc);
+    // A deleted subtask stays deleted and needs no warning.
+    let gone = new_task(svc, a, &p, "Dropped", json!({"parent_id": parent}));
+    svc.command(a, None, |w| task::delete(w, &gone)).unwrap();
+
+    let before = count(svc);
+    let out = revert(svc, a, &created, false, false);
+    assert!(!out.reverted && out.batch_id.is_none());
+    assert_eq!(out.conflicts.len(), 1, "{:?}", out.conflicts);
+    let c = &out.conflicts[0];
+    assert_eq!((c["field"].as_str(), c["entity_key"].as_str()), (Some("subtask"), Some("WEB-2")));
+    assert_eq!(c["current"], json!("Child3 with work"));
+    assert_eq!(c["restore_to"], json!("deleted"));
+    assert_eq!(c["changed_by"], json!("Mei Chen"));
+    assert_eq!(c["changed_in"], json!(last_seq));
+    assert_eq!(count(svc), before, "a warning writes nothing");
+    assert!(!deleted(svc, &child));
+    // Revert anyway: the subtask goes with it.
+    assert!(revert(svc, a, &created, false, true).reverted);
+    assert!(deleted(svc, &parent) && deleted(svc, &child));
+
+    // Made in one batch with its subtask: undoing the batch warns of nothing.
+    let (top, sub) = svc
+        .command(a, None, |w| {
+            let top = task::create(w, &p, &NewTask { title: "Launch".into(), rest: Map::new() })?;
+            let rest = json!({"parent_id": top}).as_object().unwrap().clone();
+            let sub = task::create(w, &p, &NewTask { title: "Pages".into(), rest })?;
+            Ok((top, sub))
+        })
+        .unwrap();
+    let top_created: String = svc
+        .store()
+        .read(|c| {
+            Ok(c.query_row("SELECT id FROM activity_event WHERE entity_id = ?1 AND action = 'created'", [&top], |r| {
+                r.get(0)
+            })?)
+        })
+        .unwrap();
+    let out = revert(svc, a, &top_created, true, false);
+    assert!(out.reverted && out.conflicts.is_empty(), "{out:?}");
+    assert!(deleted(svc, &top) && deleted(svc, &sub));
+}
+
+#[test]
+fn reverting_a_move_never_puts_a_task_under_a_deleted_parent() {
+    let ws = common::workspace();
+    let (svc, a) = (&ws.svc, &ws.owner);
+    let web = proj(svc, a, "WEB");
+    let ops = proj(svc, a, "OPS");
+    let p2 = new_task(svc, a, &web, "P2", json!({}));
+    let s2 = new_task(svc, a, &web, "S2", json!({"parent_id": p2}));
+    svc.command(a, None, |w| task::move_to_project(w, &s2, &ops)).unwrap();
+    let (_, moved) = last_event(svc);
+    svc.command(a, None, |w| task::delete(w, &p2)).unwrap();
+
+    let before = count(svc);
+    for batch in [false, true] {
+        let e = svc.command(a, None, |w| team::revert(w, &moved, batch, true)).err().unwrap();
+        assert!(matches!(&e, Error::Refused(m) if m.contains("parent")), "batch {batch}: {e:?}");
+    }
+    assert_eq!(count(svc), before, "a refused revert writes nothing");
+    let s = svc.store().read(|c| query::task(c, &s2)).unwrap();
+    assert_eq!((s.key.as_str(), s.parent_id.as_deref(), s.deleted_at.is_none()), ("OPS-1", None, true));
+
+    // With the parent back, the move reverts under it.
+    svc.command(a, None, |w| task::restore(w, &p2)).unwrap();
+    assert!(revert(svc, a, &moved, false, true).reverted);
+    let s = svc.store().read(|c| query::task(c, &s2)).unwrap();
+    assert_eq!((s.key.as_str(), s.parent_id.as_deref()), ("WEB-2", Some(p2.as_str())));
+}
+
+#[test]
+fn a_revert_never_edits_a_deleted_row() {
+    let ws = common::workspace();
+    let (svc, a) = (&ws.svc, &ws.owner);
+    let web = proj(svc, a, "WEB");
+    let ops = proj(svc, a, "OPS");
+    let t = new_task(svc, a, &web, "Wireframes", json!({}));
+    patch(svc, a, &t, json!({"title": "Wireframes v2", "assignee_id": a.user_id}));
+    let (_, renamed_task) = last_event(svc);
+    svc.command(a, None, |w| task::delete(w, &t)).unwrap();
+    svc.command(a, None, |w| project::update(w, &ops, json!({"name": "Operations"}).as_object().unwrap())).unwrap();
+    let (_, renamed_project) = last_event(svc);
+    svc.command(a, None, |w| project::set_deleted(w, &ops, true)).unwrap();
+    let tom = person(svc, a, "Tom", None);
+    svc.command(a, None, |w| people::update(w, &tom, json!({"name": "Thomas"}).as_object().unwrap())).unwrap();
+    let (_, renamed_person) = last_event(svc);
+    svc.command(a, None, |w| people::set_deleted(w, &tom, true)).unwrap();
+
+    let before = count(svc);
+    for (ev, says) in [
+        (&renamed_task, "Restore WEB-1"),
+        (&renamed_project, "Restore the project"),
+        (&renamed_person, "Restore this person"),
+    ] {
+        for confirm in [false, true] {
+            let e = svc.command(a, None, |w| team::revert(w, ev, false, confirm)).err().unwrap();
+            assert!(matches!(&e, Error::Refused(m) if m.contains(says)), "{says}: {e:?}");
+        }
+    }
+    assert_eq!(count(svc), before, "a refused revert writes nothing");
+    assert_eq!(svc.store().read(|c| query::task(c, &t)).unwrap().title, "Wireframes v2");
+
+    // A change made to a row that was already deleted (a label taken off a
+    // deleted task) is undone on it, so the label comes back whole.
+    let l = svc.command(a, None, |w| label::create(w, &web, &NewLabel { name: "Copy".into(), colour: None })).unwrap();
+    let u = new_task(svc, a, &web, "Old copy", json!({"labels": [l]}));
+    svc.command(a, None, |w| task::delete(w, &u)).unwrap();
+    svc.command(a, None, |w| label::delete(w, &l)).unwrap();
+    assert_eq!(svc.store().read(|c| query::task(c, &u)).unwrap().labels, json!([]));
+    let (_, label_deleted) = last_event(svc);
+    assert!(revert(svc, a, &label_deleted, true, false).reverted);
+    let back = svc.store().read(|c| query::task(c, &u)).unwrap();
+    assert_eq!((back.labels, back.deleted_at.is_some()), (json!([l]), true));
 }
