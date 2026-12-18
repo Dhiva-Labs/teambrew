@@ -25,7 +25,7 @@ subtle = "=2.6.1"
 tar = "=0.4.46"
 tempfile = "=3.27.0"
 thiserror = "=2.0.21"
-tokio = { version = "=1.54.2", features = ["rt-multi-thread", "macros", "net", "io-util", "signal", "sync", "time"] }
+tokio = { version = "=1.54.2", features = ["rt-multi-thread", "macros", "net", "io-util", "signal", "sync", "time", "fs"] }
 uuid = { version = "=1.29.3", features = ["v7"] }
 
 # Server slice: accounts, sign-in, email, safe markdown, TLS checks.

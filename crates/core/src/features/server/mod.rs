@@ -35,7 +35,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
 
 use axum::Router;
-use axum::extract::DefaultBodyLimit;
 use axum::http::Method;
 use axum::routing::{delete, get, patch, post, put};
 
@@ -86,7 +85,9 @@ pub fn routes() -> Router<Arc<App>> {
         .route("/api/server/status", get(s::status))
         .route("/api/server/setup", get(s::setup_state))
         .route("/api/server/setup/owner", post(s::create_owner))
-        .route("/api/server/setup/import", post(s::import_workspace).layer(DefaultBodyLimit::max(s::IMPORT_LIMIT)))
+        // The handler streams the body to a file and caps it itself
+        // (routes_setup::IMPORT_LIMIT), after checking the token.
+        .route("/api/server/setup/import", post(s::import_workspace))
         .route("/api/server/setup/workspace", post(s::workspace))
         .route("/api/server/setup/email", post(s::email))
         .route("/api/server/setup/checks", get(s::checks))

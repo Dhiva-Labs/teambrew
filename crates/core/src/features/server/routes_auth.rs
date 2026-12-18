@@ -86,25 +86,54 @@ pub(super) fn ip_of(client: &Option<Extension<Client>>) -> Option<std::net::IpAd
     client.as_ref().and_then(|c| c.0.ip)
 }
 
-/// Counts a failed link check from this address, and refuses one that has
-/// failed too often.
-pub(super) fn link_limit(rt: &Runtime, ip: Option<std::net::IpAddr>) -> Result<(), Response> {
-    let now = Utc::now().timestamp();
-    let mut l = rt.limiter();
-    let wait = l
-        .wait(&limiter::links_key(ip), limiter::LINKS_PER_ADDRESS, now)
-        .or_else(|| l.wait(limiter::LINKS_GLOBAL_KEY, limiter::LINKS_GLOBAL, now));
-    if let Some(wait) = wait {
-        return Err(fail(StatusCode::TOO_MANY_REQUESTS, limiter::wait_message(wait)));
-    }
-    Ok(())
+/// One guess (a password, a code, a link's token), counted against its
+/// limits before it is checked ([`limiter::Limiter::begin`]). It stays
+/// counted when [`Attempt::failed`] says it was wrong; dropped otherwise (it
+/// worked, or failed for another reason) it is taken back.
+#[must_use]
+pub(super) struct Attempt {
+    rt: Arc<Runtime>,
+    keys: Vec<String>,
+    at: i64,
+    wrong: bool,
 }
 
-pub(super) fn link_failed(rt: &Runtime, ip: Option<std::net::IpAddr>) {
-    let now = Utc::now().timestamp();
-    let mut l = rt.limiter();
-    l.fail(&limiter::links_key(ip), now);
-    l.fail(limiter::LINKS_GLOBAL_KEY, now);
+impl Attempt {
+    /// Starts one, or answers "Too many attempts".
+    pub(super) fn begin(rt: &Arc<Runtime>, keys: &[(String, usize)]) -> Result<Attempt, Response> {
+        let at = Utc::now().timestamp();
+        let limits: Vec<(&str, usize)> = keys.iter().map(|(k, n)| (k.as_str(), *n)).collect();
+        rt.limiter().begin(&limits, at).map_err(|w| fail(StatusCode::TOO_MANY_REQUESTS, limiter::wait_message(w)))?;
+        Ok(Attempt { rt: rt.clone(), keys: keys.iter().map(|(k, _)| k.clone()).collect(), at, wrong: false })
+    }
+
+    /// It was a wrong guess: it stays counted.
+    pub(super) fn failed(mut self) {
+        self.wrong = true;
+    }
+}
+
+impl Drop for Attempt {
+    fn drop(&mut self) {
+        if !self.wrong {
+            let mut l = self.rt.limiter();
+            for k in &self.keys {
+                l.release(k, self.at);
+            }
+        }
+    }
+}
+
+/// Starts a link check from this address (counted per address and in the
+/// global budget), or refuses one that has failed too often.
+pub(super) fn link_limit(rt: &Arc<Runtime>, ip: Option<std::net::IpAddr>) -> Result<Attempt, Response> {
+    Attempt::begin(
+        rt,
+        &[
+            (limiter::links_key(ip), limiter::LINKS_PER_ADDRESS),
+            (limiter::LINKS_GLOBAL_KEY.to_string(), limiter::LINKS_GLOBAL),
+        ],
+    )
 }
 
 /// A new session's token and row, for a full session or one waiting for
@@ -147,27 +176,19 @@ pub async fn signin(
 ) -> Res {
     let rt = runtime(&app)?;
     let ip = ip_of(&client);
-    let now = Utc::now().timestamp();
     let akey = limiter::account_key(&b.email);
-    let ikey = limiter::address_key(ip);
-    {
-        let mut l = rt.limiter();
-        let wait = l.wait(&akey, limiter::PER_ACCOUNT, now).or(l.wait(&ikey, limiter::PER_ADDRESS, now));
-        if let Some(w) = wait {
-            return Err(fail(StatusCode::TOO_MANY_REQUESTS, limiter::wait_message(w)));
-        }
-    }
+    let attempt =
+        Attempt::begin(&rt, &[(akey.clone(), limiter::PER_ACCOUNT), (limiter::address_key(ip), limiter::PER_ADDRESS)])?;
     let email = b.email.clone();
     let acct = read(&app, move |c| store::account_by_email(c, &email)).await?;
     let phc = acct.as_ref().and_then(|a| a.password_hash.clone()).unwrap_or_else(|| crypto::dummy_hash().to_string());
     let good = verify(&rt, b.password, phc).await && acct.as_ref().is_some_and(|a| a.password_hash.is_some());
     let Some(acct) = acct.filter(|_| good) else {
-        let mut l = rt.limiter();
-        l.fail(&akey, now);
-        l.fail(&ikey, now);
+        attempt.failed();
         return Err(fail(StatusCode::UNAUTHORIZED, "That email and password don't match."));
     };
     rt.limiter().clear(&akey);
+    drop(attempt);
     if acct.disabled {
         return Err(fail(StatusCode::FORBIDDEN, "This account is disabled. Ask your admin."));
     }
@@ -196,17 +217,20 @@ pub async fn two_factor(State(app): State<Arc<App>>, headers: HeaderMap, Json(b)
         return Err(fail(StatusCode::UNAUTHORIZED, "That sign-in has expired. Sign in again."));
     };
     let key = format!("2fa:{}", sess.user_id);
-    if let Some(w) = rt.limiter().wait(&key, limiter::PER_ACCOUNT, now.timestamp()) {
-        return Err(fail(StatusCode::TOO_MANY_REQUESTS, limiter::wait_message(w)));
-    }
+    let attempt = Attempt::begin(&rt, &[(key.clone(), limiter::PER_ACCOUNT)])?;
     let uid = sess.user_id.clone();
     let tf = read(&app, move |c| store::two_factor(c, &uid)).await?;
     let sec = rt.secrets();
     let mut step = None;
     let mut left = None;
+    // A secret this server's secrets file can't open (a lost file, or a
+    // restore without one) still leaves the recovery codes, which need no key.
+    let mut unreadable = None;
     if let Some(sealed) = &tf.secret {
-        let secret = secrets::open(&sec, sealed).map_err(api_err)?;
-        step = crypto::totp_check(&secret, &b.code, now.timestamp(), tf.last_step);
+        match secrets::open(&sec, sealed) {
+            Ok(secret) => step = crypto::totp_check(&secret, &b.code, now.timestamp(), tf.last_step),
+            Err(e) => unreadable = Some(e),
+        }
     }
     if step.is_none() {
         let h = crypto::recovery_hash(&b.code);
@@ -215,13 +239,17 @@ pub async fn two_factor(State(app): State<Arc<App>>, headers: HeaderMap, Json(b)
         }
     }
     if step.is_none() && left.is_none() {
-        rt.limiter().fail(&key, now.timestamp());
+        attempt.failed();
+        if let Some(e) = unreadable {
+            return Err(fail(StatusCode::CONFLICT, format!("{e} Use one of your recovery codes, or ask your admin.")));
+        }
         return Err(fail(
             StatusCode::UNAUTHORIZED,
             "That code didn't work. Check the time on your phone, or use a recovery code.",
         ));
     }
     rt.limiter().clear(&key);
+    drop(attempt);
     let (sid, uid) = (sess.id.clone(), sess.user_id.clone());
     let exp = auth::session_expiry(now);
     let used_recovery = left.as_ref().map(Vec::len);
@@ -345,16 +373,12 @@ pub async fn change_password(
 }
 
 async fn check_own_password(app: &Arc<App>, rt: &Arc<Runtime>, me: &Principal, pw: String) -> Result<(), Response> {
-    let key = format!("pw:{}", me.user_id);
-    let now = Utc::now().timestamp();
-    if let Some(w) = rt.limiter().wait(&key, limiter::PER_ACCOUNT, now) {
-        return Err(fail(StatusCode::TOO_MANY_REQUESTS, limiter::wait_message(w)));
-    }
+    let attempt = Attempt::begin(rt, &[(format!("pw:{}", me.user_id), limiter::PER_ACCOUNT)])?;
     let uid = me.user_id.clone();
     let acct = read(app, move |c| store::account(c, &uid)).await?;
     let phc = acct.and_then(|a| a.password_hash).unwrap_or_else(|| crypto::dummy_hash().to_string());
     if !verify(rt, pw, phc).await {
-        rt.limiter().fail(&key, now);
+        attempt.failed();
         return Err(fail(StatusCode::FORBIDDEN, "That isn't your current password."));
     }
     Ok(())
@@ -453,21 +477,22 @@ pub struct Token {
     token: String,
 }
 
-/// A link's token, refused before the database when it can't be ours.
-fn token_hash(rt: &Runtime, ip: Option<std::net::IpAddr>, token: &str) -> Result<String, Response> {
-    link_limit(rt, ip)?;
+/// A link's token, refused before the database when it can't be ours, and
+/// the check it starts.
+fn token_hash(rt: &Arc<Runtime>, ip: Option<std::net::IpAddr>, token: &str) -> Result<(Attempt, String), Response> {
+    let attempt = link_limit(rt, ip)?;
     if !crypto::token_shape_ok(token) {
-        link_failed(rt, ip);
+        attempt.failed();
         return Err(fail(StatusCode::NOT_FOUND, "This link isn't valid. Check you copied all of it."));
     }
-    Ok(crypto::sha256_hex(token))
+    Ok((attempt, crypto::sha256_hex(token)))
 }
 
 /// POST /api/auth/invite/check: what an invite offers, before accepting.
 pub async fn invite_check(State(app): State<Arc<App>>, client: Option<Extension<Client>>, Json(b): Json<Token>) -> Res {
     let rt = runtime(&app)?;
     let ip = ip_of(&client);
-    let h = token_hash(&rt, ip, &b.token)?;
+    let (attempt, h) = token_hash(&rt, ip, &b.token)?;
     let (inv, ws, projects) = read(&app, move |c| {
         Ok((
             store::invite_by_hash(c, &h)?,
@@ -477,7 +502,7 @@ pub async fn invite_check(State(app): State<Arc<App>>, client: Option<Extension<
     })
     .await?;
     let Some(inv) = inv else {
-        link_failed(&rt, ip);
+        attempt.failed();
         return Err(fail(StatusCode::NOT_FOUND, "This invite link isn't valid. Check you copied all of it."));
     };
     if let Some(why) =
@@ -524,7 +549,7 @@ pub async fn invite_accept(
 ) -> Res {
     let rt = runtime(&app)?;
     let ip = ip_of(&client);
-    let h = token_hash(&rt, ip, &b.token)?;
+    let (attempt, h) = token_hash(&rt, ip, &b.token)?;
     let pw = hash(&rt, b.password).await?;
     let (token, s) = new_session(&headers, ip, true);
     let a = service::Acceptance { name: b.name, email: b.email, password_hash: pw, session: s };
@@ -535,7 +560,7 @@ pub async fn invite_accept(
         }
         Err(e) => {
             if e.status() == StatusCode::NOT_FOUND {
-                link_failed(&rt, ip);
+                attempt.failed();
             }
             Err(e)
         }
@@ -546,14 +571,14 @@ pub async fn invite_accept(
 pub async fn reset_check(State(app): State<Arc<App>>, client: Option<Extension<Client>>, Json(b): Json<Token>) -> Res {
     let rt = runtime(&app)?;
     let ip = ip_of(&client);
-    let h = token_hash(&rt, ip, &b.token)?;
+    let (attempt, h) = token_hash(&rt, ip, &b.token)?;
     let found = read(&app, move |c| {
         let Some(r) = store::reset_by_hash(c, &h)? else { return Ok(None) };
         Ok(store::account(c, &r.user_id)?.map(|a| (r, a)))
     })
     .await?;
     let Some((r, a)) = found else {
-        link_failed(&rt, ip);
+        attempt.failed();
         return Err(fail(StatusCode::NOT_FOUND, "This reset link isn't valid. Check you copied all of it."));
     };
     if let Some(why) = service::link_problem(r.used_at.is_some(), false, &r.expires_at, &crate::clock::now()) {
@@ -579,13 +604,13 @@ pub async fn reset_accept(
 ) -> Res {
     let rt = runtime(&app)?;
     let ip = ip_of(&client);
-    let h = token_hash(&rt, ip, &b.token)?;
+    let (attempt, h) = token_hash(&rt, ip, &b.token)?;
     let pw = hash(&rt, b.password).await?;
     match run(&app, None, move |w| service::use_reset_link(w, &h, &pw)).await {
         Ok(_) => Ok(ok(json!({ "ok": true }))),
         Err(e) => {
             if e.status() == StatusCode::NOT_FOUND {
-                link_failed(&rt, ip);
+                attempt.failed();
             }
             Err(e)
         }

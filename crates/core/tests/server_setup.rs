@@ -280,3 +280,47 @@ async fn the_owner_claims_an_imported_workspace_and_skips_step_two() {
         c.query_row("SELECT can_sign_in FROM user WHERE id = ?1", [&made.owner_id], |r| r.get(0)).unwrap();
     assert_eq!((owners, sign_in), (1, true));
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_import_reads_no_body_before_the_token_is_checked() {
+    use axum::body::{Body, Bytes};
+    use axum::http::{Request, header};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let s = server();
+    let read = Arc::new(AtomicBool::new(false));
+    // A body that notes being read, and then fails.
+    let upload = |token: &str, length: Option<u64>| {
+        let flag = read.clone();
+        let body = Body::from_stream(futures_util::stream::once(async move {
+            flag.store(true, Ordering::SeqCst);
+            Err::<Bytes, std::io::Error>(std::io::Error::other("the body was read"))
+        }));
+        let mut b = Request::builder()
+            .method(Method::POST)
+            .uri("/api/server/setup/import")
+            .header(header::HOST, s.cfg.authority.clone())
+            .header(header::ORIGIN, s.cfg.origin.clone())
+            .header("x-setup-token", token);
+        if let Some(n) = length {
+            b = b.header(header::CONTENT_LENGTH, n);
+        }
+        b.body(body).unwrap()
+    };
+    let r = s.reply(upload("not-the-token-0000000000000000000000000", None), None).await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN, "{:?}", r.body);
+    assert!(!read.load(Ordering::SeqCst), "the body was read before the token was checked");
+    // Too large, by its own account: refused unread too.
+    let r = s.reply(upload(&s.setup_token(), Some(600 << 20)), None).await;
+    assert_eq!(r.status, StatusCode::PAYLOAD_TOO_LARGE, "{:?}", r.body);
+    assert!(!read.load(Ordering::SeqCst));
+    // With the token the upload is read, and a cut-off one leaves nothing.
+    let r = s.reply(upload(&s.setup_token(), None), None).await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST, "{:?}", r.body);
+    assert!(read.load(Ordering::SeqCst));
+    let staged = std::fs::read_dir(s.dir.path())
+        .unwrap()
+        .flatten()
+        .filter(|e| e.file_name().to_string_lossy().starts_with(".import-"))
+        .count();
+    assert_eq!(staged, 0);
+}

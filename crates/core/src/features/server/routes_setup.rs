@@ -4,8 +4,8 @@
 
 use std::sync::Arc;
 
-use axum::body::Bytes;
-use axum::extract::State;
+use axum::body::Body;
+use axum::extract::{Request, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::{Extension, Json};
 use serde::Deserialize;
@@ -14,8 +14,7 @@ use serde_json::json;
 use super::guard::Client;
 use super::roles::{Principal, WsRole};
 use super::routes_auth::{
-    Res, api_err, fail, hash, ip_of, link_failed, link_limit, new_session, ok, read, run, runtime, session_cookie,
-    with_cookie,
+    Res, api_err, fail, hash, ip_of, link_limit, new_session, ok, read, run, runtime, session_cookie, with_cookie,
 };
 use super::{Runtime, checks, crypto, mail, serve, service, store};
 use crate::api::App;
@@ -70,9 +69,9 @@ pub async fn create_owner(
 ) -> Res {
     let rt = runtime(&app)?;
     let ip = ip_of(&client);
-    link_limit(&rt, ip)?;
+    let attempt = link_limit(&rt, ip)?;
     if !crypto::token_shape_ok(&b.token) || !token_matches(&app.dir, &b.token) {
-        link_failed(&rt, ip);
+        attempt.failed();
         return Err(fail(
             StatusCode::FORBIDDEN,
             "This setup link is not valid or was already used. Run `crewline setup-link` on the server for a new one.",
@@ -103,30 +102,39 @@ pub async fn create_owner(
 
 /// POST /api/server/setup/import (open, with the setup token in
 /// `X-Setup-Token`): Step 1's "Import a desktop workspace". The body is the
-/// file from the desktop's "Move to a server".
-pub async fn import_workspace(
-    State(app): State<Arc<App>>,
-    client: Option<Extension<Client>>,
-    headers: HeaderMap,
-    body: Bytes,
-) -> Res {
+/// file from the desktop's "Move to a server". The token and the limiter are
+/// checked before any of the body is read, and the body goes straight to a
+/// staged file, never into memory.
+pub async fn import_workspace(State(app): State<Arc<App>>, client: Option<Extension<Client>>, req: Request) -> Res {
     let rt = runtime(&app)?;
     let ip = ip_of(&client);
-    link_limit(&rt, ip)?;
+    let attempt = link_limit(&rt, ip)?;
+    let headers = req.headers();
     let given = headers.get("x-setup-token").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
     if !crypto::token_shape_ok(&given) || !token_matches(&app.dir, &given) {
-        link_failed(&rt, ip);
+        attempt.failed();
         return Err(fail(StatusCode::FORBIDDEN, "This setup link is not valid or was already used."));
+    }
+    drop(attempt);
+    let declared = headers.get(header::CONTENT_LENGTH).and_then(|v| v.to_str().ok()?.parse::<u64>().ok());
+    if declared.is_some_and(|n| n > IMPORT_LIMIT as u64) {
+        return Err(too_large());
     }
     if read(&app, |c| Ok(store::owner_ready(c)? || crate::service::query::workspace(c)?.is_some())).await? {
         return Err(fail(StatusCode::CONFLICT, "This server already has a workspace; start a fresh server to import."));
     }
-    if body.is_empty() {
+    let staged = app.dir.join(format!(".import-{}", crate::clock::stamp()));
+    let size = match stage(req.into_body(), &staged).await {
+        Ok(n) => n,
+        Err(e) => {
+            let _ = std::fs::remove_file(&staged);
+            return Err(e);
+        }
+    };
+    if size == 0 {
+        let _ = std::fs::remove_file(&staged);
         return Err(fail(StatusCode::BAD_REQUEST, "Choose the file from the desktop app's \"Move to a server\"."));
     }
-    let staged = app.dir.join(format!(".import-{}", crate::clock::stamp()));
-    std::fs::write(&staged, &body).map_err(|e| api_err(e.into()))?;
-    let _ = crate::config::tighten_file(&staged);
     let a = app.clone();
     let s2 = staged.clone();
     // Hook (moves): features::moves::import_desktop runs the import checks
@@ -137,6 +145,32 @@ pub async fn import_workspace(
     let _ = std::fs::remove_file(&staged);
     let report = res.map_err(axum::response::IntoResponse::into_response)?;
     Ok(ok(json!({ "ok": true, "report": report })))
+}
+
+fn too_large() -> axum::response::Response {
+    fail(StatusCode::PAYLOAD_TOO_LARGE, format!("That file is larger than {} MB.", IMPORT_LIMIT >> 20))
+}
+
+/// Writes an upload to `path` (readable only by this user) as it arrives,
+/// up to [`IMPORT_LIMIT`]; answers its size.
+async fn stage(body: Body, path: &std::path::Path) -> Result<usize, axum::response::Response> {
+    use futures_util::StreamExt;
+    use tokio::io::AsyncWriteExt;
+    let io = |e: std::io::Error| api_err(e.into());
+    let mut f = tokio::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(path).await.map_err(io)?;
+    let mut stream = body.into_data_stream();
+    let mut size = 0usize;
+    while let Some(chunk) = stream.next().await {
+        let chunk = chunk.map_err(|_| fail(StatusCode::BAD_REQUEST, "The upload was cut off. Try again."))?;
+        size += chunk.len();
+        if size > IMPORT_LIMIT {
+            return Err(too_large());
+        }
+        f.write_all(&chunk).await.map_err(io)?;
+    }
+    f.flush().await.map_err(io)?;
+    f.sync_all().await.map_err(io)?;
+    Ok(size)
 }
 
 fn owner_only(me: &Principal) -> Result<(), axum::response::Response> {

@@ -2,6 +2,11 @@
 //! account and per client address, and failed link checks (setup, invite
 //! and reset tokens) per address. Kept in memory; every decision is a pure
 //! function of the time passed in, so tests never sleep.
+//!
+//! An attempt is counted when it starts ([`Limiter::begin`], one step under
+//! the caller's lock), not when it is found wrong: requests sent at once
+//! can't all pass the check before any is counted. One that was not a wrong
+//! guess is taken back with [`Limiter::release`].
 
 use std::collections::{HashMap, VecDeque};
 
@@ -51,6 +56,31 @@ impl Limiter {
     pub fn clear(&mut self, key: &str) {
         self.failures.remove(key);
     }
+
+    /// Starts an attempt: when no key must wait, counts one against every
+    /// key, in the same step as the check. A refusal counts nothing; its
+    /// error is the longest wait in seconds.
+    pub fn begin(&mut self, keys: &[(&str, usize)], now: i64) -> Result<(), i64> {
+        if let Some(w) = keys.iter().filter_map(|(k, limit)| self.wait(k, *limit, now)).max() {
+            return Err(w);
+        }
+        for (k, _) in keys {
+            self.fail(k, now);
+        }
+        Ok(())
+    }
+
+    /// Takes back one attempt counted at `at` (it was not a wrong guess).
+    pub fn release(&mut self, key: &str, at: i64) {
+        if let Some(q) = self.failures.get_mut(key) {
+            if let Some(i) = q.iter().rposition(|t| *t == at) {
+                q.remove(i);
+            }
+            if q.is_empty() {
+                self.failures.remove(key);
+            }
+        }
+    }
 }
 
 pub fn account_key(email: &str) -> String {
@@ -90,5 +120,31 @@ mod tests {
         l.clear("a");
         assert_eq!(l.wait("a", PER_ACCOUNT, t0 + 21), None);
         assert_eq!(wait_message(61), "Too many attempts. Try again in 2 minutes.");
+    }
+
+    #[test]
+    fn attempts_count_when_they_start() {
+        let mut l = Limiter::default();
+        let t0 = 1_000_000;
+        let keys = [("acct", PER_ACCOUNT), ("ip", PER_ADDRESS)];
+        // Forty at once, none finished: only the limit's worth start.
+        let started = (0..40).filter(|_| l.begin(&keys, t0).is_ok()).count();
+        assert_eq!(started, PER_ACCOUNT);
+        // A refused attempt counted nothing against the address.
+        assert_eq!(l.failures["ip"].len(), PER_ACCOUNT);
+        // Those that were not wrong guesses are taken back.
+        for _ in 0..3 {
+            l.release("acct", t0);
+            l.release("ip", t0);
+        }
+        assert_eq!((0..40).filter(|_| l.begin(&keys, t0 + 1).is_ok()).count(), 3);
+        // Releasing what was never counted changes nothing.
+        l.release("acct", t0 + 99);
+        l.release("nobody", t0);
+        assert!(l.begin(&keys, t0 + 2).is_err());
+        l.release("other", t0);
+        assert!(l.begin(&[("other", 1)], t0).is_ok());
+        l.release("other", t0);
+        assert!(!l.failures.contains_key("other"));
     }
 }

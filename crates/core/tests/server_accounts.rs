@@ -513,3 +513,83 @@ async fn an_invite_never_claims_an_account_that_signs_in() {
     assert_eq!(s.signin("priya@example.com", PASSWORD).await.status, StatusCode::OK);
     assert_eq!(s.signin("mallory@example.com", "mallory's own password").await.status, StatusCode::UNAUTHORIZED);
 }
+
+/// Sends `n` copies of a request at once and answers their statuses.
+async fn at_once<F, Fut>(n: usize, send: F) -> Vec<StatusCode>
+where
+    F: Fn() -> Fut,
+    Fut: std::future::Future<Output = Reply>,
+{
+    futures_util::future::join_all((0..n).map(|_| send())).await.into_iter().map(|r| r.status).collect()
+}
+
+fn count(all: &[StatusCode], want: StatusCode) -> usize {
+    all.iter().filter(|s| **s == want).count()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn guesses_sent_at_once_are_counted_before_they_are_checked() {
+    use crewline_core::features::server::limiter::{PER_ACCOUNT, PER_ADDRESS};
+    let s = server();
+    let owner = s.owner().await;
+    s.join(&owner, "ben@example.com", "member", json!([])).await;
+    let from = |ip: &str| Opts { peer: Some(format!("{ip}:4000").parse().unwrap()), ..Default::default() };
+    // Forty wrong passwords for one account, all at once: only the limit's
+    // worth are checked; the rest wait.
+    let (srv, o) = (&s, &from("10.1.0.1"));
+    let body = json!({ "email": "ben@example.com", "password": "not the password!" });
+    let all = at_once(40, move || srv.send(Method::POST, "/api/auth/signin", Some(body.clone()), o)).await;
+    assert_eq!(count(&all, StatusCode::UNAUTHORIZED), PER_ACCOUNT, "{all:?}");
+    assert_eq!(count(&all, StatusCode::TOO_MANY_REQUESTS), 40 - PER_ACCOUNT, "{all:?}");
+    // Good sign-ins from one address are taken back, so an office behind
+    // one address never runs out.
+    let office = from("10.2.0.1");
+    for i in 0..=PER_ADDRESS {
+        let body = json!({ "email": "asha@example.com", "password": PASSWORD });
+        let r = s.send(Method::POST, "/api/auth/signin", Some(body), &office).await;
+        assert_eq!(r.status, StatusCode::OK, "sign-in {i}: {:?}", r.body);
+    }
+}
+
+/// The owner with two-factor on: their recovery codes and a sign-in waiting
+/// for a code.
+async fn two_factor_owner(s: &Srv) -> (Vec<String>, String) {
+    let owner = s.owner().await;
+    let setup = s.post("/api/auth/two-factor/setup", Some(&owner), json!({})).await;
+    let secret = setup.body["secret"].as_str().unwrap().to_string();
+    let r = s.post("/api/auth/two-factor/enable", Some(&owner), json!({ "code": totp_now(&secret) })).await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
+    let codes = r.body["recovery_codes"].as_array().unwrap().iter().map(|c| c.as_str().unwrap().into()).collect();
+    let pending = s.signin("asha@example.com", PASSWORD).await.cookie().unwrap();
+    (codes, pending)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn second_factor_codes_sent_at_once_are_counted_too() {
+    use crewline_core::features::server::limiter::PER_ACCOUNT;
+    let s = server();
+    let (_codes, pending) = two_factor_owner(&s).await;
+    let (srv, pending) = (&s, pending.as_str());
+    let all = at_once(40, move || srv.post("/api/auth/two-factor", Some(pending), json!({ "code": "12345" }))).await;
+    assert_eq!(count(&all, StatusCode::UNAUTHORIZED), PER_ACCOUNT, "{all:?}");
+    assert_eq!(count(&all, StatusCode::TOO_MANY_REQUESTS), 40 - PER_ACCOUNT, "{all:?}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn recovery_codes_work_when_the_secrets_file_was_lost() {
+    use crewline_core::features::server::{runtime, secrets};
+    let s = server();
+    let (codes, pending) = two_factor_owner(&s).await;
+    // The secrets file is gone (or a restore came without one): a new one
+    // can't open the authenticator secret.
+    let fresh = tempfile::tempdir().unwrap();
+    let rt = runtime(&s.app).unwrap();
+    *rt.secrets.write().unwrap() = secrets::load_or_create(fresh.path()).unwrap();
+    let r = s.post("/api/auth/two-factor", Some(&pending), json!({ "code": "123456" })).await;
+    assert_eq!(r.status, StatusCode::CONFLICT, "{:?}", r.body);
+    assert!(r.error().contains("recovery codes"), "{}", r.error());
+    // A recovery code needs no key.
+    let r = s.post("/api/auth/two-factor", Some(&pending), json!({ "code": codes[0] })).await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
+    assert_eq!(s.get("/api/state", Some(&pending)).await.status, StatusCode::OK);
+}
