@@ -94,9 +94,12 @@ fn only_a_verified_higher_epoch_stops_sharing() {
         judge_duplicate(&pk, ID, &mine, at, Ok(hello(&k, 3, "dd"))),
         DuplicateOutcome::OlderCopy { address: at.into() }
     );
+    // Our very own epoch from another address is no stale copy: the data
+    // folder was copied or the machine cloned, and both run. Each would call
+    // the other the older one and neither would stop, so it is a conflict.
     assert_eq!(
         judge_duplicate(&pk, ID, &mine, at, Ok(hello(&k, 4, "aa"))),
-        DuplicateOutcome::OlderCopy { address: at.into() }
+        DuplicateOutcome::TwoClaims { address: at.into() }
     );
     // A LAN device without the key claims a huge epoch: only a warning.
     let other = InstanceKey::generate().unwrap();

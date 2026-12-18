@@ -19,7 +19,7 @@ use mdns_sd::{IfKind, ServiceDaemon, ServiceEvent, ServiceInfo};
 use ring::digest;
 use serde::Serialize;
 
-use super::identity::{Epoch, ProofOutcome, SignedHello, check_proof};
+use super::identity::{Epoch, EpochOrder, ProofOutcome, SignedHello, check_proof};
 use crate::error::{Error, Result};
 
 pub const SERVICE_TYPE: &str = "_crewline._tcp.local.";
@@ -213,8 +213,10 @@ pub enum DuplicateOutcome {
     /// sharing and lock ("This computer's copy of <team> was replaced by a
     /// restore"). Keep the proof.
     StopSharing { proof: SignedHello },
-    /// Verified, same counter, different random part: "Two computers claim
-    /// <team>; the owner picks one." Sharing goes on.
+    /// Verified, and not a stale copy: the same counter with a different
+    /// random part (one backup restored on two computers), or the very same
+    /// epoch at another address (a copied data folder, a cloned machine).
+    /// "Two computers claim <team>; the owner picks one." Sharing goes on.
     TwoClaims { address: String },
     /// Verified and older than us: the other copy is the stale one. Wave 2
     /// may show it our newer hello so it fences itself.
@@ -240,6 +242,11 @@ pub fn judge_duplicate(
     match check_proof(own_key, own_instance_id, own_epoch, &hello) {
         ProofOutcome::Superseded(_) => DuplicateOutcome::StopSharing { proof: hello },
         ProofOutcome::TwoClaims => DuplicateOutcome::TwoClaims { address: address.into() },
+        // Our own epoch, from another address: an identical copy, which no
+        // fencing settles (each would call the other the stale one).
+        ProofOutcome::NotNewer if hello.epoch.compare(own_epoch) == EpochOrder::Same => {
+            DuplicateOutcome::TwoClaims { address: address.into() }
+        }
         ProofOutcome::NotNewer => DuplicateOutcome::OlderCopy { address: address.into() },
         ProofOutcome::Invalid(e) => DuplicateOutcome::Warn { address: address.into(), reason: e.to_string() },
     }
