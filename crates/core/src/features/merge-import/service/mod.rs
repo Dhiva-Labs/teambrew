@@ -417,6 +417,14 @@ fn plan(c: &Connection, b: &Bundle, choices: &ImportChoices) -> Result<Planned> 
             return Err(invalid("an email was given for someone who is not in the bundle"));
         }
     }
+    // Who wrote the history this import copies.
+    let authors: HashSet<&str> = b
+        .events
+        .iter()
+        .zip(&events)
+        .filter(|(_, plan)| matches!(plan, EventPlan::Copy))
+        .filter_map(|(e, _)| e.actor_id.as_deref())
+        .collect();
     let mut people = Vec::new();
     for p in &b.people {
         let known = known_person(c, source, &p.id)?;
@@ -450,7 +458,7 @@ fn plan(c: &Connection, b: &Bundle, choices: &ImportChoices) -> Result<Planned> 
         let mut reconfirm = false;
         if let Some(Known { status, match_user_id: Some(m), .. }) = &known
             && status == "confirmed"
-            && writes_as(c, b, &events, &p.id)?
+            && (authors.contains(p.id.as_str()) || comments_as(c, b, &p.id)?)
         {
             reconfirm = true;
             matched = c
@@ -481,12 +489,7 @@ fn plan(c: &Connection, b: &Bundle, choices: &ImportChoices) -> Result<Planned> 
     }
     // The source's server admin is nobody here: they become a person
     // without sign-in like everyone else, never this workspace's admin.
-    let admin_writes = b
-        .events
-        .iter()
-        .zip(&events)
-        .any(|(e, plan)| matches!(plan, EventPlan::Copy) && e.actor_id.as_deref() == Some(SERVER_ADMIN));
-    if admin_writes {
+    if authors.contains(SERVER_ADMIN) {
         let name: String = format!("Server admin of {}", b.source_workspace_name.trim()).chars().take(200).collect();
         people.push(PlannedPerson {
             source_user_id: SERVER_ADMIN.to_string(),
@@ -515,9 +518,7 @@ fn known_person(c: &Connection, source: &str, source_user_id: &str) -> Result<Op
          WHERE source_instance_id = ?1 AND source_user_id = ?2
          ORDER BY created_at DESC, rowid DESC LIMIT 1",
         [source, source_user_id],
-        |r| {
-            Ok(Known { mapping_id: r.get(0)?, status: r.get(1)?, placeholder_id: r.get(2)?, match_user_id: r.get(3)? })
-        },
+        |r| Ok(Known { mapping_id: r.get(0)?, status: r.get(1)?, placeholder_id: r.get(2)?, match_user_id: r.get(3)? }),
     )
     .optional()?)
 }
@@ -534,18 +535,10 @@ fn confirmed_member(c: &Connection, source: &str, source_user_id: &str) -> Resul
     .optional()?)
 }
 
-/// Does the bundle bring words or history in this person's name that are not
-/// here yet: an event to copy with them as its author, or a comment of theirs
-/// that is new here or whose text changed?
-fn writes_as(c: &Connection, b: &Bundle, events: &[EventPlan], person: &str) -> Result<bool> {
-    let authored = b
-        .events
-        .iter()
-        .zip(events)
-        .any(|(e, plan)| matches!(plan, EventPlan::Copy) && e.actor_id.as_deref() == Some(person));
-    if authored {
-        return Ok(true);
-    }
+/// Does the bundle bring a comment by this person that is new here, or
+/// whose text changed? (With history copied in their name, these are what
+/// a bundle says they wrote.)
+fn comments_as(c: &Connection, b: &Bundle, person: &str) -> Result<bool> {
     for cm in b.comments.iter().filter(|cm| cm.text("author_id") == Some(person)) {
         let body: Option<String> =
             c.query_row("SELECT body FROM comment WHERE id = ?1", [&cm.id], |r| r.get(0)).optional()?;
@@ -1061,7 +1054,9 @@ fn local_changes(c: &Connection, entity_type: &str, id: &str, after_seq: i64) ->
          ORDER BY seq",
     )?;
     let mut out = Vec::new();
-    for row in stmt.query_map(params![entity_type, id, after_seq], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))? {
+    for row in
+        stmt.query_map(params![entity_type, id, after_seq], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))?
+    {
         let (seq, changes) = row?;
         let changes: Vec<Change> = serde_json::from_str(&changes).unwrap_or_default();
         out.push((seq, changes.into_iter().map(|c| c.field).collect()));
@@ -1147,7 +1142,15 @@ fn bad_parent(c: &Connection, id: &str, parent: &str, project_id: &Value) -> Res
     Ok(None)
 }
 
-fn conflict(r: &mut ImportReport, table: &str, id: &str, field: &str, here: &Value, incoming: &Value, reason: Option<&str>) {
+fn conflict(
+    r: &mut ImportReport,
+    table: &str,
+    id: &str,
+    field: &str,
+    here: &Value,
+    incoming: &Value,
+    reason: Option<&str>,
+) {
     let mut c = json!({"entity_type": table, "entity_id": id, "field": field, "here": here, "incoming": incoming});
     if let Some(reason) = reason {
         c["reason"] = Value::String(reason.into());
@@ -1285,7 +1288,8 @@ fn merge_field(
         return;
     }
     let inc = incoming.get(field).cloned().unwrap_or(Value::Null);
-    if inc == here[field] || (!strict && PERSON_FIELDS.contains(&(table, field)) && maps.same_people(&inc, &here[field]))
+    if inc == here[field]
+        || (!strict && PERSON_FIELDS.contains(&(table, field)) && maps.same_people(&inc, &here[field]))
     {
         return;
     }

@@ -257,9 +257,8 @@ fn extract(archive: &Path, dest: &Path) -> Result<Manifest> {
                 let mut s = String::new();
                 entry.by_ref().take(MAX_MANIFEST_BYTES).read_to_string(&mut s)?;
                 // serde's message can quote the file: say only where.
-                let m: Manifest = serde_json::from_str(&s).map_err(|e| {
-                    refuse(format!("bad manifest at line {}, column {}", e.line(), e.column()))
-                })?;
+                let m: Manifest = serde_json::from_str(&s)
+                    .map_err(|e| refuse(format!("bad manifest at line {}, column {}", e.line(), e.column())))?;
                 if m.kind != KIND {
                     return Err(refuse("it is not a Crewline project bundle"));
                 }
@@ -412,7 +411,9 @@ fn read(c: &Connection, manifest: Manifest, budget: &mut Budget) -> Result<Bundl
         }
         let changes: Vec<Change> =
             serde_json::from_str(&changes).map_err(|_| refuse("an event's changes are not [{field, old, new}]"))?;
-        budget.charge(changes.iter().map(|ch| 32 + ch.field.len() as u64 + json_cost(&ch.old) + json_cost(&ch.new)).sum())?;
+        budget.charge(
+            changes.iter().map(|ch| 32 + ch.field.len() as u64 + json_cost(&ch.old) + json_cost(&ch.new)).sum(),
+        )?;
         let project_id: Option<String> = r.get(2)?;
         events.push(BundleEvent {
             origin_id: r.get(0)?,
@@ -559,9 +560,8 @@ impl Bundle {
         if !matches!(self.manifest.source.mode.as_str(), "desktop" | "server") {
             return Err(refuse(format!("projects cannot come from a {} file", shown(&self.manifest.source.mode))));
         }
-        let version_ok = |s: &str| {
-            (1..=40).contains(&s.len()) && s.chars().all(|c| c.is_ascii_alphanumeric() || ".+-".contains(c))
-        };
+        let version_ok =
+            |s: &str| (1..=40).contains(&s.len()) && s.chars().all(|c| c.is_ascii_alphanumeric() || ".+-".contains(c));
         if !ok_time(&self.manifest.created_at) || !version_ok(&self.manifest.crewline_version) {
             return Err(refuse("its manifest has a malformed time or version"));
         }

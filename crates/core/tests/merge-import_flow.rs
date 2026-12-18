@@ -771,7 +771,7 @@ fn a_merge_never_makes_a_task_its_own_subtask() {
     let b2 = export_again(&src, tmp.path(), "2.bundle");
     let r2 = import(&tgt, &b2, &ImportChoices::default());
     let tc = Connection::open(tgt.ws.path()).unwrap();
-    assert_eq!(ancestors(&tc, &src.audit), [src.wireframes.clone()], "the parent chosen here stands");
+    assert_eq!(ancestors(&tc, &src.audit), std::slice::from_ref(&src.wireframes), "the parent chosen here stands");
     assert!(ancestors(&tc, &src.wireframes).is_empty());
     let why = r2
         .conflicts
@@ -831,7 +831,8 @@ fn a_confirmed_match_is_asked_again_for_new_words() {
     // A stranger's bundle claiming the same source and Ben's id: Mallory
     // waits for Ben, and nothing of hers is filed under him.
     let other = common::workspace();
-    let fake = other.svc.command(&other.owner, None, |w| project::create(w, &new_project("FAKE", "Other work"))).unwrap();
+    let fake =
+        other.svc.command(&other.owner, None, |w| project::create(w, &new_project("FAKE", "Other work"))).unwrap();
     let fake_task =
         other.svc.command(&other.owner, None, |w| task::create(w, &fake, &new_task("Budget", json!({})))).unwrap();
     let plain = bundle_path(tmp.path(), "other.bundle");
@@ -871,7 +872,12 @@ fn a_confirmed_match_is_asked_again_for_new_words() {
     // are not his, while what he took on stays his.
     let b2 = bundle_path(tmp.path(), "2.bundle");
     let rewritten = bundle_path(tmp.path(), "rewritten.bundle");
-    support::tamper(&b2, &rewritten, "UPDATE comment SET body = 'Ben approves' WHERE body = 'Second pass done'", |_| {});
+    support::tamper(
+        &b2,
+        &rewritten,
+        "UPDATE comment SET body = 'Ben approves' WHERE body = 'Second pass done'",
+        |_| {},
+    );
     let r4 = import(&tgt, &open(&rewritten, tmp.path()), &ImportChoices::default());
     let fourth = r4.people.iter().find(|p| p.source_user_id == src.ben).unwrap().clone();
     assert_eq!((fourth.status.as_str(), fourth.user_id.as_str()), ("declined", mallory.user_id.as_str()));
@@ -949,7 +955,8 @@ fn a_confirmation_since_a_repeat_import_does_not_stop_its_undo() {
     assert_eq!(task_of(&tgt, &src.wireframes).assignee_id.as_deref(), Some(tgt.ben.as_str()));
 
     let batch2 = r2.import_batch_id.clone().unwrap();
-    let u = checked(&tgt.ws.svc, &tgt.ws.path(), &tgt.ws.owner, "undo", |w| mi::undo_import(w, &batch2, false)).unwrap();
+    let u =
+        checked(&tgt.ws.svc, &tgt.ws.path(), &tgt.ws.owner, "undo", |w| mi::undo_import(w, &batch2, false)).unwrap();
     assert!(u.undone, "{:?}", u.conflicts);
     assert!(u.conflicts.is_empty(), "{:?}", u.conflicts);
     let wf = task_of(&tgt, &src.wireframes);
@@ -975,13 +982,13 @@ fn imports_are_undone_newest_first() {
     assert!(matches!(&e, Error::Refused(m) if m.contains("later import")), "{e}");
     assert!(tgt.ws.svc.store().read(|c| mi::import_batch_of(c, &batch1)).unwrap().is_some(), "nothing was undone");
 
-    let u2 = checked(&tgt.ws.svc, &tgt.ws.path(), &tgt.ws.owner, "undo 2", |w| mi::undo_import(w, &batch2, false))
-        .unwrap();
+    let u2 =
+        checked(&tgt.ws.svc, &tgt.ws.path(), &tgt.ws.owner, "undo 2", |w| mi::undo_import(w, &batch2, false)).unwrap();
     assert!(u2.undone, "{:?}", u2.conflicts);
     assert!(task_of(&tgt, &wave).deleted_at.is_some());
     assert_eq!(task_of(&tgt, &src.audit).description, "");
-    let u1 = checked(&tgt.ws.svc, &tgt.ws.path(), &tgt.ws.owner, "undo 1", |w| mi::undo_import(w, &batch1, false))
-        .unwrap();
+    let u1 =
+        checked(&tgt.ws.svc, &tgt.ws.path(), &tgt.ws.owner, "undo 1", |w| mi::undo_import(w, &batch1, false)).unwrap();
     assert!(u1.undone, "{:?}", u1.conflicts);
     assert!(u1.conflicts.is_empty(), "{:?}", u1.conflicts);
     assert!(tgt.ws.svc.store().read(|c| query::project(c, &src.web)).unwrap().deleted_at.is_some());
@@ -998,11 +1005,14 @@ fn the_server_admin_on_either_side_is_named_for_what_they_are() {
     let b = export_again(&src, tmp.path(), "web.bundle");
     let pv = tgt.ws.svc.store().read(|c| mi::preview(c, &b, &ImportChoices::default())).unwrap();
     assert!(pv.people_without_email.iter().all(|p| !p.name.starts_with("Server admin")));
-    let r = checked(&tgt.ws.svc, &tgt.ws.path(), &admin, "import as admin", |w| mi::import(w, &b, &choices(&src)))
-        .unwrap();
+    let r =
+        checked(&tgt.ws.svc, &tgt.ws.path(), &admin, "import as admin", |w| mi::import(w, &b, &choices(&src))).unwrap();
     let tc = Connection::open(tgt.ws.path()).unwrap();
     assert_eq!(
-        count(&tc, "SELECT count(*) FROM activity_event WHERE origin_event_id IS NOT NULL AND actor_id = 'server-admin'"),
+        count(
+            &tc,
+            "SELECT count(*) FROM activity_event WHERE origin_event_id IS NOT NULL AND actor_id = 'server-admin'"
+        ),
         0,
         "the source's admin is not this server's"
     );

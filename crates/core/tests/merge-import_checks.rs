@@ -13,13 +13,13 @@ use std::path::{Path, PathBuf};
 use crewline_core::Error;
 use crewline_core::db::migrate;
 use crewline_core::features::merge_import::bundle::{self, Bundle};
-use crewline_core::features::merge_import::service::export::{ExportRequest, export_projects};
+use crewline_core::features::merge_import::service::export::{ExportRequest, export_projects, export_within};
 use crewline_core::features::merge_import::service::{self as mi, ImportChoices, ImportReport};
 use crewline_core::ops::restore;
 use crewline_core::service::label::{self, NewLabel};
 use crewline_core::service::project::{self, NewProject};
 use crewline_core::service::task::{self, NewTask};
-use crewline_core::service::{Actor, Via, fields};
+use crewline_core::service::{Actor, Via, fields, query};
 use rusqlite::Connection;
 use serde_json::{Map, Value, json};
 use support::{Entry, add_comment, add_person, at, checked, insert, on, pack, tamper, unpack};
@@ -573,4 +573,195 @@ fn an_older_bundle_is_upgraded_on_the_way_in() {
     assert_eq!(task.title, "Old task");
     // The file given was left as it was.
     assert_eq!(migrate::user_version(&Connection::open(&db).unwrap()).unwrap(), 3);
+}
+
+/// An event about the small source's task, as SQL for its bundle.
+fn event_sql(db_dir: &Path, good: &Path, s: &Small, id_sql: &str, changes: &str) -> String {
+    let (_, db) = unpack(good, db_dir);
+    let ws_id: String = Connection::open(db).unwrap().query_row("SELECT id FROM workspace", [], |r| r.get(0)).unwrap();
+    format!(
+        "INSERT INTO activity_event (id, workspace_id, project_id, at, actor_id, via, entity_type, entity_id, action, changes)
+         VALUES ({id_sql}, '{ws_id}', '{}', '{}', NULL, 'app', 'task', '{}', 'updated', '{changes}')",
+        s.web,
+        at(6, 9),
+        s.task
+    )
+}
+
+#[test]
+fn imported_history_naming_rows_elsewhere_is_not_reverted() {
+    let s = small();
+    let asha = s.ws.owner.clone();
+    // A task made in DOC and moved into WEB: its move names DOC, which stays
+    // behind. A genuine bundle, so it opens and imports.
+    let doc = on(&s.ws.svc, &asha, &at(5, 9), |w| {
+        project::create(
+            w,
+            &NewProject { key: "DOC".into(), name: "Docs".into(), colour: None, description: None, status: None },
+        )
+    })
+    .unwrap();
+    let spec = on(&s.ws.svc, &asha, &at(5, 10), |w| {
+        task::create(w, &doc, &NewTask { title: "Spec".into(), rest: obj(json!({})) })
+    })
+    .unwrap();
+    on(&s.ws.svc, &asha, &at(5, 11), |w| task::move_to_project(w, &spec, &s.web)).unwrap();
+    let tmp = tempfile::tempdir().unwrap();
+    let good = export(&s, tmp.path());
+
+    // A doctored event says the task was in the target's own OPS.
+    let tgt = common::workspace();
+    let ops = tgt
+        .svc
+        .command(&tgt.owner, None, |w| {
+            project::create(
+                w,
+                &NewProject { key: "OPS".into(), name: "Ops".into(), colour: None, description: None, status: None },
+            )
+        })
+        .unwrap();
+    let forged = crewline_core::clock::new_id();
+    let changes = format!(r#"[{{"field":"project_id","old":"{ops}","new":"{}"}}]"#, s.web);
+    let doctored = tmp.path().join("doctored.bundle");
+    tamper(&good, &doctored, &event_sql(&tmp.path().join("p1"), &good, &s, &format!("'{forged}'"), &changes), |_| {});
+    let b = bundle::open(&doctored, tmp.path()).unwrap();
+    import(&tgt, &b);
+
+    let tc = Connection::open(tgt.path()).unwrap();
+    let copy = |cond: &str| -> String {
+        tc.query_row(&format!("SELECT id FROM activity_event WHERE origin_event_id IS NOT NULL AND {cond}"), [], |r| {
+            r.get(0)
+        })
+        .unwrap()
+    };
+    let revert = |id: &str| tgt.svc.command(&tgt.owner, None, |w| mi::revert_imported_event(w, id, false)).unwrap_err();
+    for id in [copy(&format!("origin_event_id = '{forged}'")), copy("action = 'moved'")] {
+        let e = revert(&id);
+        assert!(matches!(&e, Error::Refused(m) if m.contains("did not come with")), "{e}");
+    }
+    let plain = copy("entity_type = 'task' AND action = 'updated' AND changes LIKE '%description%'");
+    let e = revert(&plain);
+    assert!(matches!(&e, Error::Refused(m) if m.contains("not built yet")), "{e}");
+    let t = tgt.svc.store().read(|c| query::task(c, &s.task)).unwrap();
+    assert_ne!(t.project_id, ops);
+
+    // A value of the wrong shape is refused when the bundle is opened.
+    let bad = tmp.path().join("bad.bundle");
+    for (field, value) in
+        [("parent_id", "12345"), ("labels", r#""Design""#), ("number", "0"), ("project_id", r#""a b""#)]
+    {
+        let changes = format!(r#"[{{"field":"{field}","old":null,"new":{value}}}]"#);
+        let sql =
+            event_sql(&tmp.path().join("p2"), &good, &s, &format!("'{}'", crewline_core::clock::new_id()), &changes);
+        tamper(&good, &bad, &sql, |_| {});
+        let msg = refused(&bad, tmp.path());
+        assert!(msg.contains(&format!("malformed {field}")), "{field}: {msg}");
+    }
+}
+
+#[test]
+fn a_bundle_too_big_for_memory_is_refused() {
+    let s = small();
+    let tmp = tempfile::tempdir().unwrap();
+    let good = export(&s, tmp.path());
+    let budget = 256 << 10;
+    assert!(bundle::open_within(&good, tmp.path(), budget).is_ok());
+    // 40 KB of text that takes 640 KB once parsed.
+    let zeros = format!("[{}]", vec!["0"; 20_000].join(","));
+    let changes = format!(r#"[{{"field":"title","old":{zeros},"new":null}}]"#);
+    let bad = tmp.path().join("bad.bundle");
+    let id = format!("'{}'", crewline_core::clock::new_id());
+    for sql in
+        [event_sql(&tmp.path().join("p"), &good, &s, &id, &changes), format!("UPDATE task SET labels = '{zeros}'")]
+    {
+        tamper(&good, &bad, &sql, |_| {});
+        match bundle::open_within(&bad, tmp.path(), budget) {
+            Err(Error::Refused(m)) => assert!(m.contains("too much memory"), "{m}"),
+            other => panic!("{other:?}"),
+        }
+    }
+}
+
+#[test]
+fn hostile_text_is_never_repeated() {
+    let s = small();
+    let tmp = tempfile::tempdir().unwrap();
+    let good = export(&s, tmp.path());
+    let bad = tmp.path().join("bad.bundle");
+    let mark = "<img src=x onerror=alert(1)>";
+
+    // The manifest's time and version are checked, so neither reaches the
+    // preview or the import record.
+    type Edit = Box<dyn FnOnce(&mut Value)>;
+    let edits: Vec<Edit> = vec![
+        Box::new(move |m: &mut Value| m["created_at"] = json!(mark)),
+        Box::new(|m: &mut Value| m["created_at"] = json!("2026-01-01T00:00:00Z".repeat(1000))),
+        Box::new(move |m: &mut Value| m["crewline_version"] = json!(mark)),
+        Box::new(|m: &mut Value| m["crewline_version"] = json!("1".repeat(500))),
+    ];
+    for edit in edits {
+        tamper(&good, &bad, "", edit);
+        let msg = refused(&bad, tmp.path());
+        assert!(msg.contains("malformed time or version"), "{msg}");
+    }
+    tamper(&good, &bad, "", |m| m["source"]["mode"] = json!(mark));
+    let msg = refused(&bad, tmp.path());
+    assert!(!msg.contains("<img"), "{msg}");
+
+    // An event whose id is not an id: it is not repeated.
+    let id_sql = "'<script>' || char(7) || hex(randomblob(2000))";
+    tamper(&good, &bad, &event_sql(&tmp.path().join("p"), &good, &s, id_sql, "[]"), |_| {});
+    let msg = refused(&bad, tmp.path());
+    assert!(msg.contains("an event is malformed") && !msg.contains("<script>") && msg.len() < 200, "{msg}");
+
+    // Nor are odd names in the archive, or what serde quotes from the manifest.
+    let (m, db) = parts(&good, tmp.path());
+    pack(&bad, vec![Entry::File("manifest.json", m), Entry::File("bundle.db", db.clone()), Entry::File(mark, vec![1])]);
+    let msg = refused(&bad, tmp.path());
+    assert!(msg.contains("unexpected entry") && !msg.contains("<img"), "{msg}");
+    let manifest = br#"{"format": "<secret>", "kind": "crewline-project-bundle"}"#.to_vec();
+    pack(&bad, vec![Entry::File("manifest.json", manifest), Entry::File("bundle.db", db)]);
+    let msg = refused(&bad, tmp.path());
+    assert!(msg.contains("bad manifest") && !msg.contains("secret"), "{msg}");
+}
+
+#[test]
+fn export_never_replaces_a_database() {
+    let s = small();
+    let tmp = tempfile::tempdir().unwrap();
+    let req = ExportRequest { projects: vec!["WEB".into()], exported_by: None };
+    let run = |out: &Path, max: u64| s.ws.svc.store().read(|c| export_within(c, &req, out, max));
+    let big = bundle::MAX_BUNDLE_BYTES;
+    let is_refused = |r: crewline_core::Result<_>| matches!(r, Err(Error::Refused(_)));
+
+    // This workspace's own files, another database, and a folder.
+    let own = s.ws.path();
+    assert!(is_refused(run(&own, big)));
+    let wal = own.with_file_name("crewline.db-wal");
+    if wal.exists() {
+        assert!(is_refused(run(&wal, big)));
+    }
+    assert_eq!(s.ws.svc.store().read(|c| query::project(c, "WEB")).unwrap().id, s.web, "the workspace is untouched");
+    let other = tmp.path().join("crewline.db");
+    Connection::open(&other).unwrap().execute_batch("CREATE TABLE kept (x); INSERT INTO kept VALUES (1);").unwrap();
+    let other_bytes = fs::read(&other).unwrap();
+    assert!(is_refused(run(&other, big)));
+    assert_eq!(fs::read(&other).unwrap(), other_bytes);
+    let folder = tmp.path().join("folder");
+    fs::create_dir(&folder).unwrap();
+    assert!(is_refused(run(&folder, big)));
+
+    // A bundle that comes out too large leaves the file already there as
+    // it was; a good one replaces it.
+    let old = tmp.path().join("old.bundle");
+    fs::write(&old, b"an earlier export").unwrap();
+    let e = run(&old, 1).unwrap_err();
+    assert!(matches!(&e, Error::Refused(m) if m.contains("too large")), "{e}");
+    assert_eq!(fs::read(&old).unwrap(), b"an earlier export");
+    run(&old, big).unwrap();
+    assert!(bundle::open(&old, tmp.path()).is_ok());
+    let mut names: Vec<String> =
+        fs::read_dir(tmp.path()).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into()).collect();
+    names.sort();
+    assert_eq!(names, ["crewline.db", "folder", "old.bundle"], "nothing left behind");
 }
