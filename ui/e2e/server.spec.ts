@@ -314,6 +314,22 @@ test('sign-in mistakes are explained, and admins see sessions and backups', asyn
   await expect(page.getByText('Email is not configured.')).toBeVisible();
 });
 
+test('a link clicked on another site (webmail, say) opens the sign-in page', async ({ browser }) => {
+  // A page on another site: localhost is a different site from 127.0.0.1,
+  // so the click arrives as a cross-site navigation.
+  const elsewhere = 'http://localhost:47115/inbox';
+  const ctx = await fresh(browser);
+  const p = await ctx.newPage();
+  await p.route(elsewhere, (r) =>
+    r.fulfill({ contentType: 'text/html', body: `<a href="${BASE}/signin">Sign in to Crewline</a>` }));
+  await p.goto(elsewhere);
+  const res = p.waitForResponse((r) => r.url() === `${BASE}/signin`);
+  await p.getByRole('link', { name: 'Sign in to Crewline' }).click();
+  expect((await res).status()).toBe(200);
+  await expect(p.getByLabel('Password', { exact: true })).toBeVisible();
+  await ctx.close();
+});
+
 test('a window refuses an older copy of the workspace (a lower epoch)', async () => {
   const page = await only(owner);
   await page.goto('/');
