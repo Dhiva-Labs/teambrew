@@ -50,6 +50,9 @@ enum Cmd {
         /// Open a workspace on a network drive anyway (WAL mode may corrupt it).
         #[arg(long = "i-understand-network-fs")]
         network_fs: bool,
+        /// Team server options (without --desktop).
+        #[command(flatten)]
+        server: slices::server::ServeArgs,
     },
     /// Write a backup archive (a checked database copy and a manifest).
     Backup {
@@ -71,6 +74,9 @@ enum Cmd {
         yes: bool,
         #[command(flatten)]
         dir: DataDir,
+        /// Team server options.
+        #[command(flatten)]
+        server: slices::server::RestoreArgs,
     },
     /// Check an install, running or not.
     Doctor {
@@ -123,11 +129,10 @@ fn main() -> ExitCode {
 
 fn run(cli: Cli) -> anyhow::Result<ExitCode> {
     match cli.cmd {
-        Cmd::Serve { desktop: is_desktop, dir, port, network_fs } => {
+        Cmd::Serve { desktop: is_desktop, dir, port, network_fs, server } => {
             if !is_desktop {
-                anyhow::bail!(
-                    "this pre-release runs only as `crewline serve --desktop`; the team server comes with M1"
-                );
+                // A team server (the server slice).
+                return slices::server::serve(dir.resolve()?, port, network_fs, server);
             }
             let data_dir = dir.resolve()?;
             let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build()?;
@@ -152,8 +157,11 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
             );
             Ok(ExitCode::SUCCESS)
         }
-        Cmd::Restore { file, pre_upgrade, yes, dir } => {
+        Cmd::Restore { file, pre_upgrade, yes, dir, server } => {
             let d = dir.resolve()?;
+            if slices::server::is_server_restore(&d, file.as_deref()) {
+                return slices::server::restore(&d, file, pre_upgrade, yes, server);
+            }
             let lock = DataLock::try_acquire(&d)?;
             let source = match (file, pre_upgrade) {
                 (Some(f), false) => restore::Source::File(f),

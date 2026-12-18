@@ -1,0 +1,65 @@
+# Crewline team server with Caddy for HTTPS (plan, 9.2).
+#
+#   cp .env.example .env        # set CREWLINE_PUBLIC_URL
+#   docker compose up -d
+#   docker compose exec crewline crewline setup-link
+#
+# Crewline publishes no ports: only Caddy reaches it. Both keep their data in
+# named volumes, so certificates and the workspace survive a container being
+# recreated. Behind a proxy you already run, add compose.proxy.yaml.
+name: crewline
+
+services:
+  crewline:
+    image: ${CREWLINE_IMAGE:-ghcr.io/dhiva-labs/crewline:1}
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      CREWLINE_PUBLIC_URL: ${CREWLINE_PUBLIC_URL:?Set CREWLINE_PUBLIC_URL in .env, for example https://plan.example.com}
+      CREWLINE_TRUSTED_PROXIES: ${CREWLINE_CADDY_IP:-172.30.157.10}
+      CREWLINE_BIND: 0.0.0.0:8080
+      CREWLINE_DATA_DIR: /data
+      CREWLINE_BACKUP_HOUR: ${CREWLINE_BACKUP_HOUR:-3}
+      CREWLINE_ALLOW_INSECURE_HTTP: ${CREWLINE_ALLOW_INSECURE_HTTP:-false}
+    volumes:
+      - crewline_data:/data
+    networks:
+      - crewline
+    stop_grace_period: 10s
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    depends_on:
+      - crewline
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    environment:
+      CREWLINE_PUBLIC_URL: ${CREWLINE_PUBLIC_URL}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    networks:
+      crewline:
+        ipv4_address: ${CREWLINE_CADDY_IP:-172.30.157.10}
+
+networks:
+  crewline:
+    ipam:
+      config:
+        - subnet: ${CREWLINE_SUBNET:-172.30.157.0/24}
+
+volumes:
+  crewline_data:
+  # Caddy's certificates and keys: keep this volume when starting over.
+  caddy_data:
+  caddy_config:

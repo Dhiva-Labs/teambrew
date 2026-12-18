@@ -25,7 +25,7 @@ subtle = "=2.6.1"
 tar = "=0.4.46"
 tempfile = "=3.27.0"
 thiserror = "=2.0.21"
-tokio = { version = "=1.54.2", features = ["rt-multi-thread", "macros", "net", "io-util", "signal", "sync", "time"] }
+tokio = { version = "=1.54.2", features = ["rt-multi-thread", "macros", "net", "io-util", "signal", "sync", "time", "fs"] }
 uuid = { version = "=1.29.3", features = ["v7"] }
 # The calendar slice: feed token hashes, Google tokens, CSV, Google's API.
 # sha2 and getrandom are shared with the ai slice's API tokens.
@@ -37,6 +37,20 @@ csv = "=1.4.0"
 ureq = { version = "=3.3.0", default-features = false, features = ["rustls"] }
 # The ai slice: MCP over stdio and Streamable HTTP.
 rmcp = { version = "=3.15.0", default-features = false, features = ["server", "transport-io", "transport-streamable-http-server"] }
+
+# Server slice: accounts, sign-in, email, safe markdown, TLS checks.
+# It also uses sha2 and chacha20poly1305, listed above.
+argon2 = "=0.5.3"
+base64 = "=0.22.1"
+hmac = "=0.12.1"
+lettre = { version = "=0.11.24", default-features = false, features = ["smtp-transport", "builder", "hostname", "rustls-tls"] }
+pulldown-cmark = { version = "=0.13.0", default-features = false, features = ["html"] }
+rand = "=0.8.5"
+rustls = { version = "=0.23.37", default-features = false, features = ["ring", "std", "tls12", "logging"] }
+sha1 = "=0.10.6"
+tower = { version = "=0.5.3", features = ["util"] }
+url = "=2.5.9"
+webpki-roots = "=1.0.6"
 
 [profile.release]
 opt-level = 3

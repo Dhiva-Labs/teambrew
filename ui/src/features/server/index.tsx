@@ -1,15 +1,19 @@
 // The server slice: sign-in, the team server's first-run setup and admin.
 import './styles.css';
-import { NotBuilt } from '../slots';
+import { Admin } from './Admin';
+import { ServerSetup } from './Setup';
+import { SignIn } from './SignIn';
+
+export { ServerBanners, ServerNav } from './Chrome';
 
 export function SignInPage() {
-  return <NotBuilt what="Sign in" page />;
+  return <SignIn />;
 }
 
 export function ServerSetupPage() {
-  return <NotBuilt what="Set up this server" page />;
+  return <ServerSetup />;
 }
 
 export function AdminPage() {
-  return <NotBuilt what="Admin" page />;
+  return <Admin />;
 }

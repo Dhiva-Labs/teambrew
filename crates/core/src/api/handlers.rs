@@ -293,9 +293,11 @@ pub async fn restore_task(
     to_json(read(&app, move |c| query::task(c, &id)).await?)
 }
 
+/// A task move's body. The server guard parses the same struct to check the
+/// destination, so the two accept exactly the same bytes.
 #[derive(Deserialize)]
 pub struct MoveBody {
-    project_id: String,
+    pub(crate) project_id: String,
 }
 
 pub async fn move_task(
