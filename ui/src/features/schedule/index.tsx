@@ -1,34 +1,38 @@
 // The schedule slice: timeline, calendar view, portfolio, workload,
 // dependencies, slippage and holidays.
 import './styles.css';
-import { NotBuilt, type ProjectViewProps, type TaskSlotProps } from '../slots';
+import type { ProjectViewProps, TaskSlotProps } from '../slots';
+import { CalendarView as Calendar } from './Calendar';
+import { Portfolio, Workload } from './Pages';
+import { Dependencies, Holidays, Slippage } from './Panels';
+import { TimelineView as Timeline } from './Timeline';
 
-export function TimelineView(_props: ProjectViewProps) {
-  return <div className="view"><NotBuilt what="Timeline" /></div>;
+export function TimelineView(props: ProjectViewProps) {
+  return <Timeline {...props} />;
 }
 
-export function CalendarView(_props: ProjectViewProps) {
-  return <div className="view"><NotBuilt what="Calendar" /></div>;
+export function CalendarView(props: ProjectViewProps) {
+  return <Calendar {...props} />;
 }
 
 export function PortfolioPage() {
-  return <NotBuilt what="Portfolio" page />;
+  return <Portfolio />;
 }
 
 export function WorkloadPage() {
-  return <NotBuilt what="Workload" page />;
+  return <Workload />;
 }
 
-export function TaskDependencies(_props: TaskSlotProps) {
-  return <NotBuilt what="Dependencies" />;
+export function TaskDependencies(props: TaskSlotProps) {
+  return <Dependencies {...props} />;
 }
 
 /** On the Reports page. */
 export function SlippageReport() {
-  return <NotBuilt what="Slippage" />;
+  return <Slippage />;
 }
 
 /** On the Settings page. */
 export function HolidaysPanel() {
-  return <NotBuilt what="Holidays" />;
+  return <Holidays />;
 }
