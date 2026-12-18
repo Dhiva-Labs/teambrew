@@ -410,6 +410,17 @@ fn may_revert(
 ) -> crate::Result<()> {
     use crate::features::server::roles::{ProjectRole, WsRole, check_project, check_workspace};
     let seq = event_id.parse::<i64>().ok();
+    if batch
+        && let Some(batch_id) = rusqlite::OptionalExtension::optional(c.query_row(
+            "SELECT batch_id FROM activity_event WHERE id = ?1 OR (?2 IS NOT NULL AND seq = ?2)",
+            rusqlite::params![event_id, seq],
+            |r| r.get::<_, Option<String>>(0),
+        ))?
+        .flatten()
+        && crate::features::merge_import::service::is_import_batch(c, &batch_id)?
+    {
+        check_workspace(c, actor, WsRole::Admin)?;
+    }
     let sql = if batch {
         "SELECT b.project_id, b.entity_type, b.entity_id, b.changes FROM activity_event e
            JOIN activity_event b ON b.batch_id = e.batch_id

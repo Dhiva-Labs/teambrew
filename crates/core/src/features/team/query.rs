@@ -248,7 +248,8 @@ pub const ACCESS_TYPES: &[&str] = &[
     "instance",
 ];
 
-/// One event of the audit log: the core's event, plus what it reverted.
+/// One event of the audit log: the core's event, plus what it reverted and
+/// its merge-import provenance when it was copied from a project bundle.
 #[derive(Debug, Serialize)]
 pub struct AuditEvent {
     #[serde(flatten)]
@@ -259,6 +260,8 @@ pub struct AuditEvent {
     pub reverts_seq: Option<i64>,
     /// When a later revert undid this event's batch or this event.
     pub reverted_by_batch: Option<String>,
+    /// Merge-import provenance ("Imported by X, originally recorded as Y").
+    pub imported: Option<crate::features::merge_import::history::Provenance>,
 }
 
 const AUDIT_SQL: &str = "SELECT e.seq, e.id, e.at, e.project_id, e.actor_id, u.name, e.via, e.agent, e.entity_type,
@@ -317,7 +320,26 @@ fn audit_row(r: &Row<'_>) -> rusqlite::Result<AuditEvent> {
         reverts_event_id: r.get(16)?,
         reverts_seq: r.get(17)?,
         reverted_by_batch: r.get(18)?,
+        imported: None,
     })
+}
+
+/// Attaches merge-import provenance to audit rows, resolving authors to the
+/// confirmed member or "AI (imported)".
+fn attach_provenance(c: &Connection, rows: &mut [AuditEvent]) -> Result<()> {
+    if rows.is_empty() {
+        return Ok(());
+    }
+    let seqs: Vec<i64> = rows.iter().map(|r| r.event.seq).collect();
+    let mut prov = crate::features::merge_import::history::provenance(c, &seqs)?;
+    for row in rows {
+        if let Some(p) = prov.remove(&row.event.seq) {
+            row.event.actor_id = p.actor_id.clone();
+            row.event.actor_name = Some(p.actor_label.clone());
+            row.imported = Some(p);
+        }
+    }
+    Ok(())
 }
 
 fn yes(v: &Option<String>) -> bool {
@@ -396,8 +418,10 @@ pub fn audit(c: &Connection, f: &AuditFilter) -> Result<Vec<AuditEvent>> {
     params.push(rusqlite::types::Value::Integer(f.limit.unwrap_or(100).clamp(1, 500)));
     let sql = format!("{AUDIT_SQL} {wh} ORDER BY e.seq DESC LIMIT ?{}", params.len());
     let mut stmt = c.prepare(&sql)?;
-    let rows = stmt.query_map(rusqlite::params_from_iter(params), audit_row)?;
-    Ok(rows.collect::<rusqlite::Result<_>>()?)
+    let mut rows: Vec<AuditEvent> =
+        stmt.query_map(rusqlite::params_from_iter(params), audit_row)?.collect::<rusqlite::Result<_>>()?;
+    attach_provenance(c, &mut rows)?;
+    Ok(rows)
 }
 
 /// Every event matching `f`, oldest first, for export (no limit).
@@ -405,8 +429,10 @@ pub fn export_rows(c: &Connection, f: &AuditFilter) -> Result<Vec<AuditEvent>> {
     let (wh, params) = audit_where(c, f)?;
     let sql = format!("{AUDIT_SQL} {wh} ORDER BY e.seq");
     let mut stmt = c.prepare(&sql)?;
-    let rows = stmt.query_map(rusqlite::params_from_iter(params), audit_row)?;
-    Ok(rows.collect::<rusqlite::Result<_>>()?)
+    let mut rows: Vec<AuditEvent> =
+        stmt.query_map(rusqlite::params_from_iter(params), audit_row)?.collect::<rusqlite::Result<_>>()?;
+    attach_provenance(c, &mut rows)?;
+    Ok(rows)
 }
 
 /// What one batch holds: its first events (oldest first) and how many it
@@ -435,9 +461,10 @@ pub fn batches(c: &Connection, ids: &[String]) -> Result<std::collections::BTree
         if total < 2 {
             continue;
         }
-        let events = first
+        let mut events = first
             .query_map(rusqlite::params![id, EVENTS_PER_BATCH], audit_row)?
             .collect::<rusqlite::Result<Vec<_>>>()?;
+        attach_provenance(c, &mut events)?;
         out.insert(id.clone(), BatchInfo { total, events });
     }
     Ok(out)

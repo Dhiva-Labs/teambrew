@@ -1735,11 +1735,95 @@ fn reassign(w: &mut W<'_>, from: &str, to: &str) -> Result<()> {
     Ok(())
 }
 
+/// One recorded import, newest first, for the imports page.
+#[derive(Clone, Debug, Serialize)]
+pub struct ImportRecord {
+    pub id: String,
+    pub source_workspace_name: String,
+    pub source_mode: String,
+    pub exported_at: String,
+    pub imported_by: Option<String>,
+    pub imported_by_name: Option<String>,
+    pub imported_at: String,
+    pub undone_at: Option<String>,
+    pub undone_by: Option<String>,
+    pub report: ImportReport,
+    pub people: Vec<ImportedPerson>,
+}
+
+/// Every merge import this workspace has run, newest first, with each
+/// person's current confirmation status.
+pub fn list_imports(c: &Connection) -> Result<Vec<ImportRecord>> {
+    type RawRow = (
+        String,
+        String,
+        String,
+        String,
+        Option<String>,
+        Option<String>,
+        String,
+        Option<String>,
+        Option<String>,
+        String,
+    );
+    let mut stmt = c.prepare(
+        "SELECT b.id, b.source_workspace_name, b.source_mode, b.exported_at, b.imported_by, u.name,
+                b.imported_at, b.undone_at, b.undone_by, b.report
+         FROM import_batch b
+         LEFT JOIN user u ON u.id = b.imported_by
+         ORDER BY b.imported_at DESC, b.rowid DESC",
+    )?;
+    let rows: Vec<RawRow> = stmt
+        .query_map([], |r| {
+            Ok((
+                r.get(0)?,
+                r.get(1)?,
+                r.get(2)?,
+                r.get(3)?,
+                r.get(4)?,
+                r.get(5)?,
+                r.get(6)?,
+                r.get(7)?,
+                r.get(8)?,
+                r.get(9)?,
+            ))
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    let mut out = Vec::with_capacity(rows.len());
+    for (id, ws, mode, exported_at, by, by_name, imported_at, undone_at, undone_by, report_json) in rows {
+        let by_name = match by.as_deref() {
+            Some(SERVER_ADMIN) => Some("Server admin".to_string()),
+            _ => by_name,
+        };
+        let report: ImportReport = serde_json::from_str(&report_json)?;
+        let people = people_of_import(c, &id)?;
+        out.push(ImportRecord {
+            id,
+            source_workspace_name: ws,
+            source_mode: mode,
+            exported_at,
+            imported_by: by,
+            imported_by_name: by_name,
+            imported_at,
+            undone_at,
+            undone_by,
+            report,
+            people,
+        });
+    }
+    Ok(out)
+}
+
 /// The import a batch id names, when it is one: the hook for the team
 /// slice's batch revert, which hands such a batch to [`undo_import`].
 pub fn import_batch_of(c: &Connection, batch_id: &str) -> Result<Option<String>> {
     Ok(c.query_row("SELECT id FROM import_batch WHERE id = ?1 AND undone_at IS NULL", [batch_id], |r| r.get(0))
         .optional()?)
+}
+
+/// Whether `batch_id` is a merge-import batch (live or already undone).
+pub(crate) fn is_import_batch(c: &Connection, batch_id: &str) -> Result<bool> {
+    Ok(c.query_row("SELECT 1 FROM import_batch WHERE id = ?1", [batch_id], |_| Ok(())).optional()?.is_some())
 }
 
 /// Fields of imported history that name other rows, and the table each
@@ -1758,20 +1842,12 @@ const REFERENCES: &[(&str, &str, &str)] = &[
     ("baseline", "project_id", "project"),
 ];
 
-/// Reverts one imported event like a native one, through the team slice's
-/// revert (with its later-change warning). Refused for an event that was
-/// not imported, whose import was undone (and not brought back), or whose
-/// changes name rows that did not come here from the same source: reverting
-/// it could move an imported task into one of this workspace's own
-/// projects, or point it at something that is not here.
-pub fn revert_imported_event(
-    w: &mut W<'_>,
-    event_id: &str,
-    confirm: bool,
-) -> Result<crate::features::team::RevertOutcome> {
+/// Checks whether a copied imported event (`origin_event_id` set) may be
+/// reverted: its import must still be live (not undone) and every row its
+/// changes name must have come from the same source's imported projects.
+pub(crate) fn check_imported_event(c: &Connection, event_id: &str) -> Result<()> {
     type Found = (Option<String>, Option<String>, Option<String>, String, String);
-    let found: Option<Found> = w
-        .tx
+    let found: Option<Found> = c
         .query_row(
             "SELECT origin_event_id, import_batch_id, project_id, entity_type, changes FROM activity_event WHERE id = ?1",
             [event_id],
@@ -1782,11 +1858,11 @@ pub fn revert_imported_event(
     let (Some(_), Some(batch)) = (origin, batch) else {
         return Err(invalid("That event was not imported."));
     };
-    if !import_live(w.tx, &batch, project.as_deref().unwrap_or_default())? {
+    if !import_live(c, &batch, project.as_deref().unwrap_or_default())? {
         return Err(Error::Refused("That import was undone.".into()));
     }
     let source: String =
-        w.tx.query_row("SELECT source_instance_id FROM import_batch WHERE id = ?1", [&batch], |r| r.get(0))?;
+        c.query_row("SELECT source_instance_id FROM import_batch WHERE id = ?1", [&batch], |r| r.get(0))?;
     let changes: Vec<Change> = serde_json::from_str(&changes)?;
     for ch in &changes {
         let Some((_, _, table)) = REFERENCES.iter().find(|(t, f, _)| *t == entity_type && *f == ch.field) else {
@@ -1801,12 +1877,27 @@ pub fn revert_imported_event(
             }
         }
         for id in ids {
-            if !of_these_projects(w.tx, table, &id, &source)? {
+            if !of_these_projects(c, table, &id, &source)? {
                 return Err(Error::Refused(format!(
                     "That imported change names a {table} that did not come with these projects, so it cannot be reverted."
                 )));
             }
         }
     }
+    Ok(())
+}
+
+/// Reverts one imported event like a native one, through the team slice's
+/// revert (with its later-change warning). Refused for an event that was
+/// not imported, whose import was undone (and not brought back), or whose
+/// changes name rows that did not come here from the same source: reverting
+/// it could move an imported task into one of this workspace's own
+/// projects, or point it at something that is not here.
+pub fn revert_imported_event(
+    w: &mut W<'_>,
+    event_id: &str,
+    confirm: bool,
+) -> Result<crate::features::team::RevertOutcome> {
+    check_imported_event(w.tx, event_id)?;
     crate::features::team::revert(w, event_id, false, confirm)
 }

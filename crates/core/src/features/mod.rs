@@ -32,6 +32,7 @@ pub struct SliceState {
     pub schedule: schedule::State,
     pub calendar: calendar::State,
     pub ai: ai::State,
+    pub merge_import: merge_import::State,
 }
 
 /// Every slice's routes. Each slice uses full paths, so two slices must
@@ -44,6 +45,7 @@ pub fn routes() -> Router<Arc<App>> {
         .merge(schedule::routes())
         .merge(calendar::routes())
         .merge(ai::routes())
+        .merge(merge_import::routes())
 }
 
 /// Paths some slice serves on the desktop listener without the launch secret.
@@ -54,6 +56,7 @@ pub fn is_open(method: &Method, path: &str) -> bool {
         || schedule::is_open(method, path)
         || calendar::is_open(method, path)
         || ai::is_open(method, path)
+        || merge_import::is_open(method, path)
 }
 
 /// Every table that is not a content table: the core's and each slice's.

@@ -114,6 +114,7 @@
 
 pub mod bundle;
 pub mod history;
+mod routes;
 pub mod service;
 
 use std::sync::Arc;
@@ -123,10 +124,12 @@ use axum::http::Method;
 
 use crate::api::App;
 
-/// This slice's routes, with full paths. Empty until the integration wave
-/// (see the module docs for the suggested paths).
+/// This slice's state on `App` (`app.slices.merge_import`).
+pub type State = routes::StateData;
+
+/// This slice's routes, with full paths.
 pub fn routes() -> Router<Arc<App>> {
-    Router::new()
+    routes::routes()
 }
 
 /// Paths this slice serves on the desktop listener without the launch secret.
