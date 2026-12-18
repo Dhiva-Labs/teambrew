@@ -185,7 +185,20 @@ async fn the_guard_refuses_secret_header_unknown_host_and_stdio_tokens() {
     let (s, body) = raw(a, IP, pin, &req("/api/projects", &ok, "Authorization: Bearer stdio-abc\r\n")).await.unwrap();
     assert_eq!(s, 401, "{body}");
     assert!(body.contains("crewline mcp"));
+    // The scheme in any case, with any spaces or tabs, and a second header.
+    for auth in [
+        "Authorization: bearer stdio-abc\r\n",
+        "Authorization: BEARER stdio-abc\r\n",
+        "Authorization: Bearer\tstdio-abc\r\n",
+        "Authorization: Bearer   stdio-abc \r\n",
+        "Authorization: Bearer http-abc\r\nAuthorization: Bearer stdio-abc\r\n",
+    ] {
+        let (s, _) = raw(a, IP, pin, &req("/api/projects", &ok, auth)).await.unwrap();
+        assert_eq!(s, 401, "{auth:?}");
+    }
     let (s, _) = raw(a, IP, pin, &req("/api/projects", &ok, "Authorization: Bearer http-abc\r\n")).await.unwrap();
+    assert_eq!(s, 200);
+    let (s, _) = raw(a, IP, pin, &req("/api/projects", &ok, "Authorization: bearer\thttp-abc\r\n")).await.unwrap();
     assert_eq!(s, 200);
     let (s, _) = raw(a, IP, pin, &req("/api/auth/signin", &ok, "")).await.unwrap();
     assert_eq!(s, 429);

@@ -158,12 +158,13 @@ async fn lan_guard(
         return refuse(StatusCode::MISDIRECTED_REQUEST, "Unknown host name for this team.");
     }
     if let Some(tokens) = &st.hooks.tokens
-        && let Some(t) = parts
+        && parts
             .headers
-            .get(header::AUTHORIZATION)
-            .and_then(|v| v.to_str().ok())
-            .and_then(|v| v.strip_prefix("Bearer "))
-        && tokens.is_stdio(t.trim())
+            .get_all(header::AUTHORIZATION)
+            .iter()
+            .filter_map(|v| std::str::from_utf8(v.as_bytes()).ok())
+            .filter_map(bearer_token)
+            .any(|t| tokens.is_stdio(t))
     {
         return refuse(
             StatusCode::UNAUTHORIZED,
@@ -176,6 +177,16 @@ async fn lan_guard(
         return r;
     }
     next.run(Request::from_parts(parts, body)).await
+}
+
+/// The token of an `Authorization: Bearer` value. The scheme is matched in
+/// any letter case and may be followed by any spaces or tabs (RFC 9110
+/// 11.1), as the routes that read it allow, so the stdio refusal cannot be
+/// stepped around by spelling.
+pub fn bearer_token(value: &str) -> Option<&str> {
+    let (scheme, rest) = value.trim_start().split_once([' ', '\t'])?;
+    let token = rest.trim_matches([' ', '\t']);
+    (scheme.eq_ignore_ascii_case("bearer") && !token.is_empty()).then_some(token)
 }
 
 /// Wraps a router in the LAN listener's own checks.
