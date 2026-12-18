@@ -1030,3 +1030,57 @@ fn the_server_admin_on_either_side_is_named_for_what_they_are() {
     let done = h.iter().find(|e| e.imported.is_some() && e.event.action == "created").unwrap();
     assert!(done.imported.as_ref().unwrap().note.starts_with("Imported by Server admin, "));
 }
+
+#[test]
+fn an_undo_never_makes_a_task_its_own_subtask() {
+    let src = source();
+    let tgt = busy_target();
+    let tmp = scratch();
+    import(&tgt, &export_again(&src, tmp.path(), "1.bundle"), &choices(&src));
+    let sc = Connection::open(src.ws.path()).unwrap();
+    let sitemap: String = sc.query_row("SELECT id FROM task WHERE title = 'Sitemap'", [], |r| r.get(0)).unwrap();
+    // There, Sitemap leaves Wireframes; here, Wireframes then goes under it.
+    on(&src.ws.svc, &src.ws.owner, &at(31, 9), |w| task::update(w, &sitemap, &obj(json!({"parent_id": null}))))
+        .unwrap();
+    let r2 = import(&tgt, &export_again(&src, tmp.path(), "2.bundle"), &ImportChoices::default());
+    let own = &tgt.ws.owner;
+    tgt.ws.svc.command(own, None, |w| task::update(w, &src.wireframes, &obj(json!({"parent_id": sitemap})))).unwrap();
+
+    // Putting Sitemap back under Wireframes would make a cycle: the undo
+    // says so, and with confirm leaves Sitemap where it is.
+    let batch2 = r2.import_batch_id.clone().unwrap();
+    let wait = tgt.ws.svc.command(own, None, |w| mi::undo_import(w, &batch2, false)).unwrap();
+    assert!(!wait.undone);
+    assert!(wait.conflicts.iter().any(|c| c["entity_id"] == sitemap.as_str() && c["field"] == "parent_id"));
+    let u = checked(&tgt.ws.svc, &tgt.ws.path(), own, "undo", |w| mi::undo_import(w, &batch2, true)).unwrap();
+    assert!(u.undone);
+    let tc = Connection::open(tgt.ws.path()).unwrap();
+    assert!(ancestors(&tc, &sitemap).is_empty());
+    assert_eq!(ancestors(&tc, &src.wireframes), std::slice::from_ref(&sitemap));
+    tgt.ws.svc.command(own, None, |w| task::delete(w, &sitemap)).unwrap();
+    assert!(task_of(&tgt, &src.wireframes).deleted_at.is_some());
+}
+
+#[test]
+fn moving_a_members_comment_asks_them_again() {
+    let src = source();
+    let tgt = busy_target();
+    let tmp = scratch();
+    let r1 = import(&tgt, &export_again(&src, tmp.path(), "1.bundle"), &choices(&src));
+    let ben = r1.people.iter().find(|p| p.source_user_id == src.ben).unwrap().mapping_id.clone();
+    tgt.ws.svc.command(&as_person(&tgt.ben), None, |w| mi::confirm_person(w, &ben, true)).unwrap();
+    let moved = bundle_path(tmp.path(), "moved.bundle");
+    let sql = format!("UPDATE comment SET task_id = '{}' WHERE body = 'Started on the audit'", src.wireframes);
+    support::tamper(&bundle_path(tmp.path(), "1.bundle"), &moved, &sql, |_| {});
+    let r2 = import(&tgt, &open(&moved, tmp.path()), &ImportChoices::default());
+    let again = r2.people.iter().find(|p| p.source_user_id == src.ben).unwrap().clone();
+    assert_eq!(again.status, "pending");
+    let tc = Connection::open(tgt.ws.path()).unwrap();
+    let (author, task): (String, String) = tc
+        .query_row("SELECT author_id, task_id FROM comment WHERE body = 'Started on the audit'", [], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })
+        .unwrap();
+    assert_eq!((author.as_str(), task.as_str()), (again.user_id.as_str(), src.wireframes.as_str()));
+    assert_eq!(task_of(&tgt, &src.audit).assignee_id.as_deref(), Some(tgt.ben.as_str()));
+}

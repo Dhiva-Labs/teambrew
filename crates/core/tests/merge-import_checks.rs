@@ -765,3 +765,58 @@ fn export_never_replaces_a_database() {
     names.sort();
     assert_eq!(names, ["crewline.db", "folder", "old.bundle"], "nothing left behind");
 }
+
+#[test]
+fn a_reimport_that_only_brings_history_back_is_recorded() {
+    let s = small();
+    let tmp = tempfile::tempdir().unwrap();
+    let b = bundle::open(&export(&s, tmp.path()), tmp.path()).unwrap();
+    let tgt = common::workspace();
+    let batch1 = import(&tgt, &b).import_batch_id.unwrap();
+    tgt.svc.command(&tgt.owner, None, |w| mi::undo_import(w, &batch1, true)).unwrap();
+    // Someone puts every row back by hand.
+    tgt.svc
+        .command(&tgt.owner, None, |w| {
+            let undo: String =
+                w.tx.query_row("SELECT undo_batch_id FROM import_batch WHERE id = ?1", [&batch1], |r| r.get(0))?;
+            let rows: Vec<(String, String)> = {
+                let mut stmt = w.tx.prepare("SELECT entity_type, entity_id FROM activity_event WHERE batch_id = ?1")?;
+                stmt.query_map([&undo], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?
+            };
+            for (t, id) in rows {
+                let cols = if t == "user" { fields::USER.to_vec() } else { fields::logged_columns(&t) };
+                let row = fields::read(w.tx, &t, &cols, &id)?.unwrap();
+                let changes = vec![crewline_core::service::Change {
+                    field: "deleted_at".into(),
+                    old: row["deleted_at"].clone(),
+                    new: Value::Null,
+                }];
+                fields::apply(w.tx, &t, &cols, &id, &changes, &w.at)?;
+                let project = match t.as_str() {
+                    "project" => Some(id.clone()),
+                    _ => row.get("project_id").and_then(Value::as_str).map(str::to_string),
+                };
+                w.event(&t, &id, project.as_deref(), "restored", &changes)?;
+            }
+            Ok(())
+        })
+        .unwrap();
+    // The rows are all here, so the import writes nothing, but the history
+    // is its own again.
+    let r2 = import(&tgt, &b);
+    assert!(!r2.nothing_new && r2.import_batch_id.is_some());
+    assert_eq!(r2.events_imported, 0);
+    let one: String = tgt
+        .svc
+        .store()
+        .read(|c| {
+            Ok(c.query_row(
+                "SELECT id FROM activity_event WHERE origin_event_id IS NOT NULL AND entity_type = 'task' LIMIT 1",
+                [],
+                |r| r.get(0),
+            )?)
+        })
+        .unwrap();
+    let e = tgt.svc.command(&tgt.owner, None, |w| mi::revert_imported_event(w, &one, false)).unwrap_err();
+    assert!(matches!(&e, Error::Refused(m) if m.contains("not built yet")), "{e}");
+}

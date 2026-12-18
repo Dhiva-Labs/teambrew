@@ -536,13 +536,17 @@ fn confirmed_member(c: &Connection, source: &str, source_user_id: &str) -> Resul
 }
 
 /// Does the bundle bring a comment by this person that is new here, or
-/// whose text changed? (With history copied in their name, these are what
+/// whose text or task changed? (With history copied in their name, these are what
 /// a bundle says they wrote.)
 fn comments_as(c: &Connection, b: &Bundle, person: &str) -> Result<bool> {
     for cm in b.comments.iter().filter(|cm| cm.text("author_id") == Some(person)) {
-        let body: Option<String> =
-            c.query_row("SELECT body FROM comment WHERE id = ?1", [&cm.id], |r| r.get(0)).optional()?;
-        if body.as_deref() != cm.text("body") {
+        let here: Option<(String, String)> = c
+            .query_row("SELECT body, task_id FROM comment WHERE id = ?1", [&cm.id], |r| Ok((r.get(0)?, r.get(1)?)))
+            .optional()?;
+        let same = here.is_some_and(|(body, task)| {
+            Some(body.as_str()) == cm.text("body") && Some(task.as_str()) == cm.text("task_id")
+        });
+        if !same {
             return Ok(true);
         }
     }
@@ -772,8 +776,10 @@ pub fn import(w: &mut W<'_>, b: &Bundle, choices: &ImportChoices) -> Result<Impo
         )?;
     }
 
-    // 6. The record. A bundle with nothing new leaves nothing behind.
-    if w.events.is_empty() {
+    // 6. The record. A bundle with nothing new leaves nothing behind; one
+    // that only brings back an undone import's history is recorded, so that
+    // history is this import's.
+    if w.events.is_empty() && restores.is_empty() {
         r.nothing_new = true;
         return Ok(r);
     }
@@ -1243,8 +1249,9 @@ fn upsert(
     }
     if author_last {
         // New words in a comment are not the member's until they confirm:
-        // when its text changes, its author is taken as it comes.
-        let strict = merged["body"] != here["body"];
+        // when its text (or the task it is on) changes, its author is taken
+        // as it comes.
+        let strict = merged["body"] != here["body"] || merged["task_id"] != here["task_id"];
         merge_field(table, &src.id, "author_id", &here, &incoming, &mut merged, keep_here, &changed, maps, strict, r);
     }
     if table == "task" {
@@ -1430,6 +1437,11 @@ pub fn undo_import(w: &mut W<'_>, import_batch_id: &str, confirm: bool) -> Resul
                     }));
                 }
             }
+            if t == "task"
+                && let Some(why) = keep_tree(w.tx, id, &now, &mut back)?
+            {
+                out.conflicts.push(why);
+            }
             plans.push((t.clone(), id.clone(), now, Undo::Revert(back)));
         }
     }
@@ -1483,7 +1495,13 @@ pub fn undo_import(w: &mut W<'_>, import_batch_id: &str, confirm: bool) -> Resul
                 *out.removed.entry(t.clone()).or_default() += 1;
                 vec![Change { field: "deleted_at".into(), old: Value::Null, new: Value::String(w.at.clone()) }]
             }
-            Undo::Revert(back) => {
+            Undo::Revert(mut back) => {
+                // Earlier reverts in this undo may have moved the tree.
+                if t == "task"
+                    && let Some(why) = keep_tree(w.tx, &id, &now, &mut back)?
+                {
+                    out.conflicts.push(why);
+                }
                 if back.is_empty() {
                     continue;
                 }
@@ -1505,6 +1523,35 @@ pub fn undo_import(w: &mut W<'_>, import_batch_id: &str, confirm: bool) -> Resul
     )?;
     out.undone = true;
     Ok(out)
+}
+
+/// Putting a task's parent back must not make a cycle, or give it a parent
+/// in another project, in the tree as it is now. When it would, the task
+/// keeps its place (its parent, and its project, labels and key when those
+/// were going back too), and the conflict says why.
+fn keep_tree(c: &Connection, id: &str, now: &Map<String, Value>, back: &mut Vec<Change>) -> Result<Option<Value>> {
+    let moves = back.iter().any(|ch| ch.field == "project_id");
+    if !moves && !back.iter().any(|ch| ch.field == "parent_id") {
+        return Ok(None);
+    }
+    let mut after = now.clone();
+    for ch in back.iter() {
+        after.insert(ch.field.clone(), ch.new.clone());
+    }
+    let Some(parent) = after["parent_id"].as_str() else {
+        return Ok(None);
+    };
+    let Some(reason) = bad_parent(c, id, parent, &after["project_id"])? else {
+        return Ok(None);
+    };
+    back.retain(|ch| {
+        ch.field != "parent_id" && !(moves && matches!(ch.field.as_str(), "project_id" | "labels" | "number"))
+    });
+    Ok(Some(json!({
+        "entity_type": "task", "entity_id": id, "field": "parent_id",
+        "expected": parent, "current": now["parent_id"],
+        "reason": format!("it stays where it is: putting it back, {reason}"),
+    })))
 }
 
 /// Does a live row name this person?
