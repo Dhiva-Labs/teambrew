@@ -37,6 +37,7 @@ export function SettingsPage() {
         <p className="muted small">
           Backups: run <code>crewline backup</code>. To check this install, run <code>crewline doctor</code>.
         </p>
+        <p><a {...linkProps('/where')}>Change…</a></p>
       </section>
       <section className="panel form" aria-labelledby="h-connect">
         <h2 id="h-connect">Connections</h2>

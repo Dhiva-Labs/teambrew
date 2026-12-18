@@ -8,7 +8,6 @@ import { ProjectSettings } from './components/ProjectSettings';
 import { Recovery } from './components/Recovery';
 import { ReportsPage } from './components/ReportsPage';
 import { SettingsPage } from './components/SettingsPage';
-import { Setup } from './components/Setup';
 import { Shell } from './components/Shell';
 import { ShortcutsDialog } from './components/Shortcuts';
 import { TaskPage } from './components/TaskPage';
@@ -91,7 +90,7 @@ export function App() {
   if (route.name === 'welcome') return <FirstLaunch />;
   if (!app) return <div className="center-page"><p className="muted">{error ?? 'Opening the workspace…'}</p></div>;
   if (app.state === 'recovery') return <Recovery app={app} />;
-  if (app.state === 'setup') return <Setup />;
+  if (app.state === 'setup') return <FirstLaunch />;
 
   let body: React.ReactNode;
   const page = route.name in PAGES ? PAGES[route.name as PageName] : undefined;

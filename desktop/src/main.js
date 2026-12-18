@@ -7,11 +7,13 @@
 
 const crypto = require('node:crypto');
 const fs = require('node:fs');
+const http = require('node:http');
 const path = require('node:path');
 const readline = require('node:readline');
 const { spawn } = require('node:child_process');
 const { app, BrowserWindow, Menu, dialog, nativeTheme, session, shell } = require('electron');
 const { isAppOrigin, isExternalWebLink } = require('./origin');
+const { checkTeam, gestureGate, isTeamUrl, teamOpenRequest, withTeamCsp } = require('./teams');
 
 const HEADER = 'X-Crewline-Launch';
 
@@ -126,18 +128,152 @@ function createWindow(url) {
   return win;
 }
 
+// "Join a team" windows: one persistent partition per team (plan, 2.3 and
+// section 10). Each team's session may reach only that team's origin, and
+// never gets the launch secret.
+const teamSessions = new Map(); // Session -> { id, origin }
+const teamWindows = new Map(); // team id -> BrowserWindow
+
+/** The team a web contents belongs to, or null for the app's own windows. */
+function teamOf(contents) {
+  return teamSessions.get(contents.session) || null;
+}
+
+/** Asks the app (with the secret) about a team; only the shell can. */
+function askCore(pathname) {
+  return new Promise((resolve, reject) => {
+    const req = http.request(
+      { host: '127.0.0.1', port, path: pathname, method: 'GET', headers: { [HEADER]: secret, Accept: 'application/json' } },
+      (res) => {
+        let body = '';
+        res.setEncoding('utf8');
+        res.on('data', (d) => {
+          body += d;
+          if (body.length > 65536) req.destroy(new Error('answer too long'));
+        });
+        res.on('end', () => {
+          try {
+            const data = JSON.parse(body);
+            if (res.statusCode !== 200) reject(new Error(data.error || `HTTP ${res.statusCode}`));
+            else resolve(data);
+          } catch (e) {
+            reject(e);
+          }
+        });
+      },
+    );
+    req.on('error', reject);
+    req.end();
+  });
+}
+
+function hardenTeamSession(ses, origin) {
+  ses.setPermissionRequestHandler((_c, _p, cb) => cb(false));
+  ses.setPermissionCheckHandler(() => false);
+  ses.webRequest.onBeforeRequest((details, cb) => {
+    cb({ cancel: !(isTeamUrl(details.url, origin) || details.url.startsWith('devtools://')) });
+  });
+  ses.webRequest.onBeforeSendHeaders((details, cb) => {
+    const headers = details.requestHeaders;
+    for (const k of Object.keys(headers)) if (k.toLowerCase() === HEADER.toLowerCase()) delete headers[k];
+    cb({ requestHeaders: headers });
+  });
+  ses.webRequest.onHeadersReceived((details, cb) => {
+    const frame = details.resourceType === 'mainFrame' || details.resourceType === 'subFrame';
+    cb({ responseHeaders: frame ? withTeamCsp(details.responseHeaders || {}) : details.responseHeaders });
+  });
+}
+
+async function openTeamWindow(id) {
+  let team;
+  try {
+    const answer = await askCore(`/api/moves/teams/${encodeURIComponent(id)}/open?json=1`);
+    team = checkTeam(answer, id, { allowLoopbackHttp: !app.isPackaged });
+  } catch (e) {
+    dialog.showErrorBox('Could not open the team', String(e.message || e));
+    return;
+  }
+  if (!team) {
+    dialog.showErrorBox('Could not open the team', 'That team\'s address is not one Crewline opens. Join it again with its https:// address.');
+    return;
+  }
+  const open = teamWindows.get(id);
+  if (open && !open.isDestroyed()) {
+    if (team.url !== `${team.origin}/`) open.loadURL(team.url);
+    if (open.isMinimized()) open.restore();
+    open.focus();
+    return;
+  }
+  const ses = session.fromPartition(team.partition);
+  if (!teamSessions.has(ses)) {
+    hardenTeamSession(ses, team.origin);
+    teamSessions.set(ses, { id, origin: team.origin });
+  }
+  const win = new BrowserWindow({
+    width: 1280,
+    height: 860,
+    minWidth: 760,
+    minHeight: 520,
+    title: team.name,
+    backgroundColor: background(),
+    autoHideMenuBar: true,
+    webPreferences: { ...PREFS, partition: team.partition },
+  });
+  teamWindows.set(id, win);
+  windows.add(win);
+  win.on('closed', () => {
+    windows.delete(win);
+    if (teamWindows.get(id) === win) teamWindows.delete(id);
+  });
+  win.loadURL(team.url);
+}
+
 function hardenContents(contents) {
+  const team = () => teamOf(contents);
+  // Team pages are remote: they reach the system browser only on a click or key press.
+  const gesture = gestureGate();
+  contents.on('input-event', (_event, input) => gesture.note(input.type));
+  const openOutside = (url) => {
+    if (!isExternalWebLink(url)) return;
+    if (team() && !gesture.take()) return;
+    shell.openExternal(url);
+  };
   contents.on('will-navigate', (event, url) => {
-    if (!isAppOrigin(url, port)) {
+    const t = team();
+    if (t ? !isTeamUrl(url, t.origin) : !isAppOrigin(url, port)) {
       event.preventDefault();
-      if (isExternalWebLink(url)) shell.openExternal(url);
+      openOutside(url);
     }
   });
   contents.on('will-redirect', (event, url) => {
-    if (!isAppOrigin(url, port)) event.preventDefault();
+    const t = team();
+    if (t ? !isTeamUrl(url, t.origin) : !isAppOrigin(url, port)) event.preventDefault();
   });
   contents.on('will-attach-webview', (event) => event.preventDefault());
   contents.setWindowOpenHandler(({ url }) => {
+    const t = team();
+    if (t) {
+      if (isTeamUrl(url, t.origin)) {
+        // A new window of the team: same partition, same rules.
+        return {
+          action: 'allow',
+          overrideBrowserWindowOptions: {
+            width: 1100,
+            height: 800,
+            backgroundColor: background(),
+            autoHideMenuBar: true,
+            webPreferences: { ...PREFS, partition: `persist:team-${t.id}` },
+          },
+        };
+      }
+      openOutside(url);
+      return { action: 'deny' };
+    }
+    const teamId = teamOpenRequest(url, port);
+    if (teamId) {
+      openTeamWindow(teamId);
+      return { action: 'deny' };
+    }
     if (isAppOrigin(url, port)) {
       // A new window of the app: same session, same rules, same header.
       return {
@@ -210,6 +346,9 @@ function main() {
     const win = createWindow(ready.url);
     if (!app.isPackaged && process.env.CREWLINE_SPIKE_OUT) {
       require('../test/spike-driver')({ app, win, ready, coreLog, corePid: core.pid });
+    }
+    if (!app.isPackaged && process.env.CREWLINE_TEAMS_PROBE_OUT) {
+      require('../test/teams-driver')({ app, win, session });
     }
   });
 

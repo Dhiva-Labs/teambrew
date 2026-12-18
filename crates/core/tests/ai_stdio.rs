@@ -219,11 +219,9 @@ async fn a_moved_workspace_reads_but_refuses_writes() {
     let ws = workspace();
     project(&ws, "WEB", "Website");
     let rw = token(&ws, "Claude", "read_write", Channel::Stdio, None);
-    // The lock the moves slice keeps on the instance row (plan, section 4).
-    // Added here only for the test, on a raw connection.
+    // The lock the moves slice keeps on the instance row (plan, section 4;
+    // schema step 5), set here on a raw connection.
     let raw = Connection::open(ws.path()).unwrap();
-    raw.execute_batch("ALTER TABLE instance ADD COLUMN lock TEXT; ALTER TABLE instance ADD COLUMN moved_to TEXT;")
-        .unwrap();
     raw.execute("UPDATE instance SET lock = 'moved', moved_to = 'https://plan.example.com'", []).unwrap();
     let mut c = StdioClient::start_with(crewline_core::features::ai::mcp::CrewlineMcp::stdio(
         Some(other_service(&ws)),

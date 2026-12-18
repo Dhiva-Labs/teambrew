@@ -248,7 +248,8 @@ const AUDIT_SQL: &str = "SELECT e.seq, e.id, e.at, e.project_id, e.actor_id, u.n
     e.action, e.changes, e.batch_id, ep.key, rl.source_event_id, src.seq,
     (SELECT r2.batch_id FROM revert_link r2 WHERE r2.source_event_id = e.id
         OR (r2.whole_batch = 1 AND r2.source_event_id IN (SELECT b.id FROM activity_event b WHERE b.batch_id = e.batch_id))
-      ORDER BY r2.created_at DESC LIMIT 1)
+      ORDER BY r2.created_at DESC LIMIT 1),
+    e.imported_at
   FROM activity_event e
   LEFT JOIN user u ON u.id = e.actor_id
   LEFT JOIN task t ON e.entity_type = 'task' AND t.id = e.entity_id
@@ -287,6 +288,7 @@ fn audit_row(r: &Row<'_>) -> rusqlite::Result<AuditEvent> {
             action: r.get(12)?,
             changes: serde_json::from_str(&changes).unwrap_or(Value::Null),
             batch_id: r.get(14)?,
+            imported_at: r.get(19)?,
         },
         project_key: r.get(15)?,
         reverts_event_id: r.get(16)?,
