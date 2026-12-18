@@ -86,6 +86,9 @@ pub struct Event {
     pub changes: Value,
     pub batch_id: Option<String>,
     /// When an import brought this event in (moves slice); None for native events.
+    /// Every query that builds an Event selects `e.imported_at` for this
+    /// (as EVENT_SQL does), never a fixed None: History and the audit log
+    /// mark imported events from it (plan, section 5).
     pub imported_at: Option<String>,
 }
 

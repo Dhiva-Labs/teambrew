@@ -5,7 +5,8 @@ use std::sync::Arc;
 use axum::Json;
 use axum::Router;
 use axum::body::{Body, Bytes};
-use axum::extract::{DefaultBodyLimit, Path, Query, State};
+use axum::extract::{DefaultBodyLimit, FromRequestParts, Path, Query, State};
+use axum::http::request::Parts;
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
@@ -21,6 +22,8 @@ use crate::ops::upgrade;
 use crate::service::{Actor, Via};
 
 /// Uploaded files for "Open a backup or exported workspace" may be large.
+/// Only the desktop takes them: [`DesktopOnly`] refuses the route on a
+/// server before a byte of the body is read.
 const UPLOAD_LIMIT: usize = 1 << 30;
 
 pub fn routes() -> Router<Arc<App>> {
@@ -47,6 +50,20 @@ fn desktop_only(app: &App) -> Result<(), ApiError> {
         return Err(ApiError(Error::NotFound("route")));
     }
     Ok(())
+}
+
+/// [`desktop_only`] as an extractor, for a route that reads a body: put
+/// first, it answers a server before the body is read. A team server
+/// mounts these routes too, and must never take the upload's large body
+/// for a route it does not serve.
+struct DesktopOnly;
+
+impl FromRequestParts<Arc<App>> for DesktopOnly {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(_parts: &mut Parts, app: &Arc<App>) -> Result<Self, ApiError> {
+        desktop_only(app).map(|()| DesktopOnly)
+    }
 }
 
 /// Where this workspace lives, its lock, and what the Move screen needs.
@@ -215,8 +232,12 @@ struct UploadQuery {
 }
 
 /// Picks a file chosen on this computer, sent as the request body.
-async fn upload(State(app): State<Arc<App>>, Query(q): Query<UploadQuery>, body: Bytes) -> ApiResult {
-    desktop_only(&app)?;
+async fn upload(
+    _desktop: DesktopOnly,
+    State(app): State<Arc<App>>,
+    Query(q): Query<UploadQuery>,
+    body: Bytes,
+) -> ApiResult {
     if body.is_empty() {
         return Err(ApiError(Error::Invalid("That file is empty.".into())));
     }

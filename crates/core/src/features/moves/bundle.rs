@@ -7,7 +7,9 @@
 //! (`manifest.json` and `crewline.db`), so `backup::extract` reads both.
 //! Its database has every table that is not content emptied (sessions,
 //! tokens, Google links, invites, receipts), and is vacuumed so nothing
-//! deleted stays readable in free pages.
+//! deleted stays readable in free pages. A virtual table (a search index)
+//! and its shadow tables are kept whole: they hold only what content
+//! tables already carry, and deleting their rows would corrupt them.
 
 use std::fs::{self, File};
 use std::io::Read;
@@ -43,21 +45,33 @@ pub struct BundleManifest {
 
 /// Tables a bundle or an import never carries: everything that is not
 /// content, apart from the instance row and the log (plan, section 10).
+/// [`strip`] leaves out the virtual tables and their shadow tables among them.
 pub fn tables_to_strip() -> Vec<&'static str> {
     crate::features::not_content_tables().into_iter().filter(|t| !matches!(*t, "instance" | "activity_event")).collect()
 }
 
-fn table_exists(c: &Connection, t: &str) -> Result<bool> {
-    Ok(c.query_row("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = ?1", [t], |_| Ok(()))
-        .optional()?
-        .is_some())
+/// Is `t` an ordinary table, whose rows can simply be deleted? A virtual
+/// table (an FTS5 search index) and its shadow tables are not: deleting
+/// the rows of `task_fts_config` leaves an index nothing can read, and
+/// emptying the index itself would leave it out of step with its tasks.
+/// SQLite reports a shadow table as such once the schema is read, in
+/// whatever order its rows come (VACUUM writes virtual tables last).
+fn plain_table(c: &Connection, t: &str) -> Result<bool> {
+    let kind: Option<String> = c
+        .query_row("SELECT type FROM pragma_table_list WHERE schema = 'main' AND name = ?1", [t], |r| r.get(0))
+        .optional()?;
+    Ok(kind.as_deref() == Some("table"))
 }
 
 /// Empties every table that is not content. Returns the tables emptied.
 pub fn strip(c: &Connection) -> Result<Vec<String>> {
+    strip_tables(c, &tables_to_strip())
+}
+
+fn strip_tables(c: &Connection, tables: &[&str]) -> Result<Vec<String>> {
     let mut done = Vec::new();
-    for t in tables_to_strip() {
-        if table_exists(c, t)? {
+    for t in tables {
+        if plain_table(c, t)? {
             c.execute(&format!("DELETE FROM \"{t}\""), [])?;
             done.push(t.to_string());
         }
@@ -385,4 +399,66 @@ pub fn stage(dir: &Path, file: &Path) -> Result<PathBuf> {
     crate::config::tighten_file(&tmp)?;
     fs::rename(&tmp, &dest)?;
     Ok(dest)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The AI slice's not-content tables: its tokens and confirmations, and
+    /// its FTS5 search index over tasks with the index's shadow tables.
+    const AI_NOT_CONTENT: &[&str] = &[
+        "api_token",
+        "pending_confirmation",
+        "task_fts",
+        "task_fts_data",
+        "task_fts_idx",
+        "task_fts_content",
+        "task_fts_docsize",
+        "task_fts_config",
+    ];
+
+    fn count(c: &Connection, sql: &str) -> i64 {
+        c.query_row(sql, [], |r| r.get(0)).unwrap()
+    }
+
+    #[test]
+    fn strip_empties_tokens_and_keeps_a_search_index_whole() {
+        let d = tempfile::tempdir().unwrap();
+        let copy = d.path().join("copy.db");
+        {
+            let c = db::connect(&d.path().join("live.db")).unwrap();
+            c.execute_batch(
+                "CREATE TABLE task (id TEXT PRIMARY KEY, title TEXT NOT NULL);
+                 CREATE TABLE api_token (id TEXT PRIMARY KEY, secret TEXT NOT NULL);
+                 CREATE TABLE pending_confirmation (id TEXT PRIMARY KEY);
+                 CREATE VIRTUAL TABLE task_fts USING fts5(task_id UNINDEXED, title);
+                 CREATE TRIGGER task_fts_insert AFTER INSERT ON task FOR EACH ROW
+                   BEGIN INSERT INTO task_fts (task_id, title) VALUES (NEW.id, NEW.title); END;
+                 INSERT INTO task VALUES ('t1', 'Write the homepage copy');
+                 INSERT INTO api_token VALUES ('k1', 'a secret');
+                 INSERT INTO pending_confirmation VALUES ('p1');",
+            )
+            .unwrap();
+            // As write_bundle does: a vacuumed copy, whose schema lists the
+            // virtual table after its shadow tables.
+            ops::vacuum_into(&c, &copy).unwrap();
+        }
+        let c = Connection::open(&copy).unwrap();
+        c.pragma_update(None, "trusted_schema", "OFF").unwrap();
+        let stripped = strip_tables(&c, AI_NOT_CONTENT).unwrap();
+        assert_eq!(stripped, ["api_token", "pending_confirmation"]);
+        c.execute_batch("VACUUM").unwrap();
+        assert!(db::integrity_ok(&c, false).unwrap());
+        assert_eq!(count(&c, "SELECT count(*) FROM api_token"), 0);
+        assert_eq!(count(&c, "SELECT count(*) FROM pending_confirmation"), 0);
+        assert_eq!(count(&c, "SELECT count(*) FROM task_fts WHERE task_fts MATCH 'homepage'"), 1);
+        drop(c);
+
+        // The desktop that opens the file still writes tasks, and finds them.
+        let c = db::connect(&copy).unwrap();
+        c.execute("INSERT INTO task VALUES ('t2', 'Plan the launch party')", []).unwrap();
+        assert_eq!(count(&c, "SELECT count(*) FROM task_fts WHERE task_fts MATCH 'launch'"), 1);
+        assert!(db::integrity_ok(&c, false).unwrap());
+    }
 }
