@@ -434,7 +434,8 @@ pub async fn google_set_policy(
     command(&app, &actor, &headers, move |w| cal::set_policy(w, &b.policy, b.domain.as_deref())).await?;
     let svc = service(&app)?;
     let app2 = app.clone();
-    let removed = blocking(move || push::apply_policy(&svc, &app2.slices.calendar.google, app2.kind)).await?;
+    let removed =
+        blocking(move || push::apply_policy(&svc, &app2.slices.calendar.google, app2.kind, &actor)).await?;
     app.slices.calendar.google.kick.notify_one();
     Ok(Json(json!({ "ok": true, "disconnected": removed.len() })))
 }
@@ -487,7 +488,13 @@ pub async fn google_cancel_flow(
     Path(id): Path<String>,
 ) -> ApiResult {
     let uid = me(&actor)?;
-    oauth::cancel(&app.slices.calendar.google, &id, &uid);
+    // Revokes the token Google gave for it, if any: blocking.
+    let app2 = app.clone();
+    blocking(move || {
+        oauth::cancel(&app2.slices.calendar.google, &id, &uid);
+        Ok(())
+    })
+    .await?;
     Ok(Json(json!({ "ok": true })))
 }
 
@@ -505,7 +512,7 @@ pub async fn google_confirm(
     let link_id = blocking(move || {
         let dir = google::data_dir(svc.store());
         let st = &app2.slices.calendar.google;
-        let id = push::save_confirmed(&svc, st, &actor, &dir, &confirmed)?;
+        let id = push::save_confirmed(&svc, st, app2.kind, &actor, &dir, &confirmed)?;
         let _ = push::push_link(&svc, st, app2.kind, &id, true);
         Ok(id)
     })
@@ -557,7 +564,7 @@ pub async fn google_recreate(State(app): State<Arc<App>>, CurrentActor(actor): C
     let app2 = app.clone();
     let id = l.id.clone();
     blocking(move || {
-        push::recreate(&svc, &id)?;
+        push::recreate(&svc, &actor, &id)?;
         push::push_link(&svc, &app2.slices.calendar.google, app2.kind, &id, true)
     })
     .await?;
@@ -569,7 +576,9 @@ pub async fn google_disconnect(State(app): State<Arc<App>>, CurrentActor(actor):
     let l = my_link(&app, &actor).await?;
     let svc = service(&app)?;
     let app2 = app.clone();
-    let out = blocking(move || push::disconnect(&svc, &app2.slices.calendar.google, app2.kind, &l.id, "disconnected"))
-        .await?;
+    let out = blocking(move || {
+        push::disconnect(&svc, &app2.slices.calendar.google, app2.kind, &actor, &l.id, "disconnected")
+    })
+    .await?;
     to_json(out)
 }

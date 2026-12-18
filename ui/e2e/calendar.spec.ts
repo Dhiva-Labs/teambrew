@@ -226,9 +226,15 @@ function fakeGoogle(port: number) {
   const refresh = new Map<string, boolean>();
   const access = new Map<string, string>();
   const calendars = new Map<string, FakeCal>();
+  // While offline, every connection is dropped: Google can't be reached.
+  const state = { offline: false };
   let n = 0;
   const b64 = (o: unknown) => Buffer.from(JSON.stringify(o)).toString('base64url');
   const server: Server = createServer(async (req, res) => {
+    if (state.offline) {
+      req.socket.destroy();
+      return;
+    }
     const url = new URL(req.url ?? '/', `http://127.0.0.1:${port}`);
     const chunks: Buffer[] = [];
     for await (const c of req) chunks.push(c as Buffer);
@@ -312,7 +318,7 @@ function fakeGoogle(port: number) {
     return ev ? send(200, ev) : send(404, {});
   });
   server.listen(port, '127.0.0.1');
-  return { server, calendars };
+  return { server, calendars, refresh, state };
 }
 
 async function startCrewline(port: number, googleBase: string): Promise<{ child: ChildProcess; secret: string }> {
@@ -402,10 +408,21 @@ test('Google Calendar: set up, connect, check now and disconnect', async ({ brow
     await google.getByRole('button', { name: 'Check now' }).click();
     await expect.poll(() => live().length).toBe(2);
 
+    // Disconnect while Google can't be reached: nothing is forgotten, the
+    // link stops, and Crewline finishes once Google answers.
+    fake.state.offline = true;
     await google.getByRole('button', { name: 'Disconnect' }).click();
     await expect(google.getByRole('heading', { name: 'Disconnect Google Calendar?' })).toBeVisible();
     await google.getByRole('alertdialog').getByRole('button', { name: 'Disconnect' }).click();
+    await expect(google).toContainText("Crewline couldn't reach Google, so it isn't disconnected yet.");
+    await google.getByRole('button', { name: 'OK' }).click();
+    await expect(google.getByRole('status').filter({ hasText: 'Disconnecting.' })).toBeVisible();
+    expect(live()).toHaveLength(2);
+    expect([...fake.refresh.values()].filter((revoked) => !revoked)).toHaveLength(1);
+    fake.state.offline = false;
+    await google.getByRole('button', { name: 'Try again now' }).click();
     await expect(google).toContainText('Google Calendar is disconnected. Removed 2 events Crewline had added.');
+    expect([...fake.refresh.values()].filter((revoked) => !revoked)).toHaveLength(0);
     await expect(google).toContainText('stays in your Google account');
     expect(live()).toHaveLength(0);
     expect(fake.calendars.size).toBe(1);

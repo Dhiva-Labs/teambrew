@@ -55,8 +55,9 @@ You make one Google client, once, and only your own Google account can use it.
    calendars ticked. Google then sends the browser to a one-time address on
    `127.0.0.1`, which says "Go back to Crewline and confirm".
 7. Back in Crewline, it asks **Connect <your address>?**. Press the button if
-   the address is right. If it is the wrong account, press Cancel, switch
-   account in the browser, and connect again.
+   the address is right. If it is the wrong account, press Cancel (Crewline
+   revokes the access Google just gave it), switch account in the browser,
+   and connect again.
 
 Within a few seconds a calendar named **Crewline: <workspace>** appears in
 Google Calendar with your tasks. It may need a reload of Google Calendar.
@@ -110,24 +111,37 @@ People then connect from the same page, as in steps 5 to 7 of "Only me".
 - **Reconnect Google** shows when Google refuses Crewline's access (you removed
   it in your Google account, the token went unused for six months, a Workspace
   admin blocked it, or the client was left in Testing). Reconnecting keeps the
-  same calendar and brings it up to date.
+  same calendar and brings it up to date. Reconnecting as a different Google
+  account ends the old account's link first, as Disconnect does, and makes a
+  new calendar in the new account.
 - **Make the calendar again** shows if the whole calendar was deleted in
-  Google.
+  Google (and only then).
 - **Disconnect** removes Crewline's events, revokes Crewline's access at
   Google and forgets it. The calendar itself stays, because Crewline can't tell
   whether you put events of your own in it; delete it in Google Calendar if you
   like. Crewline remembers only that calendar's id: connecting the same Google
   account again later fills the same calendar instead of making a second
-  "Crewline: <workspace>".
+  "Crewline: <workspace>". If Google can't be reached at that moment,
+  Crewline forgets nothing: the panel shows **Disconnecting**, nothing more is
+  sent, and Crewline removes its events, revokes its access and forgets it as
+  soon as Google answers (or press **Try again now**). Only a token Google
+  already refuses is forgotten without that.
 - A person who is disabled or removed loses their Google link at the next
-  push, as if they had pressed Disconnect.
+  push, as if they had pressed Disconnect, whatever that link's status.
+- The Google client can't be changed to another client ID while anyone is
+  connected: tokens work only with the client that issued them. Its secret
+  and the server's address can change at any time.
 - "Revoke every API token and calendar link", the moves off this machine
   (Move to a server and the like), a restore, and ending a disabled person's
   subscribe links are ready as calls in the calendar code
   (`features::calendar::{revoke_person_feeds, disconnect_person,
   revoke_all_feeds, disconnect_all, after_restore}`). They take effect once
   the screens that do those things call them; until then, nothing calls
-  them.
+  them. `disconnect_person` and `disconnect_all` take the admin who chose
+  them, for the log, and say which links wait for Google (they have stopped,
+  and the pusher finishes them once Google answers). `after_restore` is for
+  every change of this copy's epoch: links another copy paused read the
+  fence again then.
 - If another copy of the workspace (a restored server, say) took the calendar
   over, this copy stops and says "Another copy of this workspace now updates
   this calendar". The fence line at the end of the calendar's description

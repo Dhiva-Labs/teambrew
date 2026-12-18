@@ -142,6 +142,56 @@ fn tasks_become_all_day_events_by_section_8s_rule() {
 /// Binds a fixed test port. The slice's ports sit inside Linux's ephemeral
 /// range, so another program's outgoing connection may hold one: retry for
 /// a while, then take any free port rather than fail.
+/// SEQUENCE, DTSTAMP and LAST-MODIFIED follow every logged change that shows
+/// in the event, not only the task's own: a project's key or name, a renamed
+/// status, the assignee's name. A change that doesn't show leaves them.
+#[test]
+fn sequence_rises_on_changes_that_show_whichever_row_changed() {
+    let f = fixture();
+    let today = d("2026-12-18");
+    let audit = |f: &Fixture| {
+        let evs = f.ws.svc.store().read(|c| events::events(c, &Set::Project(f.web.clone()), today, None)).unwrap();
+        evs.into_iter().find(|e| e.summary.ends_with("Content audit")).unwrap()
+    };
+    let first = audit(&f);
+    let web = f.web.clone();
+    let patch = |v: serde_json::Value| {
+        let web = web.clone();
+        f.ws.svc.command(&f.ws.owner, None, move |w| project::update(w, &web, v.as_object().unwrap())).unwrap();
+    };
+    // Not shown in events: nothing moves.
+    patch(json!({"description": "The new site"}));
+    let same = audit(&f);
+    assert_eq!((same.sequence, &same.last_modified), (first.sequence, &first.last_modified));
+    // The project's key: the title changes, and so do SEQUENCE and DTSTAMP.
+    patch(json!({"key": "WWW", "name": "Website 2027"}));
+    let renamed = audit(&f);
+    assert_eq!(renamed.summary, "WWW-1 Content audit");
+    assert!(renamed.sequence > first.sequence, "{} > {}", renamed.sequence, first.sequence);
+    assert!(renamed.last_modified >= first.last_modified);
+    // The assignee's name.
+    let me = f.me.clone();
+    f.ws.svc
+        .command(&f.ws.owner, None, move |w| {
+            w.tx.execute("UPDATE user SET name = 'Asha R. Rao' WHERE id = ?1", [&me])?;
+            w.event(
+                "user",
+                &me,
+                None,
+                "updated",
+                &[crewline_core::service::Change { field: "name".into(), old: json!("Asha Rao"), new: json!("Asha R. Rao") }],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    let after = audit(&f);
+    assert!(after.description.contains("Assignee: Asha R. Rao"));
+    assert!(after.sequence > renamed.sequence);
+    // In the .ics text too.
+    let ics = events::to_ics("x", "i", &[first.clone(), after.clone()]);
+    assert!(ics.contains(&format!("SEQUENCE:{}", first.sequence)) && ics.contains(&format!("SEQUENCE:{}", after.sequence)));
+}
+
 fn bind_port(port: u16) -> std::net::TcpListener {
     for _ in 0..100 {
         if let Ok(l) = std::net::TcpListener::bind(("127.0.0.1", port)) {

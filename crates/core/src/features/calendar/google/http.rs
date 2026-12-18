@@ -19,7 +19,17 @@ pub enum GErr {
     Conflict,
     /// Still slowed down after every retry.
     RateLimited,
+    /// No answer at all: the network is down, or Google can't be reached.
+    Unreachable(String),
     Other(String),
+}
+
+impl GErr {
+    /// Google gave no real answer (no connection, or still slowed down after
+    /// every retry), so trying again later may work.
+    pub fn is_unreachable(&self) -> bool {
+        matches!(self, GErr::Unreachable(_) | GErr::RateLimited)
+    }
 }
 
 impl std::fmt::Display for GErr {
@@ -29,6 +39,7 @@ impl std::fmt::Display for GErr {
             GErr::NotFound => write!(f, "not found at Google"),
             GErr::Conflict => write!(f, "already at Google"),
             GErr::RateLimited => write!(f, "Google is slowing Crewline down; it will try again"),
+            GErr::Unreachable(m) => write!(f, "could not reach Google: {m}"),
             GErr::Other(m) => write!(f, "{m}"),
         }
     }
@@ -112,7 +123,7 @@ impl Google {
                     with_auth(rb, bearer).send_empty()
                 }
             };
-            let mut res = res.map_err(|e| GErr::Other(format!("could not reach Google: {e}")))?;
+            let mut res = res.map_err(|e| GErr::Unreachable(e.to_string()))?;
             let status = res.status().as_u16();
             let text = res.body_mut().read_to_string().unwrap_or_default();
             let v: Value = serde_json::from_str(&text).unwrap_or(Value::Null);

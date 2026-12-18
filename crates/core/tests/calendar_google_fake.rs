@@ -14,7 +14,7 @@ mod common;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use axum::extract::{Form, Path, Query, State};
 use axum::http::{HeaderMap, StatusCode, header};
@@ -432,7 +432,7 @@ impl Env {
 
     fn confirm(&self, flow: &str) -> String {
         let c = oauth::take_confirmed(self.st(), flow, &self.me).unwrap();
-        push::save_confirmed(&self.svc, self.st(), &self.owner, &self.dir, &c).unwrap()
+        push::save_confirmed(&self.svc, self.st(), self.kind(), &self.owner, &self.dir, &c).unwrap()
     }
 
     fn connect(&self) -> String {
@@ -512,6 +512,29 @@ fn listener_of(auth_url: &str) -> String {
     String::from_utf8(out).unwrap()
 }
 
+/// A port nothing listens on: Google "can't be reached" there.
+fn closed_port() -> u16 {
+    std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port()
+}
+
+/// The google_link events of one link: (action, actor_id, changes).
+fn link_events(e: &Env, link: &str) -> Vec<(String, Option<String>, String)> {
+    e.svc
+        .store()
+        .read(|c| {
+            let mut s = c.prepare(
+                "SELECT action, actor_id, changes FROM activity_event
+                  WHERE entity_type = 'google_link' AND entity_id = ?1 ORDER BY seq",
+            )?;
+            Ok(s.query_map([link], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.collect::<rusqlite::Result<_>>()?)
+        })
+        .unwrap()
+}
+
+fn unrevoked(e: &Env) -> usize {
+    e.fake.lock().unwrap().refresh.values().filter(|revoked| !**revoked).count()
+}
+
 fn summaries(events: &[Value]) -> Vec<String> {
     let mut s: Vec<String> = events.iter().map(|e| e["summary"].as_str().unwrap().to_string()).collect();
     s.sort();
@@ -569,6 +592,43 @@ fn connect_push_check_now_and_disconnect() {
     let l = e.link(&link);
     assert!(l.refresh_token.as_deref().unwrap().starts_with("v1:"));
     assert_eq!(l.status, "active");
+
+    // The client can't change under connected people: their tokens work
+    // only with it. Its secret can rotate, and only real changes are logged,
+    // never the secret.
+    let other = google::ClientInput {
+        kind: "desktop".into(),
+        client_id: Some("other-client.apps.googleusercontent.com".into()),
+        client_secret: Some(CLIENT_SECRET.into()),
+        ..Default::default()
+    };
+    let err = google::set_client(&e.svc, &e.owner, &e.dir, &other).unwrap_err();
+    assert!(err.to_string().contains("disconnect"), "{err}");
+    assert!(std::fs::read_to_string(google::secrets_path(&e.dir)).unwrap().contains(CLIENT_SECRET));
+    let creds = || count(&e, "SELECT count(*) FROM activity_event WHERE entity_type = 'credential'");
+    let before = creds();
+    e.set_desktop_client();
+    assert_eq!(creds(), before, "nothing changed, nothing logged");
+    let rotated = google::ClientInput {
+        kind: "desktop".into(),
+        client_id: Some(CLIENT_ID.into()),
+        client_secret: Some("GOCSPX-rotated".into()),
+        ..Default::default()
+    };
+    google::set_client(&e.svc, &e.owner, &e.dir, &rotated).unwrap();
+    let last: String = e
+        .svc
+        .store()
+        .read(|c| {
+            Ok(c.query_row(
+                "SELECT changes FROM activity_event WHERE entity_type = 'credential' ORDER BY seq DESC LIMIT 1",
+                [],
+                |r| r.get(0),
+            )?)
+        })
+        .unwrap();
+    assert!(last.contains("replaced") && !last.contains("GOCSPX") && !last.contains("google_client_id"), "{last}");
+    e.set_desktop_client();
 
     // First push: the calendar, the fence, my tasks as all-day free events.
     let r = e.push_full(&link);
@@ -652,7 +712,7 @@ fn connect_push_check_now_and_disconnect() {
 
     // Disconnect: Crewline's events go, the calendar and the hand-made event
     // stay, the token is revoked, and the link is forgotten.
-    let out = push::disconnect(&e.svc, e.st(), e.kind(), &link, "disconnected").unwrap();
+    let out = push::disconnect(&e.svc, e.st(), e.kind(), &e.owner, &link, "disconnected").unwrap();
     assert_eq!(out.events_removed, 1, "WWW-1; WWW-2 left when it was unassigned");
     assert!(out.revoked);
     assert!(out.message.contains("stays in your Google account"), "{}", out.message);
@@ -672,6 +732,11 @@ fn connect_push_check_now_and_disconnect() {
         })
         .unwrap();
     assert_eq!(actions, ["created", "deleted"]);
+    // Both carry the person who chose them.
+    let who: Vec<_> = link_events(&e, &link).into_iter().map(|(a, actor, _)| (a, actor)).collect();
+    assert_eq!(who, [("created".to_string(), Some(e.me.clone())), ("deleted".to_string(), Some(e.me.clone()))]);
+    // With nobody connected, the client may change.
+    google::set_client(&e.svc, &e.owner, &e.dir, &other).unwrap();
 }
 
 #[test]
@@ -694,6 +759,35 @@ fn refusals_reconnect_and_backoff() {
     let (_, page) = e.connect_flow("mine", vec![]);
     assert!(page.contains("cancelled"), "{page}");
     e.fake.lock().unwrap().deny = false;
+
+    // "Connect wrong@example.com?" answered Cancel: the token Google gave
+    // for it is revoked, not only dropped.
+    e.fake.lock().unwrap().next_email = "wrong@example.com".into();
+    let (flow, _) = e.connect_flow("mine", vec![]);
+    assert!(matches!(oauth::status(e.st(), &flow, &e.me).unwrap(), oauth::FlowStatus::Confirm { .. }));
+    assert_eq!(unrevoked(&e), 1);
+    oauth::cancel(e.st(), &flow, &e.me);
+    assert_eq!(unrevoked(&e), 0, "cancelled: revoked");
+    // A new attempt that replaces one waiting in Confirm revokes its token.
+    e.connect_flow("mine", vec![]);
+    assert_eq!(unrevoked(&e), 1);
+    let (flow, _) = e.connect_flow("mine", vec![]);
+    let replaced = (0..100).any(|_| {
+        std::thread::sleep(Duration::from_millis(20));
+        unrevoked(&e) == 1
+    });
+    assert!(replaced, "the replaced attempt's token is revoked; only the new one is live");
+    // An attempt that expired gives its token back at the worker's next pass.
+    match Instant::now().checked_sub(oauth::FLOW_LIFETIME + Duration::from_secs(1)) {
+        Some(long_ago) => {
+            e.st().flows.lock().unwrap().get_mut(&flow).unwrap().started = long_ago;
+            oauth::sweep_expired(e.st());
+            assert!(oauth::status(e.st(), &flow, &e.me).is_err(), "the attempt ended");
+        }
+        None => oauth::cancel(e.st(), &flow, &e.me),
+    }
+    assert_eq!(unrevoked(&e), 0, "expired: revoked");
+    e.fake.lock().unwrap().next_email = "asha@example.com".into();
 
     let link = e.connect();
     e.push_full(&link);
@@ -746,6 +840,70 @@ fn refusals_reconnect_and_backoff() {
     assert_eq!(before.len(), 1);
     e.connect();
     assert!(e.fake.lock().unwrap().refresh[&before[0]], "the previous token was revoked");
+
+    // Access removed in Google, then reconnected as another Google account:
+    // the old account's link ends as Disconnect ends it, and the new one gets
+    // a calendar of its own, instead of pausing on one it can't see.
+    for v in e.fake.lock().unwrap().refresh.values_mut() {
+        *v = true;
+    }
+    e.st().access.lock().unwrap().clear();
+    e.edit("WEB-1", json!({"title": "Before the switch"}));
+    e.push_due();
+    assert_eq!(e.link(&link).status, "reconnect");
+    e.fake.lock().unwrap().next_email = "bob@example.com".into();
+    let bob = e.connect();
+    assert_ne!(bob, link, "a new link");
+    assert!(e.svc.store().read(|c| push::link(c, &link)).unwrap().is_none());
+    let l = e.link(&bob);
+    assert_eq!((l.google_email.as_str(), l.calendar_id.as_deref()), ("bob@example.com", None));
+    e.push_due();
+    let l = e.link(&bob);
+    assert_eq!((l.status.as_str(), l.paused_reason.as_deref(), l.last_error.as_deref()), ("active", None, None));
+    let bob_cal = l.calendar_id.unwrap();
+    assert_ne!(bob_cal, cal_id);
+    assert_eq!(count(&e, "SELECT count(*) FROM google_calendar_kept WHERE google_email = 'asha@example.com'"), 1);
+    let reasons: Vec<String> =
+        link_events(&e, &link).into_iter().filter(|(a, _, _)| a == "deleted").map(|(_, _, c)| c).collect();
+    assert!(reasons[0].contains("account_changed"), "{reasons:?}");
+
+    // Disconnect while Google can't be reached: nothing is forgotten, the
+    // link stops, and the pusher finishes it once Google answers.
+    let live_in = |cal: &str| {
+        e.fake.lock().unwrap().calendars[cal].events.values().filter(|x| x["status"] != "cancelled").count()
+    };
+    assert_eq!(live_in(&bob_cal), 2);
+    let google_at = e.st().endpoints();
+    *e.st().endpoints.write().unwrap() = Endpoints::at(&format!("http://127.0.0.1:{}", closed_port()));
+    let out = push::disconnect(&e.svc, e.st(), e.kind(), &e.owner, &bob, "disconnected").unwrap();
+    assert!(out.pending && !out.revoked && out.events_removed == 0, "{out:?}");
+    assert!(out.message.contains("couldn't reach Google"), "{}", out.message);
+    let l = e.link(&bob);
+    assert_eq!((l.status.as_str(), l.paused_reason.as_deref()), ("disconnecting", Some("disconnected")));
+    assert!(l.refresh_token.is_some(), "the token is kept until Google has revoked it");
+    assert!(l.last_error.unwrap().contains("could not reach Google"));
+    let r = e.push_due();
+    assert_eq!(r[0].stopped.as_deref(), Some("still waiting for Google to disconnect"), "{r:?}");
+    assert_eq!(e.link(&bob).status, "disconnecting");
+    // Slowed down after every retry counts as not reached too.
+    *e.st().endpoints.write().unwrap() = google_at;
+    e.fake.lock().unwrap().rate_limit = 100;
+    let r = e.push_due();
+    assert_eq!(r[0].stopped.as_deref(), Some("still waiting for Google to disconnect"), "{r:?}");
+    e.fake.lock().unwrap().rate_limit = 0;
+    let r = e.push_due();
+    assert_eq!(r[0].stopped.as_deref(), Some("disconnected"), "{r:?}");
+    assert!(e.svc.store().read(|c| push::link(c, &bob)).unwrap().is_none());
+    assert_eq!(live_in(&bob_cal), 0, "its events left Google");
+    assert_eq!(unrevoked(&e), 0, "and its token was revoked");
+    // Logged: who asked, and that it finished.
+    let ev = link_events(&e, &bob);
+    let (a, actor, changes) = &ev[ev.len() - 2];
+    assert_eq!((a.as_str(), actor.as_deref()), ("updated", Some(e.me.as_str())));
+    assert!(changes.contains("disconnecting"), "{changes}");
+    let (a, _, changes) = &ev[ev.len() - 1];
+    assert_eq!(a, "deleted");
+    assert!(changes.contains("\"disconnected\""), "{changes}");
 }
 
 /// Tests that share a pair of ports take turns.
@@ -782,6 +940,28 @@ fn the_fence_and_a_calendar_deleted_in_google() {
     e.push_due();
     assert!(summaries(&e.live_events(&link)).iter().any(|s| s.contains("Edited here")));
 
+    // "Make the calendar again" is only for a calendar deleted in Google:
+    // on any other link it would make a second calendar, or step past the
+    // fence.
+    let err = push::recreate(&e.svc, &e.owner, &link).unwrap_err();
+    assert!(err.to_string().contains("deleted in Google"), "{err}");
+    assert_eq!(e.link(&link).calendar_id.as_deref(), Some(cal_id.as_str()));
+    assert_eq!(e.fake.lock().unwrap().calendars.len(), 1);
+
+    // A paused link reads the fence again whenever this copy's epoch
+    // changes (the server slice calls after_restore then), not only at start.
+    e.fake.lock().unwrap().calendars.get_mut(&cal_id).unwrap().description = theirs.into();
+    e.push_full(&link);
+    assert_eq!(e.link(&link).paused_reason.as_deref(), Some("other_copy"));
+    e.fake.lock().unwrap().calendars.get_mut(&cal_id).unwrap().description =
+        push::fence_line(&instance, &(0, String::new()));
+    assert!(e.push_due().is_empty(), "a paused link is not pushed");
+    assert_eq!(e.link(&link).status, "paused");
+    crewline_core::features::calendar::after_restore(&e.app).unwrap();
+    let r = e.push_due();
+    assert_eq!(e.link(&link).status, "active");
+    assert!(r.iter().any(|r| r.link_id == link && r.full && r.stopped.is_none()), "{r:?}");
+
     // The fence's rules.
     let mine = (5, "n1".to_string());
     assert_eq!(push::judge_fence(&push::fence_line("i", &mine), "i", &mine), push::Fence::Ours);
@@ -795,7 +975,7 @@ fn the_fence_and_a_calendar_deleted_in_google() {
     e.fake.lock().unwrap().calendars.get_mut(&cal_id).unwrap().description = theirs.into();
     e.push_full(&link);
     assert_eq!(e.link(&link).paused_reason.as_deref(), Some("other_copy"));
-    let out = push::disconnect(&e.svc, e.st(), e.kind(), &link, "disconnected").unwrap();
+    let out = push::disconnect(&e.svc, e.st(), e.kind(), &e.owner, &link, "disconnected").unwrap();
     assert_eq!((out.events_removed, out.revoked), (0, false));
     assert_eq!(e.fake.lock().unwrap().calendars[&cal_id].events.len(), 2, "events stay for the other copy");
 
@@ -807,7 +987,7 @@ fn the_fence_and_a_calendar_deleted_in_google() {
     e.push_full(&link);
     let l = e.link(&link);
     assert_eq!((l.status.as_str(), l.paused_reason.as_deref()), ("paused", Some("calendar_deleted")));
-    push::recreate(&e.svc, &link).unwrap();
+    push::recreate(&e.svc, &e.owner, &link).unwrap();
     let r = e.push_full(&link);
     assert_eq!(r.inserted, 2, "{r:?}");
     assert_ne!(e.link(&link).calendar_id.unwrap(), cal2);
@@ -886,14 +1066,14 @@ fn a_server_callback_the_policy_and_the_domain() {
 
     // Narrowed to "My tasks only": the project's other tasks leave Google.
     e.svc.command(&e.owner, None, |w| cal::set_policy(w, "my_tasks", Some("example.com"))).unwrap();
-    push::apply_policy(&e.svc, e.st(), e.kind()).unwrap();
+    push::apply_policy(&e.svc, e.st(), e.kind(), &e.owner).unwrap();
     assert_eq!(e.link(&link).selection, "mine");
     e.push_due();
     assert_eq!(e.live_events(&link).len(), 2);
 
     // Off: every link is disconnected, as Disconnect does.
     e.svc.command(&e.owner, None, |w| cal::set_policy(w, "off", None)).unwrap();
-    let removed = push::apply_policy(&e.svc, e.st(), e.kind()).unwrap();
+    let removed = push::apply_policy(&e.svc, e.st(), e.kind(), &e.owner).unwrap();
     assert_eq!(removed, std::slice::from_ref(&link));
     assert!(e.svc.store().read(|c| push::link(c, &link)).unwrap().is_none());
     let err = e.rt.block_on(oauth::start(&e.app, &e.me, "mine", vec![])).err().unwrap();
@@ -923,7 +1103,7 @@ fn a_kept_calendar_offboarding_and_moves() {
 
     // Disconnect keeps the calendar, and connecting the same account again
     // adopts it rather than making a second "Crewline: <workspace>".
-    let out = push::disconnect(&e.svc, e.st(), e.kind(), &link, "disconnected").unwrap();
+    let out = push::disconnect(&e.svc, e.st(), e.kind(), &e.owner, &link, "disconnected").unwrap();
     assert_eq!(out.events_removed, 2);
     assert_eq!(count(&e, "SELECT count(*) FROM google_calendar_kept"), 1);
     let again = e.connect();
@@ -936,7 +1116,7 @@ fn a_kept_calendar_offboarding_and_moves() {
     assert_eq!(summaries(&e.live_events(&again)), ["Due: WEB-2 Launch", "Team lunch", "WEB-1 Content audit"]);
 
     // Another Google account never adopts it.
-    push::disconnect(&e.svc, e.st(), e.kind(), &again, "disconnected").unwrap();
+    push::disconnect(&e.svc, e.st(), e.kind(), &e.owner, &again, "disconnected").unwrap();
     e.fake.lock().unwrap().next_email = "asha.personal@example.org".into();
     let other = e.connect();
     assert!(e.link(&other).calendar_id.is_none());
@@ -972,6 +1152,22 @@ fn a_kept_calendar_offboarding_and_moves() {
     assert!(e.fake.lock().unwrap().refresh.values().all(|revoked| *revoked), "every token was revoked");
     e.svc.store().write(|tx| Ok(tx.execute("UPDATE user SET disabled = 0 WHERE id = ?1", [&me])?)).unwrap();
 
+    // A disabled person's link goes whatever its status: a link paused
+    // because its calendar was deleted still holds a valid token.
+    let paused = e.connect();
+    e.push_due();
+    let gone_cal = e.link(&paused).calendar_id.unwrap();
+    e.fake.lock().unwrap().calendars.remove(&gone_cal);
+    e.push_full(&paused);
+    assert_eq!(e.link(&paused).paused_reason.as_deref(), Some("calendar_deleted"));
+    e.svc.store().write(|tx| Ok(tx.execute("UPDATE user SET disabled = 1 WHERE id = ?1", [&me])?)).unwrap();
+    let r = e.push_due();
+    assert_eq!(r.len(), 1, "{r:?}");
+    assert_eq!(r[0].stopped.as_deref(), Some("the person was disabled or removed"), "{r:?}");
+    assert!(e.svc.store().read(|c| push::link(c, &paused)).unwrap().is_none());
+    assert_eq!(unrevoked(&e), 0, "its token was revoked");
+    e.svc.store().write(|tx| Ok(tx.execute("UPDATE user SET disabled = 0 WHERE id = ?1", [&me])?)).unwrap();
+
     // After a restore, every link runs a full check.
     e.fake.lock().unwrap().next_email = "asha@example.com".into();
     let link = e.connect();
@@ -983,8 +1179,8 @@ fn a_kept_calendar_offboarding_and_moves() {
 
     // Before a move off this machine, every link is disconnected while this
     // copy still holds the tokens.
-    let removed = crewline_core::features::calendar::disconnect_all(&e.app, "moved").unwrap();
-    assert_eq!(removed, 1);
+    let removed = crewline_core::features::calendar::disconnect_all(&e.app, &e.owner, "moved").unwrap();
+    assert_eq!((removed.disconnected, removed.waiting_for_google), (1, 0));
     assert!(e.svc.store().read(push::links).unwrap().is_empty());
     let reasons: Vec<String> = e
         .svc
@@ -998,6 +1194,6 @@ fn a_kept_calendar_offboarding_and_moves() {
             Ok(s.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?)
         })
         .unwrap();
-    assert_eq!(reasons, ["disconnected", "disconnected", "person_disabled", "moved"]);
+    assert_eq!(reasons, ["disconnected", "disconnected", "person_disabled", "person_disabled", "moved"]);
     let _ = link;
 }

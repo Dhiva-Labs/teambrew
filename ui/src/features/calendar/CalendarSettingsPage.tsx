@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { api, type Project } from '../../api';
 import { useAct, useFetch, useStore } from '../../store';
 import { DownloadButton } from './DownloadButton';
-import { type Feeds, type FlowStatus, type GoogleStatus, qs, when } from './types';
+import { type Disconnected, type Feeds, type FlowStatus, type GoogleStatus, qs, when } from './types';
 
 function Copy({ text, label }: { text: string; label: string }) {
   const [done, setDone] = useState(false);
@@ -422,7 +422,7 @@ function Connected({ status }: { status: GoogleStatus }) {
   const [selection, setSelection] = useState<'mine' | 'projects'>(link.selection);
   const [chosen, setChosen] = useState<string[]>(link.projects);
   const [asking, setAsking] = useState(false);
-  const [done, setDone] = useState<string | null>(null);
+  const [done, setDone] = useState<Disconnected | null>(null);
   const [busy, setBusy] = useState(false);
   const names = link.projects.map((id) => projects.find((p) => p.id === id)?.key ?? 'a removed project');
   const run = async (f: () => Promise<unknown>) => {
@@ -436,9 +436,9 @@ function Connected({ status }: { status: GoogleStatus }) {
     // message shows. The panel refreshes when the person chooses OK.
     setBusy(true);
     try {
-      const r = await api.post<{ message: string }>('/api/calendar/google/disconnect');
+      const r = await api.post<Disconnected>('/api/calendar/google/disconnect');
       setError(null);
-      setDone(r.message);
+      setDone(r);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -449,8 +449,25 @@ function Connected({ status }: { status: GoogleStatus }) {
   if (done)
     return (
       <div role="status" className="cal-done">
-        <p>Google Calendar is disconnected. {done}</p>
+        <p>{done.pending ? done.message : `Google Calendar is disconnected. ${done.message}`}</p>
         <button type="button" className="btn small" onClick={() => { setDone(null); refresh(); }}>OK</button>
+      </div>
+    );
+  if (link.status === 'disconnecting')
+    return (
+      <div className="cal-connected">
+        <div className="banner warn cal-banner" role="status">
+          <span className="grow">
+            Disconnecting. Crewline couldn't reach Google, so it has stopped sending tasks to your calendar, and it
+            removes its events and revokes its access as soon as Google answers.
+          </span>
+          <button type="button" className="btn small" disabled={busy} onClick={disconnect}>Try again now</button>
+        </div>
+        <dl className="facts">
+          <dt>Connected as</dt><dd><strong>{link.google_email}</strong></dd>
+          <dt>Calendar</dt><dd>{status.calendar_name}</dd>
+          {link.last_error && (<><dt>Problem</dt><dd className="error-text">{link.last_error}</dd></>)}
+        </dl>
       </div>
     );
   return (

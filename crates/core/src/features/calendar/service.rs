@@ -602,9 +602,13 @@ pub fn link_selection(w: &mut W<'_>, link_id: &str, selection: &str, projects: &
     Ok(())
 }
 
-/// A status change of a link: active, reconnect or paused (with why).
+/// A status change of a link: active, reconnect, paused (with why), or
+/// disconnecting (with why it was disconnected: Disconnect waits for Google).
 pub fn link_status(w: &mut W<'_>, link_id: &str, status: &str, reason: Option<&str>) -> Result<bool> {
-    assert!(matches!(status, "active" | "reconnect" | "paused"), "unknown link status {status}");
+    assert!(
+        matches!(status, "active" | "reconnect" | "paused" | "disconnecting"),
+        "unknown link status {status}"
+    );
     let found: Option<(String, Option<String>)> =
         w.tx.query_row("SELECT status, paused_reason FROM google_link WHERE id = ?1", [link_id], |r| {
             Ok((r.get(0)?, r.get(1)?))
@@ -649,6 +653,29 @@ pub fn link_forget(w: &mut W<'_>, link_id: &str, why: &str) -> Result<()> {
         ],
     )?;
     Ok(())
+}
+
+/// "Make the calendar again": only for a link paused because its calendar
+/// was deleted in Google. The next push makes a new calendar and fills it.
+pub fn link_recreate(w: &mut W<'_>, link_id: &str) -> Result<()> {
+    let found: Option<(String, Option<String>)> =
+        w.tx.query_row("SELECT status, paused_reason FROM google_link WHERE id = ?1", [link_id], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })
+        .optional()?;
+    match found {
+        None => return Err(Error::NotFound("Google link")),
+        Some((status, reason)) if status == "paused" && reason.as_deref() == Some("calendar_deleted") => {}
+        Some(_) => {
+            return Err(Error::Refused(
+                "Make the calendar again is only for a calendar that was deleted in Google".into(),
+            ));
+        }
+    }
+    w.tx.execute("UPDATE google_link SET calendar_id = NULL WHERE id = ?1", [link_id])?;
+    w.tx.execute("DELETE FROM google_event WHERE link_id = ?1", [link_id])?;
+    link_status(w, link_id, "active", None)?;
+    link_request_check(w, link_id)
 }
 
 /// The link's own state for the next push: a full check is wanted.

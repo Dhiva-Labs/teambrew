@@ -43,9 +43,10 @@ pub struct CalEvent {
     pub end: NaiveDate,
     pub done: bool,
     pub description: String,
-    /// Rises on each logged change of the task.
+    /// Rises on each logged change that shows in the event: see
+    /// `last_change`.
     pub sequence: i64,
-    /// The task's last logged change, UTC.
+    /// The last such change, UTC.
     pub last_modified: String,
     pub url: Option<String>,
 }
@@ -65,10 +66,12 @@ struct Row {
     completed_at: Option<String>,
     assignee: Option<String>,
     updated_at: String,
+    project_id: String,
+    assignee_id: Option<String>,
 }
 
 const SELECT: &str = "SELECT t.id, p.key || '-' || t.number, t.title, t.status, p.statuses, p.name, p.key,
-        t.planned_start, t.planned_end, t.deadline, t.completed_at, u.name, t.updated_at
+        t.planned_start, t.planned_end, t.deadline, t.completed_at, u.name, t.updated_at, t.project_id, t.assignee_id
    FROM task t JOIN project p ON p.id = t.project_id LEFT JOIN user u ON u.id = t.assignee_id
   WHERE t.deleted_at IS NULL AND p.deleted_at IS NULL AND p.status <> 'archived'
     AND (t.planned_start IS NOT NULL OR t.planned_end IS NOT NULL OR t.deadline IS NOT NULL)";
@@ -88,8 +91,26 @@ fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Row> {
         completed_at: r.get(10)?,
         assignee: r.get(11)?,
         updated_at: r.get(12)?,
+        project_id: r.get(13)?,
+        assignee_id: r.get(14)?,
     })
 }
+
+/// The last logged change that shows in a task's event: the task's own
+/// events, its project's key, name or statuses, and its assignee's name.
+/// Answers that event's seq and time. The seq is the event's SEQUENCE: it
+/// rises on each such change, whichever row changed, and never falls (a
+/// change of project or assignee is itself a newer task event).
+const LAST_CHANGE: &str = "SELECT seq, at FROM (
+    SELECT seq, at FROM activity_event WHERE entity_type = 'task' AND entity_id = ?1
+    UNION ALL
+    SELECT seq, at FROM activity_event e WHERE entity_type = 'project' AND entity_id = ?2
+       AND EXISTS (SELECT 1 FROM json_each(e.changes) j
+                    WHERE json_extract(j.value, '$.field') IN ('key', 'name', 'statuses'))
+    UNION ALL
+    SELECT seq, at FROM activity_event e WHERE entity_type = 'user' AND entity_id = ?3
+       AND EXISTS (SELECT 1 FROM json_each(e.changes) j WHERE json_extract(j.value, '$.field') = 'name')
+  ) ORDER BY seq DESC LIMIT 1";
 
 /// The status's name and category ("todo", "active", "done").
 pub fn status_info(statuses_json: &str, status: &str) -> (String, String) {
@@ -184,11 +205,13 @@ fn to_event(c: &Connection, r: Row, today: NaiveDate, base_url: Option<&str>) ->
     if let Some(u) = &url {
         body.push(format!("Open in Crewline: {u}"));
     }
-    let (sequence, last_at): (i64, Option<String>) = c.query_row(
-        "SELECT count(*), max(at) FROM activity_event WHERE entity_type = 'task' AND entity_id = ?1",
-        params![r.id],
-        |x| Ok((x.get(0)?, x.get(1)?)),
-    )?;
+    let changed: Option<(i64, String)> = c
+        .query_row(LAST_CHANGE, params![r.id, r.project_id, r.assignee_id], |x| Ok((x.get(0)?, x.get(1)?)))
+        .optional()?;
+    let (sequence, last_at) = match changed {
+        Some((seq, at)) => (seq, Some(at)),
+        None => (0, None),
+    };
     Ok(Some(CalEvent {
         task_id: r.id,
         key: r.key,
@@ -197,7 +220,7 @@ fn to_event(c: &Connection, r: Row, today: NaiveDate, base_url: Option<&str>) ->
         end: last + Duration::days(1),
         done,
         description: body.join("\n"),
-        sequence: (sequence - 1).max(0),
+        sequence,
         last_modified: last_at.unwrap_or(r.updated_at),
         url,
     }))

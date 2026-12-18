@@ -354,14 +354,21 @@ fn differs(remote: &Value, body: &Value) -> bool {
         || remote["transparency"].as_str().unwrap_or("opaque") != "transparent"
 }
 
-/// Pushes every link that is due. Errors are kept on each link.
+/// Pushes every link that is due. Errors are kept on each link. Before
+/// that it reads the fence of paused links again when asked (at start, and
+/// after this copy's epoch changed), and it finishes every Disconnect that
+/// waits for Google and disconnects the link of anyone disabled or removed,
+/// whatever that link's status.
 pub fn push_due(svc: &Service, st: &GoogleState, kind: AppKind) -> Result<Vec<PushReport>> {
     let _one = st.pushing.lock().unwrap_or_else(|e| e.into_inner());
+    if st.fences_due.swap(false, std::sync::atomic::Ordering::SeqCst) {
+        recheck_fences(svc, st, kind)?;
+    }
     let full_every = st.timing().full_check;
     let due_links: Vec<Link> = svc.store().read(|c| {
         let mut out = Vec::new();
         for l in links(c)? {
-            if due(c, &l, full_every)? {
+            if l.status == DISCONNECTING || person_gone(c, &l.user_id)? || due(c, &l, full_every)? {
                 out.push(l);
             }
         }
@@ -385,16 +392,25 @@ fn push_link_locked(svc: &Service, st: &GoogleState, kind: AppKind, link_id: &st
     let Some(l) = svc.store().read(|c| link(c, link_id))? else {
         return Err(Error::NotFound("Google link"));
     };
-    if l.status != "active" {
-        report.stopped = Some(format!("the link is {}", l.status));
+    // A Disconnect that could not reach Google: try it again.
+    if l.status == DISCONNECTING {
+        let why = l.paused_reason.clone().unwrap_or_else(|| "disconnected".into());
+        let out = disconnect_locked(svc, st, kind, &system(), link_id, &why)?;
+        report.stopped =
+            Some(if out.pending { "still waiting for Google to disconnect" } else { "disconnected" }.into());
         return Ok(report);
     }
     // A person who was disabled or removed loses their link, as Disconnect
     // does (section 8), even if the command that disabled them didn't call
-    // `features::calendar::disconnect_person`.
+    // `features::calendar::disconnect_person`, and whatever the link's
+    // status: a paused link's token is still valid at Google.
     if svc.store().read(|c| person_gone(c, &l.user_id))? {
-        disconnect_locked(svc, st, kind, link_id, "person_disabled")?;
+        disconnect_locked(svc, st, kind, &system(), link_id, "person_disabled")?;
         report.stopped = Some("the person was disabled or removed".into());
+        return Ok(report);
+    }
+    if l.status != "active" {
+        report.stopped = Some(format!("the link is {}", l.status));
         return Ok(report);
     }
     let Some(cx) = ctx(svc, st, kind)? else {
@@ -623,10 +639,19 @@ fn forget_event(svc: &Service, link_id: &str, task_id: &str) -> Result<()> {
     })
 }
 
+/// A link whose Disconnect waits for Google: it no longer pushes, and keeps
+/// its token until Google has its events removed and the token revoked.
+/// `paused_reason` holds why it was disconnected.
+pub const DISCONNECTING: &str = "disconnecting";
+
 #[derive(Debug, Default, Serialize)]
 pub struct Disconnected {
     pub events_removed: usize,
+    /// Crewline's access at Google is gone (revoked now, or already dead).
     pub revoked: bool,
+    /// Google could not be reached: the link stopped, and keeps its token
+    /// until the pusher finishes this Disconnect.
+    pub pending: bool,
     /// Plain words for the window.
     pub message: String,
 }
@@ -634,65 +659,146 @@ pub struct Disconnected {
 /// Disconnect (section 8): reads the fence; on a link this copy still
 /// updates, deletes Crewline's tagged events, revokes the token at Google
 /// and forgets it. The calendar stays, and the message says why. On a link
-/// another copy now updates, it only forgets the token here. Best effort:
-/// if Google already refuses the token, the events stay.
-pub fn disconnect(svc: &Service, st: &GoogleState, kind: AppKind, link_id: &str, why: &str) -> Result<Disconnected> {
+/// another copy now updates, it only forgets the token here. Best effort
+/// only where Google answers: if it already refuses the token, the events
+/// stay. When Google can't be reached, nothing is forgotten: the link stops
+/// ("disconnecting") and the pusher tries again until Google answers, so
+/// the token is never left valid at Google.
+pub fn disconnect(
+    svc: &Service,
+    st: &GoogleState,
+    kind: AppKind,
+    actor: &Actor,
+    link_id: &str,
+    why: &str,
+) -> Result<Disconnected> {
     let _one = st.pushing.lock().unwrap_or_else(|e| e.into_inner());
-    disconnect_locked(svc, st, kind, link_id, why)
+    disconnect_locked(svc, st, kind, actor, link_id, why)
 }
 
-fn disconnect_locked(svc: &Service, st: &GoogleState, kind: AppKind, link_id: &str, why: &str) -> Result<Disconnected> {
+/// What Disconnect managed at Google, when Google answered.
+struct AtGoogle {
+    /// The fence is this copy's (or there is no calendar left).
+    ours: bool,
+    /// Google refused the token: Crewline's access was already removed.
+    refused: bool,
+    /// Another answer from Google that stopped part of it.
+    problem: Option<String>,
+}
+
+/// Removes Crewline's tagged events from a calendar this copy updates.
+fn remove_events(cx: &Ctx<'_>, token: &str, cal: &str, at: &mut AtGoogle, out: &mut Disconnected) -> std::result::Result<(), GErr> {
+    let mine = cx.svc.store().read(|c| Ok(epoch(c))).map_err(|e| GErr::Other(e.to_string()))?;
+    let v = match cx.g.get_calendar(token, cal) {
+        Ok(v) => v,
+        Err(GErr::NotFound) => return Ok(()),
+        Err(e) => return Err(e),
+    };
+    if judge_fence(v["description"].as_str().unwrap_or(""), &cx.instance_id, &mine) == Fence::Other {
+        at.ours = false;
+        return Ok(());
+    }
+    let items = match cx.g.list_tagged(token, cal, &cx.instance_id) {
+        Ok(items) => items,
+        Err(GErr::NotFound) => return Ok(()),
+        Err(e) => return Err(e),
+    };
+    for item in items {
+        if let Some(eid) = item["id"].as_str() {
+            cx.g.delete_event(token, cal, eid)?;
+            out.events_removed += 1;
+        }
+    }
+    Ok(())
+}
+
+/// Disconnect's part at Google. Err only when Google could not be reached.
+fn at_google(cx: &Ctx<'_>, l: &Link, out: &mut Disconnected) -> std::result::Result<AtGoogle, GErr> {
+    let mut at = AtGoogle { ours: true, refused: false, problem: None };
+    let step = match cx.access(l) {
+        Ok(token) => match &l.calendar_id {
+            Some(cal) => remove_events(cx, &token, cal, &mut at, out),
+            None => Ok(()),
+        },
+        Err(e) => Err(e),
+    };
+    match step {
+        Ok(()) => {}
+        Err(e) if e.is_unreachable() => return Err(e),
+        Err(GErr::Auth(_)) => at.refused = true,
+        Err(e) => at.problem = Some(e.to_string()),
+    }
+    // Revoke even when the token was refused: Google answers an already
+    // dead token with 400, which `revoke` takes as done.
+    if at.ours
+        && let Some(sealed) = &l.refresh_token
+        && let Ok(refresh) = super::open(&cx.key, sealed, &l.user_id)
+    {
+        match cx.g.revoke(&refresh) {
+            Ok(()) => out.revoked = true,
+            Err(e) if e.is_unreachable() => return Err(e),
+            Err(e) => {
+                at.problem.get_or_insert(e.to_string());
+            }
+        }
+    }
+    Ok(at)
+}
+
+fn disconnect_locked(
+    svc: &Service,
+    st: &GoogleState,
+    kind: AppKind,
+    actor: &Actor,
+    link_id: &str,
+    why: &str,
+) -> Result<Disconnected> {
     let Some(l) = svc.store().read(|c| link(c, link_id))? else {
         return Err(Error::NotFound("Google link"));
+    };
+    // A Disconnect tried again keeps the reason it was first asked for.
+    let why = match (l.status == DISCONNECTING, l.paused_reason.as_deref()) {
+        (true, Some(first)) => first.to_string(),
+        _ => why.to_string(),
     };
     let mut out = Disconnected::default();
     let cx = ctx(svc, st, kind)?;
     // Another copy's fence on the calendar: only forget the token here.
-    let mut other_copy = l.paused_reason.as_deref() == Some("other_copy");
+    let mut other_copy = l.status == "paused" && l.paused_reason.as_deref() == Some("other_copy");
     if let (Some(cx), false) = (&cx, other_copy) {
-        match cx.access(&l) {
-            Ok(token) => {
-                let mine = svc.store().read(|c| Ok(epoch(c)))?;
-                let mut ours = true;
-                if let Some(cal) = &l.calendar_id {
-                    match cx.g.get_calendar(&token, cal) {
-                        Ok(v) => {
-                            ours = judge_fence(v["description"].as_str().unwrap_or(""), &cx.instance_id, &mine)
-                                != Fence::Other;
-                            if ours && let Ok(items) = cx.g.list_tagged(&token, cal, &cx.instance_id) {
-                                for item in items {
-                                    if let Some(eid) = item["id"].as_str()
-                                        && cx.g.delete_event(&token, cal, eid).is_ok()
-                                    {
-                                        out.events_removed += 1;
-                                    }
-                                }
-                            }
-                        }
-                        Err(_) => ours = true,
-                    }
-                }
-                if ours
-                    && let Some(sealed) = &l.refresh_token
-                    && let Ok(refresh) = super::open(&cx.key, sealed, &l.user_id)
-                {
-                    out.revoked = cx.g.revoke(&refresh).is_ok();
-                }
-                other_copy = !ours;
-                out.message = if !ours {
+        match at_google(cx, &l, &mut out) {
+            Err(e) => {
+                // Google could not be reached: keep the link and its token,
+                // stop pushing, and try again at the next push.
+                let msg = e.to_string();
+                svc.command(actor, None, |w| cal::link_status(w, link_id, DISCONNECTING, Some(&why)))?;
+                set_error(svc, link_id, Some(&msg))?;
+                out.pending = true;
+                out.message = "Crewline couldn't reach Google, so it isn't disconnected yet. It has stopped sending tasks to your calendar, and will remove its events and revoke its access as soon as Google answers.".into();
+                return Ok(out);
+            }
+            Ok(at) => {
+                other_copy = !at.ours;
+                let removed = format!(
+                    "Removed {} event{} Crewline had added.",
+                    out.events_removed,
+                    if out.events_removed == 1 { "" } else { "s" }
+                );
+                out.message = if !at.ours {
                     "Another copy of this workspace now updates that calendar, so Crewline only forgot its access here."
                         .into()
+                } else if at.refused {
+                    "Google no longer accepts Crewline's access, so its events stay in your Google calendar; remove them there if you like.".into()
+                } else if let Some(p) = at.problem {
+                    format!(
+                        "{removed} Google refused part of Disconnect ({p}), so some of Crewline's events may stay in your Google calendar; remove them there if you like."
+                    )
                 } else {
                     format!(
-                        "Removed {} event{} Crewline had added. The calendar \"{}\" stays in your Google account, because events you added to it yourself are yours; delete it in Google Calendar if you no longer need it.",
-                        out.events_removed,
-                        if out.events_removed == 1 { "" } else { "s" },
+                        "{removed} The calendar \"{}\" stays in your Google account, because events you added to it yourself are yours; delete it in Google Calendar if you no longer need it.",
                         calendar_name(&cx.workspace)
                     )
                 };
-            }
-            Err(_) => {
-                out.message = "Google no longer accepts Crewline's access, so its events stay in your Google calendar; remove them there if you like.".into();
             }
         }
     } else if other_copy {
@@ -716,7 +822,7 @@ fn disconnect_locked(svc: &Service, st: &GoogleState, kind: AppKind, link_id: &s
             Ok(())
         })?;
     }
-    svc.command(&system(), None, |w| cal::link_forget(w, link_id, why))?;
+    svc.command(actor, None, |w| cal::link_forget(w, link_id, &why))?;
     Ok(out)
 }
 
@@ -737,12 +843,13 @@ pub fn disconnect_person(
     svc: &Service,
     st: &GoogleState,
     kind: AppKind,
+    actor: &Actor,
     user_id: &str,
     why: &str,
 ) -> Result<Option<Disconnected>> {
     let _one = st.pushing.lock().unwrap_or_else(|e| e.into_inner());
     match svc.store().read(|c| link_of_user(c, user_id))? {
-        Some(l) => disconnect_locked(svc, st, kind, &l.id, why).map(Some),
+        Some(l) => disconnect_locked(svc, st, kind, actor, &l.id, why).map(Some),
         None => Ok(None),
     }
 }
@@ -750,12 +857,18 @@ pub fn disconnect_person(
 /// Disconnects every link: "Revoke every API token and calendar link", the
 /// lost-or-stolen revoke (2.7), and before any move off this machine, while
 /// this copy still holds the tokens (D23).
-pub fn disconnect_all(svc: &Service, st: &GoogleState, kind: AppKind, why: &str) -> Result<Vec<Disconnected>> {
+pub fn disconnect_all(
+    svc: &Service,
+    st: &GoogleState,
+    kind: AppKind,
+    actor: &Actor,
+    why: &str,
+) -> Result<Vec<Disconnected>> {
     let _one = st.pushing.lock().unwrap_or_else(|e| e.into_inner());
     let all = svc.store().read(links)?;
     let mut out = Vec::new();
     for l in all {
-        out.push(disconnect_locked(svc, st, kind, &l.id, why)?);
+        out.push(disconnect_locked(svc, st, kind, actor, &l.id, why)?);
     }
     Ok(out)
 }
@@ -771,11 +884,18 @@ pub fn request_check_all(svc: &Service) -> Result<()> {
 }
 
 /// Re-reads the fence of links another copy paused, and resumes those this
-/// copy now owns (at each start, and when this copy's epoch changes).
+/// copy now owns (at each start, and when this copy's epoch changes: both
+/// through `GoogleState::fences_due`, which `push_due` reads).
 pub fn recheck_fences(svc: &Service, st: &GoogleState, kind: AppKind) -> Result<()> {
-    let paused: Vec<Link> = svc
-        .store()
-        .read(|c| Ok(links(c)?.into_iter().filter(|l| l.paused_reason.as_deref() == Some("other_copy")).collect()))?;
+    let paused: Vec<Link> = svc.store().read(|c| {
+        Ok(links(c)?
+            .into_iter()
+            .filter(|l| l.status == "paused" && l.paused_reason.as_deref() == Some("other_copy"))
+            .collect())
+    })?;
+    if paused.is_empty() {
+        return Ok(());
+    }
     let Some(cx) = ctx(svc, st, kind)? else { return Ok(()) };
     let mine = svc.store().read(|c| Ok(epoch(c)))?;
     for l in paused {
@@ -792,9 +912,9 @@ pub fn recheck_fences(svc: &Service, st: &GoogleState, kind: AppKind) -> Result<
     Ok(())
 }
 
-/// After the admin changed the policy: links it no longer allows are
-/// disconnected; links narrowed to "My tasks" get a full check.
-pub fn apply_policy(svc: &Service, st: &GoogleState, kind: AppKind) -> Result<Vec<String>> {
+/// After the admin (`actor`) changed the policy: links it no longer allows
+/// are disconnected; links narrowed to "My tasks" get a full check.
+pub fn apply_policy(svc: &Service, st: &GoogleState, kind: AppKind, actor: &Actor) -> Result<Vec<String>> {
     if kind == AppKind::Desktop {
         return Ok(Vec::new());
     }
@@ -804,39 +924,62 @@ pub fn apply_policy(svc: &Service, st: &GoogleState, kind: AppKind) -> Result<Ve
     for l in all {
         let refused = policy == "off" || !super::domain_ok(domain.as_deref(), &l.google_email, l.google_hd.as_deref());
         if refused {
-            disconnect(svc, st, kind, &l.id, "policy")?;
+            disconnect(svc, st, kind, actor, &l.id, "policy")?;
             removed.push(l.id);
         } else if policy == "my_tasks" && l.selection == "projects" {
-            svc.command(&system(), None, |w| cal::link_selection(w, &l.id, "mine", &[]))?;
+            svc.command(actor, None, |w| cal::link_selection(w, &l.id, "mine", &[]))?;
         }
     }
     Ok(removed)
 }
 
 /// "Make the calendar again", for a link paused because its calendar was
-/// deleted in Google.
-pub fn recreate(svc: &Service, link_id: &str) -> Result<()> {
-    svc.store().write(|tx| {
-        tx.execute("UPDATE google_link SET calendar_id = NULL WHERE id = ?1", [link_id])?;
-        tx.execute("DELETE FROM google_event WHERE link_id = ?1", [link_id])?;
-        Ok(())
-    })?;
-    svc.command(&system(), None, |w| {
-        cal::link_status(w, link_id, "active", None)?;
-        cal::link_request_check(w, link_id)
-    })
+/// deleted in Google; refused for any other link.
+pub fn recreate(svc: &Service, actor: &Actor, link_id: &str) -> Result<()> {
+    svc.command(actor, None, |w| cal::link_recreate(w, link_id))
 }
 
-/// Saves a confirmed link and revokes the token it replaces.
+/// Saves a confirmed link and revokes the token it replaces. A different
+/// Google account from the link's own ends that link first, as Disconnect
+/// does (its events leave the old account's calendar, its token is revoked,
+/// and that calendar is kept for the old account), and starts a new one.
 pub fn save_confirmed(
     svc: &Service,
     st: &GoogleState,
+    kind: AppKind,
+    actor: &Actor,
+    dir: &Path,
+    c: &super::oauth::Confirmed,
+) -> Result<String> {
+    let saved = save_confirmed_inner(svc, st, kind, actor, dir, c);
+    if saved.is_err() {
+        // Nothing was kept, so the token Google gave goes back.
+        let _ = Google::new(st.endpoints(), st.timing()).revoke(&c.refresh_token);
+    }
+    saved
+}
+
+fn save_confirmed_inner(
+    svc: &Service,
+    st: &GoogleState,
+    kind: AppKind,
     actor: &Actor,
     dir: &Path,
     c: &super::oauth::Confirmed,
 ) -> Result<String> {
     let refresh = c.refresh_token.as_str();
     let user_id = actor.user_id.clone().ok_or_else(|| Error::Refused("Set up the workspace first".into()))?;
+    if let Some(old) = svc.store().read(|x| link_of_user(x, &user_id))?
+        && !old.google_email.eq_ignore_ascii_case(&c.email)
+    {
+        let out = disconnect(svc, st, kind, actor, &old.id, "account_changed")?;
+        if out.pending {
+            return Err(Error::Refused(format!(
+                "Crewline couldn't reach Google to disconnect {} first, so it kept nothing for {}. Connect again in a moment.",
+                old.google_email, c.email
+            )));
+        }
+    }
     let key = super::token_key(dir)?;
     let sealed = super::seal(&key, refresh, &user_id)?;
     let saved = svc.command(actor, None, |w| {

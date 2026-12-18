@@ -13,6 +13,7 @@
 //! 4. The window that started asks "Connect <address>?"; only then is the
 //!    link saved, its token encrypted.
 
+use std::collections::HashMap;
 use std::net::{Ipv4Addr, SocketAddr};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -89,16 +90,15 @@ pub async fn start(app: &Arc<App>, user_id: &str, selection: &str, projects: Vec
     let verifier = util::new_secret()?;
     let challenge = util::b64url(&util::sha256(verifier.as_bytes()));
     let flow_id = util::new_secret()?;
-    // One flow per person: end any earlier one (and its listener) first.
-    {
+    // One flow per person: end any earlier one (and its listener) first,
+    // and give back at Google any token it held but never kept.
+    let unkept = {
         let mut flows = st.flows.lock().unwrap_or_else(|e| e.into_inner());
-        flows.retain(|_, f| {
-            let keep = f.user_id != user_id && !f.expired();
-            if !keep && let Some(s) = f.stop.take() {
-                let _ = s.send(());
-            }
-            keep
-        });
+        end_flows(&mut flows, |_, f| f.user_id == user_id || f.expired())
+    };
+    if !unkept.is_empty() {
+        let app2 = app.clone();
+        tokio::task::spawn_blocking(move || revoke_unkept(&app2.slices.calendar.google, unkept));
     }
     let (redirect_uri, stop) = match (app.kind, client.kind.as_str()) {
         (AppKind::Desktop, "desktop") => {
@@ -198,14 +198,54 @@ pub fn status(st: &GoogleState, flow_id: &str, user_id: &str) -> Result<FlowStat
     }
 }
 
-pub fn cancel(st: &GoogleState, flow_id: &str, user_id: &str) {
-    let mut flows = st.flows.lock().unwrap_or_else(|e| e.into_inner());
-    if flows.get(flow_id).is_some_and(|f| f.user_id == user_id)
-        && let Some(mut f) = flows.remove(flow_id)
-        && let Some(s) = f.stop.take()
-    {
-        let _ = s.send(());
+/// Takes out the flows `end` picks, stops their listeners, and answers the
+/// refresh tokens they held: Google gave them, but nobody confirmed them.
+fn end_flows(flows: &mut HashMap<String, Flow>, end: impl Fn(&str, &Flow) -> bool) -> Vec<String> {
+    let ids: Vec<String> = flows.iter().filter(|(id, f)| end(id, f)).map(|(id, _)| id.clone()).collect();
+    let mut unkept = Vec::new();
+    for id in ids {
+        if let Some(mut f) = flows.remove(&id) {
+            if let Some(s) = f.stop.take() {
+                let _ = s.send(());
+            }
+            unkept.extend(f.refresh_token.take());
+        }
     }
+    unkept
+}
+
+/// Revokes refresh tokens Crewline got but never kept, so an account the
+/// person did not confirm (the wrong one, or an attempt that ended) keeps
+/// no live grant, and none counts toward Google's limit of 100 tokens per
+/// account and client. Best effort. Blocking.
+pub fn revoke_unkept(st: &GoogleState, tokens: Vec<String>) {
+    if tokens.is_empty() {
+        return;
+    }
+    let g = Google::new(st.endpoints(), st.timing());
+    for t in tokens {
+        let _ = g.revoke(&t);
+    }
+}
+
+/// "Cancel" at "Connect <address>?", or while waiting for Google: ends the
+/// flow and revokes the token Google gave for it. Blocking.
+pub fn cancel(st: &GoogleState, flow_id: &str, user_id: &str) {
+    let unkept = {
+        let mut flows = st.flows.lock().unwrap_or_else(|e| e.into_inner());
+        end_flows(&mut flows, |id, f| id == flow_id && f.user_id == user_id)
+    };
+    revoke_unkept(st, unkept);
+}
+
+/// Ends connect attempts older than FLOW_LIFETIME and revokes their unkept
+/// tokens (the worker runs this on each pass). Blocking.
+pub fn sweep_expired(st: &GoogleState) {
+    let unkept = {
+        let mut flows = st.flows.lock().unwrap_or_else(|e| e.into_inner());
+        end_flows(&mut flows, |_, f| f.expired())
+    };
+    revoke_unkept(st, unkept);
 }
 
 /// A confirmed flow, taken out to be saved.
@@ -263,26 +303,29 @@ fn flow_for(st: &GoogleState, state: &str) -> Option<String> {
     Some(id.clone())
 }
 
+/// Sets a flow's status. When the flow has ended meanwhile (cancelled or
+/// replaced while Google's reply was being exchanged), answers the refresh
+/// token it was handed, for `revoke_unkept`.
 fn set_status(
     st: &GoogleState,
     flow_id: &str,
     status: FlowStatus,
     tokens: Option<(String, String, u64, Option<String>)>,
-) {
+) -> Option<String> {
     let mut flows = st.flows.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(f) = flows.get_mut(flow_id) {
-        f.status = status;
-        // The state is single-use: a second reply with it finds nothing.
-        f.state_hash = String::new();
-        if let Some((refresh, access, exp, hd)) = tokens {
-            f.refresh_token = Some(refresh);
-            f.hd = hd;
-            f.access = Some((access, exp));
-        }
-        if let Some(s) = f.stop.take() {
-            let _ = s.send(());
-        }
+    let Some(f) = flows.get_mut(flow_id) else { return tokens.map(|t| t.0) };
+    f.status = status;
+    // The state is single-use: a second reply with it finds nothing.
+    f.state_hash = String::new();
+    if let Some((refresh, access, exp, hd)) = tokens {
+        f.refresh_token = Some(refresh);
+        f.hd = hd;
+        f.access = Some((access, exp));
     }
+    if let Some(s) = f.stop.take() {
+        let _ = s.send(());
+    }
+    None
 }
 
 /// Handles Google's reply for a flow: exchange, scope and domain checks.
@@ -350,7 +393,13 @@ pub async fn handle_reply(app: &Arc<App>, flow_id: &str, reply: Reply) -> String
     .unwrap_or_else(|e| Err(format!("worker failed: {e}")));
     match result {
         Ok((email, refresh, access, exp, hd)) => {
-            set_status(st, flow_id, FlowStatus::Confirm { email: email.clone() }, Some((refresh, access, exp, hd)));
+            let confirm = FlowStatus::Confirm { email: email.clone() };
+            if let Some(unkept) = set_status(st, flow_id, confirm, Some((refresh, access, exp, hd))) {
+                let app2 = app.clone();
+                let _ = tokio::task::spawn_blocking(move || revoke_unkept(&app2.slices.calendar.google, vec![unkept]))
+                    .await;
+                return "This connection attempt has ended, so Crewline kept nothing. Start again in Crewline.".into();
+            }
             format!("Google answered for {email}. Go back to Crewline and confirm to finish. You can close this tab.")
         }
         Err(message) => {

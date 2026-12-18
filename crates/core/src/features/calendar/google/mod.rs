@@ -122,6 +122,10 @@ pub struct GoogleState {
     /// Wakes the worker (a change, "Check now", a new link).
     pub kick: tokio::sync::Notify,
     pub worker_started: std::sync::atomic::AtomicBool,
+    /// The next push first reads the fence of links another copy paused
+    /// again: set at start, and whenever this copy's epoch changes
+    /// (`features::calendar::after_restore`).
+    pub fences_due: std::sync::atomic::AtomicBool,
     /// One push at a time.
     pub pushing: Mutex<()>,
 }
@@ -135,6 +139,7 @@ impl Default for GoogleState {
             access: Mutex::new(HashMap::new()),
             kick: tokio::sync::Notify::new(),
             worker_started: std::sync::atomic::AtomicBool::new(false),
+            fences_due: std::sync::atomic::AtomicBool::new(true),
             pushing: Mutex::new(()),
         }
     }
@@ -400,7 +405,11 @@ pub fn parse_client(input: &ClientInput) -> Result<(String, Option<String>, Opti
 }
 
 /// Saves the install's client: its id in the database (with a credential
-/// event, never the secret), its secret in the secrets file.
+/// event, never the secret), its secret in the secrets file. A different
+/// client ID or kind is refused while anyone is connected: refresh tokens
+/// work only with the client that issued them, so every link would turn to
+/// "Reconnect Google" and Crewline could no longer revoke them. The secret
+/// (rotated) and the server's address may change at any time.
 pub fn set_client(
     svc: &crate::service::Service,
     actor: &crate::service::Actor,
@@ -408,7 +417,7 @@ pub fn set_client(
     input: &ClientInput,
 ) -> Result<()> {
     let (id, secret, public_url) = parse_client(input)?;
-    set_client_secret(dir, secret.as_deref())?;
+    let old_secret = client_secret(dir)?;
     let kind = input.kind.clone();
     svc.command(actor, None, move |w| {
         let old: Option<(String, String, String, Option<String>)> = w
@@ -417,21 +426,38 @@ pub fn set_client(
                 Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
             })
             .optional()?;
-        let (row_id, changes) = match old {
+        // Never the secret itself: only whether there is one, and if it changed.
+        let secret_change = match (&old_secret, &secret) {
+            (a, b) if a == b => None,
+            (None, _) => Some(change("google_client_secret", Value::Null, json!("set"))),
+            (Some(_), None) => Some(change("google_client_secret", json!("set"), Value::Null)),
+            (Some(_), Some(_)) => Some(change("google_client_secret", json!("set"), json!("replaced"))),
+        };
+        let (row_id, mut changes) = match old {
             Some((row_id, old_id, old_kind, old_url)) => {
+                if old_id != id || old_kind != kind {
+                    let links: i64 = w.tx.query_row("SELECT count(*) FROM google_link", [], |r| r.get(0))?;
+                    if links > 0 {
+                        return Err(Error::Refused(
+                            "People are connected through this Google client, and their access works only with it. Everyone must disconnect Google Calendar before the client changes.".into(),
+                        ));
+                    }
+                }
                 w.tx.execute(
                     "UPDATE google_client SET client_id = ?1, kind = ?2, public_url = ?3, updated_at = ?4 WHERE id = ?5",
                     rusqlite::params![id, kind, public_url, w.at, row_id],
                 )?;
-                (
-                    row_id,
-                    vec![
-                        change("google_client_id", json!(old_id), json!(id)),
-                        change("google_client_kind", json!(old_kind), json!(kind)),
-                        change("google_public_url", json!(old_url), json!(public_url)),
-                        change("google_client_secret", json!("kept"), json!("replaced")),
-                    ],
-                )
+                let mut changes = Vec::new();
+                if old_id != id {
+                    changes.push(change("google_client_id", json!(old_id), json!(id)));
+                }
+                if old_kind != kind {
+                    changes.push(change("google_client_kind", json!(old_kind), json!(kind)));
+                }
+                if old_url != public_url {
+                    changes.push(change("google_public_url", json!(old_url), json!(public_url)));
+                }
+                (row_id, changes)
             }
             None => {
                 let row_id = crate::clock::new_id();
@@ -449,7 +475,13 @@ pub fn set_client(
                 )
             }
         };
-        w.event("credential", &row_id, None, "updated", &changes)?;
+        changes.extend(secret_change);
+        if !changes.is_empty() {
+            w.event("credential", &row_id, None, "updated", &changes)?;
+        }
+        // Last, so a refusal or a failed write leaves the old secret, and a
+        // secret that can't be written rolls the command back.
+        set_client_secret(dir, secret.as_deref())?;
         Ok(())
     })
 }

@@ -22,14 +22,15 @@ pub fn start(app: &Arc<App>) {
     tokio::spawn(run(app));
 }
 
-async fn push(app: &Arc<App>, first: bool) {
+/// One pass: connect attempts that expired give back their unkept tokens,
+/// then every link that is due is pushed (the first pass also reads the
+/// fence of paused links again: `GoogleState::fences_due`).
+async fn push(app: &Arc<App>) {
     let Some(svc) = app.service() else { return };
     let app2 = app.clone();
     let _ = tokio::task::spawn_blocking(move || {
         let st = &app2.slices.calendar.google;
-        if first && let Err(e) = super::push::recheck_fences(&svc, st, app2.kind) {
-            eprintln!("crewline: google calendar: {e}");
-        }
+        super::oauth::sweep_expired(st);
         if let Err(e) = super::push::push_due(&svc, st, app2.kind) {
             eprintln!("crewline: google calendar: {e}");
         }
@@ -39,7 +40,7 @@ async fn push(app: &Arc<App>, first: bool) {
 
 async fn run(app: Arc<App>) {
     let mut live = app.live.subscribe();
-    push(&app, true).await;
+    push(&app).await;
     loop {
         let timing = app.slices.calendar.google.timing();
         tokio::select! {
@@ -54,6 +55,6 @@ async fn run(app: Arc<App>) {
             _ = app.slices.calendar.google.kick.notified() => {}
             _ = tokio::time::sleep(timing.poll) => {}
         }
-        push(&app, false).await;
+        push(&app).await;
     }
 }

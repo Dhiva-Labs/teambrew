@@ -17,8 +17,12 @@ export type GoogleLink = {
   calendar_id: string | null;
   selection: 'mine' | 'projects';
   projects: string[];
-  status: 'active' | 'reconnect' | 'paused';
-  paused_reason: 'calendar_deleted' | 'other_copy' | null;
+  // disconnecting: Disconnect couldn't reach Google; the link has stopped,
+  // and Crewline finishes it once Google answers.
+  status: 'active' | 'reconnect' | 'paused' | 'disconnecting';
+  // Paused: 'calendar_deleted' or 'other_copy'. Disconnecting: why it was
+  // disconnected ('disconnected', 'policy', 'person_disabled' and so on).
+  paused_reason: string | null;
   last_push_at: string | null;
   last_full_check_at: string | null;
   last_error: string | null;
@@ -36,6 +40,14 @@ export type GoogleStatus = {
   policy: { google_calendar: 'off' | 'my_tasks' | 'members_choose'; google_domain: string | null };
   calendar_name: string;
   link: GoogleLink | null;
+};
+
+export type Disconnected = {
+  events_removed: number;
+  revoked: boolean;
+  /** Google couldn't be reached: the link stopped, and Crewline finishes later. */
+  pending: boolean;
+  message: string;
 };
 
 export type FlowStatus =

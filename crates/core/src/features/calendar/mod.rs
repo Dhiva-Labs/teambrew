@@ -103,11 +103,18 @@ pub fn revoke_person_feeds(w: &mut crate::service::W<'_>, user_id: &str) -> crat
 
 /// Offboarding, after that command: removes the person's events from Google
 /// and forgets their link, as Disconnect does. The pusher also does this on
-/// its own at its next run for anyone disabled or removed.
-pub fn disconnect_person(app: &App, user_id: &str) -> crate::Result<bool> {
-    let Some(svc) = app.service() else { return Ok(false) };
+/// its own at its next run for anyone disabled or removed. `actor` is who
+/// disabled them, for the google_link event. None when they had no link;
+/// `pending` when Google could not be reached (the link has stopped, and
+/// the pusher finishes it once Google answers).
+pub fn disconnect_person(
+    app: &App,
+    actor: &crate::service::Actor,
+    user_id: &str,
+) -> crate::Result<Option<google::push::Disconnected>> {
+    let Some(svc) = app.service() else { return Ok(None) };
     let st = &app.slices.calendar.google;
-    Ok(google::push::disconnect_person(&svc, st, app.kind, user_id, "person_disabled")?.is_some())
+    google::push::disconnect_person(&svc, st, app.kind, actor, user_id, "person_disabled")
 }
 
 /// "Revoke every API token and calendar link" and the lost-or-stolen
@@ -116,22 +123,42 @@ pub fn revoke_all_feeds(w: &mut crate::service::W<'_>) -> crate::Result<usize> {
     service::feed_revoke_every(w, None)
 }
 
+/// What `disconnect_all` did.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+pub struct Ended {
+    /// Links whose events left Google, whose token was revoked (or was
+    /// already dead) and which were forgotten.
+    pub disconnected: usize,
+    /// Links that stopped but wait for Google, which could not be reached:
+    /// they keep their token until the pusher removes their events, revokes
+    /// it and forgets them, at its next run once Google answers. The screen
+    /// that called should say so.
+    pub waiting_for_google: usize,
+}
+
 /// After that command, and before any move off this machine ("Move to a
 /// server", "Move and keep a synced copy", "Move this team to a server")
 /// while this copy still holds the tokens: disconnects every Google link.
-/// `why` is logged on each google_link event ("revoked", "moved").
-pub fn disconnect_all(app: &App, why: &str) -> crate::Result<usize> {
-    let Some(svc) = app.service() else { return Ok(0) };
+/// `why` is logged on each google_link event ("revoked", "moved"), with
+/// `actor` (the admin who chose it).
+pub fn disconnect_all(app: &App, actor: &crate::service::Actor, why: &str) -> crate::Result<Ended> {
+    let Some(svc) = app.service() else { return Ok(Ended::default()) };
     let st = &app.slices.calendar.google;
-    Ok(google::push::disconnect_all(&svc, st, app.kind, why)?.len())
+    let all = google::push::disconnect_all(&svc, st, app.kind, actor, why)?;
+    let waiting = all.iter().filter(|d| d.pending).count();
+    Ok(Ended { disconnected: all.len() - waiting, waiting_for_google: waiting })
 }
 
-/// After a restore of the same instance: links are kept, and each runs a
-/// full check at its next push, taking its calendar over through the fence.
+/// After a restore of the same instance, and whenever this copy's epoch
+/// changes: links are kept, each runs a full check at its next push and
+/// takes its calendar over through the fence, and links another copy's
+/// fence paused read that fence again (resuming if this copy now owns it).
 pub fn after_restore(app: &App) -> crate::Result<()> {
     let Some(svc) = app.service() else { return Ok(()) };
     google::push::request_check_all(&svc)?;
-    app.slices.calendar.google.kick.notify_one();
+    let st = &app.slices.calendar.google;
+    st.fences_due.store(true, std::sync::atomic::Ordering::SeqCst);
+    st.kick.notify_one();
     Ok(())
 }
 
