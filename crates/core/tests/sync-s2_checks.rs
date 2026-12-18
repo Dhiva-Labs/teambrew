@@ -9,10 +9,13 @@ mod support;
 
 use std::sync::{Arc, Mutex};
 
+use crewline_core::clock;
 use crewline_core::features::sync_s2::client::Submitted;
 use crewline_core::features::sync_s2::client::review::changes_to_review;
-use crewline_core::features::sync_s2::hooks::{Hooks, Team};
-use crewline_core::features::sync_s2::protocol::{HoldKind, Resolution, ResolveRequest};
+use crewline_core::features::sync_s2::hooks::{DeviceIdentity, Hooks, Team};
+use crewline_core::features::sync_s2::protocol::{
+    Command, HoldKind, PushCommand, PushRequest, Resolution, ResolveRequest, Status,
+};
 use crewline_core::features::sync_s2::service::fallback::FallbackTeam;
 use crewline_core::features::team::RevertOutcome;
 use crewline_core::service::W;
@@ -238,4 +241,35 @@ fn double_resolve_applies_once() {
         dev.copy.resolve(&hold.id, &ResolveRequest { resolution: Resolution::KeepTheirs, confirm: None }).unwrap();
     assert_eq!(third.hold.resolution.as_deref(), Some("apply_mine"));
     assert_eq!(auth.row(&t)["planned_start"], "2027-06-10");
+}
+
+#[test]
+fn a_pushed_client_at_must_be_a_short_time() {
+    let auth = support::authority();
+    let ravi = auth.add_person("Ravi");
+    let web = auth.project("WEB", false);
+    let t = auth.task(&web, "Draft", json!({}));
+    let device =
+        DeviceIdentity { device_id: clock::new_id(), user_id: ravi, name: "A".into(), level: "read_edit".into() };
+    let push = |seq: i64, title: &str, at: Option<String>| {
+        let mut cmd = Command::new("update_task", json!({"id": t, "patch": {"title": title}}));
+        cmd.client_at = at;
+        let pc = PushCommand { device_seq: seq, client_op_id: clock::new_id(), abandon: false, command: Some(cmd) };
+        let req = PushRequest { client_id: "lineage-1".into(), commands: vec![pc] };
+        auth.authority.push(&device, &req).unwrap().results.remove(0)
+    };
+    // Every event carries client_at, and every copy refuses a feed line over
+    // 1 MiB: a long one would break the team's snapshot for good.
+    for (seq, at) in [(1, "x".repeat(700_000)), (2, "yesterday".to_string()), (3, format!("{}   ", clock::now()))] {
+        let r = push(seq, "Never", Some(at));
+        assert_eq!(r.status, Status::Rejected, "{r:?}");
+        assert_eq!(r.reason.as_deref(), Some("This change's time could not be read"));
+    }
+    assert_eq!(auth.row(&t)["title"], "Draft");
+    assert_eq!(push(4, "Timed", Some(clock::now())).status, Status::Applied);
+    assert_eq!(push(5, "Untimed", None).status, Status::Applied);
+    assert_eq!(auth.row(&t)["title"], "Untimed");
+    assert_eq!(auth.count("SELECT coalesce(max(length(client_at)), 0) FROM activity_event"), 24);
+    // The rejections were recorded, so the queue behind them moved on.
+    assert_eq!(auth.count("SELECT last_device_seq FROM sync_client"), 5);
 }

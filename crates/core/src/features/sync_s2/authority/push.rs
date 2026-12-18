@@ -49,6 +49,16 @@ enum Outcome {
     Mismatch(i64, i64),
 }
 
+/// The longest `client_at` a push may carry: an RFC 3339 time with
+/// nanoseconds and an offset is 35 characters.
+pub const MAX_CLIENT_AT: usize = 40;
+
+/// A pushed `client_at` is written on every event of its command, and the
+/// feed sends it to every copy, so it must be a short RFC 3339 time.
+fn readable_time(at: &str) -> bool {
+    at.len() <= MAX_CLIENT_AT && chrono::DateTime::parse_from_rfc3339(at).is_ok()
+}
+
 fn check_client_id(id: &str) -> Result<(), SyncError> {
     let ok = !id.is_empty() && id.len() <= 80 && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
     if ok { Ok(()) } else { Err(SyncError::invalid("client_id must be 1 to 80 letters, digits, - or _")) }
@@ -134,10 +144,13 @@ impl Authority {
 
     fn push_one(&self, device: &DeviceIdentity, client_id: &str, pc: &PushCommand) -> Result<Outcome> {
         let actor = Actor { user_id: Some(device.user_id.clone()), via: Via::App, agent: None };
+        let client_at = pc.command.as_ref().and_then(|c| c.client_at.clone());
+        // Never written: the command is rejected below.
+        let bad_time = client_at.as_deref().is_some_and(|at| !readable_time(at));
         let meta = SyncMeta {
             client_op_id: Some(pc.client_op_id.clone()),
             origin_device_id: Some(device.device_id.clone()),
-            client_at: pc.command.as_ref().and_then(|c| c.client_at.clone()),
+            client_at: if bad_time { None } else { client_at },
         };
         self.svc.sync_command(&actor, &meta, |w| {
             // 1. Order.
@@ -214,6 +227,7 @@ impl Authority {
                 }
                 match &pc.command {
                     None => rejected(pc, "This change could not be read"),
+                    Some(_) if bad_time => rejected(pc, "This change's time could not be read"),
                     Some(cmd) => run_one(w, &self.hooks, device, client_id, pc, cmd)?,
                 }
             };
