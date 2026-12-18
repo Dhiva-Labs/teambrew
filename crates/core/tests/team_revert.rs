@@ -604,3 +604,51 @@ fn a_revert_never_edits_a_deleted_row() {
     let back = svc.store().read(|c| query::task(c, &u)).unwrap();
     assert_eq!((back.labels, back.deleted_at.is_some()), (json!([l]), true));
 }
+
+#[test]
+fn reverting_a_restore_names_the_subtasks_added_since() {
+    let ws = common::workspace();
+    let (svc, a) = (&ws.svc, &ws.owner);
+    let p = proj(svc, a, "WEB");
+    let top = new_task(svc, a, &p, "Launch", json!({}));
+    let old_sub = new_task(svc, a, &p, "Pages", json!({"parent_id": top}));
+    svc.command(a, None, |w| task::delete(w, &top)).unwrap();
+    svc.command(a, None, |w| task::restore(w, &top)).unwrap();
+    let restored: String = svc
+        .store()
+        .read(|c| {
+            Ok(c.query_row(
+                "SELECT id FROM activity_event WHERE entity_id = ?1 AND action = 'restored'",
+                [&top],
+                |r| r.get(0),
+            )?)
+        })
+        .unwrap();
+    // The batch that brought both back undoes without a warning...
+    let out = revert(svc, a, &restored, true, false);
+    assert!(out.reverted && out.conflicts.is_empty(), "{out:?}");
+    assert!(deleted(svc, &top) && deleted(svc, &old_sub));
+    svc.command(a, None, |w| task::restore(w, &top)).unwrap();
+    let (_, again) = svc
+        .store()
+        .read(|c| {
+            Ok(c.query_row(
+                "SELECT seq, id FROM activity_event WHERE entity_id = ?1 AND action = 'restored' ORDER BY seq DESC LIMIT 1",
+                [&top],
+                |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)),
+            )?)
+        })
+        .unwrap();
+    // ...but a subtask added after the restore is named first.
+    let late = new_task(svc, a, &p, "Press kit", json!({"parent_id": top}));
+    let out = revert(svc, a, &again, true, false);
+    assert!(!out.reverted);
+    assert_eq!(out.conflicts.len(), 1, "{:?}", out.conflicts);
+    assert_eq!(
+        (out.conflicts[0]["field"].as_str(), out.conflicts[0]["entity_id"].as_str()),
+        (Some("subtask"), Some(late.as_str()))
+    );
+    assert!(!deleted(svc, &late));
+    assert!(revert(svc, a, &again, true, true).reverted);
+    assert!(deleted(svc, &top) && deleted(svc, &old_sub) && deleted(svc, &late));
+}

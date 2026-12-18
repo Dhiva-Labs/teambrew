@@ -19,9 +19,9 @@
 //!
 //! Before writing, every field is checked: if its current value is no longer
 //! the one the event set, that is a conflict. So is each live subtask that
-//! undoing a task's creation would delete but the reverted events did not
-//! make. With `confirm` false and any conflict, nothing is written and the
-//! conflicts are returned.
+//! undoing a task's creation or restore would delete but the reverted events
+//! did not make or bring back. With `confirm` false and any conflict,
+//! nothing is written and the conflicts are returned.
 
 use std::collections::HashSet;
 
@@ -201,14 +201,15 @@ fn conflict(w: &W<'_>, e: &Ev, field: &str, expected: &Value, current: &Value, r
     }))
 }
 
-/// The live subtasks that undoing the creation of task `e` deletes with it
-/// but that this revert did not make: added later, by anyone, or made in the
-/// same batch when only the one event is reverted. Each is a conflict, so no
-/// subtask goes without a warning.
-fn subtask_conflicts(w: &W<'_>, e: &Ev, creating: &HashSet<String>, seen: &mut HashSet<String>) -> Result<Vec<Value>> {
+/// The live subtasks that undoing the creation (or restore) of task `e`
+/// deletes with it, as "Delete task" does, but that the reverted events did
+/// not make or bring back: added later, by anyone, or in the same batch when
+/// only the one event is reverted. Each is a conflict, so no subtask goes
+/// without a warning.
+fn subtask_conflicts(w: &W<'_>, e: &Ev, removing: &HashSet<String>, seen: &mut HashSet<String>) -> Result<Vec<Value>> {
     let mut out = Vec::new();
     for sid in task::with_descendants(w, &e.entity_id)?.into_iter().skip(1) {
-        if creating.contains(&sid) || !seen.insert(sid.clone()) {
+        if removing.contains(&sid) || !seen.insert(sid.clone()) {
             continue;
         }
         let Some(t) = fields::read(w.tx, "task", fields::TASK, &sid)? else { continue };
@@ -248,13 +249,13 @@ fn subtask_conflicts(w: &W<'_>, e: &Ev, creating: &HashSet<String>, seen: &mut H
 
 /// Fields whose current value is no longer the one the events set. For a
 /// field that several of the events touch, only the latest one counts.
-/// Undoing a task's creation also lists the subtasks it would delete that
-/// were not made by these events.
+/// Undoing a task's creation or restore also lists the subtasks it would
+/// delete that these events did not make or bring back.
 fn conflicts(w: &W<'_>, evs: &[Ev]) -> Result<Vec<Value>> {
     let mut seen: HashSet<(String, String, String)> = HashSet::new();
-    let creating: HashSet<String> = evs
+    let removing: HashSet<String> = evs
         .iter()
-        .filter(|e| e.entity_type == "task" && kind(e) == Kind::Create)
+        .filter(|e| e.entity_type == "task" && matches!(kind(e), Kind::Create | Kind::Restore))
         .map(|e| e.entity_id.clone())
         .collect();
     let mut subtasks_seen: HashSet<String> = HashSet::new();
@@ -262,14 +263,15 @@ fn conflicts(w: &W<'_>, evs: &[Ev]) -> Result<Vec<Value>> {
     for e in evs {
         let Some((_, row)) = read_row(w, e)? else { continue };
         let k = kind(e);
+        let live = row.get("deleted_at").unwrap_or(&Value::Null).is_null();
+        if matches!(k, Kind::Create | Kind::Restore) && live && e.entity_type == "task" {
+            out.extend(subtask_conflicts(w, e, &removing, &mut subtasks_seen)?);
+        }
         if matches!(k, Kind::Delete | Kind::Restore) {
             continue;
         }
-        if k == Kind::Create && !row.get("deleted_at").unwrap_or(&Value::Null).is_null() {
+        if k == Kind::Create && !live {
             continue;
-        }
-        if k == Kind::Create && e.entity_type == "task" {
-            out.extend(subtask_conflicts(w, e, &creating, &mut subtasks_seen)?);
         }
         for c in &e.changes {
             let key = (e.entity_type.clone(), e.entity_id.clone(), c.field.clone());

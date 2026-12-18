@@ -18,10 +18,10 @@ function valueText(c: Conflict, v: unknown, names: Names, people: Map<string, Pe
 function conflictText(c: Conflict, names: Names, people: Map<string, PersonRow>, projectId: string | null): string {
   const who = c.changed_by ?? 'Someone';
   if (c.field === 'subtask') {
-    // A subtask the reverted events did not make, deleted with its parent.
+    // A subtask that is not part of this revert, deleted with its parent.
     const sub = [c.entity_key, typeof c.current === 'string' ? c.current : null].filter(Boolean).join(' ') || 'A subtask';
     const last = c.changed_in ? ` ${who} last changed it in event ${c.changed_in}.` : '';
-    return `${sub} is a subtask of this task and was not made by this event.${last} Reverting deletes it too.`;
+    return `${sub} is a subtask of this task and not part of this revert.${last} Reverting deletes it too.`;
   }
   const what = c.entity_key ? `${c.entity_key}: ` : '';
   const now = valueText(c, c.current, names, people, projectId);

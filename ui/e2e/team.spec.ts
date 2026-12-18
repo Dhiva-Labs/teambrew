@@ -374,6 +374,35 @@ test('older log pages stay when anything changes', async ({ page, browserName },
   await expect(rows).toHaveCount(107);
 });
 
+test.describe('the log in a time zone whose day is not UTC\'s', () => {
+  // Kiritimati (UTC+14) is a day ahead of UTC from 10:00 UTC; UTC-12 is a
+  // day behind before 12:00 UTC. Either way the browser's today is not UTC's.
+  test.use({ timezoneId: new Date().getUTCHours() >= 10 ? 'Pacific/Kiritimati' : 'Etc/GMT+12' });
+
+  test('From and To are the days the log is grouped under', async ({ page, browserName }, info) => {
+    const b = B(browserName, info.repeatEachIndex);
+    await ensureSetup(page);
+    await newProject(page, `Day test ${b}`, `DY${b}`);
+    const [today, yesterday] = await page.evaluate(() => {
+      const iso = (d: Date) =>
+        `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+      const d = new Date();
+      return [iso(d), iso(new Date(d.getFullYear(), d.getMonth(), d.getDate() - 1))];
+    });
+    expect(today).not.toBe(new Date().toISOString().slice(0, 10));
+    await page.goto(`/p/DY${b}/activity`);
+    const feed = page.getByLabel(`Day test ${b} activity`);
+    await expect(feed.locator('.event[data-action="created"]')).toHaveCount(1);
+    await page.getByLabel('From date').fill(today);
+    await page.getByLabel('To date').fill(today);
+    await expect(page).toHaveURL(new RegExp(`from=${today}&to=${today}`));
+    await expect(feed.locator('.event[data-action="created"]')).toHaveCount(1);
+    await page.getByLabel('From date').fill(yesterday);
+    await page.getByLabel('To date').fill(yesterday);
+    await expect(page.getByText('No events match these filters.')).toBeVisible();
+  });
+});
+
 test('a notification kind turned off sends nothing until it is on again', async ({ page, browserName }, info) => {
   const b = B(browserName, info.repeatEachIndex);
   await ensureSetup(page);
