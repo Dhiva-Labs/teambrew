@@ -4,6 +4,11 @@
 
 pub mod ai;
 pub mod calendar;
+// The M7 merge-import engine (joining a server that already has data). Its
+// folder name has a hyphen, so it is named here; its routes() is not merged
+// into routes() below until the integration wave.
+#[path = "merge-import/mod.rs"]
+pub mod merge_import;
 pub mod moves;
 pub mod schedule;
 pub mod server;
@@ -56,7 +61,7 @@ pub fn is_open(method: &Method, path: &str) -> bool {
 pub fn not_content_tables() -> Vec<&'static str> {
     [fields::NOT_CONTENT, server::NOT_CONTENT, moves::NOT_CONTENT, team::NOT_CONTENT, schedule::NOT_CONTENT]
         .into_iter()
-        .chain([calendar::NOT_CONTENT, ai::NOT_CONTENT])
+        .chain([calendar::NOT_CONTENT, ai::NOT_CONTENT, merge_import::NOT_CONTENT])
         .flatten()
         .copied()
         .collect()
