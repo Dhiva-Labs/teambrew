@@ -24,7 +24,7 @@ The desktop listener never accepts tokens; on the desktop, Claude uses
 - a read-only token may only `GET` (and `HEAD`);
 - a project-limited token is refused (403): it works only over `/mcp`;
 - a token reaches planning content only (`TOKEN_ROUTES` in that file):
-  `/api/state`, `/api/live`, `/api/projects`, `/api/tasks`, `/api/labels`,
+  `/api/state`, `/api/projects`, `/api/tasks`, `/api/labels`,
   `/api/ai/search`, `/api/team`, `/api/people`, `/api/events`,
   `/api/notifications` and `/api/schedule`. Everything else is refused
   with 403: sign-in, passwords, sessions and two-factor (`/api/auth`),
@@ -88,7 +88,7 @@ Tokens are never accepted in a URL.
 | `POST /api/tasks/{id}/restore` | | the task, with the subtasks deleted with it |
 | `POST /api/tasks/{id}/move` | `{project_id}` (id or key) | the task, with its new key; two events per moved task, one in each project's feed |
 | `GET /api/tasks/{id}/history` | | its events, newest first |
-| `GET /api/live` | | server-sent events: `head` with the newest seq |
+| `GET /api/events/live` | | server-sent events: `hello`, then `change` for every committed event (team slice) |
 
 Editable task fields: `title`, `description` (markdown), `status` (a status
 id of its project), `priority` (`low`, `normal`, `high`, `urgent`),

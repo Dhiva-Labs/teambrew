@@ -326,7 +326,8 @@ async fn the_import_reads_no_body_before_the_token_is_checked() {
     };
     assert_eq!(staged(), 0);
     // A real upload larger than the 1 MB the other routes take reaches the
-    // import (not built yet in this slice), and its staged file is gone.
+    // moves slice's import, which refuses it as no workspace file, and its
+    // staged file is gone.
     let big = vec![7u8; 3 << 20];
     let req = Request::builder()
         .method(Method::POST)
@@ -339,6 +340,6 @@ async fn the_import_reads_no_body_before_the_token_is_checked() {
         .unwrap();
     let r = s.reply(req, None).await;
     assert_ne!(r.status, StatusCode::PAYLOAD_TOO_LARGE, "{:?}", r.body);
-    assert!(r.error().contains("not built yet"), "{:?}", r.body);
+    assert!(r.error().contains("This is not a Crewline workspace file"), "{:?}", r.body);
     assert_eq!(staged(), 0);
 }

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { Change, LogEvent } from '../api';
 import { AiBadge } from '../features/ai';
+import { ImportedMark } from '../features/moves';
 import { DATE_FIELDS, clock, dayHeading, fieldName, localDay, numberAsKey, showValue, visibleChanges, type Names } from '../format';
 import { linkProps } from '../router';
 import { usePeople } from '../features/team/people';
@@ -225,6 +226,7 @@ function EventItem({ e, names, people, showSubject, revert, rest }: {
           <span className="ai-badge" title="Made through MCP">AI</span>
         ) : null}
         <span className="via">via {VIA[e.via] ?? e.via}</span>
+        <ImportedMark event={e} />
         {e.agent && <span className="muted small">{e.agent}</span>}
       </div>
       <div className="what">

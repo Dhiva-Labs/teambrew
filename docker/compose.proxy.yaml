@@ -7,7 +7,7 @@
 # Docker's port mapping makes requests arrive from the compose network's
 # gateway, so that gateway is the trusted proxy. Your proxy must overwrite
 # X-Forwarded-For with the client's address (never append to what the
-# client sent), pass the Host header, and not buffer /api/live or /mcp.
+# client sent), pass the Host header, and not buffer /api/events/live or /mcp.
 # docker/nginx-crewline.conf is a ready nginx site.
 services:
   caddy:

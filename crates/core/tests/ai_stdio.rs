@@ -538,9 +538,13 @@ async fn the_read_tools_answer() {
     // A dates move of one task applies at once and offers its undo.
     let m = c.ok("move_task", json!({ "task": "WEB-2", "shift_days": 2 })).await;
     assert_eq!(m["changed"][0]["changes"]["planned_end"], json!(["2099-01-03", "2099-01-05"]));
-    // Undo goes to the team slice's revert, a stub until it merges.
-    let u = c.err("revert_batch", json!({ "event_id": m["undo"]["event_id"] })).await;
-    assert!(u.contains("Revert is not built yet") || u.contains("Undid"), "{u}");
+    // Undo goes to the team slice's revert: the dates come back, as a new batch.
+    let u = c.ok("revert_batch", json!({ "event_id": m["undo"]["event_id"] })).await;
+    assert_eq!(u["done"], "Undid the batch", "{u}");
+    assert_eq!(u["changed"][0]["changes"]["planned_end"], json!(["2099-01-05", "2099-01-03"]));
+    let t = c.ok("get_task", json!({ "task": "WEB-2" })).await;
+    assert_eq!(t["planned_start"], "2099-01-01", "{t}");
+    assert_eq!(t["planned_end"], "2099-01-03", "{t}");
 }
 
 fn titles(path: &std::path::Path) -> Vec<String> {

@@ -342,7 +342,7 @@ fn add_security_headers(rt: &Runtime, h: &mut HeaderMap, api: bool, path: &str) 
         set(h, "cache-control", "no-store");
     }
     // Live updates and /mcp stream: a proxy must not hold them back.
-    if path == "/api/live" || path == "/mcp" || path.starts_with("/api/live/") {
+    if path == "/api/events/live" || path == "/mcp" {
         set(h, "x-accel-buffering", "no");
     }
 }

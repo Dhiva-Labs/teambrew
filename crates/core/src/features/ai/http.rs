@@ -261,7 +261,6 @@ async fn mcp_gate(app: &Arc<App>, mut req: Request) -> Response {
 /// content routes should take tokens adds its prefix here at merge.
 pub const TOKEN_ROUTES: &[&str] = &[
     "/api/state",
-    "/api/live",
     "/api/projects",
     "/api/tasks",
     "/api/labels",
