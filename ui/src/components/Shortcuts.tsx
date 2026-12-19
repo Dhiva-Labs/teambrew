@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
 
 export const SHORTCUTS: [string, string][] = [
+  ['Ctrl+K', 'Quick jump to any project, page, or action'],
   ['n', 'New task in this project'],
   ['j / k', 'Next / previous task in the list'],
   ['Enter or o', 'Open the selected task'],

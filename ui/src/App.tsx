@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { ActivityView } from './components/ActivityView';
+import { CommandPalette } from './components/CommandPalette';
 import { DeletedProjects } from './components/DeletedProjects';
 import { ListView } from './components/ListView';
 import { NewProjectDialog } from './components/NewProject';
+import { ProfilePage } from './components/ProfilePage';
 import { ProjectHeader } from './components/ProjectHeader';
 import { ProjectSettings } from './components/ProjectSettings';
 import { Recovery } from './components/Recovery';
@@ -26,6 +28,7 @@ import { toggleTheme } from './theme';
 
 /** Pages outside any project, inside the shell. */
 const PAGES: Partial<Record<PageName, () => React.ReactNode>> = {
+  profile: () => <ProfilePage />,
   settings: () => <SettingsPage />,
   'settings-calendar': () => <CalendarSettingsPage />,
   'settings-claude': () => <ConnectClaudePage />,
@@ -48,6 +51,7 @@ export function App() {
   const route = useRoute();
   const [newProject, setNewProject] = useState(false);
   const [shortcuts, setShortcuts] = useState(false);
+  const [commandOpen, setCommandOpen] = useState(false);
   const [newTaskSignal, setNewTaskSignal] = useState(0);
   const pending = useRef<string | null>(null);
 
@@ -62,6 +66,11 @@ export function App() {
   // Global shortcuts (the list adds j / k / Enter).
   useEffect(() => {
     const on = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setCommandOpen((v) => !v);
+        return;
+      }
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       const el = e.target as HTMLElement;
       if (el.closest('input, textarea, select, [contenteditable], dialog')) return;
@@ -130,11 +139,14 @@ export function App() {
   return (
     <>
       <Shell route={route} onNewProject={() => setNewProject(true)} onShortcuts={() => setShortcuts(true)}
+        onCommand={() => setCommandOpen(true)}
         onNewTask={project ? () => { if (route.name !== 'list') navigate(`/p/${project.key}`); setNewTaskSignal((n) => n + 1); } : undefined}>
         {body}
       </Shell>
       <NewProjectDialog open={newProject} onClose={() => setNewProject(false)} />
       <ShortcutsDialog open={shortcuts} onClose={() => setShortcuts(false)} />
+      <CommandPalette open={commandOpen} onClose={() => setCommandOpen(false)}
+        onNewProject={() => setNewProject(true)} onShortcuts={() => setShortcuts(true)} />
     </>
   );
 }

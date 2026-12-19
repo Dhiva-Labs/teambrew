@@ -1,6 +1,7 @@
 // LAN sharing panel and desktop-host chooser actions (plan, 2.7 and L1).
 import { useEffect, useState } from 'react';
 import { api } from '../../api';
+import { PageBack } from '../../components/bits';
 import { linkProps } from '../../router';
 import { useFetch, useStore } from '../../store';
 import './styles.css';
@@ -393,6 +394,7 @@ export function SharingPage() {
 
   return (
     <div className="view settings-view">
+      <PageBack to="/settings" label="Back to Settings" />
       <header className="page-header">
         <h1>Sharing on my network</h1>
         <p className="muted">

@@ -2,6 +2,7 @@
 // Calendar (plan, section 8 and D23).
 import { useEffect, useRef, useState } from 'react';
 import { api, type Project } from '../../api';
+import { PageBack } from '../../components/bits';
 import { useAct, useFetch, useStore } from '../../store';
 import { DownloadButton } from './DownloadButton';
 import { type Disconnected, type Feeds, type FlowStatus, type GoogleStatus, qs, when } from './types';
@@ -619,6 +620,7 @@ function GooglePanel() {
 export function CalendarSettingsPageBody() {
   return (
     <div className="view settings-view cal-settings">
+      <PageBack to="/settings" label="Back to Settings" />
       <header className="page-header">
         <h1>Calendar</h1>
         <p className="muted cal-text">Put your tasks in your calendar app.</p>

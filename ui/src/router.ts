@@ -23,6 +23,7 @@ export type ProjectTab = 'list' | 'board' | 'timeline' | 'calendar' | 'activity'
 
 /** Pages that are not about one project or task. */
 export type PageName =
+  | 'profile'
   | 'settings'
   | 'settings-calendar'
   | 'settings-claude'
@@ -57,6 +58,7 @@ const PROJECT_VIEWS: Record<string, ProjectTab> = {
 };
 
 const PAGES: Record<string, PageName> = {
+  profile: 'profile',
   deleted: 'deleted',
   'my-work': 'my-work',
   people: 'people',

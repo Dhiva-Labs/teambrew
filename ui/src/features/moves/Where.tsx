@@ -4,6 +4,7 @@
 // banner a locked workspace shows everywhere.
 import { useEffect, useRef, useState } from 'react';
 import { api } from '../../api';
+import { PageBack } from '../../components/bits';
 import { HostedChooserRoutes, ShareOnNetworkForm, type LanStatus } from '../lan';
 import { LinkServerForm, MoveAndSyncForm } from '../sync';
 import { linkProps } from '../../router';
@@ -213,6 +214,7 @@ export function WherePage() {
 
   return (
     <div className="view where-view">
+      <PageBack to="/settings" label="Back to Settings" />
       <header className="page-header"><h1>Where this workspace lives</h1></header>
       <section className="panel form" aria-labelledby="h-kept">
         <h2 id="h-kept">Kept on</h2>
@@ -336,7 +338,6 @@ export function WherePage() {
         </div>
       </section>
 
-      <p className="muted small"><a {...linkProps('/settings')}>Back to Settings</a></p>
       <UnlockDialog open={unlocking} onClose={() => setUnlocking(false)} movedTo={status.lock?.moved_to ?? null} />
       <ReplaceDialog open={replacing} onClose={() => setReplacing(false)} mode="replace" hasWorkspace={status.state === 'ready'} locked={locked} />
       <JoinTeamDialog open={joining} onClose={() => setJoining(false)} />
