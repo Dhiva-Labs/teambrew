@@ -1,5 +1,6 @@
 import { MovedBanner, TeamsGroup, WhereItLives } from '../features/moves';
 import { ServerBanners, ServerNav } from '../features/server';
+import { OfflineCopyBanner } from '../features/sync';
 import { NotificationsBell } from '../features/team';
 import { useStore } from '../store';
 import { linkProps, type Route } from '../router';
@@ -93,6 +94,7 @@ export function Shell({ route, children, onNewProject, onNewTask, onShortcuts }:
             </span>
           )}
         </div>
+        <OfflineCopyBanner />
         <MovedBanner />
         {app?.storage_warning && <div className="banner warn" role="status">{app.storage_warning}</div>}
         <ServerBanners />

@@ -168,6 +168,20 @@ pub enum AdminCmd {
         #[command(flatten)]
         dir: DataDirArg,
     },
+    /// List devices with offline copies on this server (S1).
+    ListDevices {
+        #[arg(long)]
+        json: bool,
+        #[command(flatten)]
+        dir: DataDirArg,
+    },
+    /// Revoke one device's offline-copy access (S1).
+    RevokeDevice {
+        /// Device ID from `crewline admin list-devices`.
+        id: String,
+        #[command(flatten)]
+        dir: DataDirArg,
+    },
 }
 
 /// `crewline serve` without --desktop.
@@ -519,6 +533,34 @@ fn admin(cmd: AdminCmd) -> anyhow::Result<ExitCode> {
             println!(
                 "Restart the server so the new address takes effect. Teammates' Claude Code connections must be re-added at {new_url}/mcp."
             );
+            Ok(ExitCode::SUCCESS)
+        }
+        AdminCmd::ListDevices { json, dir } => {
+            let o = open_dir(&dir.resolve()?)?;
+            let list = o.svc.store().read(|c| crewline_core::features::sync_s1::authority::device::list(c, None))?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&list)?);
+            } else if list.is_empty() {
+                println!("No devices have offline copies.");
+            } else {
+                for d in &list {
+                    let st = if d.revoked_at.is_some() { "revoked" } else { "active" };
+                    println!("{}  {}  {}  {}  last seen {}", d.id, d.user.name, d.name, st, d.last_seen_at);
+                }
+            }
+            Ok(ExitCode::SUCCESS)
+        }
+        AdminCmd::RevokeDevice { id, dir } => {
+            let o = open_dir(&dir.resolve()?)?;
+            let id2 = id.clone();
+            let done = o.svc.command(&shell_admin(), None, move |w| {
+                crewline_core::features::sync_s1::authority::device::revoke(w, &id2, Some(SERVER_ADMIN), "revoked")
+            })?;
+            if done {
+                println!("Revoked device {id}.");
+            } else {
+                println!("Device {id} was already revoked or not found.");
+            }
             Ok(ExitCode::SUCCESS)
         }
     }

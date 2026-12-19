@@ -192,7 +192,7 @@ fn backfill_matches_log_on_upgrade() {
     let ts = "2026-12-01T10:00:00.000Z";
     c.execute_batch(&format!(
         "INSERT INTO instance (id, mode, instance_id, created_at, created_by_version) VALUES (1, 'server', 'i', '{ts}', '0');
-         INSERT INTO workspace VALUES ('w', 'Northwind', 'UTC', '1,2,3,4,5', '{ts}', '{ts}');
+         INSERT INTO workspace (id, name, timezone, working_days, created_at, updated_at) VALUES ('w', 'Northwind', 'UTC', '1,2,3,4,5', '{ts}', '{ts}');
          INSERT INTO user (id, workspace_id, name, colour, role, created_at, updated_at) VALUES ('u', 'w', 'Asha', '#fff', 'owner', '{ts}', '{ts}');
          INSERT INTO user (id, workspace_id, name, colour, role, created_at, updated_at) VALUES ('v', 'w', 'Ravi', '#fff', 'member', '{ts}', '{ts}');
          INSERT INTO project (id, workspace_id, key, name, colour, status, statuses, sort_key, created_at, updated_at)

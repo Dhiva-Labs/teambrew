@@ -50,7 +50,12 @@ impl FromRequestParts<Arc<App>> for DeviceCaller {
         let protocol = request_protocol(app, &parts.headers)?;
         let svc = service(app)?;
         let token = bearer(&parts.headers);
-        let peer = peer(&parts.headers);
+        let peer = parts
+            .extensions
+            .get::<crate::features::server::guard::Client>()
+            .and_then(|c| c.ip)
+            .or_else(|| parts.extensions.get::<crate::features::ai::http::ClientAddr>().map(|c| c.0))
+            .or_else(|| peer(&parts.headers));
         let caller = blocking(move || device::check(&svc, token.as_deref(), protocol, peer)).await?;
         Ok(DeviceCaller(caller))
     }

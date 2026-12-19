@@ -5,6 +5,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { api } from '../../api';
 import { Icon, icons } from '../../components/bits';
+import { TeamOfflineControl } from '../sync';
 import { useFetch, useStore } from '../../store';
 import {
   addTeam,
@@ -340,7 +341,7 @@ export function TeamList({ removable = false }: { removable?: boolean }) {
     <>
       <ul className="team-list" aria-label="Teams you have joined">
         {teams.map((t) => (
-          <li key={t.id}>
+          <li key={t.id} style={{ flexWrap: 'wrap' }}>
             <span className="grow">
               <span className="team-name">{t.name}</span>
               <span className="muted small">
@@ -356,6 +357,11 @@ export function TeamList({ removable = false }: { removable?: boolean }) {
               <button type="button" className="btn small" onClick={() => remove(t)} aria-label={`Remove ${t.name} from this list`}>
                 Remove
               </button>
+            )}
+            {removable && (
+              <div style={{ flexBasis: '100%', marginTop: 6 }}>
+                <TeamOfflineControl team={t} />
+              </div>
             )}
           </li>
         ))}

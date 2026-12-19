@@ -40,6 +40,7 @@ struct Poke {
     protocol: u32,
     last: Option<PokeHead>,
     live: tokio::sync::broadcast::Receiver<i64>,
+    team_live: tokio::sync::broadcast::Receiver<crate::features::team::live::Msg>,
     checked: Instant,
     read: Instant,
     done: bool,
@@ -57,8 +58,17 @@ async fn read_head(app: &Arc<App>) -> Result<PokeHead, SyncError> {
 }
 
 pub async fn handler(State(app): State<Arc<App>>, headers: HeaderMap, caller: DeviceCaller) -> Response {
+    let team_live = app.slices.team.live.subscribe();
+    if let Ok(svc) = service(&app) {
+        let app2 = app.clone();
+        let _ = tokio::task::spawn_blocking(move || {
+            let _ = svc.store().read(|c| app2.slices.team.live.ensure_started(&app2, c));
+        })
+        .await;
+    }
     let state = Poke {
         live: app.live.subscribe(),
+        team_live,
         app,
         token: auth::bearer(&headers),
         protocol: caller.protocol,
@@ -83,6 +93,9 @@ pub async fn handler(State(app): State<Arc<App>>, headers: HeaderMap, caller: De
             }
             let mut moved = false;
             while let Ok(_) | Err(TryRecvError::Lagged(_)) = s.live.try_recv() {
+                moved = true;
+            }
+            while let Ok(_) | Err(TryRecvError::Lagged(_)) = s.team_live.try_recv() {
                 moved = true;
             }
             if moved || s.last.is_none() || s.read.elapsed() >= READ_HEAD_EVERY {

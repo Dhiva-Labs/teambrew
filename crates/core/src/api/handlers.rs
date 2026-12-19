@@ -103,12 +103,25 @@ pub async fn instance(State(app): State<Arc<App>>, Query(q): Query<InstanceQuery
         return Ok(Json(json!({ "mode": "desktop", "state": "recovery", "version": upgrade::VERSION })));
     };
     let info = blocking(move || svc.store().read(ops::file_info)).await?;
+    let is_copy = app.slices.sync_s1.view.read().unwrap_or_else(|e| e.into_inner()).is_some();
     let mut v = json!({
-        "mode": info.mode,
+        "mode": if is_copy { json!("replica") } else { json!(info.mode) },
         "instance_id": info.instance_id,
         "schema": info.schema,
         "version": upgrade::VERSION,
+        "app_version": upgrade::VERSION,
     });
+    if app.kind == crate::api::AppKind::Server {
+        let app2 = app.clone();
+        if let Some(svc2) = app.service()
+            && let Ok(h) =
+                blocking(move || svc2.store().read(|c| crate::features::sync_s1::authority::hello_fields(&app2, c)))
+                    .await
+        {
+            v["epoch"] = json!({ "counter": h.epoch.counter, "nonce": h.epoch.nonce });
+            v["sync_protocols"] = json!({ "min": h.sync_protocols.min, "max": h.sync_protocols.max });
+        }
+    }
     if let Some(lan_st) = app.slices.lan.identity() {
         let nonce = match q.nonce.as_deref() {
             Some(n) => crate::features::lan::identity::unb64::<32>(n, "nonce")?,

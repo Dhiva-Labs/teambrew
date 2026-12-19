@@ -61,6 +61,7 @@ pub fn open_route(method: &Method, path: &str) -> bool {
             ))
         || crate::features::is_open(method, path)
         || crate::features::calendar::is_open_on_server(method, path)
+        || crate::features::sync_s1::server_open(method, path)
 }
 
 fn refuse(status: StatusCode, msg: &str) -> Response {
@@ -395,8 +396,8 @@ fn add_security_headers(rt: &Runtime, h: &mut HeaderMap, api: bool, path: &str) 
     if api {
         set(h, "cache-control", "no-store");
     }
-    // Live updates and /mcp stream: a proxy must not hold them back.
-    if path == "/api/events/live" || path == "/mcp" {
+    // Live updates, sync poke and /mcp stream: a proxy must not hold them back.
+    if path == "/api/events/live" || path == "/mcp" || path == "/api/sync/v1/poke" {
         set(h, "x-accel-buffering", "no");
     }
 }

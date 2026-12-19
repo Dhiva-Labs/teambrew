@@ -9,13 +9,15 @@ import {
   type InviteRow, type Me, type Overview, type Session, type Smtp, type UserRow,
 } from './client';
 import { EmailForm } from './EmailForm';
+import { OfflineDevicesPanel, OfflinePolicyPanel } from '../sync';
 
-type Tab = 'account' | 'people' | 'invites' | 'sessions' | 'email' | 'backups';
+type Tab = 'account' | 'people' | 'invites' | 'sessions' | 'offline' | 'email' | 'backups';
 const TABS: [Tab, string][] = [
   ['account', 'My account'],
   ['people', 'People and roles'],
   ['invites', 'Invites'],
   ['sessions', 'Sessions'],
+  ['offline', 'Offline copies'],
   ['email', 'Email'],
   ['backups', 'Backups'],
 ];
@@ -254,6 +256,10 @@ function Account({ me, reload }: { me: Me; reload: () => void }) {
             location.assign('/signin');
           }}>Sign out everywhere</button>
         </div>
+      </section>
+      <section className="panel form" aria-labelledby="h-offline-own">
+        <h2 id="h-offline-own">Your offline copies</h2>
+        <OfflineDevicesPanel admin={false} />
       </section>
     </>
   );
@@ -672,6 +678,7 @@ export function Admin() {
       {admin && tab === 'people' && <People me={me} />}
       {admin && tab === 'invites' && <Invites me={me} overview={overview} />}
       {admin && tab === 'sessions' && <Sessions />}
+      {admin && tab === 'offline' && <OfflinePolicyPanel />}
       {admin && tab === 'email' && <Email me={me} onChange={reloadOverview} />}
       {admin && tab === 'backups' && overview && <Backups overview={overview} onChange={reloadOverview} />}
     </div>

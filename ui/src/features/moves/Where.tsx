@@ -5,6 +5,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { api } from '../../api';
 import { HostedChooserRoutes, ShareOnNetworkForm, type LanStatus } from '../lan';
+import { LinkServerForm, MoveAndSyncForm } from '../sync';
 import { linkProps } from '../../router';
 import { useFetch, useStore } from '../../store';
 import { ReplaceDialog } from './ReplaceDialog';
@@ -198,6 +199,8 @@ export function WherePage() {
   const [changing, setChanging] = useState(false);
   const [moving, setMoving] = useState(false);
   const [sharingForm, setSharingForm] = useState(false);
+  const [moveSyncForm, setMoveSyncForm] = useState(false);
+  const [linkServerForm, setLinkServerForm] = useState(false);
   const [written, setWritten] = useState<ExportReport | null>(null);
   const [unlocking, setUnlocking] = useState(false);
   const [replacing, setReplacing] = useState(false);
@@ -234,7 +237,7 @@ export function WherePage() {
                 ? 'Nothing leaves this computer. Browsers, phones and teammates cannot reach it.'
                 : 'This team server is the workspace’s home. Its admin moves it with the server’s own backup and restore.'}
         </p>
-        {status.desktop && !changing && !moving && !sharingForm && (
+        {status.desktop && !changing && !moving && !sharingForm && !moveSyncForm && !linkServerForm && (
           <div className="row">
             <button type="button" className="btn" onClick={() => setChanging(true)}>Change…</button>
             {hosted && <a className="btn" {...linkProps('/settings/sharing')}>Sharing panel</a>}
@@ -252,7 +255,15 @@ export function WherePage() {
         <ShareOnNetworkForm onCancel={() => setSharingForm(false)} onDone={() => { setSharingForm(false); setChanging(false); }} />
       )}
 
-      {status.desktop && changing && !moving && !sharingForm && (
+      {status.desktop && moveSyncForm && !locked && !hosted && (
+        <MoveAndSyncForm onCancel={() => setMoveSyncForm(false)} onDone={() => { setMoveSyncForm(false); setChanging(false); }} />
+      )}
+
+      {status.desktop && linkServerForm && locked && (
+        <LinkServerForm defaultAddress={status.lock?.moved_to ?? ''} onCancel={() => setLinkServerForm(false)} onDone={() => { setLinkServerForm(false); setChanging(false); }} />
+      )}
+
+      {status.desktop && changing && !moving && !sharingForm && !moveSyncForm && !linkServerForm && (
         <section className="panel form mv-chooser" aria-labelledby="h-change">
           <div className="row">
             <h2 id="h-change" className="grow">Change where this workspace lives</h2>
@@ -272,7 +283,7 @@ export function WherePage() {
                 <li>This locked copy is kept as a backup archive, without asking.</li>
                 <li>A backup, an exported file or a new workspace opens as this computer’s own.</li>
               </Route>
-              <Route title="Link this computer to the server" later>
+              <Route title="Link this computer to the server" action={<button type="button" className="btn primary" onClick={() => setLinkServerForm(true)}>Link this computer…</button>}>
                 <li>Sign in to {to}, and keep a read-only offline copy on this computer.</li>
               </Route>
             </>
@@ -292,7 +303,7 @@ export function WherePage() {
                 <li>This computer hosts the team while Crewline is open. Teammates sign in; you set an email and password.</li>
                 <li>Your current local file is kept as a backup archive, and your stdio tokens keep working here.</li>
               </Route>
-              <Route title="Move and keep a synced copy" later>
+              <Route title="Move and keep a synced copy" action={<button type="button" className="btn" onClick={() => setMoveSyncForm(true)}>Move and keep a synced copy…</button>}>
                 <li>Uploads straight to the server, and keeps a read-only copy here.</li>
               </Route>
             </>

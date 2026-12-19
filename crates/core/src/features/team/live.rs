@@ -112,6 +112,13 @@ impl Hub {
     pub fn subscribe(&self) -> broadcast::Receiver<Msg> {
         self.tx.subscribe()
     }
+
+    /// Starts the cross-process live pump if it isn't running yet, so
+    /// subscribers (like S1 poke) receive changes from other processes too.
+    pub fn ensure_started(&self, app: &Arc<App>, c: &Connection) -> Result<()> {
+        let _ = self.head_and_start(app, c)?;
+        Ok(())
+    }
 }
 
 /// The file's epoch (plan, D17): the restore counter and its random part.

@@ -91,6 +91,8 @@ pub fn open_app(dir: &Path, cfg: ServerConfig, allow_network_fs: bool) -> Result
     }
     // /mcp's allowed Host and Origin, and the links in tool results.
     crate::features::ai::set_public_url(&app, &public_url);
+    // S1 offline copies: wire server credentials for device sign-in.
+    crate::features::sync_s1::wiring::install_authority(&app);
     if let Some(revoke) = finish_restore(&svc, dir)? {
         // A restore raised the epoch: Google links re-read their fences.
         crate::features::calendar::after_restore(&app)?;

@@ -502,6 +502,7 @@ pub fn open_hosted_pair(
 
     local_app.slices.server.install_arc(server_rt.clone());
     lan_app.slices.server.install_arc(server_rt.clone());
+    crate::features::sync_s1::wiring::install_authority(&lan_app);
     local_app.slices.lan.install_identity(lan_state.clone());
     lan_app.slices.lan.install_identity(lan_state.clone());
     local_app.slices.lan.set_lan_port(Some(lan_port));

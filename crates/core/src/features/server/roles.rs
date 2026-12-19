@@ -369,7 +369,7 @@ pub fn is_move(method: &Method, path: &str) -> bool {
 /// Paths a signed-in person uses for their own account and inbox. Anyone
 /// signed in may write to them; the handlers act only on the caller.
 pub fn is_personal(path: &str) -> bool {
-    path.starts_with("/api/auth/") || path.starts_with("/api/notifications")
+    path.starts_with("/api/auth/") || path.starts_with("/api/notifications") || path.starts_with("/api/sync/v1/devices")
 }
 
 /// Decides one request from its method and path. `body_project` is the
@@ -497,6 +497,10 @@ pub fn authorize(
         (Some("calendar"), Some("report" | "report.csv" | "people" | "export.ics" | "export"), _) => {
             require_workspace(who, WsRole::Member)
         }
+        // Offline copies policy and one-time move import links: admins only.
+        // Local desktop sync routes (`/api/sync/local/...`) fall through to
+        // Member-only on writes and return 404 from `require_desktop`.
+        (Some("sync"), Some("v1"), Some("policy" | "import-link")) if write => require_workspace(who, WsRole::Admin),
         // Other slices' routes: guests write only where a slice lets them
         // through its own checks; members pass here and the slice checks
         // the project itself (docs/dev/SLICES.md, rule 5).

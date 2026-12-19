@@ -70,6 +70,7 @@ pub mod client;
 pub mod error;
 pub mod protocol;
 pub mod service;
+pub mod wiring;
 
 use std::sync::{Arc, RwLock};
 
@@ -81,22 +82,29 @@ use crate::api::App;
 /// The authority's routes, with full paths under `/api/sync/v1/`. Not yet in
 /// `features::routes()` (see the module notes).
 pub fn routes() -> Router<Arc<App>> {
-    authority::routes()
+    authority::routes().merge(wiring::local_routes())
 }
 
-/// Paths the desktop listener opens without the launch secret: none. The
-/// sync routes are an authority's, never the desktop loopback's (SYNC.md,
-/// 6.5).
+/// Paths the desktop listener opens without the launch secret: none.
 pub fn is_open(_method: &Method, _path: &str) -> bool {
     false
 }
 
+/// Paths on `/api/sync/v1/` authenticated solely by a device bearer token
+/// (`DeviceCaller`, never a session cookie or REST API token).
+pub fn is_device_route(method: &Method, path: &str) -> bool {
+    (*method == Method::GET && matches!(path, "/api/sync/v1/snapshot" | "/api/sync/v1/poke"))
+        || (*method == Method::POST && matches!(path, "/api/sync/v1/pull" | "/api/sync/v1/device/revoke"))
+}
+
 /// Paths the server slice's guard lets through without a session: device
-/// sign-in carries its credentials in the body (hello is L1's). Every other
-/// `/api/sync/v1/` path goes to this slice's own extractors
-/// (`authority::auth`), which accept only the credential each route names.
+/// sign-in carries its credentials in the body, `whoami` checks its `http`
+/// API token itself, and the one-time import upload/status carry their own
+/// single-use token header.
 pub fn server_open(method: &Method, path: &str) -> bool {
-    method == Method::POST && path == "/api/sync/v1/device/sign-in"
+    (*method == Method::POST && matches!(path, "/api/sync/v1/device/sign-in" | "/api/sync/v1/import-upload"))
+        || (*method == Method::GET && matches!(path, "/api/sync/v1/import-status" | "/api/sync/v1/whoami"))
+        || is_device_route(method, path)
 }
 
 /// Tables this slice adds that are not content tables (never logged as
@@ -111,4 +119,6 @@ pub struct State {
     pub authority: authority::Settings,
     /// Set on a copy-view listener: which copy it serves.
     pub view: RwLock<Option<client::view::ViewInfo>>,
+    /// Desktop copy workers and running copy views.
+    pub local: wiring::LocalManager,
 }

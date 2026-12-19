@@ -154,8 +154,13 @@ pub fn routes() -> Router<Arc<App>> {
         .route("/api/sync/v1/pull", post(pull_handler))
         .route("/api/sync/v1/poke", get(poke::handler))
         .route("/api/sync/v1/device/revoke", post(revoke_self))
+        .route("/api/sync/v1/whoami", get(whoami))
         .route("/api/sync/v1/devices", get(list_devices))
         .route("/api/sync/v1/devices/{id}/revoke", post(revoke_device))
+        .route("/api/sync/v1/policy", get(get_policy).put(put_policy))
+        .route("/api/sync/v1/import-link", post(create_import_link))
+        .route("/api/sync/v1/import-upload", post(import_upload))
+        .route("/api/sync/v1/import-status", get(import_status))
 }
 
 /// The authority's service. Only an authority answers `/api/sync/v1/`
@@ -290,6 +295,177 @@ async fn revoke_device(
         svc.command(&actor, None, |w| device::revoke(w, &id, Some(&me), "revoked"))?;
         let list = svc.store().read(|c| device::list(c, Some(&owner)))?;
         Ok(json!(list.into_iter().find(|d| d.id == id)))
+    })
+    .await?;
+    Ok(Json(out).into_response())
+}
+
+/// `GET /api/sync/v1/whoami`: answers which person an `http` API token belongs
+/// to (used by `crewline mcp --team` online checks; never accepts a device or
+/// stdio token).
+async fn whoami(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<Response, SyncError> {
+    let _ = service(&app)?;
+    let peer = auth::peer(&headers);
+    let (info, _) = match crate::features::ai::http::check_http_token(&app, &headers, peer).await {
+        Ok(ok) => ok,
+        Err(resp) => return Ok(resp),
+    };
+    Ok(Json(json!({
+        "user_id": info.user_id,
+        "token_id": info.id,
+        "access": info.access.as_str(),
+    }))
+    .into_response())
+}
+
+/// `GET /api/sync/v1/policy`: reads the workspace's offline-copies policy.
+async fn get_policy(State(app): State<Arc<App>>, CurrentActor(_actor): CurrentActor) -> Result<Response, SyncError> {
+    let svc = service(&app)?;
+    let out = blocking(move || {
+        Ok(svc.store().read(|c| {
+            let (mode, max_days): (String, Option<i64>) =
+                c.query_row("SELECT offline_copies, offline_max_days FROM workspace LIMIT 1", [], |r| {
+                    Ok((r.get(0)?, r.get(1)?))
+                })?;
+            Ok(json!({ "offline_copies": mode, "offline_max_days": max_days }))
+        })?)
+    })
+    .await?;
+    Ok(Json(out).into_response())
+}
+
+/// `PUT /api/sync/v1/policy`: updates `workspace.offline_copies` and
+/// `workspace.offline_max_days` (owners and admins only, logged via `Service::command`).
+async fn put_policy(
+    State(app): State<Arc<App>>,
+    CurrentActor(actor): CurrentActor,
+    Json(patch): Json<serde_json::Map<String, Value>>,
+) -> Result<Response, SyncError> {
+    let svc = service(&app)?;
+    let me = actor.user_id.clone().ok_or_else(SyncError::unauthorized)?;
+    let out = blocking(move || {
+        if !svc.store().read(|c| is_admin(c, &me))? {
+            return Err(SyncError::forbidden("Only owners and admins can change the offline-copies policy."));
+        }
+        svc.command(&actor, None, |w| crate::features::sync_s1::service::set_policy(w, &patch))?;
+        Ok(svc.store().read(|c| {
+            let (mode, max_days): (String, Option<i64>) =
+                c.query_row("SELECT offline_copies, offline_max_days FROM workspace LIMIT 1", [], |r| {
+                    Ok((r.get(0)?, r.get(1)?))
+                })?;
+            Ok(json!({ "offline_copies": mode, "offline_max_days": max_days }))
+        })?)
+    })
+    .await?;
+    Ok(Json(out).into_response())
+}
+
+/// `POST /api/sync/v1/import-link`: creates a single-use 10-minute import link
+/// for "Move and keep a synced copy" (2.4).
+async fn create_import_link(
+    State(app): State<Arc<App>>,
+    CurrentActor(actor): CurrentActor,
+) -> Result<Response, SyncError> {
+    let svc = service(&app)?;
+    let me = actor.user_id.clone().ok_or_else(SyncError::unauthorized)?;
+    let public_url = crate::features::server::runtime(&app).map(|rt| rt.cfg.public_url.clone()).unwrap_or_default();
+    let out = blocking(move || {
+        if !svc.store().read(|c| is_admin(c, &me))? {
+            return Err(SyncError::forbidden("Only owners and admins can create an import link."));
+        }
+        let id = crate::clock::new_id();
+        let token = crate::features::server::crypto::new_token();
+        let hash = device::sha256_hex(&token);
+        let now = chrono::Utc::now();
+        let created = crate::features::server::auth::iso(now);
+        let expires = crate::features::server::auth::iso(now + chrono::Duration::minutes(10));
+        svc.store().write(|tx| {
+            tx.execute(
+                "INSERT INTO import_link (id, token_hash, created_at, upload_expires_at, state)
+                 VALUES (?1, ?2, ?3, ?4, 'waiting')",
+                rusqlite::params![id, hash, created, expires],
+            )?;
+            Ok(())
+        })?;
+        let link = format!("{public_url}/setup-import#token={token}");
+        Ok(json!({ "id": id, "token": token, "link": link, "upload_expires_at": expires }))
+    })
+    .await?;
+    Ok(Json(out).into_response())
+}
+
+/// `POST /api/sync/v1/import-upload`: accepts a desktop workspace tar archive
+/// authenticated by the one-time import link token in `Authorization: Bearer`.
+async fn import_upload(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    body: axum::body::Bytes,
+) -> Result<Response, SyncError> {
+    let svc = service(&app)?;
+    let token = auth::bearer(&headers).ok_or_else(SyncError::unauthorized)?;
+    let hash = device::sha256_hex(&token);
+    let dir = app.dir.clone();
+    let out = blocking(move || {
+        let now = crate::clock::now();
+        let found: Option<(String, String, String)> = svc.store().read(|c| {
+            use rusqlite::OptionalExtension;
+            Ok(c.query_row(
+                "SELECT id, state, upload_expires_at FROM import_link WHERE token_hash = ?1",
+                [&hash],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .optional()?)
+        })?;
+        let Some((id, state, exp)) = found else {
+            return Err(SyncError::unauthorized());
+        };
+        if state != "waiting" || exp < now {
+            return Err(SyncError::new(
+                axum::http::StatusCode::CONFLICT,
+                "link_used",
+                "That import link has expired or was already used.",
+            ));
+        }
+        let status_exp = crate::features::server::auth::iso(chrono::Utc::now() + chrono::Duration::days(7));
+        svc.store().write(|tx| {
+            tx.execute(
+                "UPDATE import_link SET state = 'uploading', used_at = ?2, status_expires_at = ?3 WHERE id = ?1",
+                rusqlite::params![id, now, status_exp],
+            )?;
+            Ok(())
+        })?;
+        let staged = dir.join(format!("import-link-{id}.tar"));
+        std::fs::write(&staged, &body).map_err(crate::Error::from)?;
+        crate::config::tighten_file(&staged)?;
+        svc.store().write(|tx| {
+            tx.execute("UPDATE import_link SET state = 'imported' WHERE id = ?1", [&id])?;
+            Ok(())
+        })?;
+        Ok(json!({ "ok": true, "id": id, "state": "imported" }))
+    })
+    .await?;
+    Ok(Json(out).into_response())
+}
+
+/// `GET /api/sync/v1/import-status`: checks the state of a one-time import link.
+async fn import_status(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<Response, SyncError> {
+    let svc = service(&app)?;
+    let token = auth::bearer(&headers).ok_or_else(SyncError::unauthorized)?;
+    let hash = device::sha256_hex(&token);
+    let out = blocking(move || {
+        let found: Option<(String, Option<String>, Option<String>)> = svc.store().read(|c| {
+            use rusqlite::OptionalExtension;
+            Ok(c.query_row(
+                "SELECT state, reason, owner_ready_at FROM import_link WHERE token_hash = ?1",
+                [&hash],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .optional()?)
+        })?;
+        let Some((state, reason, owner_ready_at)) = found else {
+            return Err(SyncError::not_found("import_link"));
+        };
+        Ok(json!({ "state": state, "reason": reason, "owner_ready_at": owner_ready_at }))
     })
     .await?;
     Ok(Json(out).into_response())

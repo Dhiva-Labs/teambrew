@@ -50,6 +50,8 @@ let port = null;
 let secret = null;
 let quitting = false;
 const windows = new Set();
+const copyViews = new Map(); // copy-view port -> { secret, url, teamId }
+const copyViewWindows = new Map(); // teamId -> BrowserWindow
 const sharing = createSharingController({
   powerSaveBlocker,
   showMessageBoxSync: (win, opts) => (win ? dialog.showMessageBoxSync(win, opts) : dialog.showMessageBoxSync(opts)),
@@ -78,6 +80,9 @@ function startCore() {
         return;
       }
       sharing.handleCoreMessage(msg);
+      if (msg.event === 'sync.view' && typeof msg.port === 'number' && typeof msg.secret === 'string') {
+        openCopyViewWindow(msg);
+      }
       if (msg.event === 'ready') resolve(msg);
       else if (msg.event === 'error') reject(new Error(msg.message));
     });
@@ -138,6 +143,30 @@ function createWindow(url) {
   win.once('ready-to-show', () => win.show());
   if (url) win.loadURL(url);
   return win;
+}
+
+function openCopyViewWindow(msg) {
+  const viewPort = msg.port;
+  const viewUrl = `http://127.0.0.1:${viewPort}/`;
+  copyViews.set(viewPort, { secret: msg.secret, url: viewUrl, teamId: msg.team_id });
+  const existing = copyViewWindows.get(msg.team_id);
+  if (existing && !existing.isDestroyed()) {
+    if (existing.isMinimized()) existing.restore();
+    existing.focus();
+    return;
+  }
+  const win = createWindow(viewUrl);
+  copyViewWindows.set(msg.team_id, win);
+  win.on('closed', () => {
+    if (copyViewWindows.get(msg.team_id) === win) copyViewWindows.delete(msg.team_id);
+  });
+}
+
+function copyViewPortForUrl(url) {
+  for (const vp of copyViews.keys()) {
+    if (isAppOrigin(url, vp)) return vp;
+  }
+  return null;
 }
 
 // "Join a team" windows: one persistent partition per team (plan, 2.3 and
@@ -360,17 +389,24 @@ function main() {
     const ses = session.defaultSession;
     ses.setPermissionRequestHandler((_c, _p, cb) => cb(false));
     ses.setPermissionCheckHandler(() => false);
-    // The window may reach only the app's own address.
+    // The window may reach only the app's own address or a local offline copy view.
     ses.webRequest.onBeforeRequest((details, cb) => {
-      const ok = port !== null && (isAppOrigin(details.url, port) || details.url.startsWith('devtools://'));
+      const ok =
+        (port !== null && isAppOrigin(details.url, port)) ||
+        copyViewPortForUrl(details.url) !== null ||
+        details.url.startsWith('devtools://');
       cb({ cancel: !ok });
     });
-    // The secret goes only to the app's own address. Any copy of the header
-    // set by the page itself is dropped first.
+    // Each loopback listener gets ONLY its own per-launch secret.
     ses.webRequest.onBeforeSendHeaders((details, cb) => {
       const headers = details.requestHeaders;
       for (const k of Object.keys(headers)) if (k.toLowerCase() === HEADER.toLowerCase()) delete headers[k];
-      if (port !== null && isAppOrigin(details.url, port)) headers[HEADER] = secret;
+      if (port !== null && isAppOrigin(details.url, port)) {
+        headers[HEADER] = secret;
+      } else {
+        const vp = copyViewPortForUrl(details.url);
+        if (vp !== null) headers[HEADER] = copyViews.get(vp).secret;
+      }
       cb({ requestHeaders: headers });
     });
 
