@@ -96,10 +96,38 @@ pub fn push_from(w: &mut W<'_>, task_id: &str) -> Result<Vec<String>> {
     push(w, task_id, false)
 }
 
+/// If the current actor is a guest, returns the set of projects they are a
+/// live member of; otherwise `None` (members/admins/system see all projects).
+fn guest_projects(w: &W<'_>) -> Result<Option<std::collections::HashSet<String>>> {
+    let Some(uid) = w.actor_id.as_deref() else { return Ok(None) };
+    let role: Option<String> = w.tx.query_row("SELECT role FROM user WHERE id = ?1", [uid], |r| r.get(0)).optional()?;
+    if role.as_deref() != Some("guest") {
+        return Ok(None);
+    }
+    let mut stmt = w.tx.prepare("SELECT project_id FROM membership WHERE user_id = ?1 AND deleted_at IS NULL")?;
+    let set = stmt.query_map([uid], |r| r.get::<_, String>(0))?.collect::<rusqlite::Result<_>>()?;
+    Ok(Some(set))
+}
+
+/// Drops any pushed move whose task lives in a project a guest actor cannot
+/// see, so a guest editor's drag never mutates hidden projects.
+fn filter_moves_for_actor(w: &W<'_>, moves: Vec<Move>) -> Result<Vec<Move>> {
+    let Some(allowed) = guest_projects(w)? else { return Ok(moves) };
+    let mut out = Vec::with_capacity(moves.len());
+    for m in moves {
+        let pid: Option<String> =
+            w.tx.query_row("SELECT project_id FROM task WHERE id = ?1", [&m.id], |r| r.get(0)).optional()?;
+        if pid.is_some_and(|p| allowed.contains(&p)) {
+            out.push(m);
+        }
+    }
+    Ok(out)
+}
+
 fn push(w: &mut W<'_>, task_id: &str, force: bool) -> Result<Vec<String>> {
     let (cal, mut plan) = query::load_plan(w.tx)?;
     plan.push(&cal, &[task_id.to_string()], force);
-    let moves = plan.moves();
+    let moves = filter_moves_for_actor(w, plan.moves())?;
     write_moves(w, &moves)?;
     Ok(moves.into_iter().map(|m| m.id).collect())
 }
@@ -150,7 +178,7 @@ pub fn set_dates(w: &mut W<'_>, task_id: &str, patch: &Map<String, Value>) -> Re
         });
         let (cal, mut plan) = query::load_plan(w.tx)?;
         plan.push(&cal, &[task_id.to_string()], false);
-        let pushes = plan.moves();
+        let pushes = filter_moves_for_actor(w, plan.moves())?;
         write_moves(w, &pushes)?;
         moved.extend(pushes);
     }
@@ -167,7 +195,7 @@ pub fn push_after(w: &mut W<'_>, task_id: &str) -> Result<MoveOutcome> {
     }
     let (cal, mut plan) = query::load_plan(w.tx)?;
     plan.push(&cal, &[task_id.to_string()], true);
-    let moves = plan.moves();
+    let moves = filter_moves_for_actor(w, plan.moves())?;
     write_moves(w, &moves)?;
     Ok(MoveOutcome { moved: moves, batch: batch_ref(w)? })
 }
@@ -259,6 +287,15 @@ pub fn shift(w: &mut W<'_>, project_id: &str, input: &ShiftInput) -> Result<Shif
             ));
         }
     }
+    if let Some(allowed) = guest_projects(w)? {
+        out.moved.retain(|m| {
+            w.tx.query_row("SELECT project_id FROM task WHERE id = ?1", [&m.id], |r| r.get::<_, String>(0))
+                .optional()
+                .ok()
+                .flatten()
+                .is_some_and(|p| allowed.contains(&p))
+        });
+    }
     let moves: Vec<Move> = out.moved.iter().map(|m| m.to_move()).collect();
     write_moves(w, &moves)?;
     out.batch = batch_ref(w)?;
@@ -313,7 +350,7 @@ pub fn move_tasks(w: &mut W<'_>, ids: &[String], days: i64) -> Result<MoveOutcom
     let (cal, mut plan) = query::load_plan(w.tx)?;
     plan.shift(&cal, ids, days);
     plan.push(&cal, ids, false);
-    let moves = plan.moves();
+    let moves = filter_moves_for_actor(w, plan.moves())?;
     write_moves(w, &moves)?;
     Ok(MoveOutcome { moved: moves, batch: batch_ref(w)? })
 }
@@ -405,7 +442,7 @@ pub fn add_dependency_with_id(
     };
     let (cal, mut plan) = query::load_plan(w.tx)?;
     plan.push(&cal, std::slice::from_ref(&input.predecessor_id), false);
-    let moves = plan.moves();
+    let moves = filter_moves_for_actor(w, plan.moves())?;
     write_moves(w, &moves)?;
     Ok(DependencyOutcome { id, moved: moves, batch: batch_ref(w)? })
 }
@@ -451,7 +488,7 @@ pub fn update_dependency(w: &mut W<'_>, id: &str, patch: &Map<String, Value>) ->
         let pred = old["predecessor_id"].as_str().unwrap_or_default().to_string();
         let (cal, mut plan) = query::load_plan(w.tx)?;
         plan.push(&cal, &[pred], false);
-        moves = plan.moves();
+        moves = filter_moves_for_actor(w, plan.moves())?;
         write_moves(w, &moves)?;
     }
     Ok(DependencyOutcome { id: id.to_string(), moved: moves, batch: batch_ref(w)? })

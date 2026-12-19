@@ -25,7 +25,7 @@ test('only the app itself can ask for a team window', () => {
 test('a team is https, or plain http only on this computer', () => {
   assert.equal(teamOrigin('https://plan.example.com/x'), 'https://plan.example.com');
   assert.equal(teamOrigin('https://plan.example.com:443/'), 'https://plan.example.com');
-  assert.equal(teamOrigin('http://127.0.0.1:47128/'), 'http://127.0.0.1:47128');
+  assert.equal(teamOrigin('http://127.0.0.1:27128/'), 'http://127.0.0.1:27128');
   assert.equal(teamOrigin('http://localhost:8080'), 'http://localhost:8080');
   for (const bad of ['http://plan.example.com', 'ftp://x.example', 'file:///etc/passwd', 'javascript:alert(1)',
     'https://u:p@plan.example.com', 'not a url', 'http://127.0.0.2/']) {
@@ -63,9 +63,9 @@ test("the app's answer is checked before a window opens", () => {
   assert.equal(checkTeam({ ...good, origin: 'https://plan.example.com/' }, ID), null);
   assert.equal(checkTeam(null, ID), null);
   // Plain http on loopback only where the shell allows it (not in an installed app).
-  const local = { id: ID, name: 'Here', origin: 'http://127.0.0.1:47128', url: 'http://127.0.0.1:47128/' };
+  const local = { id: ID, name: 'Here', origin: 'http://127.0.0.1:27128', url: 'http://127.0.0.1:27128/' };
   assert.equal(checkTeam(local, ID), null);
-  assert.equal(checkTeam(local, ID, { allowLoopbackHttp: true }).origin, 'http://127.0.0.1:47128');
+  assert.equal(checkTeam(local, ID, { allowLoopbackHttp: true }).origin, 'http://127.0.0.1:27128');
 });
 
 test("the team CSP is added beside the server's own, never replacing it", () => {

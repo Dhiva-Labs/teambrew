@@ -73,6 +73,24 @@ pub async fn feed(State(app): State<Arc<App>>, Path(file): Path<String>) -> Resp
                 )
                 .optional()?;
             let Some((id, uid, pid)) = row else { return Ok(None) };
+            // Re-check guest project membership at read time so removed guests
+            // never keep reading a project feed.
+            if let Some(p) = &pid {
+                let role: Option<String> =
+                    c.query_row("SELECT role FROM user WHERE id = ?1", [&uid], |r| r.get(0)).optional()?;
+                if role.as_deref() == Some("guest") {
+                    let member: Option<i64> = c
+                        .query_row(
+                            "SELECT 1 FROM membership WHERE user_id = ?1 AND project_id = ?2 AND deleted_at IS NULL",
+                            [&uid, p],
+                            |r| r.get(0),
+                        )
+                        .optional()?;
+                    if member.is_none() {
+                        return Ok(None);
+                    }
+                }
+            }
             let ws = query::workspace(c)?.map(|w| w.name).unwrap_or_default();
             let instance = crate::ops::file_info(c)?.instance_id.unwrap_or_default();
             let (name, set) = match &pid {
@@ -493,11 +511,19 @@ async fn project_ids(app: &Arc<App>, list: Vec<String>) -> Result<Vec<String>, A
 pub async fn google_connect(
     State(app): State<Arc<App>>,
     CurrentActor(actor): CurrentActor,
+    headers: axum::http::HeaderMap,
     Json(b): Json<ConnectBody>,
 ) -> ApiResult {
     let uid = me(&actor)?;
     let projects = project_ids(&app, b.projects).await?;
-    to_json(oauth::start(&app, &uid, &b.selection, projects).await.map_err(ApiError)?)
+    let session_hash = if app.kind == crate::api::AppKind::Server {
+        crate::features::server::runtime(&app)
+            .and_then(|rt| crate::features::server::auth::cookie_token(&rt.cfg, &headers))
+            .map(|t| crate::features::server::crypto::sha256_hex(&t))
+    } else {
+        None
+    };
+    to_json(oauth::start(&app, &uid, session_hash, &b.selection, projects).await.map_err(ApiError)?)
 }
 
 pub async fn google_flow(
@@ -548,8 +574,12 @@ pub async fn google_confirm(
     Ok(Json(json!({ "link": l.as_ref().map(link_json) })))
 }
 
-pub async fn google_callback(State(app): State<Arc<App>>, Query(r): Query<oauth::Reply>) -> Response {
-    oauth::callback(&app, r).await
+pub async fn google_callback(
+    State(app): State<Arc<App>>,
+    headers: axum::http::HeaderMap,
+    Query(r): Query<oauth::Reply>,
+) -> Response {
+    oauth::callback(&app, &headers, r).await
 }
 
 async fn my_link(app: &Arc<App>, actor: &Actor) -> Result<push::Link, ApiError> {

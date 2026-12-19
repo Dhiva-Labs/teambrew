@@ -105,6 +105,32 @@ pub fn feed_revoke_every(w: &mut W<'_>, user_id: Option<&str>) -> Result<usize> 
     Ok(ids.len())
 }
 
+/// Revokes any project feed links belonging to `user_id` for projects they
+/// no longer have membership in (when made a guest or removed from a project).
+pub fn feed_revoke_inaccessible(w: &mut W<'_>, user_id: &str) -> Result<usize> {
+    let role: Option<String> =
+        w.tx.query_row("SELECT role FROM user WHERE id = ?1", [user_id], |r| r.get(0)).optional()?;
+    if role.as_deref() != Some("guest") {
+        return Ok(0);
+    }
+    let ids: Vec<String> = {
+        let mut s = w.tx.prepare(
+            "SELECT f.id FROM feed_token f
+              WHERE f.user_id = ?1 AND f.revoked_at IS NULL AND f.project_id IS NOT NULL
+                AND NOT EXISTS (
+                    SELECT 1 FROM membership m
+                     WHERE m.user_id = f.user_id AND m.project_id = f.project_id AND m.deleted_at IS NULL
+                )
+              ORDER BY f.created_at, f.id",
+        )?;
+        s.query_map([user_id], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?
+    };
+    for id in &ids {
+        revoke_one(w, id)?;
+    }
+    Ok(ids.len())
+}
+
 /// Notes that a feed was read. Not a command: feed_token is not content and
 /// a read is not a change to the workspace.
 pub fn feed_used(tx: &rusqlite::Transaction<'_>, id: &str, at: &str) -> Result<()> {

@@ -12,7 +12,7 @@ const { BrowserWindow, shell } = require('electron');
 
 module.exports = function teamsProbe({ app, win, session }) {
   const out = { steps: [] };
-  const teamPort = Number(process.env.CREWLINE_TEAMS_PROBE_PORT || 47127);
+  const teamPort = Number(process.env.CREWLINE_TEAMS_PROBE_PORT || 27127);
   const seen = [];
   const server = http.createServer((req, res) => {
     seen.push({ url: req.url, launch: req.headers['x-crewline-launch'] || null });

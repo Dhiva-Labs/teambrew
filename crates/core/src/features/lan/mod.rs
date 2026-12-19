@@ -199,7 +199,18 @@ impl State {
     }
 
     pub fn allows_host(&self, host_header: &str) -> bool {
-        self.allowlist.read().ok().and_then(|g| g.as_ref().map(|a| a.allows(host_header))).unwrap_or(false)
+        let host_ok =
+            self.allowlist.read().ok().and_then(|g| g.as_ref().map(|a| a.allows(host_header))).unwrap_or(false);
+        if !host_ok {
+            return false;
+        }
+        // When a LAN port is active, require the port in Host/Origin to match
+        // it (defaulting omitted HTTPS port to 443) to block cross-port CSRF.
+        if let Some(expected_port) = self.lan_port() {
+            let got = listener::port_of(host_header).unwrap_or(443);
+            return got == expected_port;
+        }
+        true
     }
 
     pub fn set_lan_port(&self, port: Option<u16>) {

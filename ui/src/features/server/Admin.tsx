@@ -435,6 +435,35 @@ function Invites({ me, overview }: { me: Me; overview: Overview | null }) {
   };
   return (
     <>
+      {noSignIn.length > 0 && (
+        <section className="panel form" aria-labelledby="h-pending-people">
+          <h2 id="h-pending-people">Imported people without sign-in</h2>
+          <p className="muted small">
+            These people have tasks in the workspace but no sign-in yet. Invites are never sent until you choose to.
+          </p>
+          <ul className="srv-roles">
+            {noSignIn.map((u) => (
+              <li key={u.id}>
+                <span className="grow">
+                  {u.name}
+                  {u.email && <span className="muted small"> ({u.email})</span>}
+                </span>
+                <button
+                  type="button"
+                  className="btn small"
+                  onClick={() => {
+                    setClaims(u.id);
+                    setName(u.name);
+                    setEmail(u.email ?? '');
+                  }}
+                >
+                  Prepare invite
+                </button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
       <section className="panel form" aria-labelledby="h-invite">
         <h2 id="h-invite">Invite someone</h2>
         {!emailOk && <p className="srv-note">Email is not configured, so invites are links you copy and send yourself. Set it up under Email.</p>}

@@ -456,8 +456,10 @@ pub fn set_role(w: &mut W<'_>, user_id: &str, role: WsRole) -> Result<()> {
     }
     update_access(w, user_id, &obj(json!({ "role": role.as_str() })))?;
     if role == WsRole::Guest {
-        // Guests may not keep offline copies (D20 / S1).
+        // Guests may not keep offline copies (D20 / S1), and any project feeds
+        // for projects they aren't members of are revoked at once.
         crate::features::sync_s1::authority::device::revoke_for_user(w, user_id, "made_guest")?;
+        crate::features::calendar::revoke_inaccessible_feeds(w, user_id)?;
     }
     Ok(())
 }
@@ -538,6 +540,9 @@ pub fn set_membership(w: &mut W<'_>, project_id: &str, user_id: &str, role: Opti
             };
             fields::apply(w.tx, "membership", fields::MEMBERSHIP, &id, &changes, &w.at)?;
             w.event("membership", &id, Some(project_id), action, &changes)?;
+            if r.is_none() {
+                crate::features::calendar::revoke_inaccessible_feeds(w, user_id)?;
+            }
             Ok(())
         }
     }

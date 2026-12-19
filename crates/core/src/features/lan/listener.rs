@@ -187,6 +187,19 @@ pub fn host_only(h: &str) -> String {
     h.split(':').next().unwrap_or("").trim_end_matches('.').to_string()
 }
 
+/// Extracts the explicit port from a Host header / authority, if any.
+pub fn port_of(h: &str) -> Option<u16> {
+    let h = h.trim();
+    if let Some(rest) = h.strip_prefix('[') {
+        let after = rest.split_once(']')?.1;
+        return after.strip_prefix(':')?.parse::<u16>().ok();
+    }
+    if h.matches(':').count() == 1 {
+        return h.rsplit_once(':')?.1.parse::<u16>().ok();
+    }
+    None
+}
+
 /// The peer address of a request on the LAN listener, in its extensions as
 /// `ConnectInfo<PeerAddr>`.
 #[derive(Debug, Clone, Copy)]

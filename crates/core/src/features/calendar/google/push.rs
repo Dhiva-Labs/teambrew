@@ -244,14 +244,27 @@ fn ctx<'a>(svc: &'a Service, st: &'a GoogleState, kind: AppKind) -> Result<Optio
     }))
 }
 
-/// The set of tasks a link sends, after the admin's policy.
+/// The set of tasks a link sends, after the admin's policy and guest access.
 fn link_set(c: &Connection, l: &Link, kind: AppKind) -> Result<Option<Set>> {
     let (policy, _) = super::policy(c)?;
     if kind == AppKind::Server && policy == "off" {
         return Ok(None);
     }
     Ok(Some(match l.selection.as_str() {
-        "projects" if kind == AppKind::Desktop || policy == "members_choose" => Set::Projects(l.projects.clone()),
+        "projects" if kind == AppKind::Desktop || policy == "members_choose" => {
+            let role: Option<String> =
+                c.query_row("SELECT role FROM user WHERE id = ?1", [&l.user_id], |r| r.get(0)).optional()?;
+            if role.as_deref() == Some("guest") {
+                let mut stmt =
+                    c.prepare("SELECT project_id FROM membership WHERE user_id = ?1 AND deleted_at IS NULL")?;
+                let allowed: BTreeSet<String> =
+                    stmt.query_map([&l.user_id], |r| r.get::<_, String>(0))?.collect::<rusqlite::Result<_>>()?;
+                let filtered: Vec<String> = l.projects.iter().filter(|p| allowed.contains(*p)).cloned().collect();
+                Set::Projects(filtered)
+            } else {
+                Set::Projects(l.projects.clone())
+            }
+        }
         _ => Set::Person(l.user_id.clone()),
     }))
 }

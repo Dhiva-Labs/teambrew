@@ -101,7 +101,7 @@ mod tests {
         assert_eq!(a.origin, "https://plan.example.com");
         assert_eq!(a.url, "https://plan.example.com/invite#token=abc");
         assert_eq!(parse("https://10.0.0.5:8443").unwrap().origin, "https://10.0.0.5:8443");
-        assert_eq!(parse("http://127.0.0.1:47125/").unwrap().origin, "http://127.0.0.1:47125");
+        assert_eq!(parse("http://127.0.0.1:27125/").unwrap().origin, "http://127.0.0.1:27125");
         assert_eq!(parse("https://[fd00::1]:9000/x").unwrap().origin, "https://[fd00::1]:9000");
     }
 
@@ -129,6 +129,6 @@ mod tests {
     #[test]
     fn display_drops_the_scheme() {
         assert_eq!(display_host("https://plan.example.com"), "plan.example.com");
-        assert_eq!(display_host("http://127.0.0.1:47125/"), "127.0.0.1:47125");
+        assert_eq!(display_host("http://127.0.0.1:27125/"), "127.0.0.1:27125");
     }
 }

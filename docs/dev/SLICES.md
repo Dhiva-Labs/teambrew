@@ -11,18 +11,18 @@ them, and the contracts between slices. The plan is
 
 | Slice | What it builds | Schema step | Test ports |
 |---|---|---|---|
-| server | Team server mode, accounts, sign-in, roles, Docker | `0004_server.sql` | 47100 to 47109 |
-| moves | Local only or on a server: first launch, "Where it lives", move, export and import, the Join a team window | `0005_moves.sql` | 47120 to 47129 |
-| team | People, assignee, watchers, comments, notifications, My Work, Board, filters, live updates, audit and revert | `0006_team.sql` | 47140 to 47149 |
-| schedule | Timeline (Gantt), dependencies and pushes, baselines, the Calendar view, portfolio, workload, holidays | `0007_schedule.sql` | 47160 to 47169 |
-| calendar | iCal feeds, Google Calendar push, the Done report, CSV and JSON export, CSV import | `0008_calendar.sql` | 47180 to 47189 |
-| ai | API tokens, `crewline mcp` over stdio, `/mcp` over HTTP, the tools, full-text search, the Connect Claude screen | `0009_ai.sql` | 47200 to 47209 |
+| server | Team server mode, accounts, sign-in, roles, Docker | `0004_server.sql` | 27100 to 27109 |
+| moves | Local only or on a server: first launch, "Where it lives", move, export and import, the Join a team window | `0005_moves.sql` | 27120 to 27129 |
+| team | People, assignee, watchers, comments, notifications, My Work, Board, filters, live updates, audit and revert | `0006_team.sql` | 27140 to 27149 |
+| schedule | Timeline (Gantt), dependencies and pushes, baselines, the Calendar view, portfolio, workload, holidays | `0007_schedule.sql` | 27160 to 27169 |
+| calendar | iCal feeds, Google Calendar push, the Done report, CSV and JSON export, CSV import | `0008_calendar.sql` | 27180 to 27189 |
+| ai | API tokens, `crewline mcp` over stdio, `/mcp` over HTTP, the tools, full-text search, the Connect Claude screen | `0009_ai.sql` | 27200 to 27209 |
 
-A reviewer of a slice adds 10 to its ports (team's reviewer uses 47150 to
-47159). Playwright takes its port from `CREWLINE_E2E_PORT`:
+A reviewer of a slice adds 10 to its ports (team's reviewer uses 27150 to
+27159). Playwright takes its port from `CREWLINE_E2E_PORT`:
 
 ```bash
-CREWLINE_E2E_PORT=47140 npx playwright test e2e/team.spec.ts --project=chromium
+CREWLINE_E2E_PORT=27140 npx playwright test e2e/team.spec.ts --project=chromium
 ```
 
 ## What each slice owns

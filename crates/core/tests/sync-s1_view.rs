@@ -63,7 +63,7 @@ fn view_guard_checks_host_origin_and_secret() {
     assert_eq!(view.request("GET", "/api/projects", std::slice::from_ref(&host), None).status, 401, "no secret");
     let wrong = ("x-crewline-launch", "wrong".to_string());
     assert_eq!(view.request("GET", "/api/projects", &[host.clone(), wrong], None).status, 401);
-    let other_host = ("host", "localhost:47221".to_string());
+    let other_host = ("host", "localhost:27221".to_string());
     assert_eq!(view.request("GET", "/api/projects", &[other_host, secret.clone()], None).status, 421);
     let origin = ("origin", "http://evil.example".to_string());
     assert_eq!(view.request("GET", "/api/projects", &[host.clone(), secret.clone(), origin], None).status, 403);

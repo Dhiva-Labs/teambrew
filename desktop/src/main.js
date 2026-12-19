@@ -237,8 +237,24 @@ function hardenTeamSession(ses) {
 async function openInviteUrl(inviteUrl) {
   if (!inviteUrl || port === null) return;
   try {
-    const endpoint = inviteUrl.includes('ca=') ? '/api/lan/join' : '/api/moves/teams';
-    const body = inviteUrl.includes('ca=') ? { invite_link: inviteUrl } : { address: inviteUrl };
+    const u = new URL(inviteUrl);
+    const frag = u.hash.length > 1 ? new URLSearchParams(u.hash.slice(1)) : new URLSearchParams();
+    const isLan = frag.has('ca') && frag.has('id');
+    const win = [...windows][0] || null;
+    const choice = dialog.showMessageBoxSync(win, {
+      type: 'question',
+      buttons: ['Cancel', 'Join and open'],
+      defaultId: 1,
+      cancelId: 0,
+      title: 'Join team from invite link?',
+      message: `Join the Crewline team at ${u.host}?`,
+      detail: isLan
+        ? 'Crewline will verify the pinned team certificate from this invite link before connecting.'
+        : 'The team will open in its own window with its own sign-in.',
+    });
+    if (choice !== 1) return;
+    const endpoint = isLan ? '/api/lan/join' : '/api/moves/teams';
+    const body = isLan ? { invite_link: inviteUrl } : { address: inviteUrl };
     const team = await askCore(endpoint, 'POST', body);
     if (team && team.id) await openTeamWindow(team.id);
   } catch (e) {

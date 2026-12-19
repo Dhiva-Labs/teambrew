@@ -193,14 +193,22 @@ pub fn add_lan(dir: &Path, input: LanTeamInput) -> Result<Team> {
         .iter_mut()
         .find(|t| (input.instance_id.is_some() && t.instance_id == input.instance_id) || t.origin == a.origin);
     if let Some(t) = existing {
-        // Never silently overwrite an existing team's pinned CA with a different CA.
-        if let Some(prev_pin) = &t.ca_pin
-            && prev_pin != &parsed_pin.to_b64url()
-        {
-            return Err(Error::Refused(
-                "This team already has a different pinned certificate. Remove it first if the host rotated its CA."
-                    .into(),
-            ));
+        // Never silently overwrite an existing team's pinned CA (or turn a
+        // public HTTPS server entry into a LAN-pinned entry without removing it).
+        match &t.ca_pin {
+            Some(prev_pin) if prev_pin != &parsed_pin.to_b64url() => {
+                return Err(Error::Refused(
+                    "This team already has a different pinned certificate. Remove it first if the host rotated its CA."
+                        .into(),
+                ));
+            }
+            None => {
+                return Err(Error::Refused(
+                    "This address is already saved as a public server. Remove it first before joining as a local-network team."
+                        .into(),
+                ));
+            }
+            Some(_) => {}
         }
         t.origin = a.origin;
         t.url = url_parsed.url;

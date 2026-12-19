@@ -15,7 +15,7 @@ import { expect, test, type Browser, type BrowserContext, type Page } from '@pla
 // the ports after CREWLINE_E2E_PORT.
 
 const BIN = process.env.CREWLINE_BIN ?? resolve(dirname(fileURLToPath(import.meta.url)), '../../target/debug/crewline');
-const BASE = Number(process.env.CREWLINE_E2E_PORT ?? 47120);
+const BASE = Number(process.env.CREWLINE_E2E_PORT ?? 27120);
 
 type Desktop = { url: string; secret: string; dir: string; child: ChildProcess };
 

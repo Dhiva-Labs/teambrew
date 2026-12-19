@@ -107,6 +107,7 @@ function verifyPinned({ chain, hostname, pin, storedCa, now = new Date() }) {
     const anchor = anchors.find((a) => signedBy(current, a));
     if (anchor) {
       if (!anchor.ca) return { ok: false, reason: 'the pinned certificate is not a CA' };
+      if (!inDate(anchor, now)) return { ok: false, reason: 'the pinned CA certificate is out of date' };
       return { ok: true, anchor: pinOf(anchor) };
     }
     const idx = pool.findIndex((c, i) => !used.has(i) && signedBy(current, c));

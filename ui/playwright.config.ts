@@ -5,7 +5,7 @@ import { defineConfig, devices } from '@playwright/test';
 // secret on stdin. The secret and port are made once in the runner and
 // inherited by the workers through the environment.
 process.env.CREWLINE_E2E_SECRET ??= randomBytes(32).toString('hex');
-process.env.CREWLINE_E2E_PORT ??= String(41000 + Math.floor(Math.random() * 2000));
+process.env.CREWLINE_E2E_PORT ??= String(21000 + Math.floor(Math.random() * 2000));
 
 export default defineConfig({
   testDir: 'e2e',

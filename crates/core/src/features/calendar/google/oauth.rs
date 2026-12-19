@@ -51,6 +51,9 @@ pub enum FlowStatus {
 
 pub struct Flow {
     pub user_id: String,
+    /// On a team server, SHA-256 hex of the browser session cookie that started
+    /// this flow, checked on callback to bind the callback to the same session.
+    pub session_hash: Option<String>,
     pub state_hash: String,
     pub verifier: String,
     pub redirect_uri: String,
@@ -78,7 +81,13 @@ pub struct Started {
 }
 
 /// Starts connecting `user_id`'s Google Calendar.
-pub async fn start(app: &Arc<App>, user_id: &str, selection: &str, projects: Vec<String>) -> Result<Started> {
+pub async fn start(
+    app: &Arc<App>,
+    user_id: &str,
+    session_hash: Option<String>,
+    selection: &str,
+    projects: Vec<String>,
+) -> Result<Started> {
     let svc = app.service().ok_or_else(|| Error::Refused("Crewline is in recovery; restore first.".into()))?;
     crate::features::calendar::service::check_selection(selection, &projects)?;
     let dir = super::data_dir(svc.store());
@@ -139,6 +148,7 @@ pub async fn start(app: &Arc<App>, user_id: &str, selection: &str, projects: Vec
         flow_id.clone(),
         Flow {
             user_id: user_id.to_string(),
+            session_hash,
             state_hash: util::sha256_hex(&state),
             verifier,
             redirect_uri,
@@ -455,10 +465,24 @@ async fn loopback_reply(State(app): State<Arc<App>>, Query(r): Query<Reply>) -> 
 }
 
 /// The server's callback route (`GET /api/calendar/google/callback`).
-pub async fn callback(app: &Arc<App>, r: Reply) -> Response {
+pub async fn callback(app: &Arc<App>, headers: &axum::http::HeaderMap, r: Reply) -> Response {
     let Some(flow_id) = r.state.as_deref().and_then(|s| flow_for(&app.slices.calendar.google, s)) else {
         return reply_page("This link has expired or was already used. Start again in Crewline.");
     };
+    if app.kind == AppKind::Server {
+        let expected = {
+            let flows = app.slices.calendar.google.flows.lock().unwrap_or_else(|e| e.into_inner());
+            flows.get(&flow_id).and_then(|f| f.session_hash.clone())
+        };
+        if let Some(expected_hash) = expected {
+            let got = crate::features::server::runtime(app)
+                .and_then(|rt| crate::features::server::auth::cookie_token(&rt.cfg, headers))
+                .map(|t| crate::features::server::crypto::sha256_hex(&t));
+            if got.as_deref() != Some(expected_hash.as_str()) {
+                return reply_page("Start Google Calendar sign-in from the same browser session in Crewline.");
+            }
+        }
+    }
     let msg = handle_reply(app, &flow_id, r).await;
     reply_page(&msg)
 }

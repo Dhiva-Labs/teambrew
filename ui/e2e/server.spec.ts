@@ -11,7 +11,7 @@ import { expect, test, type Browser, type BrowserContext, type Page } from '@pla
 // two-factor sign-in, reset links and disabling. The spec starts its own
 // `crewline serve` (server mode) on the next port after the desktop one.
 
-const PORT = Number(process.env.CREWLINE_E2E_PORT ?? 47100) + 1;
+const PORT = Number(process.env.CREWLINE_E2E_PORT ?? 27100) + 1;
 const BASE = `http://127.0.0.1:${PORT}`;
 const PASSWORD = 'correct horse battery';
 
@@ -317,7 +317,7 @@ test('sign-in mistakes are explained, and admins see sessions and backups', asyn
 test('a link clicked on another site (webmail, say) opens the sign-in page', async ({ browser }) => {
   // A page on another site: localhost is a different site from 127.0.0.1,
   // so the click arrives as a cross-site navigation.
-  const elsewhere = 'http://localhost:47115/inbox';
+  const elsewhere = 'http://localhost:27115/inbox';
   const ctx = await fresh(browser);
   const p = await ctx.newPage();
   await p.route(elsewhere, (r) =>

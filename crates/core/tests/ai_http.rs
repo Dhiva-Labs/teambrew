@@ -2,7 +2,7 @@
 //! routes, driven over real TCP connections by a scripted client (plan,
 //! 11.4 and section 10): both protocol revisions, Host and Origin checks,
 //! tokens never in a URL, the per-token and failed-token limits and
-//! `X-Accel-Buffering: no`. Ports 47201 to 47209.
+//! `X-Accel-Buffering: no`. Ports 27201 to 27209.
 
 #[path = "ai_helpers.rs"]
 mod helpers;
@@ -25,7 +25,7 @@ struct Server {
 }
 
 /// Serves `ws` as a team server (or desktop) on the first free port from
-/// 47201, with client addresses recorded.
+/// 27201, with client addresses recorded.
 async fn serve(ws: Ws, kind: AppKind, public: Option<&str>) -> Server {
     let Ws { dir, lock, svc: _, owner: _ } = ws;
     let svc =
@@ -33,7 +33,7 @@ async fn serve(ws: Ws, kind: AppKind, public: Option<&str>) -> Server {
     // The tests run side by side on nine ports, so wait for one to free up.
     let mut listener = None;
     for _ in 0..200 {
-        for port in 47201..=47209u16 {
+        for port in 27201..=47209u16 {
             if let Ok(l) = tokio::net::TcpListener::bind(("127.0.0.1", port)).await {
                 listener = Some(l);
                 break;
@@ -44,7 +44,7 @@ async fn serve(ws: Ws, kind: AppKind, public: Option<&str>) -> Server {
         }
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
     }
-    let listener = listener.expect("a free port in 47201..47209");
+    let listener = listener.expect("a free port in 27201..27209");
     let port = listener.local_addr().unwrap().port();
     let app = Arc::new(
         App::new(Mode::Normal(svc.clone()), port, "0".repeat(64), Arc::new(lock), Storage::inspect(dir.path()))

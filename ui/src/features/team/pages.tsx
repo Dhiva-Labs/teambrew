@@ -141,6 +141,27 @@ function iso(d: Date): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
+/** Today's date in the workspace's IANA timezone, constructed as a local Date at noon. */
+function workspaceToday(tz?: string | null): Date {
+  if (tz) {
+    try {
+      const parts = new Intl.DateTimeFormat('en-CA', {
+        timeZone: tz,
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+      }).formatToParts(new Date());
+      const y = Number(parts.find((p) => p.type === 'year')?.value);
+      const m = Number(parts.find((p) => p.type === 'month')?.value);
+      const d = Number(parts.find((p) => p.type === 'day')?.value);
+      if (y && m && d) return new Date(y, m - 1, d, 12, 0, 0);
+    } catch {
+      // Fall back to local clock if timezone is invalid.
+    }
+  }
+  return new Date();
+}
+
 export function dueOf(t: Task): string | null {
   return t.deadline ?? t.planned_end ?? null;
 }
@@ -186,11 +207,15 @@ function daysBetween(a: string, b: string): number {
 export function MyWorkPage() {
   const { app, projects } = useStore();
   const { data: tasks } = useFetch<Task[]>('/api/team/my-work');
+  const { data: google } = useFetch<{ link?: { last_error?: string | null } | null }>('/api/calendar/google');
   const list = tasks ?? [];
-  const groups = groupMyWork(list);
-  const today = iso(new Date());
+  const wsNow = workspaceToday(app?.workspace?.timezone);
+  const groups = groupMyWork(list, wsNow);
+  const today = iso(wsNow);
   const overdue = groups[0].tasks.length;
   const byId = new Map(projects.map((p) => [p.id, p]));
+  const googleErr = google?.link?.last_error ?? null;
+  const reconnectGoogle = Boolean(googleErr && /reconnect google/i.test(googleErr));
   return (
     <div className="view my-work">
       <header className="page-header">
@@ -200,6 +225,14 @@ export function MyWorkPage() {
           task's date is its deadline, or else its planned end.
         </p>
       </header>
+      {reconnectGoogle && (
+        <div className="banner warn" role="status">
+          <span className="grow">{googleErr}</span>
+          <a {...linkProps('/settings/calendar')} className="btn small">
+            Reconnect Google
+          </a>
+        </div>
+      )}
       {tasks && list.length === 0 && (
         <p className="panel pad muted">
           Nothing is assigned to you. Pick an assignee on a task, or in the List, to see it here.

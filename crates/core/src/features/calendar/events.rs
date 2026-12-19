@@ -125,7 +125,13 @@ pub fn status_info(statuses_json: &str, status: &str) -> (String, String) {
 
 fn set_clause(set: &Set) -> (String, Vec<String>) {
     match set {
-        Set::Person(uid) => (" AND t.assignee_id = ?1".into(), vec![uid.clone()]),
+        Set::Person(uid) => (
+            " AND t.assignee_id = ?1 \
+              AND (NOT EXISTS (SELECT 1 FROM user g WHERE g.id = ?1 AND g.role = 'guest') \
+                   OR EXISTS (SELECT 1 FROM membership m WHERE m.user_id = ?1 AND m.project_id = t.project_id AND m.deleted_at IS NULL))"
+                .into(),
+            vec![uid.clone()],
+        ),
         Set::Project(pid) => (" AND t.project_id = ?1".into(), vec![pid.clone()]),
         Set::Projects(list) => (
             " AND t.project_id IN (SELECT value FROM json_each(?1))".into(),

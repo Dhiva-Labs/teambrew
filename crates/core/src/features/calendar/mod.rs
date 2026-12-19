@@ -103,6 +103,12 @@ pub fn revoke_person_feeds(w: &mut crate::service::W<'_>, user_id: &str) -> crat
     service::feed_revoke_every(w, Some(user_id))
 }
 
+/// Revokes any project feed links a guest can no longer see (after role change
+/// to guest or project membership removal).
+pub fn revoke_inaccessible_feeds(w: &mut crate::service::W<'_>, user_id: &str) -> crate::Result<usize> {
+    service::feed_revoke_inaccessible(w, user_id)
+}
+
 /// Offboarding, after that command: removes the person's events from Google
 /// and forgets their link, as Disconnect does. The pusher also does this on
 /// its own at its next run for anyone disabled or removed. `actor` is who

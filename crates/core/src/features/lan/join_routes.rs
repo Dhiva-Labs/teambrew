@@ -172,18 +172,29 @@ async fn join(State(app): State<Arc<App>>, Json(b): Json<JoinBody>) -> ApiResult
         let pin = inv.ca;
         // Try each candidate address (main, alt, .local) over pinned TLS to
         // verify the host's signed hello and pick a working address.
-        let mut chosen_host = inv.host.clone();
+        let mut chosen_host = None;
         let ws_name = b.name.clone();
         let mut inst_key_b64 = None;
+        let mut last_err = None;
         for cand in inv.candidates() {
-            if let Ok(sock) = resolve_one(&cand, inv.port).await
-                && let Ok((ans, _verified)) = client::fetch_hello(sock, &cand, pin, None, Some(&inv.instance_id)).await
-            {
-                chosen_host = cand;
-                inst_key_b64 = Some(ans.public_key.clone());
-                break;
+            match resolve_one(&cand, inv.port).await {
+                Ok(sock) => match client::fetch_hello(sock, &cand, pin, None, Some(&inv.instance_id)).await {
+                    Ok((ans, _verified)) => {
+                        chosen_host = Some(cand);
+                        inst_key_b64 = Some(ans.public_key.clone());
+                        break;
+                    }
+                    Err(e) => last_err = Some(e.to_string()),
+                },
+                Err(e) => last_err = Some(e.to_string()),
             }
         }
+        let Some(chosen_host) = chosen_host else {
+            return Err(ApiError(Error::Refused(format!(
+                "Could not reach and verify this team against its pinned certificate ({}).",
+                last_err.unwrap_or_else(|| "host unreachable".into())
+            ))));
+        };
         let origin = format!("https://{}:{}", url_host(&chosen_host), inv.port);
         let mut chosen_inv = inv.clone();
         chosen_inv.host = chosen_host;
@@ -283,8 +294,10 @@ async fn update_team_address(
     let (host, port, new_origin) = parse_host_port(&b.address)?;
     if let Some(pin_b64) = &existing.ca_pin {
         let pin = CaPin::from_b64url(pin_b64)?;
-        let expected_key: Option<[u8; 32]> =
-            existing.instance_key_b64.as_deref().and_then(|k| unb64::<32>(k, "instance key").ok());
+        let expected_key: Option<[u8; 32]> = match existing.instance_key_b64.as_deref() {
+            Some(k) => Some(unb64::<32>(k, "instance key")?),
+            None => None,
+        };
         let sock = resolve_one(&host, port).await?;
         let (ans, verified) =
             client::fetch_hello(sock, &host, pin, expected_key.as_ref(), existing.instance_id.as_deref())
@@ -337,8 +350,23 @@ pub async fn probe_team_reachability(team: &Team) -> TeamReachability {
                 error: Some("Invalid stored CA pin".into()),
             };
         };
-        let expected_key: Option<[u8; 32]> =
-            team.instance_key_b64.as_deref().and_then(|k| unb64::<32>(k, "instance key").ok());
+        let expected_key: Option<[u8; 32]> = match team.instance_key_b64.as_deref() {
+            Some(k) => match unb64::<32>(k, "instance key") {
+                Ok(key) => Some(key),
+                Err(_) => {
+                    return TeamReachability {
+                        id: team.id.clone(),
+                        name: team.name.clone(),
+                        origin: team.origin.clone(),
+                        reachable: false,
+                        lan: true,
+                        moved_to: team.moved_to.clone(),
+                        error: Some("Invalid stored instance key".into()),
+                    };
+                }
+            },
+            None => None,
+        };
         let mut candidates = Vec::new();
         if let Ok((h, p, _)) = parse_host_port(&team.origin) {
             candidates.push((h, p));

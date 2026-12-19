@@ -287,7 +287,7 @@ async fn the_guard_checks_host_origin_and_the_desktop_secret() {
     let o = |cookie: Option<&str>| Opts { cookie: cookie.map(str::to_string), ..Default::default() };
     // DNS rebinding: another Host is refused.
     let r = s
-        .send(Method::GET, "/api/state", None, &Opts { host: Some("evil.example:47101".into()), ..o(Some(&owner)) })
+        .send(Method::GET, "/api/state", None, &Opts { host: Some("evil.example:27101".into()), ..o(Some(&owner)) })
         .await;
     assert_eq!(r.status, StatusCode::MISDIRECTED_REQUEST);
     // CSRF: a write with the cookie and no Origin, or another Origin.

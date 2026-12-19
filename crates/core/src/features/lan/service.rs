@@ -331,7 +331,10 @@ pub fn cmd_supersede(w: &mut W<'_>, proof_json: &str, seen_counter: u64) -> Resu
     let iid = instance_id(w)?;
     saw_epoch(w.tx, seen_counter)?;
     record_proof(w.tx, proof_json)?;
-    w.tx.execute("UPDATE instance SET lock = 'superseded', locked_at = ?1 WHERE id = 1", [&w.at])?;
+    w.tx.execute(
+        "UPDATE instance SET lock = 'superseded', locked_at = ?1, sharing = 'off', sharing_paused_by = NULL WHERE id = 1",
+        [&w.at],
+    )?;
     let changes = vec![
         Change { field: "lock".into(), old: json!(old_lock), new: json!("superseded") },
         Change { field: "sharing".into(), old: json!(before.sharing.as_str()), new: json!("off") },
@@ -428,13 +431,18 @@ pub struct CarriedToken {
     pub expires_at: Option<String>,
 }
 
-/// Reads active (non-revoked, non-expired) API tokens for `user_id`.
+/// Reads active (non-revoked, non-expired) manual `stdio` API tokens for `user_id`.
+/// Never carries over `http` or `oauth` tokens as `stdio`.
 pub fn read_active_tokens(conn: &Connection, user_id: &str) -> Result<Vec<CarriedToken>> {
     let now = crate::clock::now();
     let mut stmt = conn.prepare(
         "SELECT id, user_id, name, token_hash, access, projects, created_at, expires_at
            FROM api_token
-          WHERE user_id = ?1 AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > ?2)
+          WHERE user_id = ?1
+            AND channel = 'stdio'
+            AND source = 'manual'
+            AND revoked_at IS NULL
+            AND (expires_at IS NULL OR expires_at > ?2)
           ORDER BY created_at",
     )?;
     let rows = stmt.query_map(params![user_id, now], |r| {

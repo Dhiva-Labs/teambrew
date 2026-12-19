@@ -26,8 +26,11 @@ function inviteLinkFromArgv(argv) {
     if (!val.startsWith('https://')) continue;
     try {
       const u = new URL(val);
-      if (u.pathname === '/invite' && u.hash && (u.hash.includes('ca=') || u.hash.includes('token='))) {
-        return val;
+      if (u.pathname === '/invite' && u.hash.length > 1) {
+        const frag = new URLSearchParams(u.hash.slice(1));
+        if ((frag.has('ca') && frag.has('id')) || frag.has('token')) {
+          return val;
+        }
       }
     } catch {
       // ignore non-URL args

@@ -425,7 +425,7 @@ impl Env {
 
     /// Starts a flow and plays the browser: Google's page, then the reply.
     fn connect_flow(&self, selection: &str, projects: Vec<String>) -> (String, String) {
-        let started = self.rt.block_on(oauth::start(&self.app, &self.me, selection, projects)).unwrap();
+        let started = self.rt.block_on(oauth::start(&self.app, &self.me, None, selection, projects)).unwrap();
         let page = browse(&started.auth_url);
         (started.flow_id, page)
     }
@@ -543,9 +543,9 @@ fn summaries(events: &[Value]) -> Vec<String> {
 
 #[test]
 fn connect_push_check_now_and_disconnect() {
-    let e = env(AppKind::Desktop, 47182, 47183);
+    let e = env(AppKind::Desktop, 27182, 27183);
     // No client yet: connecting is refused with a plain reason.
-    let err = e.rt.block_on(oauth::start(&e.app, &e.me, "mine", vec![])).err().unwrap();
+    let err = e.rt.block_on(oauth::start(&e.app, &e.me, None, "mine", vec![])).err().unwrap();
     assert!(err.to_string().contains("Set up the Google client"), "{err}");
     e.set_desktop_client();
     let secrets = std::fs::read_to_string(google::secrets_path(&e.dir)).unwrap();
@@ -554,12 +554,12 @@ fn connect_push_check_now_and_disconnect() {
     let mode = std::fs::metadata(google::secrets_path(&e.dir)).unwrap().permissions().mode() & 0o777;
     assert_eq!(mode, 0o600);
 
-    let started = e.rt.block_on(oauth::start(&e.app, &e.me, "mine", vec![])).unwrap();
+    let started = e.rt.block_on(oauth::start(&e.app, &e.me, None, "mine", vec![])).unwrap();
     let url = &started.auth_url;
     for part in ["prompt=consent", "access_type=offline", "code_challenge_method=S256", "code_challenge="] {
         assert!(url.contains(part), "{part} in {url}");
     }
-    // The reply goes to the one-time listener on 127.0.0.1 (47183, unless
+    // The reply goes to the one-time listener on 127.0.0.1 (27183, unless
     // another program held that port and it took a free one).
     let listener = listener_of(url);
     assert!(listener.starts_with("http://127.0.0.1:") && listener.ends_with("/oauth/google"), "{listener}");
@@ -741,7 +741,7 @@ fn connect_push_check_now_and_disconnect() {
 
 #[test]
 fn refusals_reconnect_and_backoff() {
-    let e = env(AppKind::Desktop, 47184, 47185);
+    let e = env(AppKind::Desktop, 27184, 27185);
     e.set_desktop_client();
     // Unticking calendar.app.created on Google's page: nothing is kept.
     e.fake.lock().unwrap().next_scope = "openid email".into();
@@ -907,16 +907,16 @@ fn refusals_reconnect_and_backoff() {
 }
 
 /// Tests that share a pair of ports take turns.
-static PORTS_47186: Mutex<()> = Mutex::new(());
+static PORTS_27186: Mutex<()> = Mutex::new(());
 
-fn ports_47186() -> std::sync::MutexGuard<'static, ()> {
-    PORTS_47186.lock().unwrap_or_else(|e| e.into_inner())
+fn ports_27186() -> std::sync::MutexGuard<'static, ()> {
+    PORTS_27186.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 #[test]
 fn the_fence_and_a_calendar_deleted_in_google() {
-    let _ports = ports_47186();
-    let e = env(AppKind::Desktop, 47186, 47187);
+    let _ports = ports_27186();
+    let e = env(AppKind::Desktop, 27186, 27187);
     e.set_desktop_client();
     let link = e.connect();
     e.push_full(&link);
@@ -995,7 +995,7 @@ fn the_fence_and_a_calendar_deleted_in_google() {
 
 #[test]
 fn a_server_callback_the_policy_and_the_domain() {
-    let e = env(AppKind::Server, 47188, 47189);
+    let e = env(AppKind::Server, 27188, 27189);
     // A web client: plain http only on loopback; IPs and local names refused.
     for bad in ["http://plan.example.com", "https://10.0.0.5", "https://crewline.local"] {
         let err = google::set_client(
@@ -1014,7 +1014,7 @@ fn a_server_callback_the_policy_and_the_domain() {
         assert!(err.to_string().contains("Google"), "{bad}: {err}");
     }
     // Serve the routes, so Google's reply lands on /api/calendar/google/callback.
-    let l = e.rt.block_on(bind_port(47189));
+    let l = e.rt.block_on(bind_port(27189));
     let address = format!("http://127.0.0.1:{}", l.local_addr().unwrap().port());
     google::set_client(
         &e.svc,
@@ -1033,12 +1033,12 @@ fn a_server_callback_the_policy_and_the_domain() {
 
     // The policy: "My tasks only" refuses projects.
     e.svc.command(&e.owner, None, |w| cal::set_policy(w, "my_tasks", Some("example.com"))).unwrap();
-    let err = e.rt.block_on(oauth::start(&e.app, &e.me, "projects", vec![e.web.clone()])).err().unwrap();
+    let err = e.rt.block_on(oauth::start(&e.app, &e.me, None, "projects", vec![e.web.clone()])).err().unwrap();
     assert!(err.to_string().contains("only My tasks"), "{err}");
     e.svc.command(&e.owner, None, |w| cal::set_policy(w, "members_choose", Some("example.com"))).unwrap();
     // An account outside the domain is refused, and nothing is kept.
     e.fake.lock().unwrap().next_email = "asha@gmail.com".into();
-    let started = e.rt.block_on(oauth::start(&e.app, &e.me, "projects", vec![e.web.clone()])).unwrap();
+    let started = e.rt.block_on(oauth::start(&e.app, &e.me, None, "projects", vec![e.web.clone()])).unwrap();
     assert!(started.auth_url.contains(&google::http::enc(&format!("{address}/api/calendar/google/callback"))));
     let (_, loc, _) = fetch(&started.auth_url).unwrap();
     let (_, _, page) = fetch(&loc.clone().unwrap()).unwrap();
@@ -1076,7 +1076,7 @@ fn a_server_callback_the_policy_and_the_domain() {
     let removed = push::apply_policy(&e.svc, e.st(), e.kind(), &e.owner).unwrap();
     assert_eq!(removed, std::slice::from_ref(&link));
     assert!(e.svc.store().read(|c| push::link(c, &link)).unwrap().is_none());
-    let err = e.rt.block_on(oauth::start(&e.app, &e.me, "mine", vec![])).err().unwrap();
+    let err = e.rt.block_on(oauth::start(&e.app, &e.me, None, "mine", vec![])).err().unwrap();
     assert!(err.to_string().contains("turned Google Calendar off"), "{err}");
 }
 
@@ -1086,8 +1086,8 @@ fn count(e: &Env, sql: &str) -> i64 {
 
 #[test]
 fn a_kept_calendar_offboarding_and_moves() {
-    let _ports = ports_47186();
-    let e = env(AppKind::Desktop, 47186, 47187);
+    let _ports = ports_27186();
+    let e = env(AppKind::Desktop, 27186, 27187);
     e.set_desktop_client();
     let link = e.connect();
     e.push_full(&link);

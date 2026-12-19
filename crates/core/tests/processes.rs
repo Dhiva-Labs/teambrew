@@ -42,7 +42,9 @@ fn child_writer() {
     let actor = Actor { user_id: Some(owner), via: Via::Cli, agent: None };
     let project_id: String =
         svc.store().read(|c| Ok(c.query_row("SELECT id FROM project WHERE key = 'WEB'", [], |r| r.get(0))?)).unwrap();
-    // Start together: wait for the parent's go file.
+    // Start together: signal ready, then wait for the parent's go file.
+    let ready = Path::new(&db_path).with_file_name(format!("ready-{tag}"));
+    let _ = std::fs::write(&ready, "");
     let go = Path::new(&db_path).with_file_name("go");
     while !go.exists() {
         std::thread::sleep(Duration::from_millis(1));
@@ -119,7 +121,11 @@ fn two_processes_writing_interleaved_get_seq_in_commit_order() {
     let (oa, ob) = (ws.dir.path().join("a.txt"), ws.dir.path().join("b.txt"));
     let mut a = spawn_child("seq", &db, "A", 300, &oa);
     let mut b = spawn_child("seq", &db, "B", 300, &ob);
-    std::thread::sleep(Duration::from_millis(300));
+    let (ra, rb) = (ws.dir.path().join("ready-A"), ws.dir.path().join("ready-B"));
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while (!ra.exists() || !rb.exists()) && std::time::Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(5));
+    }
     std::fs::write(ws.dir.path().join("go"), "").unwrap();
     assert!(a.wait().unwrap().success());
     assert!(b.wait().unwrap().success());

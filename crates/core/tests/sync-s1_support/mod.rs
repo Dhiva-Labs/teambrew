@@ -404,7 +404,7 @@ pub struct Answer {
 impl View {
     pub fn open(dev: &mut Device) -> View {
         use crewline_core::features::sync_s1::client::view;
-        let port = 47221;
+        let port = 27221;
         let secret = "view-secret-for-tests".to_string();
         let app = view::view_app(dev.lock.clone(), &dev.worker.settings.instance_id, port, secret.clone()).unwrap();
         dev.worker.set_view(app.clone());

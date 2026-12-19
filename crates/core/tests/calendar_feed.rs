@@ -265,7 +265,7 @@ fn the_feed_answers_any_get_and_reset_ends_the_old_link() {
     let web = f.web.clone();
     svc.command(&owner, None, |w| cal::feed_create(w, &me, Some(&web), &phash)).unwrap();
 
-    let (_app, port) = serve(svc2, lock, dir.path(), AppKind::Server, 47181);
+    let (_app, port) = serve(svc2, lock, dir.path(), AppKind::Server, 27181);
     let (status, ct, body) = get(port, &format!("/feed/{token}.ics"), None);
     assert_eq!(status, 200);
     assert!(ct.starts_with("text/calendar"), "{ct}");
@@ -314,7 +314,7 @@ fn the_desktop_keeps_feeds_closed_and_exports_ics() {
     let hash = util::sha256_hex(&token);
     svc.command(&common_owner(&svc), None, |w| cal::feed_create(w, &me, None, &hash)).unwrap();
     let secret = "a".repeat(64);
-    let (_app, port) = serve(Service::new(svc.store_arc()), lock, dir.path(), AppKind::Desktop, 47182);
+    let (_app, port) = serve(Service::new(svc.store_arc()), lock, dir.path(), AppKind::Desktop, 27182);
     // Without the launch secret, the desktop listener refuses the feed.
     let (status, _, _) = get(port, &format!("/feed/{token}.ics"), None);
     assert_eq!(status, 401);

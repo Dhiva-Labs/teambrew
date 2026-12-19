@@ -16,7 +16,7 @@ use crewline_core::features::server::{crypto, serve};
 use serde_json::{Value, json};
 use tower::ServiceExt;
 
-pub const PORT: u16 = 47101;
+pub const PORT: u16 = 27101;
 pub const PASSWORD: &str = "correct horse battery";
 
 pub struct Srv {

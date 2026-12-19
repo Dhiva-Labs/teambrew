@@ -482,6 +482,24 @@ pub fn move_to_project(w: &mut W<'_>, id: &str, to_project: &str) -> Result<()> 
         fields::apply(w.tx, "task", fields::TASK, &tid, &changes, &w.at)?;
         w.event("task", &tid, Some(&from_project), "left_project", &changes)?;
         w.event("task", &tid, Some(to_project), "moved", &changes)?;
+        // Keep comments' project_id in sync with their moved task so guest
+        // live-event filtering and revert checks see the new project.
+        let comment_ids: Vec<String> = {
+            let mut stmt =
+                w.tx.prepare("SELECT id FROM comment WHERE task_id = ?1 AND project_id <> ?2 ORDER BY created_at, id")?;
+            stmt.query_map(rusqlite::params![&tid, to_project], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?
+        };
+        for cid in comment_ids {
+            if let Some(c_old) = fields::read(w.tx, "comment", fields::COMMENT, &cid)? {
+                let mut c_new = c_old.clone();
+                c_new.insert("project_id".into(), Value::String(to_project.to_string()));
+                let c_changes = fields::diff(fields::COMMENT, &c_old, &c_new);
+                if !c_changes.is_empty() {
+                    fields::apply(w.tx, "comment", fields::COMMENT, &cid, &c_changes, &w.at)?;
+                    w.event("comment", &cid, Some(to_project), "updated", &c_changes)?;
+                }
+            }
+        }
     }
     Ok(())
 }

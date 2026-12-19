@@ -157,10 +157,13 @@ impl GoogleState {
 
 // ---- The secrets file ----
 
-/// The calendar slice's part of the secrets file: the key that encrypts
-/// refresh tokens, and the Google client's secret. Kept beside the database
-/// with mode 0600, so it is in the same folder and backups (section 10).
+/// The secrets file shared with the server slice (`secrets.json`), kept beside
+/// the database with mode 0600 and included in every backup and restore.
 pub fn secrets_path(dir: &Path) -> PathBuf {
+    dir.join("secrets.json")
+}
+
+fn legacy_secrets_path(dir: &Path) -> PathBuf {
     dir.join("calendar-secrets.json")
 }
 
@@ -170,21 +173,43 @@ struct Secrets {
     token_key: Option<String>,
     #[serde(default)]
     google_client_secret: Option<String>,
+    #[serde(flatten)]
+    other: serde_json::Map<String, Value>,
 }
 
 fn read_secrets(dir: &Path) -> Result<Secrets> {
-    match fs::read_to_string(secrets_path(dir)) {
-        Ok(s) => {
-            serde_json::from_str(&s).map_err(|e| Error::Refused(format!("the calendar secrets file is damaged: {e}")))
+    let mut s: Secrets = match fs::read_to_string(secrets_path(dir)) {
+        Ok(raw) => {
+            serde_json::from_str(&raw).map_err(|e| Error::Refused(format!("the secrets file is damaged: {e}")))?
         }
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Secrets::default()),
-        Err(e) => Err(e.into()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Secrets::default(),
+        Err(e) => return Err(e.into()),
+    };
+    // One-time migration from legacy `calendar-secrets.json`.
+    let legacy = legacy_secrets_path(dir);
+    if (s.token_key.is_none() || s.google_client_secret.is_none())
+        && let Ok(raw) = fs::read_to_string(&legacy)
+        && let Ok(old) = serde_json::from_str::<Secrets>(&raw)
+    {
+        let mut changed = false;
+        if s.token_key.is_none() && old.token_key.is_some() {
+            s.token_key = old.token_key;
+            changed = true;
+        }
+        if s.google_client_secret.is_none() && old.google_client_secret.is_some() {
+            s.google_client_secret = old.google_client_secret;
+            changed = true;
+        }
+        if changed && write_secrets(dir, &s).is_ok() {
+            let _ = fs::remove_file(&legacy);
+        }
     }
+    Ok(s)
 }
 
 fn write_secrets(dir: &Path, s: &Secrets) -> Result<()> {
     let path = secrets_path(dir);
-    let tmp = dir.join(format!(".calendar-secrets.{}.tmp", std::process::id()));
+    let tmp = dir.join(format!(".secrets.{}.tmp", std::process::id()));
     {
         let mut f = fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&tmp)?;
         f.write_all(serde_json::to_string_pretty(s)?.as_bytes())?;
