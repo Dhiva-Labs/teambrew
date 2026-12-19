@@ -19,6 +19,10 @@ pub const ARCHIVE_DB: &str = "crewline.db";
 /// A team server's secrets file (plan, 9.6): it joins the archive when the
 /// data folder has one.
 pub const ARCHIVE_SECRETS: &str = "secrets.json";
+/// An off-machine desktop host backup's encrypted secrets bundle (plan, 9.6).
+pub const ARCHIVE_SECRETS_ENC: &str = "secrets.enc";
+/// Known LAN TLS and identity files inside a host or sealed backup archive.
+pub const ARCHIVE_LAN_FILES: &[&str] = &["lan/ca.key.pem", "lan/ca.cert.pem", "lan/instance.key.pem", "lan/tls.json"];
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Manifest {
@@ -137,8 +141,9 @@ pub fn extract(archive: &Path, dest: &Path) -> Result<Manifest> {
                 f.sync_all()?;
                 got_db = true;
             }
-            // Read by the server's restore, never written here.
-            ARCHIVE_SECRETS => {}
+            // Read by the server's and host's restore, never written here.
+            ARCHIVE_SECRETS | ARCHIVE_SECRETS_ENC => {}
+            other if ARCHIVE_LAN_FILES.contains(&other) => {}
             other => return Err(Error::Refused(format!("unexpected entry in the archive: {other}"))),
         }
     }

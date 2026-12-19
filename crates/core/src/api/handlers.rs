@@ -90,15 +90,61 @@ pub async fn healthz() -> Json<Value> {
     Json(json!({ "status": "ok" }))
 }
 
-/// Open route: what this is. The instance_id is public.
-pub async fn instance(State(app): State<Arc<App>>) -> ApiResult {
+#[derive(Deserialize, Default)]
+pub struct InstanceQuery {
+    pub nonce: Option<String>,
+}
+
+/// Open route: what this is. The instance_id is public, and on a server or
+/// desktop host with an Ed25519 instance key this also answers with a fresh
+/// signed hello (D17).
+pub async fn instance(State(app): State<Arc<App>>, Query(q): Query<InstanceQuery>) -> ApiResult {
     let Some(svc) = app.service() else {
         return Ok(Json(json!({ "mode": "desktop", "state": "recovery", "version": upgrade::VERSION })));
     };
     let info = blocking(move || svc.store().read(ops::file_info)).await?;
-    Ok(Json(json!({
-        "mode": info.mode, "instance_id": info.instance_id, "schema": info.schema, "version": upgrade::VERSION,
-    })))
+    let is_copy = app.slices.sync_s1.view.read().unwrap_or_else(|e| e.into_inner()).is_some();
+    let mut v = json!({
+        "mode": if is_copy { json!("replica") } else { json!(info.mode) },
+        "instance_id": info.instance_id,
+        "schema": info.schema,
+        "version": upgrade::VERSION,
+        "app_version": upgrade::VERSION,
+    });
+    if app.kind == crate::api::AppKind::Server {
+        let app2 = app.clone();
+        if let Some(svc2) = app.service()
+            && let Ok(h) =
+                blocking(move || svc2.store().read(|c| crate::features::sync_s1::authority::hello_fields(&app2, c)))
+                    .await
+        {
+            v["epoch"] = json!({ "counter": h.epoch.counter, "nonce": h.epoch.nonce });
+            v["sync_protocols"] = json!({ "min": h.sync_protocols.min, "max": h.sync_protocols.max });
+        }
+    }
+    if let Some(lan_st) = app.slices.lan.identity() {
+        let nonce = match q.nonce.as_deref() {
+            Some(n) => crate::features::lan::identity::unb64::<32>(n, "nonce")?,
+            None => crate::features::lan::identity::new_nonce(),
+        };
+        let ans = lan_st.answer(&nonce);
+        if let Value::Object(map) = serde_json::to_value(&ans).map_err(Error::from)? {
+            for (k, val) in map {
+                v[k] = val;
+            }
+        }
+    }
+    if let Some(ret) = app.slices.lan.retired() {
+        v["retired"] = json!(true);
+        v["retired_reason"] = json!(ret.reason);
+        if let Some(to) = ret.moved_to {
+            v["moved_to"] = json!(to);
+        }
+        if let Some(notice) = ret.notice {
+            v["moved_to_notice"] = serde_json::to_value(notice).map_err(Error::from)?;
+        }
+    }
+    Ok(Json(v))
 }
 
 pub async fn state(State(app): State<Arc<App>>) -> ApiResult {

@@ -114,6 +114,7 @@ fn http_get(addr: SocketAddr, u: &url::Url) -> Result<(), String> {
     status_ok(&buf)
 }
 
+#[allow(deprecated)]
 fn provider() -> Arc<rustls::crypto::CryptoProvider> {
     Arc::new(rustls::crypto::ring::default_provider())
 }

@@ -206,6 +206,7 @@ fn tls_config(extra_root: Option<rustls::pki_types::CertificateDer<'static>>) ->
     if let Some(der) = extra_root {
         roots.add(der).expect("the test root certificate is valid");
     }
+    #[allow(deprecated)]
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     let mut cfg = rustls::ClientConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()

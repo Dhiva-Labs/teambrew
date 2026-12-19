@@ -375,6 +375,7 @@ pub fn is_personal(path: &str) -> bool {
         || path.starts_with("/api/imports/people")
         || path == "/api/ops/reminders"
         || path.starts_with("/api/ai/connections")
+        || path.starts_with("/api/sync/v1/devices")
 }
 
 /// Decides one request from its method and path. `body_project` is the
@@ -404,6 +405,7 @@ pub fn authorize(
         (Some("admin"), _, _) => require_workspace(who, WsRole::Admin),
         // The install's update check (release_ops): owners and admins switch it.
         (Some("ops"), Some("update-check"), _) if write => require_workspace(who, WsRole::Admin),
+        (Some("lan"), _, _) => require_workspace(who, WsRole::Owner),
         (Some("server"), _, _) => {
             // Only the owner runs setup; the rest is admin.
             if seg.get(3) == Some(&"setup") {
@@ -506,6 +508,10 @@ pub fn authorize(
         // Project export and merge import: owners and admins only.
         // (Personal email-match confirmation under /api/imports/people is in is_personal.)
         (Some("imports"), _, _) => require_workspace(who, WsRole::Admin),
+        // Offline copies policy and one-time move import links: admins only.
+        // Local desktop sync routes (`/api/sync/local/...`) fall through to
+        // Member-only on writes and return 404 from `require_desktop`.
+        (Some("sync"), Some("v1"), Some("policy" | "import-link")) if write => require_workspace(who, WsRole::Admin),
         // Other slices' routes: guests write only where a slice lets them
         // through its own checks; members pass here and the slice checks
         // the project itself (docs/dev/SLICES.md, rule 5).

@@ -455,6 +455,10 @@ pub fn set_role(w: &mut W<'_>, user_id: &str, role: WsRole) -> Result<()> {
         return Err(Error::Refused("The owner's role can't be changed.".into()));
     }
     update_access(w, user_id, &obj(json!({ "role": role.as_str() })))?;
+    if role == WsRole::Guest {
+        // Guests may not keep offline copies (D20 / S1).
+        crate::features::sync_s1::authority::device::revoke_for_user(w, user_id, "made_guest")?;
+    }
     Ok(())
 }
 
@@ -475,6 +479,7 @@ pub fn set_disabled(w: &mut W<'_>, user_id: &str, disabled: bool) -> Result<usiz
         // the pusher ends it on its own at its next run.
         crate::features::ai::revoke_for_user(w, user_id, "person disabled")?;
         crate::features::calendar::revoke_person_feeds(w, user_id)?;
+        crate::features::sync_s1::authority::device::revoke_for_user(w, user_id, "disabled")?;
         return end_sessions(w, Some(user_id), None);
     }
     Ok(0)

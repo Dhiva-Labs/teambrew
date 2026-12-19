@@ -27,6 +27,7 @@ export type PageName =
   | 'settings-calendar'
   | 'settings-claude'
   | 'settings-projects'
+  | 'settings-sharing'
   | 'deleted'
   | 'my-work'
   | 'people'
@@ -38,7 +39,8 @@ export type PageName =
   | 'signin'
   | 'setup-server'
   | 'where'
-  | 'welcome';
+  | 'welcome'
+  | 'review';
 
 export type Route =
   | { name: 'home' }
@@ -67,6 +69,7 @@ const PAGES: Record<string, PageName> = {
   'setup-server': 'setup-server',
   where: 'where',
   welcome: 'welcome',
+  review: 'review',
 };
 
 export function parse(path: string): Route {
@@ -80,6 +83,7 @@ export function parse(path: string): Route {
     if (parts[1] === 'calendar') return { name: 'settings-calendar' };
     if (parts[1] === 'claude') return { name: 'settings-claude' };
     if (parts[1] === 'projects') return { name: 'settings-projects' };
+    if (parts[1] === 'sharing') return { name: 'settings-sharing' };
     return { name: 'settings' };
   }
   if (parts[0] && Object.hasOwn(PAGES, parts[0])) return { name: PAGES[parts[0]] };

@@ -15,6 +15,9 @@ axum = "=0.8.9"
 chrono = { version = "=0.4.45", default-features = false, features = ["clock", "std"] }
 clap = { version = "=4.6.10", features = ["derive", "env"] }
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
+# The LAN listener and OAuth CIMD fetcher drive hyper directly.
+hyper = { version = "=1.13.1", default-features = false, features = ["client", "server", "http1"] }
+hyper-util = { version = "=0.1.22", default-features = false, features = ["tokio"] }
 libc = "=0.2.191"
 mime_guess = "=2.0.5"
 rusqlite = { version = "=0.44.0", features = ["bundled"] }
@@ -26,11 +29,13 @@ tar = "=0.4.46"
 tempfile = "=3.27.0"
 thiserror = "=2.0.21"
 tokio = { version = "=1.54.2", features = ["rt-multi-thread", "macros", "net", "io-util", "signal", "sync", "time", "fs"] }
+tower-service = "=0.3.3"
 uuid = { version = "=1.29.3", features = ["v7"] }
 # The calendar slice: feed token hashes, Google tokens, CSV, Google's API.
 # sha2 and getrandom are shared with the ai slice's API tokens.
 sha2 = "=0.11.3"
 getrandom = "=0.4.4"
+# Shared by the calendar slice and the LAN engine.
 data-encoding = "=2.11.1"
 chacha20poly1305 = "=0.10.1"
 csv = "=1.4.0"
@@ -46,25 +51,24 @@ hmac = "=0.12.1"
 lettre = { version = "=0.11.24", default-features = false, features = ["smtp-transport", "builder", "hostname", "rustls-tls"] }
 pulldown-cmark = { version = "=0.13.0", default-features = false, features = ["html"] }
 rand = "=0.8.5"
-rustls = { version = "=0.23.37", default-features = false, features = ["ring", "std", "tls12", "logging"] }
+# 0.23.49 clears RUSTSEC-2026-0285, -0346, -0348 and -0349 (the LAN engine).
+rustls = { version = "=0.23.49", default-features = false, features = ["ring", "std", "tls12", "logging"] }
 sha1 = "=0.10.6"
 tower = { version = "=0.5.3", features = ["util"] }
 url = "=2.5.9"
 
-# OAuth for /mcp (M6): the guarded HTTPS client that fetches client metadata
-# documents (features/oauth). It also uses sha2, getrandom, rustls and tower,
-# listed above.
+# OAuth for /mcp (M6), release ops, LAN (L1), and offline copies (S1).
 http-body-util = "=0.1.5"
-hyper = { version = "=1.13.1", features = ["client", "http1"] }
-hyper-util = { version = "=0.1.22", features = ["tokio"] }
 tokio-rustls = { version = "=0.26.6", default-features = false, features = ["ring", "tls12", "logging"] }
-# Test certificates for the fake client-metadata host (dev-dependency only).
 rcgen = { version = "=0.14.10", default-features = false, features = ["crypto", "pem", "ring"] }
 webpki-roots = "=1.0.6"
-# Release and operations (reminders across timezones, the signed update check).
-# It also uses ureq, listed above.
 chrono-tz = "=0.10.4"
 ring = "=0.17.14"
+mdns-sd = { version = "=0.22.0", default-features = false, features = ["logging"] }
+qrcodegen = "=1.8.0"
+rustls-webpki = { version = "=0.103.17", default-features = false, features = ["std", "ring"] }
+keyring-core = "=1.1.0"
+zbus-secret-service-keyring-store = { version = "=1.0.1", features = ["rt-tokio-crypto-rust"] }
 
 [profile.release]
 opt-level = 3

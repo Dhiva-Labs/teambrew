@@ -56,6 +56,7 @@ pub fn test_tls(names: &[&str]) -> TestTls {
     leaf.distinguished_name.push(DnType::CommonName, names[0]);
     let leaf_cert = leaf.signed_by(&leaf_key, &issuer).unwrap();
     let key = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(leaf_key.serialize_der()));
+    #[allow(deprecated)]
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     let server = rustls::ServerConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()

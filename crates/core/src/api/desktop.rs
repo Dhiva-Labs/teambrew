@@ -49,6 +49,17 @@ fn read_secret() -> Result<String> {
 }
 
 pub async fn run(opts: Options) -> Result<()> {
+    // When this desktop folder holds an active desktop-hosted workspace
+    // (<data>/hosted/crewline.db), launch the two-listener hosted runtime.
+    if crate::features::lan::host::is_hosted(&opts.data_dir) {
+        return crate::features::lan::hosted::run(crate::features::lan::hosted::HostedOptions {
+            data_dir: opts.data_dir,
+            port: opts.port,
+            lan_port: None,
+            allow_network_fs: opts.allow_network_fs,
+        })
+        .await;
+    }
     let dir = opts.data_dir.clone();
     config::prepare_data_dir(&dir)?;
     let storage = Storage::inspect(&dir);
@@ -106,6 +117,8 @@ pub async fn run(opts: Options) -> Result<()> {
     // The desktop scheduler (release_ops): today's backup and the reminders
     // missed while the app was closed at once, then every few minutes.
     crate::features::release_ops::wiring::start_desktop(&app);
+    // S1 offline copies: tidy half-built copies and resume enabled workers.
+    crate::features::sync_s1::wiring::start_desktop(&app);
     let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
 
     // Keep reading stdin; when it closes, the window is gone.

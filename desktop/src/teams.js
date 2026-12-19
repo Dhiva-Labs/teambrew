@@ -14,7 +14,27 @@ const { isAppOrigin } = require('./origin');
 
 const OPEN_PATH = /^\/api\/moves\/teams\/([a-z0-9-]{1,64})\/open$/;
 const ID = /^[a-z0-9-]{1,64}$/;
+const CA_PIN = /^[A-Za-z0-9_-]{43}$/;
 const LOOPBACK = new Set(['127.0.0.1', 'localhost', '[::1]']);
+
+/** Extracts a Crewline LAN/server invite URL from CLI argv, if any. */
+function inviteLinkFromArgv(argv) {
+  if (!Array.isArray(argv)) return null;
+  for (const raw of argv) {
+    if (typeof raw !== 'string') continue;
+    const val = raw.startsWith('--open-invite=') ? raw.slice('--open-invite='.length) : raw;
+    if (!val.startsWith('https://')) continue;
+    try {
+      const u = new URL(val);
+      if (u.pathname === '/invite' && u.hash && (u.hash.includes('ca=') || u.hash.includes('token='))) {
+        return val;
+      }
+    } catch {
+      // ignore non-URL args
+    }
+  }
+  return null;
+}
 
 /** The team id when `url` is the app asking to open a joined team, else null. */
 function teamOpenRequest(url, port) {
@@ -65,7 +85,19 @@ function checkTeam(info, id, { allowLoopbackHttp = false } = {}) {
   if (!origin || origin !== info.origin) return null;
   if (origin.startsWith('http:') && !allowLoopbackHttp) return null;
   if (!isTeamUrl(info.url, origin)) return null;
-  return { id, origin, url: info.url, name: String(info.name || origin).slice(0, 80), partition: partitionFor(id) };
+  let caPin = null;
+  if (info.ca_pin !== undefined && info.ca_pin !== null) {
+    if (typeof info.ca_pin !== 'string' || !CA_PIN.test(info.ca_pin)) return null;
+    caPin = info.ca_pin;
+  }
+  return {
+    id,
+    origin,
+    url: info.url,
+    name: String(info.name || origin).slice(0, 80),
+    partition: partitionFor(id),
+    ca_pin: caPin,
+  };
 }
 
 /** A content security policy added to every team page, on top of the
@@ -104,4 +136,4 @@ function gestureGate({ windowMs = 1500, now = Date.now } = {}) {
   };
 }
 
-module.exports = { teamOpenRequest, teamOrigin, isTeamUrl, partitionFor, checkTeam, withTeamCsp, TEAM_CSP, gestureGate };
+module.exports = { teamOpenRequest, teamOrigin, isTeamUrl, partitionFor, checkTeam, withTeamCsp, TEAM_CSP, gestureGate, inviteLinkFromArgv };

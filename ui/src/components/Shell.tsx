@@ -2,6 +2,8 @@ import { PendingMatchesBanner } from '../features/merge-import';
 import { MovedBanner, TeamsGroup, WhereItLives } from '../features/moves';
 import { UpdateNotice } from '../features/release_ops';
 import { ServerBanners, ServerNav } from '../features/server';
+import { OfflineCopyBanner } from '../features/sync';
+import { SyncHeader } from '../features/sync_s2';
 import { NotificationsBell } from '../features/team';
 import { useStore } from '../store';
 import { linkProps, type Route } from '../router';
@@ -81,6 +83,7 @@ export function Shell({ route, children, onNewProject, onNewTask, onShortcuts }:
       </nav>
       <main className="main">
         <div className="topbar">
+          <SyncHeader />
           <div className="push" />
           <NotificationsBell />
           {onNewTask && (
@@ -96,6 +99,7 @@ export function Shell({ route, children, onNewProject, onNewTask, onShortcuts }:
           )}
         </div>
         <UpdateNotice />
+        <OfflineCopyBanner />
         <MovedBanner />
         <PendingMatchesBanner />
         {app?.storage_warning && <div className="banner warn" role="status">{app.storage_warning}</div>}

@@ -19,6 +19,7 @@ pub const KINDS: &[(&str, &str)] = &[
     ("dates_moved", "Someone else moved the dates of your task"),
     ("due_tomorrow", "A task of yours is due tomorrow"),
     ("overdue", "A task of yours is overdue"),
+    ("overwritten", "An offline change overwrote your edit"),
 ];
 
 pub fn is_kind(k: &str) -> bool {
@@ -106,6 +107,32 @@ fn add(
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
         rusqlite::params![clock::new_id(), uid, kind, seq, task_id, project_id, actor_id, reference, at],
     )?)
+}
+
+/// Inserts a direct in-app notification inside a command transaction (used by
+/// S2 offline edits for `overwritten` notices).
+pub fn insert_direct(
+    w: &mut crate::service::W<'_>,
+    uid: &str,
+    kind: &str,
+    task_id: &str,
+    event_seq: i64,
+) -> Result<()> {
+    let project_id: Option<String> =
+        w.tx.query_row("SELECT project_id FROM task WHERE id = ?1", [task_id], |r| r.get(0)).optional()?;
+    let reference = format!("{kind}:{task_id}:{event_seq}");
+    let _ = add(
+        w.tx,
+        uid,
+        kind,
+        Some(event_seq),
+        task_id,
+        project_id.as_deref(),
+        w.actor_id.as_deref(),
+        &reference,
+        &w.at,
+    )?;
+    Ok(())
 }
 
 fn task_people(tx: &Transaction<'_>, task_id: &str) -> Result<(Option<String>, Vec<String>)> {

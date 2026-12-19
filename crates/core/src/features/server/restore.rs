@@ -91,11 +91,16 @@ pub struct Planned {
     pub backup_epoch: i64,
     pub current_epoch: Option<i64>,
     secrets: Option<Vec<u8>>,
+    lan_files: Vec<(String, Vec<u8>)>,
+    sealed: bool,
 }
 
 impl Planned {
     pub fn summary(&self) -> String {
         let mut s = self.prepared.summary();
+        if self.sealed {
+            s.push_str("\nThis is a sealed host archive (\"Move this team to a server\"): accounts, passwords, and tokens come along.");
+        }
         s.push_str(&format!(
             "\nThe epoch goes up to {} (the backup's was {}, this server's {}).",
             self.epoch.counter,
@@ -107,12 +112,42 @@ impl Planned {
         } else {
             "\nThe archive has no secrets file: two-factor codes and the SMTP password from it will not work."
         });
+        if !self.lan_files.is_empty() {
+            s.push_str("\nThe archive's team CA and instance key are restored too, so teammates' pins hold.");
+        }
         s
     }
 
     pub fn discard(self) {
         self.prepared.discard();
     }
+}
+
+/// Reads known LAN key files (`lan/ca.key.pem`, `lan/ca.cert.pem`,
+/// `lan/instance.key.pem`, `lan/tls.json`) from a sealed or host archive.
+fn archived_lan_files(file: &Path) -> Vec<(String, Vec<u8>)> {
+    let Ok(f) = std::fs::File::open(file) else { return vec![] };
+    let mut tar = tar::Archive::new(f);
+    let Ok(entries) = tar.entries() else { return vec![] };
+    let mut out = Vec::new();
+    for e in entries.flatten() {
+        let mut e = e;
+        if let Ok(p) = e.path() {
+            let name = p.to_string_lossy().to_string();
+            if backup::ARCHIVE_LAN_FILES.contains(&name.as_str()) {
+                let mut v = Vec::new();
+                if e.by_ref().take(1 << 20).read_to_end(&mut v).is_ok() {
+                    out.push((name, v));
+                }
+            }
+        }
+    }
+    out
+}
+
+fn is_sealed_db(path: &Path) -> bool {
+    let Ok(c) = db::connect_untrusted(path) else { return false };
+    c.query_row("SELECT sealed_at IS NOT NULL FROM instance LIMIT 1", [], |r| r.get::<_, bool>(0)).unwrap_or(false)
 }
 
 /// The epoch a restore not yet started will set: after one restore, the
@@ -138,16 +173,23 @@ pub fn plan(dir: &Path, source: Source, epoch_above: Option<i64>) -> Result<Plan
     let on_disk = if db_path(dir).exists() { epoch_counter(&db_path(dir)) } else { None };
     // What this server serves, or will at its next start.
     let current_epoch = on_disk.max(pending);
-    let secrets = match archive {
-        Some(a) => archived_secrets(&a)?,
+    let secrets = match &archive {
+        Some(a) => archived_secrets(a)?,
         None => None,
     };
+    let lan_files = match &archive {
+        Some(a) => archived_lan_files(a),
+        None => vec![],
+    };
+    let sealed = is_sealed_db(prepared.candidate());
     Ok(Planned {
         epoch: next_epoch(backup_epoch, current_epoch, epoch_above),
         prepared,
         backup_epoch,
         current_epoch,
         secrets,
+        lan_files,
+        sealed,
     })
 }
 
@@ -181,6 +223,25 @@ pub fn commit_with(lock: &DataLock, planned: Planned, sign_out_everyone: bool, r
     let earlier = std::fs::read(&pfile).ok();
     std::fs::write(&pfile, serde_json::to_vec_pretty(&pending)?)?;
     crate::config::tighten_file(&pfile)?;
+    // Preserve an `init --lan` box's own address settings when restoring a
+    // sealed host archive onto it (plan, 9.6: "The box keeps its own IP as
+    // its public address").
+    let target_lan_box: Option<(Option<serde_json::Value>, Option<serde_json::Value>, Option<i64>)> =
+        if planned.sealed && db_path(dir).exists() {
+            db::connect_untrusted(&db_path(dir)).ok().and_then(|c| {
+                if !crate::features::lan::host::is_lan_box(&c) {
+                    return None;
+                }
+                let pub_url = store::setting(&c, "public_url").ok().flatten();
+                let ip = store::setting(&c, "lan_box_ip").ok().flatten();
+                let port: Option<i64> =
+                    c.query_row("SELECT lan_port FROM instance LIMIT 1", [], |r| r.get(0)).ok().flatten();
+                Some((pub_url, ip, port))
+            })
+        } else {
+            None
+        };
+
     let r = match restore::commit(lock, planned.prepared) {
         Ok(r) => r,
         Err(e) => {
@@ -201,6 +262,49 @@ pub fn commit_with(lock: &DataLock, planned: Planned, sign_out_everyone: bool, r
         std::fs::write(&tmp, &bytes)?;
         crate::config::tighten_file(&tmp)?;
         std::fs::rename(&tmp, &cur)?;
+    }
+    if !planned.lan_files.is_empty() {
+        let ldir = dir.join("lan");
+        std::fs::create_dir_all(&ldir)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&ldir, std::fs::Permissions::from_mode(0o700));
+        }
+        for (rel, bytes) in &planned.lan_files {
+            if let Some(fname) = rel.strip_prefix("lan/") {
+                let dest = ldir.join(fname);
+                let tmp = dest.with_extension("restoring");
+                std::fs::write(&tmp, bytes)?;
+                crate::config::tighten_file(&tmp)?;
+                std::fs::rename(&tmp, &dest)?;
+            }
+        }
+    }
+    // Restoring a sealed host archive onto a standalone server or LAN box:
+    // clear the seal and lock, switch hosted_by -> 'service', and drop any
+    // desktop-app Google client (plan, 9.6).
+    if planned.sealed {
+        let c = db::connect(&db_path(dir))?;
+        c.execute(
+            "UPDATE instance SET hosted_by = 'service', lock = NULL, moved_to = NULL, locked_at = NULL,
+                                 sealed_at = NULL, sealed_seq = NULL, sharing = 'off', sharing_paused_by = NULL
+             WHERE id = 1",
+            [],
+        )?;
+        let _ = c.execute("DELETE FROM google_client WHERE kind = 'desktop'", []);
+        if let Some((pub_url, ip, port)) = target_lan_box {
+            let _ = store::set_setting(&c, crate::features::lan::host::SETTING_LAN_BOX, &serde_json::json!(true));
+            if let Some(u) = pub_url {
+                let _ = store::set_setting(&c, "public_url", &u);
+            }
+            if let Some(ip_val) = ip {
+                let _ = store::set_setting(&c, "lan_box_ip", &ip_val);
+            }
+            if let Some(p) = port {
+                let _ = c.execute("UPDATE instance SET lan_port = ?1 WHERE id = 1", [p]);
+            }
+        }
     }
     Ok(Report { restored_from: r.restored_from, previous_kept_as: r.previous_kept_as, epoch: planned.epoch })
 }

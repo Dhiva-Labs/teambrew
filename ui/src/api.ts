@@ -45,6 +45,8 @@ export type Task = {
   created_at: string;
   updated_at: string;
   deleted_at: string | null;
+  /** S2: "WEB-•3f2a" for a task made offline and not yet synced; its key is then null. */
+  provisional_key?: string | null;
 };
 
 export type Label = { id: string; project_id: string; name: string; colour: string; deleted_at: string | null };
@@ -168,5 +170,5 @@ export const api = {
   get: <T>(path: string) => request<T>('GET', path),
   post: <T>(path: string, body?: unknown) => request<T>('POST', path, body ?? {}),
   patch: <T>(path: string, body: unknown) => request<T>('PATCH', path, body),
-  del: <T>(path: string) => request<T>('DELETE', path),
+  del: <T>(path: string, body?: unknown) => request<T>('DELETE', path, body),
 };

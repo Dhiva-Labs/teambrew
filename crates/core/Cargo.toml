@@ -16,9 +16,12 @@ anyhow.workspace = true
 axum.workspace = true
 chrono.workspace = true
 futures-util.workspace = true
+hyper.workspace = true
+hyper-util.workspace = true
 libc.workspace = true
 mime_guess.workspace = true
-rusqlite.workspace = true
+# S2: the working copy is made with SQLite's online backup API (plan, 2.8).
+rusqlite = { workspace = true, features = ["backup"] }
 rust-embed.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -26,6 +29,7 @@ subtle.workspace = true
 tar.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
+tower-service.workspace = true
 uuid.workspace = true
 sha2.workspace = true
 getrandom.workspace = true
@@ -42,14 +46,19 @@ pulldown-cmark.workspace = true
 rand.workspace = true
 rustls.workspace = true
 sha1.workspace = true
+tower.workspace = true
 url.workspace = true
 http-body-util.workspace = true
-hyper.workspace = true
-hyper-util.workspace = true
 tokio-rustls.workspace = true
 webpki-roots.workspace = true
 chrono-tz.workspace = true
+mdns-sd.workspace = true
+qrcodegen.workspace = true
+rcgen.workspace = true
 ring.workspace = true
+rustls-webpki.workspace = true
+keyring-core.workspace = true
+zbus-secret-service-keyring-store = { workspace = true, optional = true }
 
 [dev-dependencies]
 tempfile.workspace = true
@@ -60,6 +69,8 @@ rcgen.workspace = true
 crewline-core = { path = ".", features = ["oauth-test-override"] }
 
 [features]
+# The Secret Service store for device tokens (Linux, D-Bus).
+keyring-secret-service = ["dep:zbus-secret-service-keyring-store"]
 # Test builds only, through the dev-dependency above. Never enable it in a
 # shipped build: it lets the client-metadata fetcher reach one loopback port.
 oauth-test-override = []

@@ -47,7 +47,10 @@ pub type McpService = StreamableHttpService<CrewlineMcp, LocalSessionManager>;
 pub struct ClientAddr(pub std::net::IpAddr);
 
 fn client_addr(ext: &axum::http::Extensions) -> Option<std::net::IpAddr> {
-    ext.get::<ClientAddr>().map(|c| c.0).or_else(|| ext.get::<ConnectInfo<SocketAddr>>().map(|c| c.0.ip()))
+    ext.get::<ClientAddr>()
+        .map(|c| c.0)
+        .or_else(|| ext.get::<ConnectInfo<SocketAddr>>().map(|c| c.0.ip()))
+        .or_else(|| ext.get::<ConnectInfo<crate::features::lan::listener::PeerAddr>>().map(|c| c.0.0.ip()))
 }
 
 pub fn routes() -> Router<Arc<App>> {
@@ -141,6 +144,9 @@ fn origin_ok(origin: &str, app: &App) -> bool {
     {
         return true;
     }
+    if app.slices.lan.allows_origin(origin) {
+        return true;
+    }
     ["http://localhost", "http://127.0.0.1", "http://[::1]"].iter().any(|l| {
         o == *l || o.strip_prefix(l).is_some_and(|p| p.starts_with(':') && p[1..].chars().all(|c| c.is_ascii_digit()))
     })
@@ -148,8 +154,9 @@ fn origin_ok(origin: &str, app: &App) -> bool {
 
 fn bearer(h: &HeaderMap) -> Option<String> {
     let v = h.get(header::AUTHORIZATION)?.to_str().ok()?;
-    let (scheme, rest) = v.split_once(' ')?;
-    scheme.eq_ignore_ascii_case("bearer").then(|| rest.trim().to_string())
+    let (scheme, rest) = v.trim_start().split_once([' ', '\t'])?;
+    let tok = rest.trim_matches([' ', '\t']);
+    (scheme.eq_ignore_ascii_case("bearer") && !tok.is_empty()).then(|| tok.to_string())
 }
 
 fn url_has_token(q: Option<&str>) -> bool {
@@ -324,11 +331,15 @@ fn lock_limits(app: &App) -> std::sync::MutexGuard<'_, limits::Limits> {
 
 fn build_mcp(app: &Arc<App>) -> McpService {
     let weak = Arc::downgrade(app);
-    let hosts = allowed_hosts(app).into_iter().map(|h| strip_port(&h).to_string()).collect::<Vec<_>>();
-    let config = StreamableHttpServerConfig::default()
-        .with_allowed_hosts(hosts)
-        .with_allowed_origins(allowed_origins(app))
-        .with_json_response(true);
+    // `mcp_gate` checks Host and Origin against both static `allowed_hosts`
+    // and the live LAN `HostAllowlist` before forwarding here. On a LAN host
+    // whose IP can change at runtime, leave rmcp's static host list unset so
+    // reissued LAN IPs pass `mcp_gate` cleanly.
+    let mut config = StreamableHttpServerConfig::default().with_json_response(true);
+    if !app.slices.lan.has_team_ca() {
+        let hosts = allowed_hosts(app).into_iter().map(|h| strip_port(&h).to_string()).collect::<Vec<_>>();
+        config = config.with_allowed_hosts(hosts).with_allowed_origins(allowed_origins(app));
+    }
     StreamableHttpService::new(
         move || Ok(CrewlineMcp::http(weak.clone())),
         Arc::new(LocalSessionManager::default()),
@@ -359,7 +370,7 @@ async fn mcp_gate(app: &Arc<App>, mut req: Request) -> Response {
         );
     }
     let host = req.headers().get(header::HOST).and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
-    if !host_ok(&host, &allowed_hosts(app)) {
+    if !host_ok(&host, &allowed_hosts(app)) && !app.slices.lan.allows_host(&host) {
         return plain(StatusCode::FORBIDDEN, "Wrong Host for /mcp.");
     }
     if let Some(o) = req.headers().get(header::ORIGIN).and_then(|v| v.to_str().ok())
@@ -619,12 +630,32 @@ pub fn connect_facts(app: &App, workspace: Option<String>) -> serde_json::Value 
     } else {
         (None, None, None)
     };
+    let has_team_ca = app.slices.lan.has_team_ca();
+    let ca_fingerprint = app.slices.lan.ca_fingerprint();
+    let hosted = app.slices.lan.host().is_some();
+    let lan_mcp_url = if has_team_ca {
+        let port = app.slices.lan.lan_port().unwrap_or(crate::features::lan::DEFAULT_PORT);
+        let hosts = app.slices.lan.allowed_hosts();
+        hosts
+            .iter()
+            .find(|h| !h.contains(':') && h.parse::<std::net::IpAddr>().is_ok())
+            .or_else(|| hosts.first())
+            .map(|h| format!("https://{}:{port}/mcp", crate::features::lan::join::url_host(h)))
+            .or_else(|| public.as_ref().map(|u| format!("{u}/mcp")))
+    } else {
+        None
+    };
     json!({
         "kind": if app.kind == AppKind::Server { "server" } else { "desktop" },
+        "hosted": hosted,
+        "has_team_ca": has_team_ca,
+        "ca_fingerprint": ca_fingerprint,
+        "ca_download_url": has_team_ca.then_some("/api/lan/ca.pem"),
+        "lan_mcp_url": lan_mcp_url,
         "program": program,
         "package": package,
         "data_dir": data_dir,
-        "mcp_url": public.as_ref().map(|u| format!("{u}/mcp")),
+        "mcp_url": public.as_ref().map(|u| format!("{u}/mcp")).or(lan_mcp_url.clone()),
         "public_url": public,
         "workspace": workspace,
         "version": crate::ops::upgrade::VERSION,

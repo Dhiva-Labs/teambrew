@@ -56,7 +56,10 @@ pub fn setup(w: &mut W<'_>, input: &SetupInput) -> Result<SetupResult> {
     w.actor_id = Some(owner_id.clone());
 
     let ws: Map<String, Value> =
-        json!({ "name": ws_name, "timezone": tz, "working_days": "1,2,3,4,5" }).as_object().cloned().expect("object");
+        json!({ "name": ws_name, "timezone": tz, "working_days": "1,2,3,4,5", "offline_copies": "members_choose" })
+            .as_object()
+            .cloned()
+            .expect("object");
     fields::insert(
         w.tx,
         "workspace",

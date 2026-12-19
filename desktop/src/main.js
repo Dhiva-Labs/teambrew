@@ -11,9 +11,11 @@ const http = require('node:http');
 const path = require('node:path');
 const readline = require('node:readline');
 const { spawn } = require('node:child_process');
-const { app, BrowserWindow, Menu, dialog, nativeTheme, session, shell } = require('electron');
+const { app, BrowserWindow, Menu, dialog, nativeTheme, powerSaveBlocker, session, shell } = require('electron');
 const { isAppOrigin, isExternalWebLink } = require('./origin');
-const { checkTeam, gestureGate, isTeamUrl, teamOpenRequest, withTeamCsp } = require('./teams');
+const { pinTeamSession } = require('./lan-pin');
+const { createSharingController } = require('./sharing');
+const { checkTeam, gestureGate, inviteLinkFromArgv, isTeamUrl, teamOpenRequest, withTeamCsp } = require('./teams');
 
 const HEADER = 'X-Crewline-Launch';
 
@@ -48,6 +50,12 @@ let port = null;
 let secret = null;
 let quitting = false;
 const windows = new Set();
+const copyViews = new Map(); // copy-view port -> { secret, url, teamId }
+const copyViewWindows = new Map(); // teamId -> BrowserWindow
+const sharing = createSharingController({
+  powerSaveBlocker,
+  showMessageBoxSync: (win, opts) => (win ? dialog.showMessageBoxSync(win, opts) : dialog.showMessageBoxSync(opts)),
+});
 
 /** Starts crewline and waits for its ready line. */
 function startCore() {
@@ -70,6 +78,10 @@ function startCore() {
         msg = JSON.parse(line);
       } catch {
         return;
+      }
+      sharing.handleCoreMessage(msg);
+      if (msg.event === 'sync.view' && typeof msg.port === 'number' && typeof msg.secret === 'string') {
+        openCopyViewWindow(msg);
       }
       if (msg.event === 'ready') resolve(msg);
       else if (msg.event === 'error') reject(new Error(msg.message));
@@ -122,10 +134,39 @@ function createWindow(url) {
     webPreferences: PREFS,
   });
   windows.add(win);
+  win.on('close', (event) => {
+    if (!sharing.confirmStopAndQuit(win, { remainingWindows: windows.size })) {
+      event.preventDefault();
+    }
+  });
   win.on('closed', () => windows.delete(win));
   win.once('ready-to-show', () => win.show());
   if (url) win.loadURL(url);
   return win;
+}
+
+function openCopyViewWindow(msg) {
+  const viewPort = msg.port;
+  const viewUrl = `http://127.0.0.1:${viewPort}/`;
+  copyViews.set(viewPort, { secret: msg.secret, url: viewUrl, teamId: msg.team_id });
+  const existing = copyViewWindows.get(msg.team_id);
+  if (existing && !existing.isDestroyed()) {
+    if (existing.isMinimized()) existing.restore();
+    existing.focus();
+    return;
+  }
+  const win = createWindow(viewUrl);
+  copyViewWindows.set(msg.team_id, win);
+  win.on('closed', () => {
+    if (copyViewWindows.get(msg.team_id) === win) copyViewWindows.delete(msg.team_id);
+  });
+}
+
+function copyViewPortForUrl(url) {
+  for (const vp of copyViews.keys()) {
+    if (isAppOrigin(url, vp)) return vp;
+  }
+  return null;
 }
 
 // "Join a team" windows: one persistent partition per team (plan, 2.3 and
@@ -140,20 +181,26 @@ function teamOf(contents) {
 }
 
 /** Asks the app (with the secret) about a team; only the shell can. */
-function askCore(pathname) {
+function askCore(pathname, method = 'GET', payload = null) {
   return new Promise((resolve, reject) => {
+    const body = payload !== null ? JSON.stringify(payload) : null;
+    const headers = { [HEADER]: secret, Accept: 'application/json' };
+    if (body !== null) {
+      headers['Content-Type'] = 'application/json';
+      headers['Content-Length'] = Buffer.byteLength(body);
+    }
     const req = http.request(
-      { host: '127.0.0.1', port, path: pathname, method: 'GET', headers: { [HEADER]: secret, Accept: 'application/json' } },
+      { host: '127.0.0.1', port, path: pathname, method, headers },
       (res) => {
-        let body = '';
+        let out = '';
         res.setEncoding('utf8');
         res.on('data', (d) => {
-          body += d;
-          if (body.length > 65536) req.destroy(new Error('answer too long'));
+          out += d;
+          if (out.length > 65536) req.destroy(new Error('answer too long'));
         });
         res.on('end', () => {
           try {
-            const data = JSON.parse(body);
+            const data = out ? JSON.parse(out) : {};
             if (res.statusCode !== 200) reject(new Error(data.error || `HTTP ${res.statusCode}`));
             else resolve(data);
           } catch (e) {
@@ -163,15 +210,18 @@ function askCore(pathname) {
       },
     );
     req.on('error', reject);
+    if (body !== null) req.write(body);
     req.end();
   });
 }
 
-function hardenTeamSession(ses, origin) {
+function hardenTeamSession(ses) {
   ses.setPermissionRequestHandler((_c, _p, cb) => cb(false));
   ses.setPermissionCheckHandler(() => false);
   ses.webRequest.onBeforeRequest((details, cb) => {
-    cb({ cancel: !(isTeamUrl(details.url, origin) || details.url.startsWith('devtools://')) });
+    const cur = teamSessions.get(ses);
+    const ok = cur && (isTeamUrl(details.url, cur.origin) || details.url.startsWith('devtools://'));
+    cb({ cancel: !ok });
   });
   ses.webRequest.onBeforeSendHeaders((details, cb) => {
     const headers = details.requestHeaders;
@@ -182,6 +232,18 @@ function hardenTeamSession(ses, origin) {
     const frame = details.resourceType === 'mainFrame' || details.resourceType === 'subFrame';
     cb({ responseHeaders: frame ? withTeamCsp(details.responseHeaders || {}) : details.responseHeaders });
   });
+}
+
+async function openInviteUrl(inviteUrl) {
+  if (!inviteUrl || port === null) return;
+  try {
+    const endpoint = inviteUrl.includes('ca=') ? '/api/lan/join' : '/api/moves/teams';
+    const body = inviteUrl.includes('ca=') ? { invite_link: inviteUrl } : { address: inviteUrl };
+    const team = await askCore(endpoint, 'POST', body);
+    if (team && team.id) await openTeamWindow(team.id);
+  } catch (e) {
+    dialog.showErrorBox('Could not open invite link', String(e.message || e));
+  }
 }
 
 async function openTeamWindow(id) {
@@ -197,17 +259,23 @@ async function openTeamWindow(id) {
     dialog.showErrorBox('Could not open the team', 'That team\'s address is not one Crewline opens. Join it again with its https:// address.');
     return;
   }
+  const ses = session.fromPartition(team.partition);
+  const firstSetup = !teamSessions.has(ses);
+  teamSessions.set(ses, { id, origin: team.origin, ca_pin: team.ca_pin });
+  if (firstSetup) {
+    hardenTeamSession(ses);
+  }
+  if (team.ca_pin) {
+    // LAN teams pin strictly to their team CA in their own partition: system
+    // roots are never trusted here (plan 2.7, section 10).
+    pinTeamSession(ses, { pin: team.ca_pin }, (msg) => process.stderr.write(`crewline: team ${id}: ${msg}\n`));
+  }
   const open = teamWindows.get(id);
   if (open && !open.isDestroyed()) {
-    if (team.url !== `${team.origin}/`) open.loadURL(team.url);
+    if (team.url !== `${team.origin}/` || open.webContents.getURL() !== team.url) open.loadURL(team.url);
     if (open.isMinimized()) open.restore();
     open.focus();
     return;
-  }
-  const ses = session.fromPartition(team.partition);
-  if (!teamSessions.has(ses)) {
-    hardenTeamSession(ses, team.origin);
-    teamSessions.set(ses, { id, origin: team.origin });
   }
   const win = new BrowserWindow({
     width: 1280,
@@ -307,29 +375,38 @@ function main() {
       win.on('closed', () => windows.delete(win));
     });
   });
-  app.on('second-instance', () => {
+  app.on('second-instance', (_event, argv) => {
     const win = [...windows][0];
     if (win) {
       if (win.isMinimized()) win.restore();
       win.focus();
     }
+    const inv = inviteLinkFromArgv(argv);
+    if (inv) openInviteUrl(inv);
   });
 
   app.whenReady().then(async () => {
     const ses = session.defaultSession;
     ses.setPermissionRequestHandler((_c, _p, cb) => cb(false));
     ses.setPermissionCheckHandler(() => false);
-    // The window may reach only the app's own address.
+    // The window may reach only the app's own address or a local offline copy view.
     ses.webRequest.onBeforeRequest((details, cb) => {
-      const ok = port !== null && (isAppOrigin(details.url, port) || details.url.startsWith('devtools://'));
+      const ok =
+        (port !== null && isAppOrigin(details.url, port)) ||
+        copyViewPortForUrl(details.url) !== null ||
+        details.url.startsWith('devtools://');
       cb({ cancel: !ok });
     });
-    // The secret goes only to the app's own address. Any copy of the header
-    // set by the page itself is dropped first.
+    // Each loopback listener gets ONLY its own per-launch secret.
     ses.webRequest.onBeforeSendHeaders((details, cb) => {
       const headers = details.requestHeaders;
       for (const k of Object.keys(headers)) if (k.toLowerCase() === HEADER.toLowerCase()) delete headers[k];
-      if (port !== null && isAppOrigin(details.url, port)) headers[HEADER] = secret;
+      if (port !== null && isAppOrigin(details.url, port)) {
+        headers[HEADER] = secret;
+      } else {
+        const vp = copyViewPortForUrl(details.url);
+        if (vp !== null) headers[HEADER] = copyViews.get(vp).secret;
+      }
       cb({ requestHeaders: headers });
     });
 
@@ -344,6 +421,8 @@ function main() {
     }
     port = ready.port;
     const win = createWindow(ready.url);
+    const initialInvite = inviteLinkFromArgv(process.argv);
+    if (initialInvite) openInviteUrl(initialInvite);
     if (!app.isPackaged && process.env.CREWLINE_SPIKE_OUT) {
       require('../test/spike-driver')({ app, win, ready, coreLog, corePid: core.pid });
     }
@@ -353,11 +432,17 @@ function main() {
   });
 
   app.on('window-all-closed', () => {
+    sharing.dispose();
     quitting = true;
     stopCore();
     app.quit();
   });
-  app.on('before-quit', () => {
+  app.on('before-quit', (event) => {
+    if (!sharing.confirmStopAndQuit([...windows][0] || null, { remainingWindows: 1 })) {
+      event.preventDefault();
+      return;
+    }
+    sharing.dispose();
     quitting = true;
     stopCore();
   });

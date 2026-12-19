@@ -96,6 +96,11 @@ pub(crate) fn check_author(w: &W<'_>, c: &Map<String, Value>) -> Result<()> {
 }
 
 pub fn add(w: &mut W<'_>, task_id: &str, body: &str) -> Result<String> {
+    add_with_id(w, None, task_id, body)
+}
+
+/// Like [`add`], using a device-chosen id (for S2 offline edits).
+pub fn add_with_id(w: &mut W<'_>, chosen_id: Option<&str>, task_id: &str, body: &str) -> Result<String> {
     require_workspace(w)?;
     let task = fields::read(w.tx, "task", fields::TASK, task_id)?.ok_or(Error::NotFound("task"))?;
     if !task["deleted_at"].is_null() {
@@ -111,7 +116,7 @@ pub fn add(w: &mut W<'_>, task_id: &str, body: &str) -> Result<String> {
     if let Some(a) = &w.actor_id {
         row.insert("author_id".into(), Value::String(a.clone()));
     }
-    let id = clock::new_id();
+    let id = chosen_id.map(str::to_string).unwrap_or_else(clock::new_id);
     fields::insert(
         w.tx,
         "comment",

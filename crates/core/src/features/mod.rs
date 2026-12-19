@@ -4,9 +4,7 @@
 
 pub mod ai;
 pub mod calendar;
-// The M7 merge-import engine (joining a server that already has data). Its
-// folder name has a hyphen, so it is named here; its routes() is not merged
-// into routes() below until the integration wave.
+pub mod lan;
 #[path = "merge-import/mod.rs"]
 pub mod merge_import;
 pub mod moves;
@@ -17,6 +15,11 @@ pub mod release_ops;
 pub mod schedule;
 pub mod server;
 pub mod team;
+// Offline copies (S1), kept in features/sync-s1/ (docs/dev/SYNC.md).
+#[path = "sync-s1/mod.rs"]
+pub mod sync_s1;
+// Offline edits (S2; docs/dev/SYNC.md).
+pub mod sync_s2;
 
 use std::sync::Arc;
 
@@ -36,8 +39,11 @@ pub struct SliceState {
     pub schedule: schedule::State,
     pub calendar: calendar::State,
     pub ai: ai::State,
+    pub lan: lan::State,
     pub merge_import: merge_import::State,
     pub oauth: oauth::State,
+    pub sync_s1: sync_s1::State,
+    pub sync_s2: sync_s2::State,
 }
 
 /// Every slice's routes. Each slice uses full paths, so two slices must
@@ -52,6 +58,9 @@ pub fn routes() -> Router<Arc<App>> {
         .merge(ai::routes())
         .merge(merge_import::routes())
         .merge(release_ops::routes())
+        .merge(lan::api_routes())
+        .merge(sync_s1::routes())
+        .merge(sync_s2::routes())
 }
 
 /// Paths some slice serves on the desktop listener without the launch secret.
@@ -64,6 +73,7 @@ pub fn is_open(method: &Method, path: &str) -> bool {
         || ai::is_open(method, path)
         || merge_import::is_open(method, path)
         || release_ops::is_open(method, path)
+        || lan::is_open(method, path)
 }
 
 /// Every table that is not a content table: the core's and each slice's.
@@ -74,9 +84,12 @@ pub fn not_content_tables() -> Vec<&'static str> {
         .chain([
             calendar::NOT_CONTENT,
             ai::NOT_CONTENT,
+            lan::NOT_CONTENT,
             merge_import::NOT_CONTENT,
             oauth::NOT_CONTENT,
             release_ops::NOT_CONTENT,
+            sync_s1::NOT_CONTENT,
+            sync_s2::NOT_CONTENT,
         ])
         .flatten()
         .copied()

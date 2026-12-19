@@ -2,6 +2,7 @@
 
 pub mod ai;
 pub mod calendar;
+pub mod lan;
 pub mod merge_import;
 pub mod moves;
 pub mod release_ops;

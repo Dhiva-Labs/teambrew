@@ -256,9 +256,12 @@ async fn a_viewer_is_refused_every_write_route() {
     let routes = write_routes();
     let mut checked = 0;
     for (m, p) in &routes {
-        // A person's own account and inbox are theirs to change, and open
-        // routes (another slice's signed hello, say) take no session at all.
-        if roles::is_personal(p) || crewline_core::features::is_open(m, p) {
+        // A person's own account and inbox are theirs to change, and open /
+        // device-token routes take no browser session at all.
+        if roles::is_personal(p)
+            || crewline_core::features::is_open(m, p)
+            || crewline_core::features::sync_s1::server_open(m, p)
+        {
             continue;
         }
         let path = fill(p, &ids);
@@ -341,8 +344,12 @@ async fn the_owner_is_not_refused_the_same_routes() {
     let never = ["/api/setup", "/api/recovery/restore", "/api/server/setup/owner", "/api/server/setup/import"];
     let target = Ids { user: "00000000-0000-7000-8000-00000000abcd".into(), ..ids };
     for (m, p) in write_routes() {
-        // Routes outside /api and open routes take their own tokens.
-        if never.contains(&p.as_str()) || !p.starts_with("/api/") || crewline_core::features::is_open(&m, &p) {
+        // Routes outside /api and open / device-token routes take their own tokens.
+        if never.contains(&p.as_str())
+            || !p.starts_with("/api/")
+            || crewline_core::features::is_open(&m, &p)
+            || crewline_core::features::sync_s1::server_open(&m, &p)
+        {
             continue;
         }
         // A fresh session each time: some routes sign out.
