@@ -69,3 +69,29 @@ Use one small chart library that's well maintained, tree-shakeable, accessible a
 ## Rules
 
 Plain commits as dhivadhiva with no AI attribution. Every write goes through `Service::command` with old and new values logged. Don't touch the owner's installed app or data. No sudo. Push only to the private `Dhiva-Labs/crewline` repo, and only when the owner asks.
+
+## Part C: the team lead's view (owner, 2026-12-20)
+
+"Show the calendar to manage the team as a lead: assign tasks, follow up on deadlines, and at the end of the year show a report of what we've done."
+
+1. **Team calendar for a lead or manager:** the Calendar view filtered to "My team" (direct reports and the members of projects they lead). It's colour-coded by person, shows deadlines and time off/holidays, and lets the lead drag to reschedule or drop an unassigned task onto a person to assign it (permission rules from Part A). There's also a week view per person showing their load against capacity.
+2. **Follow-ups on deadlines:**
+   - A "Due soon / overdue" panel for the lead, showing who owns each item and how late it is.
+   - A one-click "Nudge" that notifies the assignee in the app and by email, and is logged.
+   - Automatic reminders to the assignee before the deadline, and to the lead when something goes overdue, using the release-ops reminders.
+   - A "Blocked" flag with a reason, which the lead sees first.
+3. **Year-end (or any period) report: "What we delivered":**
+   - Period picker: this year, last year, a quarter or a custom range.
+   - Grouped by project, and by team or person.
+   - Contents:
+     - totals finished
+     - the on-time rate and average days late
+     - milestones hit
+     - biggest slips with their reasons
+     - throughput per month
+     - per-person contributions
+   - Charts on top, then the tables. Present mode is full screen with one chart per slide, for a meeting.
+   - Exports: PDF and an HTML file saved to Google Drive, CSV, and a link kept in the Drive saved-files list.
+   - Read-only for viewers. Leads see their projects; managers see their reports.
+
+Tests: the team-calendar filter and drag-to-assign, refusing an assignment outside the lead's projects, a Nudge creates a notification and a log event, the year-end numbers against a seeded year of history, and a snapshot of the export.
