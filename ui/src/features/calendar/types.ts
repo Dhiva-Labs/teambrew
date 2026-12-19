@@ -36,6 +36,7 @@ export type GoogleStatus = {
     public_url: string | null;
     redirect_uri: string | null;
     has_secret: boolean;
+    bundled: boolean;
   } | null;
   policy: { google_calendar: 'off' | 'my_tasks' | 'members_choose'; google_domain: string | null };
   calendar_name: string;

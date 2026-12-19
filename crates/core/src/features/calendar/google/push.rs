@@ -223,7 +223,7 @@ fn ctx<'a>(svc: &'a Service, st: &'a GoogleState, kind: AppKind) -> Result<Optio
     let dir = super::data_dir(svc.store());
     let (client, info, ws, base_url) = svc.store().read(|c| {
         Ok((
-            super::client(c, &dir)?,
+            super::client(c, &dir, if kind == AppKind::Desktop { "desktop" } else { "web" })?,
             crate::ops::file_info(c)?,
             crate::service::query::workspace(c)?,
             super::workspace_url(c, kind)?,

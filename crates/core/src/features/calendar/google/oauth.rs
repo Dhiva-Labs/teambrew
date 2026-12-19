@@ -91,7 +91,10 @@ pub async fn start(
     let svc = app.service().ok_or_else(|| Error::Refused("Crewline is in recovery; restore first.".into()))?;
     crate::features::calendar::service::check_selection(selection, &projects)?;
     let dir = super::data_dir(svc.store());
-    let (client, (policy, _domain)) = svc.store().read(|c| Ok((super::client(c, &dir)?, super::policy(c)?)))?;
+    let (client, (policy, _domain)) = svc.store().read(|c| {
+        let kind = if app.kind == AppKind::Desktop { "desktop" } else { "web" };
+        Ok((super::client(c, &dir, kind)?, super::policy(c)?))
+    })?;
     let client = client.ok_or_else(|| Error::Refused("Set up the Google client first".into()))?;
     check_policy(app.kind, &policy, selection)?;
     let st = &app.slices.calendar.google;
@@ -369,7 +372,10 @@ pub async fn handle_reply(app: &Arc<App>, flow_id: &str, reply: Reply) -> String
         let dir = super::data_dir(svc.store());
         let (client, (_policy, domain)) = svc
             .store()
-            .read(|c| Ok((super::client(c, &dir)?, super::policy(c)?)))
+            .read(|c| {
+                let kind = if app2.kind == AppKind::Desktop { "desktop" } else { "web" };
+                Ok((super::client(c, &dir, kind)?, super::policy(c)?))
+            })
             .map_err(|e| e.to_string())?;
         let client = client.ok_or("The Google client was removed.")?;
         let g = Google::new(st.endpoints(), st.timing());

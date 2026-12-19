@@ -44,6 +44,19 @@ function crewlineBinary() {
   return fs.existsSync(release) ? release : path.join(root, 'debug', 'crewline');
 }
 
+/**
+ * The environment for crewline: everything this app has, with the Google
+ * client variables only when they hold a value (an empty one would hide a
+ * bundled google-client.json).
+ */
+function googleClientEnv(env) {
+  const out = { ...env };
+  for (const k of ['CREWLINE_GOOGLE_CLIENT_ID', 'CREWLINE_GOOGLE_CLIENT_SECRET']) {
+    if (typeof out[k] === 'string' && out[k].trim() === '') delete out[k];
+  }
+  return out;
+}
+
 let core = null; // the crewline child process
 const coreLog = []; // its stderr lines, kept only for the dev spike driver
 let port = null;
@@ -63,7 +76,10 @@ function startCore() {
   const args = ['serve', '--desktop'];
   const dataDir = argument('data-dir');
   if (dataDir) args.push('--data-dir', path.resolve(dataDir));
-  core = spawn(crewlineBinary(), args, { stdio: ['pipe', 'pipe', 'pipe'] });
+  // The environment passes through, so CREWLINE_GOOGLE_CLIENT_ID and
+  // CREWLINE_GOOGLE_CLIENT_SECRET (a bundled Google client, docs/GOOGLE.md)
+  // reach crewline. A packaged build also finds google-client.json beside it.
+  core = spawn(crewlineBinary(), args, { stdio: ['pipe', 'pipe', 'pipe'], env: googleClientEnv(process.env) });
   // The secret goes in on stdin, never in argv or the environment.
   core.stdin.write(`${secret}\n`);
   core.stderr.on('data', (d) => {

@@ -321,13 +321,29 @@ function fakeGoogle(port: number) {
   return { server, calendars, refresh, state };
 }
 
-async function startCrewline(port: number, googleBase: string): Promise<{ child: ChildProcess; secret: string }> {
+/** The environment for a test Crewline: the fake Google, and a bundled client only when asked for. */
+function crewlineEnv(googleBase: string, bundled?: { id: string; secret: string }): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { ...process.env, CREWLINE_GOOGLE_BASE: googleBase };
+  delete env.CREWLINE_GOOGLE_CLIENT_ID;
+  delete env.CREWLINE_GOOGLE_CLIENT_SECRET;
+  if (bundled) {
+    env.CREWLINE_GOOGLE_CLIENT_ID = bundled.id;
+    env.CREWLINE_GOOGLE_CLIENT_SECRET = bundled.secret;
+  }
+  return env;
+}
+
+async function startCrewline(
+  port: number,
+  googleBase: string,
+  bundled?: { id: string; secret: string },
+): Promise<{ child: ChildProcess; secret: string }> {
   const bin = process.env.CREWLINE_BIN ?? resolve(dirname(fileURLToPath(import.meta.url)), '../../target/debug/crewline');
   const dataDir = mkdtempSync(join(tmpdir(), 'crewline-e2e-google-'));
   const secret = randomBytes(32).toString('hex');
   const child = spawn(bin, ['serve', '--desktop', '--data-dir', dataDir, '--port', String(port)], {
     stdio: ['pipe', 'pipe', 'inherit'],
-    env: { ...process.env, CREWLINE_GOOGLE_BASE: googleBase },
+    env: crewlineEnv(googleBase, bundled),
   });
   child.stdin!.write(`${secret}\n`);
   const lines = createInterface({ input: child.stdout! });
@@ -362,12 +378,18 @@ test('Google Calendar: set up, connect, check now and disconnect', async ({ brow
 
     await page.goto('/settings/calendar');
     const google = page.getByRole('region', { name: 'Google Calendar' });
-    await expect(google.getByRole('listitem').filter({ hasText: 'personal' })).toBeVisible();
+    // No client yet: a compact setup, the steps folded away.
+    await expect(google.getByRole('link', { name: "Open Google's setup page" })).toHaveAttribute('href', /console\.cloud\.google\.com/);
+    await expect(google.getByRole('listitem').filter({ hasText: 'Desktop app' })).toBeHidden();
+    await google.getByText('Show me how').click();
+    await expect(google.getByRole('listitem').filter({ hasText: 'Desktop app' })).toBeVisible();
     const clientJson = JSON.stringify({ installed: { client_id: 'fake.apps.googleusercontent.com', client_secret: 'GOCSPX-fake' } });
+    // Choosing the file saves it: nothing else to press.
     await google.getByLabel("The client's JSON file").setInputFiles({ name: 'client.json', mimeType: 'application/json', buffer: Buffer.from(clientJson) });
-    await google.getByRole('button', { name: 'Save Google client' }).click();
     await expect(google).toContainText('Google client: fake.apps.googleusercontent.com (Desktop app, Only me)');
 
+    // One button; what goes is under Options, My tasks by default.
+    await google.getByText('Options: My tasks').click();
     await expect(google.getByRole('radio', { name: 'My tasks (assigned to me)' })).toBeChecked();
     const [popup] = await Promise.all([
       context.waitForEvent('page'),

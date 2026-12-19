@@ -410,22 +410,25 @@ pub async fn google_status(State(app): State<Arc<App>>, CurrentActor(actor): Cur
     let uid = actor.user_id.clone();
     let svc = service(&app)?;
     let dir = google::data_dir(svc.store());
+    let client_kind = if app.kind == AppKind::Desktop { "desktop" } else { "web" };
+    let mode = if app.kind == AppKind::Server { "server" } else { "desktop" };
     let (client, policy, link, ws) = read(&app, move |c| {
         let link = match &uid {
             Some(u) => push::link_of_user(c, u)?,
             None => None,
         };
-        Ok((google::client(c, &dir)?, google::policy(c)?, link, query::workspace(c)?.map(|w| w.name)))
+        Ok((google::client(c, &dir, client_kind)?, google::policy(c)?, link, query::workspace(c)?.map(|w| w.name)))
     })
     .await?;
     Ok(Json(json!({
-        "mode": if app.kind == AppKind::Server { "server" } else { "desktop" },
+        "mode": mode,
         "client": client.as_ref().map(|c| json!({
             "client_id": c.client_id,
             "kind": c.kind,
             "public_url": c.public_url,
             "redirect_uri": c.web_redirect(),
             "has_secret": c.secret.is_some(),
+            "bundled": c.bundled,
         })),
         "policy": { "google_calendar": policy.0, "google_domain": policy.1 },
         "calendar_name": push::calendar_name(&ws.unwrap_or_default()),

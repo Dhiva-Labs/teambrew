@@ -1197,3 +1197,50 @@ fn a_kept_calendar_offboarding_and_moves() {
     assert_eq!(reasons, ["disconnected", "disconnected", "person_disabled", "person_disabled", "moved"]);
     let _ = link;
 }
+
+/// One-click connect: a Desktop app client that came with Crewline (here a
+/// `google-client.json` in the data folder) is used when the install has
+/// none of its own; the status says so but never shows the secret; an own
+/// client overrides it, but not while someone is connected through it.
+#[test]
+fn a_bundled_client_connects_in_one_click() {
+    let e = env(AppKind::Desktop, 0, 0);
+    let file = e.dir.join(google::BUNDLED_FILE);
+    std::fs::write(&file, json!({"installed": {"client_id": CLIENT_ID, "client_secret": CLIENT_SECRET}}).to_string())
+        .unwrap();
+    let c = e.svc.store().read(|c| google::client(c, &e.dir, "desktop")).unwrap().unwrap();
+    assert!(c.bundled);
+    assert_eq!(c.client_id, CLIENT_ID);
+    // A server never takes a bundled Desktop app client.
+    assert!(e.svc.store().read(|c| google::client(c, &e.dir, "web")).unwrap().is_none());
+    let status = serde_json::to_string(&c).unwrap();
+    assert!(!status.contains(CLIENT_SECRET), "the secret is never serialised: {status}");
+    let link = e.connect();
+    assert_eq!(e.link(&link).status, "active");
+    // Nothing was written to the database or the secrets file for the client.
+    assert_eq!(count(&e, "SELECT count(*) FROM google_client"), 0);
+    let secrets = std::fs::read_to_string(google::secrets_path(&e.dir)).unwrap_or_default();
+    assert!(!secrets.contains(CLIENT_SECRET));
+    // An own client with another id would strand the connected person.
+    let other =
+        json!({"installed": {"client_id": "other.apps.googleusercontent.com", "client_secret": "x"}}).to_string();
+    let err = google::set_client(
+        &e.svc,
+        &e.owner,
+        &e.dir,
+        &google::ClientInput { kind: "desktop".into(), json: Some(other.clone()), ..Default::default() },
+    )
+    .unwrap_err();
+    assert!(err.to_string().contains("came with Crewline"), "{err}");
+    push::disconnect(&e.svc, e.st(), e.kind(), &e.owner, &link, "disconnected").unwrap();
+    google::set_client(
+        &e.svc,
+        &e.owner,
+        &e.dir,
+        &google::ClientInput { kind: "desktop".into(), json: Some(other), ..Default::default() },
+    )
+    .unwrap();
+    let c = e.svc.store().read(|c| google::client(c, &e.dir, "desktop")).unwrap().unwrap();
+    assert!(!c.bundled, "the install's own client wins");
+    assert_eq!(c.client_id, "other.apps.googleusercontent.com");
+}

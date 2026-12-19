@@ -29,9 +29,97 @@ That needs your Google account, so it is in "Your steps" below.
   archives don't carry `calendar-secrets.json` yet, so a backup restored on
   another computer shows **Reconnect Google** until each person reconnects.
 
-## On just this computer ("Only me")
+## One-click connect: the client that comes with Crewline
+
+A release build can carry Dhiva Labs' own **Desktop app** OAuth client, so a
+person on just this computer presses **Connect Google Calendar** and nothing
+else: no Google Cloud project of their own. Crewline looks for that bundled
+client in this order, and uses the first it finds:
+
+1. The environment of the running program: `CREWLINE_GOOGLE_CLIENT_ID` and
+   `CREWLINE_GOOGLE_CLIENT_SECRET` (the desktop app passes its environment on
+   to `crewline`; empty values are dropped).
+2. `google-client.json`, the JSON file exactly as Google lets you download it
+   (`{"installed": {"client_id": ..., "client_secret": ...}}`), beside the
+   `crewline` binary (the desktop package puts it there) or in the data folder.
+3. The values compiled into the build: `CREWLINE_GOOGLE_CLIENT_ID` and
+   `CREWLINE_GOOGLE_CLIENT_SECRET` set while `cargo build` runs.
+
+An install's own saved client (the setup below) always wins over the bundled
+one. `GET /api/calendar/google` answers `"bundled": true` for a bundled client
+and never its secret; the panel says "came with Crewline". A bundled client is
+only ever a Desktop app client: a team server always sets up its own Web
+application client. While anyone is connected through the bundled client,
+saving an own client with another ID is refused, as for any client change.
+
+The secret of a Desktop app client is not a real secret (Google treats
+desktop apps as public clients, and PKCE protects the code), so shipping it
+inside the package is how Google expects installed apps to work.
+
+### The owner's steps: Dhiva Labs' Desktop app client
+
+Done once, by the owner of the Dhiva Labs Google Cloud organisation or
+account. Until then a build has no bundled client and shows the setup below.
+
+1. Create a project, for example "Crewline":
+   <https://console.cloud.google.com/projectcreate>.
+2. Turn on both APIs for it:
+   - Google Calendar API:
+     <https://console.cloud.google.com/apis/library/calendar-json.googleapis.com>
+   - Google Drive API:
+     <https://console.cloud.google.com/apis/library/drive.googleapis.com>
+3. **Branding** (<https://console.cloud.google.com/auth/branding>): app name
+   **Crewline**, the support email, the logo (120 x 120), the home page
+   <https://dhivalabs.com>, the privacy policy and terms links, and the
+   authorised domain `dhivalabs.com` (verified in Search Console under the same
+   account).
+4. **Audience** (<https://console.cloud.google.com/auth/audience>):
+   **External**, then **Publish app** (status **In production**). Never leave
+   it in **Testing**: Google ends test connections after 7 days and allows only
+   the listed test users.
+5. **Data Access** (<https://console.cloud.google.com/auth/scopes>): add
+   exactly these scopes and nothing broader:
+   - `https://www.googleapis.com/auth/calendar.app.created`
+   - `https://www.googleapis.com/auth/drive.file`
+   - `openid`
+   - `https://www.googleapis.com/auth/userinfo.email`
+6. **Clients** (<https://console.cloud.google.com/auth/clients>): **Create
+   client**, type **Desktop app**, name "Crewline desktop". Download the JSON at
+   once (the secret is shown only then). A Desktop app client needs no
+   redirect address: Google allows any `http://127.0.0.1:<port>` loopback.
+7. **Brand verification and the unverified-app cap.** `drive.file` is a
+   non-sensitive scope; `calendar.app.created` is listed by Google as
+   sensitive at the time of writing (check the category Data Access shows).
+   Until Google verifies the app, every person sees the "Google hasn't
+   verified this app" screen (Advanced → Go to Crewline), and the project
+   takes at most **100 new users** over its lifetime. Submit for verification
+   from **Verification centre**
+   (<https://console.cloud.google.com/auth/verification>): brand verification
+   (domain ownership, logo, links) usually takes a few business days; the
+   sensitive scope review asks for a short video showing the consent screen
+   and how Crewline uses its own calendar. No security assessment is needed
+   (that is only for restricted scopes, which Crewline never asks for).
+8. Embed it in the release build (either way, nothing is printed):
+
+   ```bash
+   # Compiled in:
+   CREWLINE_GOOGLE_CLIENT_ID=1234-abc.apps.googleusercontent.com \
+   CREWLINE_GOOGLE_CLIENT_SECRET=GOCSPX-... ./scripts/build-static.sh
+   # Or the file beside the binary in the desktop package:
+   CREWLINE_GOOGLE_CLIENT_JSON=~/Downloads/client_secret_1234-abc.json ./scripts/build-static.sh
+   (cd desktop && npm run dist)
+   ```
+
+   Keep the JSON file out of git (`google-client.json` is in `.gitignore`).
+   For a quick try without a rebuild, start the app with the two variables
+   set, or drop the file in the data folder as `google-client.json`.
+
+## On just this computer, with your own client ("Only me")
 
 You make one Google client, once, and only your own Google account can use it.
+Crewline shows this when the build has no bundled client: drop or pick the
+JSON file in the compact zone, **Open Google's setup page** opens the page in
+step 1, and **Show me how** unfolds these steps.
 
 1. Sign in to Google Cloud console with the Google account whose calendar you
    want, and open the personal setup page:
@@ -46,10 +134,10 @@ You make one Google client, once, and only your own Google account can use it.
    <https://console.cloud.google.com/apis/library/calendar-json.googleapis.com>,
    then **Enable**.
 4. In Crewline: **Settings → Calendar feeds and Google Calendar**. Under Google
-   Calendar, keep **Only me**, choose the JSON file and press
-   **Save Google client**.
-5. Choose what goes (**My tasks**, or **All tasks in these projects**) and
-   press **Connect Google Calendar**. Your normal browser opens Google's page
+   Calendar, drop the JSON file on the zone (or choose it): it is saved at
+   once.
+5. Press **Connect Google Calendar**. It sends **My tasks**; to send all tasks
+   of some projects instead, open **Options** first. Your normal browser opens Google's page
    (never a Crewline window: Google refuses embedded browsers).
 6. On Google's page, pick your account and leave the box for Crewline's own
    calendars ticked. Google then sends the browser to a one-time address on

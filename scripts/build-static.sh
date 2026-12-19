@@ -24,10 +24,24 @@ if [ "${SKIP_UI:-0}" != 1 ]; then
   npm --prefix ui ci --no-audit --no-fund
   npm --prefix ui run build
 fi
+# A bundled Google client (docs/GOOGLE.md): CREWLINE_GOOGLE_CLIENT_ID and
+# CREWLINE_GOOGLE_CLIENT_SECRET in the environment are compiled in, and
+# CREWLINE_GOOGLE_CLIENT_JSON (the path of Google's downloaded client file)
+# is copied beside the binary for the desktop package. Neither is printed.
+if [ -n "${CREWLINE_GOOGLE_CLIENT_ID:-}" ]; then
+  echo "Embedding the Google client from the environment."
+fi
 cargo build --release --locked --target "$target" -p crewline
 bin="target/${target}/release/crewline"
 file "$bin" | grep -q "static" || { echo "not a static binary: $(file "$bin")"; exit 1; }
 mkdir -p desktop/resources
 cp "$bin" desktop/resources/crewline
+if [ -n "${CREWLINE_GOOGLE_CLIENT_JSON:-}" ]; then
+  grep -q '"installed"' "$CREWLINE_GOOGLE_CLIENT_JSON" || { echo "CREWLINE_GOOGLE_CLIENT_JSON is not a Desktop app client file"; exit 1; }
+  install -m 0644 "$CREWLINE_GOOGLE_CLIENT_JSON" desktop/resources/google-client.json
+  echo "Copied the Google client file to desktop/resources/google-client.json"
+else
+  rm -f desktop/resources/google-client.json
+fi
 echo "Built $bin ($(du -h "$bin" | cut -f1)), copied to desktop/resources/crewline"
 "$bin" --version

@@ -24,6 +24,15 @@
 .cal-projects { display: flex; flex-direction: column; padding-left: 24px; }
 .cal-client { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .cal-banner { padding: 10px 14px; border-radius: 8px; }
+.cal-big { font-size: 15px; padding: 10px 18px; min-height: 40px; }
+.cal-drop {
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px;
+  padding: 18px 16px; border: 1.5px dashed var(--input-border); border-radius: 8px; background: var(--bar);
+  text-align: center; cursor: pointer; max-width: 520px;
+}
+.cal-drop.over, .cal-drop:focus-within { border-color: var(--action); background: var(--selected); }
+.cal-drop-title { font-weight: 600; color: var(--ink); }
+.cal-drop input[type="file"] { max-width: 100%; margin-top: 6px; font-size: 12.5px; }
 .cal-settings .panel h2 { font-size: 16px; }
 
 /* Done report */
