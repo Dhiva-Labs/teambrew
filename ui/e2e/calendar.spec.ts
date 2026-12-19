@@ -92,11 +92,15 @@ test('Export .ics, and subscribe links are server only on the desktop', async ({
   expect(download.suggestedFilename()).toBe(`crewline-${K.toLowerCase()}.ics`);
   expect(text).toContain(`SUMMARY:Due: ${K}-2 Hand in the report`);
 
-  // Google: the client setup comes first; My team needs a server.
+  // Google: a build without a bundled client says so, with no setup wall; an
+  // own Desktop app client is optional, under Advanced (no My team here).
   const google = page.getByRole('region', { name: 'Google Calendar' });
-  await expect(google.getByRole('heading', { name: 'Set up the Google client' })).toBeVisible();
-  await expect(google.getByRole('radio', { name: 'My team' })).toBeDisabled();
-  await expect(google.getByRole('radio', { name: 'Only me' })).toHaveAttribute('aria-checked', 'true');
+  await expect(google).toContainText("Google connection isn't available in this build");
+  await expect(google.getByRole('heading', { name: 'Use your own Google client' })).toBeHidden();
+  await google.getByText('Advanced').click();
+  await google.getByRole('button', { name: 'Use your own Google client' }).click();
+  await expect(google.getByRole('heading', { name: 'Use your own Google client' })).toBeVisible();
+  await expect(google.getByRole('radio', { name: 'My team' })).toBeHidden();
   await expect(google.getByRole('button', { name: 'Save Google client' })).toBeDisabled();
 });
 
@@ -220,12 +224,15 @@ test('CSV and JSON export, and CSV import with a preview', async ({ page, reques
 
 type Ev = Record<string, unknown> & { id: string; status?: string; summary?: string };
 type FakeCal = { summary: string; description: string; events: Map<string, Ev> };
+type FakeFile = { id: string; name: string; mimeType: string; parents: string[]; appProperties: Record<string, string>; trashed: boolean; data: Buffer };
 
 function fakeGoogle(port: number) {
   const codes = new Map<string, { challenge: string; redirect: string }>();
   const refresh = new Map<string, boolean>();
   const access = new Map<string, string>();
   const calendars = new Map<string, FakeCal>();
+  const files = new Map<string, FakeFile>();
+  const authScopes: string[] = [];
   // While offline, every connection is dropped: Google can't be reached.
   const state = { offline: false };
   let n = 0;
@@ -238,13 +245,15 @@ function fakeGoogle(port: number) {
     const url = new URL(req.url ?? '/', `http://127.0.0.1:${port}`);
     const chunks: Buffer[] = [];
     for await (const c of req) chunks.push(c as Buffer);
-    const raw = Buffer.concat(chunks).toString();
+    const rawBytes = Buffer.concat(chunks);
+    const raw = rawBytes.toString();
     const send = (status: number, body?: unknown) => {
       res.writeHead(status, { 'Content-Type': 'application/json' });
       res.end(body === undefined ? '' : JSON.stringify(body));
     };
     if (url.pathname === '/o/oauth2/v2/auth') {
       const q = url.searchParams;
+      authScopes.push(q.get('scope') ?? '');
       const code = `code-${++n}`;
       codes.set(code, { challenge: q.get('code_challenge')!, redirect: q.get('redirect_uri')! });
       res.writeHead(302, { Location: `${q.get('redirect_uri')}?code=${code}&state=${encodeURIComponent(q.get('state')!)}` });
@@ -262,7 +271,7 @@ function fakeGoogle(port: number) {
         access.set(a, r);
         return send(200, {
           access_token: a, refresh_token: r, expires_in: 3599, token_type: 'Bearer',
-          scope: 'openid https://www.googleapis.com/auth/calendar.app.created https://www.googleapis.com/auth/userinfo.email',
+          scope: 'openid https://www.googleapis.com/auth/calendar.app.created https://www.googleapis.com/auth/drive.file https://www.googleapis.com/auth/userinfo.email',
           id_token: `${b64({ alg: 'RS256' })}.${b64({ email: 'asha@example.com' })}.sig`,
         });
       }
@@ -279,6 +288,50 @@ function fakeGoogle(port: number) {
     }
     const token = (req.headers.authorization ?? '').replace('Bearer ', '');
     if (refresh.get(access.get(token) ?? '') !== false) return send(401, { error: { message: 'Invalid Credentials' } });
+    // Google Drive: folders, multipart uploads, lists with Crewline's queries, trash.
+    const fileJson = (f: FakeFile) => ({
+      id: f.id, name: f.name, mimeType: f.mimeType, parents: f.parents, appProperties: f.appProperties, trashed: f.trashed,
+      size: String(f.data.length), webViewLink: `https://drive.google.com/file/d/${f.id}/view`, createdTime: '2026-12-20T10:00:00.000Z',
+    });
+    const addFile = (meta: Record<string, unknown>, data: Buffer) => {
+      const f: FakeFile = {
+        id: `f${++n}`, name: String(meta.name), mimeType: String(meta.mimeType ?? 'application/octet-stream'),
+        parents: (meta.parents as string[]) ?? [], appProperties: (meta.appProperties as Record<string, string>) ?? {}, trashed: false, data,
+      };
+      files.set(f.id, f);
+      return f;
+    };
+    if (url.pathname === '/drive/v3/about') return send(200, { user: { emailAddress: 'asha@example.com' } });
+    if (url.pathname === '/drive/v3/files' && req.method === 'POST') return send(200, fileJson(addFile(JSON.parse(raw), Buffer.alloc(0))));
+    if (url.pathname === '/drive/v3/files') {
+      const q = url.searchParams.get('q') ?? '';
+      const parent = /'([^']+)' in parents/.exec(q)?.[1];
+      const key = /key='([^']+)'/.exec(q)?.[1];
+      const value = /value='([^']+)'/.exec(q)?.[1];
+      const mime = /mimeType = '([^']+)'/.exec(q)?.[1];
+      const list = [...files.values()].filter(
+        (f) => !f.trashed && (!parent || f.parents.includes(parent)) && (!mime || f.mimeType === mime) && (!key || f.appProperties[key] === value),
+      );
+      return send(200, { files: list.map(fileJson) });
+    }
+    if (url.pathname.startsWith('/drive/v3/files/')) {
+      const f = files.get(url.pathname.split('/')[4]);
+      if (!f) return send(404, { error: { message: 'notFound', errors: [{ reason: 'notFound' }] } });
+      if (req.method === 'PATCH') f.trashed = JSON.parse(raw).trashed ?? f.trashed;
+      if (url.searchParams.get('alt') === 'media') {
+        res.writeHead(200, { 'Content-Type': 'application/octet-stream' });
+        return res.end(f.data);
+      }
+      return send(200, fileJson(f));
+    }
+    if (url.pathname === '/upload/drive/v3/files') {
+      const boundary = /boundary=(.+)$/.exec(String(req.headers['content-type']))![1];
+      const text = rawBytes.toString('latin1');
+      const [, metaPart, dataPart] = text.split(`--${boundary}`);
+      const meta = JSON.parse(metaPart.slice(metaPart.indexOf('\r\n\r\n') + 4).trim());
+      const data = Buffer.from(dataPart.slice(dataPart.indexOf('\r\n\r\n') + 4, -2), 'latin1');
+      return send(200, fileJson(addFile(meta, data)));
+    }
     const parts = url.pathname.replace('/calendar/v3/calendars', '').split('/').filter(Boolean).map(decodeURIComponent);
     const body = raw ? JSON.parse(raw) : {};
     if (parts.length === 0 && req.method === 'POST') {
@@ -318,7 +371,7 @@ function fakeGoogle(port: number) {
     return ev ? send(200, ev) : send(404, {});
   });
   server.listen(port, '127.0.0.1');
-  return { server, calendars, refresh, state };
+  return { server, calendars, refresh, state, files, authScopes };
 }
 
 /** The environment for a test Crewline: the fake Google, and a bundled client only when asked for. */
@@ -378,7 +431,11 @@ test('Google Calendar: set up, connect, check now and disconnect', async ({ brow
 
     await page.goto('/settings/calendar');
     const google = page.getByRole('region', { name: 'Google Calendar' });
-    // No client yet: a compact setup, the steps folded away.
+    // No client in this build: never a setup wall; an own client is optional, under Advanced.
+    await expect(google).toContainText("Google connection isn't available in this build");
+    await expect(google.getByRole('link', { name: "Open Google's setup page" })).toBeHidden();
+    await google.getByText('Advanced').click();
+    await google.getByRole('button', { name: 'Use your own Google client' }).click();
     await expect(google.getByRole('link', { name: "Open Google's setup page" })).toHaveAttribute('href', /console\.cloud\.google\.com/);
     await expect(google.getByRole('listitem').filter({ hasText: 'Desktop app' })).toBeHidden();
     await google.getByText('Show me how').click();
@@ -386,7 +443,7 @@ test('Google Calendar: set up, connect, check now and disconnect', async ({ brow
     const clientJson = JSON.stringify({ installed: { client_id: 'fake.apps.googleusercontent.com', client_secret: 'GOCSPX-fake' } });
     // Choosing the file saves it: nothing else to press.
     await google.getByLabel("The client's JSON file").setInputFiles({ name: 'client.json', mimeType: 'application/json', buffer: Buffer.from(clientJson) });
-    await expect(google).toContainText('Google client: fake.apps.googleusercontent.com (Desktop app, Only me)');
+    await expect(google).toContainText('This install uses its own Google client: fake.apps.googleusercontent.com (Desktop app)');
 
     // One button; what goes is under Options, My tasks by default.
     await google.getByText('Options: My tasks').click();
@@ -450,6 +507,99 @@ test('Google Calendar: set up, connect, check now and disconnect', async ({ brow
     expect(fake.calendars.size).toBe(1);
     await google.getByRole('button', { name: 'OK' }).click();
     await expect(google.getByRole('button', { name: 'Connect Google Calendar' })).toBeVisible();
+  } finally {
+    await context.close();
+    child.stdin!.end();
+    await new Promise((r) => child.on('exit', r));
+    fake.server.close();
+  }
+});
+
+test('One-click Google Calendar and Google Drive with the client that comes with Crewline', async ({ browser }) => {
+  const googlePort = PORT + 3;
+  const appPort = PORT + 4;
+  const fake = fakeGoogle(googlePort);
+  const { child, secret } = await startCrewline(appPort, `http://127.0.0.1:${googlePort}`, {
+    id: 'bundled.apps.googleusercontent.com',
+    secret: 'GOCSPX-bundled',
+  });
+  const base = `http://127.0.0.1:${appPort}`;
+  const context = await browser.newContext({ baseURL: base, extraHTTPHeaders: { 'x-crewline-launch': secret } });
+  const shots = process.env.CREWLINE_E2E_SHOTS;
+  try {
+    const page = await context.newPage();
+    await ensureSetup(page);
+    const api = apiOf(context.request, base);
+    const me = (await api.get('/api/state')).me.id;
+    await api.post('/api/projects', { key: 'WEB', name: 'Website' });
+    const t = await api.post('/api/projects/WEB/tasks', { title: 'Content audit', planned_end: '2026-12-11', assignee_id: me });
+    await api.patch(`/api/tasks/${t.id}`, { status: 'done', completed_at: '2026-12-10' });
+
+    await page.goto('/settings/calendar');
+    const google = page.getByRole('region', { name: 'Google Calendar' });
+    const drive = page.getByRole('region', { name: 'Google Drive' });
+    // One button, no Google Cloud steps anywhere.
+    await expect(google.getByRole('button', { name: 'Connect Google Calendar' })).toBeVisible();
+    await expect(google).toContainText('Uses the Google connection that comes with Crewline.');
+    await expect(page.getByText("Open Google's setup page")).toBeHidden();
+    await expect(drive.getByRole('button', { name: 'Connect Google Drive' })).toBeVisible();
+    if (shots) await page.screenshot({ path: `${shots}/cards-not-connected.png`, fullPage: true });
+
+    let [popup] = await Promise.all([context.waitForEvent('page'), google.getByRole('button', { name: 'Connect Google Calendar' }).click()]);
+    await popup.close();
+    await google.getByRole('button', { name: 'Connect asha@example.com' }).click();
+    await expect(google).toContainText('Connected as');
+
+    // Drive: incremental consent for drive.file on the same Google account.
+    [popup] = await Promise.all([context.waitForEvent('page'), drive.getByRole('button', { name: 'Connect Google Drive' }).click()]);
+    await popup.close();
+    await drive.getByRole('button', { name: 'Connect asha@example.com' }).click();
+    await expect(drive).toContainText('Connected as');
+    await expect(drive.getByRole('link', { name: 'Open the Crewline folder in Drive' })).toBeVisible();
+    const lastScopes = fake.authScopes[fake.authScopes.length - 1].split(' ');
+    expect(lastScopes).toContain('https://www.googleapis.com/auth/drive.file');
+    expect(lastScopes.filter((s) => s.includes('/auth/drive') && !s.endsWith('drive.file'))).toEqual([]);
+    expect([...fake.files.values()].map((f) => f.name).sort()).toEqual(['Backups', 'Crewline – Northwind Studio', 'Reports']);
+
+    // Backups: on, then one now; encrypted in Drive.
+    await drive.getByLabel('Also keep backups in Google Drive').click();
+    await expect(drive.getByLabel('Also keep backups in Google Drive')).toBeChecked();
+    await drive.getByRole('button', { name: 'Back up to Drive now' }).click();
+    await expect(drive).toContainText('Last backup in Drive');
+    await expect(drive.getByRole('status').filter({ hasText: 'Uploaded crewline-backup-' })).toBeVisible();
+    const backup = [...fake.files.values()].find((f) => f.name.endsWith('.tar.crwl'))!;
+    expect(backup.data.subarray(0, 8).toString()).toBe('CRWLBAK1');
+    expect(backup.data.includes(Buffer.from('SQLite format 3'))).toBe(false);
+    await drive.getByText('Restore from Drive').click();
+    await expect(drive.getByRole('list', { name: 'Backups in Google Drive' })).toContainText(backup.name);
+    if (shots) await page.screenshot({ path: `${shots}/cards-connected.png`, fullPage: true });
+
+    // Reports: the Done report saved as a page that prints well.
+    await page.goto('/reports');
+    const save = page.getByRole('button', { name: 'Save page to Google Drive' });
+    await save.click();
+    await expect(page.getByRole('status').filter({ hasText: 'Saved crewline-done-' })).toBeVisible();
+    const html = [...fake.files.values()].find((f) => f.name.endsWith('.html'))!;
+    expect(html.mimeType).toBe('text/html');
+    expect(html.data.toString()).not.toContain('<script');
+    await page.getByRole('button', { name: 'Save to Google Drive' }).first().click();
+    await expect(page.getByRole('list', { name: 'Saved in Google Drive' })).toContainText(html.name);
+
+    // Trashed in Drive: Refresh marks it.
+    html.trashed = true;
+    await page.getByRole('button', { name: 'Refresh' }).click();
+    await expect(page.getByRole('status').filter({ hasText: 'no longer in Google Drive' })).toBeVisible();
+    if (shots) await page.screenshot({ path: `${shots}/reports-saved.png`, fullPage: true });
+
+    // Disconnect Drive: the files stay; Calendar stays connected.
+    await page.goto('/settings/calendar');
+    await drive.getByRole('button', { name: 'Disconnect Google Drive' }).click();
+    await drive.getByRole('alertdialog').getByRole('button', { name: 'Disconnect' }).click();
+    await expect(drive).toContainText('The files Crewline saved stay in your Google Drive');
+    expect(fake.files.has(backup.id)).toBe(true);
+    expect([...fake.refresh.values()].filter((revoked) => !revoked).length).toBeGreaterThan(0);
+    await drive.getByRole('button', { name: 'OK' }).click();
+    await expect(google).toContainText('Connected as');
   } finally {
     await context.close();
     child.stdin!.end();

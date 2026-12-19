@@ -6,6 +6,7 @@ import { shortDate } from '../../format';
 import { linkProps } from '../../router';
 import { useFetch } from '../../store';
 import { DownloadButton } from './DownloadButton';
+import { SaveToDrive } from './Drive';
 import { type DoneReportData, type DoneRow, type Group, type OpenRow, isoDay, qs, resultText } from './types';
 
 type PeriodKind = 'this_week' | 'last_week' | 'this_month' | 'custom';
@@ -150,6 +151,8 @@ export function DoneReportBody() {
         <div className="push row cal-wrap no-print">
           <DownloadButton className="btn small" path={`/api/calendar/report.csv${qs(period)}`} disabled={!valid}>Download CSV</DownloadButton>
           <button type="button" className="btn small" onClick={print} disabled={!data}>Print or save as PDF</button>
+          <SaveToDrive label="Save CSV to Google Drive" disabled={!valid} body={{ what: 'done_csv', ...period }} />
+          <SaveToDrive label="Save page to Google Drive" disabled={!valid} body={{ what: 'done_html', ...period }} />
         </div>
       </div>
       <div className="toolbar no-print">

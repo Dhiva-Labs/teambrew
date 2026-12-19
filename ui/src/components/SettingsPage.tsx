@@ -56,6 +56,7 @@ export function SettingsPage() {
         <ul className="link-list">
           <li><a {...linkProps('/settings/sharing')}>Sharing on my network</a></li>
           <li><a {...linkProps('/settings/calendar')}>Calendar feeds and Google Calendar</a></li>
+          <li><a {...linkProps('/settings/calendar')}>Google Drive</a></li>
           <li><a {...linkProps('/settings/claude')}>Connect Claude</a></li>
         </ul>
       </section>

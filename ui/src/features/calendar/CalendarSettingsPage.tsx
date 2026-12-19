@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { api, type Project } from '../../api';
 import { useAct, useFetch, useStore } from '../../store';
 import { DownloadButton } from './DownloadButton';
+import { DrivePanel } from './Drive';
 import { type Disconnected, type Feeds, type FlowStatus, type GoogleStatus, qs, when } from './types';
 
 function Copy({ text, label }: { text: string; label: string }) {
@@ -213,11 +214,12 @@ function ClientSetup({ status, onDone }: { status: GoogleStatus; onDone: () => v
   };
   return (
     <form className="cal-setup" onSubmit={save} aria-labelledby="h-client">
-      <h3 id="h-client">{kind === 'desktop' ? 'Connect Crewline to Google once' : 'Set up the Google client'}</h3>
+      <h3 id="h-client">Use your own Google client</h3>
       <p className="muted cal-text">
         {kind === 'desktop'
-          ? 'This copy of Crewline has no Google client yet. Make one in Google Cloud, which takes about two minutes, then drop its file here. Crewline asks Google only for its own calendars and the files it makes, never your other calendars, events or files.'
-          : 'Each server makes its own Google client, once. Crewline asks Google only for its own calendars and the files it makes, never your other calendars, events or files.'}
+          ? "Make a Desktop app client in your company's Google Cloud project, then drop its JSON file here. It replaces the connection that comes with Crewline on this computer."
+          : "Make a Web application client in your company's Google Cloud project. It replaces Dhiva Labs' relay on this server."}{' '}
+        Crewline asks Google only for its own calendars and the files it makes, never your other calendars, events or files.
       </p>
       {!desktop && (
         <div role="radiogroup" aria-label="Who will connect" className="seg">
@@ -273,12 +275,10 @@ function ClientSetup({ status, onDone }: { status: GoogleStatus; onDone: () => v
           </label>
         </div>
       </details>
-      {(kind === 'web' || clientId || status.client) && (
-        <div className="row">
-          <button type="submit" className="btn primary" disabled={!json && !clientId}>Save Google client</button>
-          {status.client && <button type="button" className="btn" onClick={onDone}>Cancel</button>}
-        </div>
-      )}
+      <div className="row">
+        <button type="submit" className="btn primary" disabled={!json && !clientId}>Save Google client</button>
+        <button type="button" className="btn" onClick={onDone}>Cancel</button>
+      </div>
     </form>
   );
 }
@@ -611,12 +611,55 @@ function Policy({ status }: { status: GoogleStatus }) {
   );
 }
 
-function GooglePanel() {
+/** "Use your own Google client": optional, for a company whose policy needs its own. */
+function Advanced({ status, onDone }: { status: GoogleStatus; onDone: () => void }) {
   const act = useAct();
-  const { data: status, error } = useFetch<GoogleStatus>('/api/calendar/google');
   const [editing, setEditing] = useState(false);
+  const own = status.client && !status.client.bundled ? status.client : null;
+  const connected = !!status.link;
+  if (status.mode === 'server' && !status.can_admin) return null;
+  return (
+    <details className="cal-details cal-advanced">
+      <summary>Advanced</summary>
+      <div className="cal-block">
+        {editing ? (
+          <ClientSetup status={status} onDone={() => { setEditing(false); onDone(); }} />
+        ) : (
+          <>
+            <p className="muted small cal-text">
+              {own
+                ? `This ${status.mode === 'server' ? 'server' : 'install'} uses its own Google client: ${own.client_id} (${own.kind === 'desktop' ? 'Desktop app' : 'Web application'}).`
+                : 'Optional. A company whose policy needs its own Google Cloud client can use it here instead of the one that comes with Crewline. Most people never need this.'}
+            </p>
+            <div className="row cal-wrap">
+              <button type="button" className="btn small" disabled={connected} onClick={() => setEditing(true)}>
+                {own ? 'Change the Google client' : 'Use your own Google client'}
+              </button>
+              {own && (
+                <button type="button" className="btn small" disabled={connected} onClick={() => act(() => api.del('/api/calendar/google/client'))}>
+                  Stop using it
+                </button>
+              )}
+              {connected && <span className="small muted">Disconnect Google first to change the client.</span>}
+            </div>
+          </>
+        )}
+      </div>
+    </details>
+  );
+}
+
+function clientLine(c: NonNullable<GoogleStatus['client']>) {
+  if (c.relay) return `Connects through Dhiva Labs (${c.relay.replace(/^https?:\/\//, '')}).`;
+  if (c.bundled) return 'Uses the Google connection that comes with Crewline.';
+  return null;
+}
+
+function GooglePanel() {
+  const { data: status, error } = useFetch<GoogleStatus>('/api/calendar/google');
   const [done, setDone] = useState<Disconnected | null>(null);
   const { refresh } = useStore();
+  const calendarLink = status?.link?.calendar_on ? status.link : null;
   return (
     <section className="panel form cal-panel" aria-labelledby="h-google">
       <h2 id="h-google">Google Calendar</h2>
@@ -628,27 +671,20 @@ function GooglePanel() {
         </div>
       ) : !status ? (
         <p className="muted">Loading…</p>
-      ) : !status.client || editing ? (
-        <ClientSetup status={status} onDone={() => { setEditing(false); refresh(); }} />
-      ) : status.link ? (
-        <Connected status={status} onDisconnected={setDone} />
+      ) : !status.client ? (
+        <p className="muted cal-text">
+          {status.mode === 'server'
+            ? "Google connection isn't available on this server. Its admin can turn on Dhiva Labs' relay, or use the company's own Google client under Advanced."
+            : "Google connection isn't available in this build of Crewline."}
+        </p>
+      ) : calendarLink ? (
+        <Connected status={{ ...status, link: calendarLink }} onDisconnected={setDone} />
       ) : (
         <ConnectFlow status={status} onDone={refresh} />
       )}
-      {status?.client && !editing && (
-        <div className="cal-client small muted">
-          <span>
-            Google client: <span className="mono">{status.client.client_id}</span> ({status.client.kind === 'desktop' ? 'Desktop app, Only me' : 'Web application, My team'}{status.client.bundled ? ', came with Crewline' : ''})
-          </span>
-          {!status.link && !status.client.bundled && (
-            <>
-              <button type="button" className="btn small" onClick={() => setEditing(true)}>Change</button>
-              <button type="button" className="btn small" onClick={() => act(() => api.del('/api/calendar/google/client'))}>Remove</button>
-            </>
-          )}
-        </div>
-      )}
-      {status?.mode === 'server' && <Policy status={status} />}
+      {status?.client && clientLine(status.client) && <p className="cal-client small muted">{clientLine(status.client)}</p>}
+      {status && <Advanced status={status} onDone={refresh} />}
+      {status?.mode === 'server' && status.can_admin && <Policy status={status} />}
     </section>
   );
 }
@@ -657,10 +693,11 @@ export function CalendarSettingsPageBody() {
   return (
     <div className="view settings-view cal-settings">
       <header className="page-header">
-        <h1>Calendar</h1>
-        <p className="muted cal-text">Put your tasks in your calendar app.</p>
+        <h1>Calendar and Google Drive</h1>
+        <p className="muted cal-text">Put your tasks in your calendar app, and keep backups and reports in Google Drive.</p>
       </header>
       <GooglePanel />
+      <DrivePanel />
       <IcsPanel />
       <FeedsPanel />
     </div>
