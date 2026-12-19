@@ -159,7 +159,7 @@ pub fn routes() -> Router<Arc<App>> {
         .route("/api/sync/v1/devices/{id}/revoke", post(revoke_device))
         .route("/api/sync/v1/policy", get(get_policy).put(put_policy))
         .route("/api/sync/v1/import-link", post(create_import_link))
-        .route("/api/sync/v1/import-upload", post(import_upload))
+        .route("/api/sync/v1/import-upload", post(import_upload).layer(axum::extract::DefaultBodyLimit::max(64 << 20)))
         .route("/api/sync/v1/import-status", get(import_status))
 }
 
@@ -197,6 +197,7 @@ pub(crate) fn request_protocol(app: &App, headers: &HeaderMap) -> SyncResult<u32
 async fn sign_in(
     State(app): State<Arc<App>>,
     headers: HeaderMap,
+    client: Option<axum::extract::Extension<crate::features::server::guard::Client>>,
     Json(form): Json<SignInRequest>,
 ) -> Result<Response, SyncError> {
     let protocol = request_protocol(&app, &headers)?;
@@ -204,7 +205,7 @@ async fn sign_in(
     let creds = settings(&app)
         .credentials()
         .ok_or_else(|| SyncError::unavailable("Device sign-in needs this server's accounts."))?;
-    let peer = auth::peer(&headers);
+    let peer = client.and_then(|axum::extract::Extension(c)| c.ip).or_else(|| auth::peer(&headers));
     let out = blocking(move || {
         let user_id = svc.store().read(|c| Ok(creds.check(c, &form, &headers, peer)))??;
         device::sign_in(&svc, &user_id, &form, protocol, peer)
@@ -303,9 +304,13 @@ async fn revoke_device(
 /// `GET /api/sync/v1/whoami`: answers which person an `http` API token belongs
 /// to (used by `crewline mcp --team` online checks; never accepts a device or
 /// stdio token).
-async fn whoami(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<Response, SyncError> {
+async fn whoami(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    client: Option<axum::extract::Extension<crate::features::server::guard::Client>>,
+) -> Result<Response, SyncError> {
     let _ = service(&app)?;
-    let peer = auth::peer(&headers);
+    let peer = client.and_then(|axum::extract::Extension(c)| c.ip).or_else(|| auth::peer(&headers));
     let (info, _) = match crate::features::ai::http::check_http_token(&app, &headers, peer).await {
         Ok(ok) => ok,
         Err(resp) => return Ok(resp),
@@ -399,41 +404,68 @@ async fn create_import_link(
 async fn import_upload(
     State(app): State<Arc<App>>,
     headers: HeaderMap,
+    client: Option<axum::extract::Extension<crate::features::server::guard::Client>>,
     body: axum::body::Bytes,
 ) -> Result<Response, SyncError> {
     let svc = service(&app)?;
+    let peer = client.and_then(|axum::extract::Extension(c)| c.ip);
+    let now_ts = chrono::Utc::now().timestamp();
+    let addr_k = crate::features::server::limiter::address_key(peer);
+    if let Some(rt) = crate::features::server::runtime(&app) {
+        let mut l = rt.limiter();
+        if let Err(wait) = l.begin(&[(&addr_k, crate::features::server::limiter::PER_ADDRESS)], now_ts) {
+            return Err(SyncError::new(
+                axum::http::StatusCode::TOO_MANY_REQUESTS,
+                "rate_limited",
+                crate::features::server::limiter::wait_message(wait),
+            ));
+        }
+    }
     let token = auth::bearer(&headers).ok_or_else(SyncError::unauthorized)?;
     let hash = device::sha256_hex(&token);
     let dir = app.dir.clone();
+    let app2 = app.clone();
     let out = blocking(move || {
         let now = crate::clock::now();
-        let found: Option<(String, String, String)> = svc.store().read(|c| {
-            use rusqlite::OptionalExtension;
-            Ok(c.query_row(
-                "SELECT id, state, upload_expires_at FROM import_link WHERE token_hash = ?1",
-                [&hash],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-            )
-            .optional()?)
-        })?;
-        let Some((id, state, exp)) = found else {
-            return Err(SyncError::unauthorized());
-        };
-        if state != "waiting" || exp < now {
-            return Err(SyncError::new(
-                axum::http::StatusCode::CONFLICT,
-                "link_used",
-                "That import link has expired or was already used.",
-            ));
-        }
         let status_exp = crate::features::server::auth::iso(chrono::Utc::now() + chrono::Duration::days(7));
-        svc.store().write(|tx| {
-            tx.execute(
-                "UPDATE import_link SET state = 'uploading', used_at = ?2, status_expires_at = ?3 WHERE id = ?1",
+        // Atomically claim the waiting, unexpired import link inside one write tx
+        // so concurrent uploads with the same token can never both succeed.
+        let claimed: Option<String> = svc.store().write(|tx| {
+            use rusqlite::OptionalExtension;
+            let row: Option<(String, String, String)> = tx
+                .query_row("SELECT id, state, upload_expires_at FROM import_link WHERE token_hash = ?1", [&hash], |r| {
+                    Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+                })
+                .optional()?;
+            let Some((id, state, exp)) = row else {
+                return Ok(None);
+            };
+            if state != "waiting" || exp < now {
+                return Ok(Some(String::new()));
+            }
+            let updated = tx.execute(
+                "UPDATE import_link SET state = 'uploading', used_at = ?2, status_expires_at = ?3
+                  WHERE id = ?1 AND state = 'waiting' AND upload_expires_at >= ?2",
                 rusqlite::params![id, now, status_exp],
             )?;
-            Ok(())
+            Ok(Some(if updated == 1 { id } else { String::new() }))
         })?;
+        let id = match claimed {
+            None => {
+                if let Some(rt) = crate::features::server::runtime(&app2) {
+                    rt.limiter().fail(&addr_k, now_ts);
+                }
+                return Err(SyncError::unauthorized());
+            }
+            Some(s) if s.is_empty() => {
+                return Err(SyncError::new(
+                    axum::http::StatusCode::CONFLICT,
+                    "link_used",
+                    "That import link has expired or was already used.",
+                ));
+            }
+            Some(id) => id,
+        };
         let staged = dir.join(format!("import-link-{id}.tar"));
         std::fs::write(&staged, &body).map_err(crate::Error::from)?;
         crate::config::tighten_file(&staged)?;

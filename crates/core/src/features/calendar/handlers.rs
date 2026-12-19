@@ -511,19 +511,31 @@ async fn project_ids(app: &Arc<App>, list: Vec<String>) -> Result<Vec<String>, A
 pub async fn google_connect(
     State(app): State<Arc<App>>,
     CurrentActor(actor): CurrentActor,
-    headers: axum::http::HeaderMap,
     Json(b): Json<ConnectBody>,
-) -> ApiResult {
+) -> Result<Response, ApiError> {
     let uid = me(&actor)?;
     let projects = project_ids(&app, b.projects).await?;
-    let session_hash = if app.kind == crate::api::AppKind::Server {
-        crate::features::server::runtime(&app)
-            .and_then(|rt| crate::features::server::auth::cookie_token(&rt.cfg, &headers))
-            .map(|t| crate::features::server::crypto::sha256_hex(&t))
+    // On a team server, bind the OAuth callback to this browser session via a
+    // dedicated short-lived SameSite=Lax HttpOnly cookie (the main session
+    // cookie is SameSite=Strict and is not sent on cross-site redirects from
+    // Google).
+    let (cookie_nonce, session_hash) = if app.kind == crate::api::AppKind::Server {
+        let nonce = crate::features::server::crypto::new_token();
+        let hash = crate::features::server::crypto::sha256_hex(&nonce);
+        (Some(nonce), Some(hash))
     } else {
-        None
+        (None, None)
     };
-    to_json(oauth::start(&app, &uid, session_hash, &b.selection, projects).await.map_err(ApiError)?)
+    let started = oauth::start(&app, &uid, session_hash, &b.selection, projects).await.map_err(ApiError)?;
+    let mut res = Json(serde_json::to_value(started).map_err(Error::from)?).into_response();
+    if let Some(nonce) = cookie_nonce {
+        let secure = crate::features::server::runtime(&app).is_some_and(|rt| rt.cfg.public_url.starts_with("https://"));
+        let cookie = oauth::flow_set_cookie(&nonce, secure);
+        if let Ok(hv) = axum::http::HeaderValue::from_str(&cookie) {
+            res.headers_mut().append(header::SET_COOKIE, hv);
+        }
+    }
+    Ok(res)
 }
 
 pub async fn google_flow(

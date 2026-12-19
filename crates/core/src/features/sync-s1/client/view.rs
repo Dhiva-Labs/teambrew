@@ -210,8 +210,7 @@ pub async fn copy_guard(State(app): State<Arc<App>>, req: Request<Body>, next: N
     };
     let settings = paths_settings.map(|(_, s)| s).unwrap_or_default();
     let team = team_name(&settings);
-    let allow_edit =
-        app.slices.sync_s2.copy().is_some_and(|c| c.level() == "read_edit") || path.starts_with("/api/sync/view/");
+    let allow_edit = app.slices.sync_s2.copy().is_some_and(|c| c.level() == "read_edit");
     let mut res = if !matches!(*req.method(), Method::GET | Method::HEAD) && !allow_edit {
         refuse(StatusCode::CONFLICT, "read_only_copy", format!("This is a read-only offline copy of {team}."))
     } else if path.starts_with("/api/") && path != STATUS_PATH && {

@@ -56,11 +56,12 @@ use crate::features::server::{self, crypto, limiter, store as sstore};
 
 pub struct ServerCredentials {
     rt: Arc<server::Runtime>,
+    svc: Option<Arc<crate::service::Service>>,
 }
 
 impl ServerCredentials {
-    pub fn new(rt: Arc<server::Runtime>) -> Arc<Self> {
-        Arc::new(Self { rt })
+    pub fn new(rt: Arc<server::Runtime>, svc: Option<Arc<crate::service::Service>>) -> Arc<Self> {
+        Arc::new(Self { rt, svc })
     }
 }
 
@@ -118,6 +119,10 @@ impl Credentials for ServerCredentials {
         };
 
         let Some(pw_hash) = acct.password_hash.as_deref() else {
+            let _guard = self.rt.hashing.clone().try_acquire_owned().map_err(|_| {
+                SyncError::new(StatusCode::SERVICE_UNAVAILABLE, "busy", "Too many sign-ins at once; try again.")
+            })?;
+            let _ = crypto::verify_password(&form.password, crypto::dummy_hash());
             let mut l = self.rt.limiter();
             l.fail(&addr_k, now);
             l.fail(&acct_k, now);
@@ -145,7 +150,8 @@ impl Credentials for ServerCredentials {
             ));
         }
 
-        // Check two-factor authentication if enabled on this account.
+        // Check two-factor authentication if enabled on this account, and
+        // consume the matched TOTP step or recovery code so neither can be replayed.
         let tf = sstore::two_factor(c, &acct.id)?;
         if let Some(sealed) = tf.secret.as_deref() {
             let Some(raw_code) = form.code.as_deref().map(str::trim).filter(|s| !s.is_empty()) else {
@@ -157,11 +163,21 @@ impl Credentials for ServerCredentials {
             };
             let secret_bytes = server::secrets::open(&self.rt.secrets(), sealed)
                 .map_err(|_| SyncError::unavailable("Could not verify two-factor secret."))?;
-            let totp_ok = crypto::totp_check(&secret_bytes, raw_code, now, tf.last_step).is_some();
-            if !totp_ok {
+            if let Some(step) = crypto::totp_check(&secret_bytes, raw_code, now, tf.last_step) {
+                if let Some(svc) = &self.svc {
+                    let uid = acct.id.clone();
+                    let _ = svc.store().write(|tx| {
+                        tx.execute(
+                            "UPDATE credential SET totp_last_step = ?1 WHERE user_id = ?2",
+                            rusqlite::params![step, uid],
+                        )?;
+                        Ok(())
+                    });
+                }
+            } else {
                 let code_hash = crypto::recovery_hash(raw_code);
-                let rec_ok = tf.recovery.iter().any(|h| crypto::same(h, &code_hash));
-                if !rec_ok {
+                let rec_idx = tf.recovery.iter().position(|h| crypto::same(h, &code_hash));
+                let Some(idx) = rec_idx else {
                     let mut l = self.rt.limiter();
                     l.fail(&addr_k, now);
                     l.fail(&acct_k, now);
@@ -170,6 +186,19 @@ impl Credentials for ServerCredentials {
                         "bad_code",
                         "That two-factor code didn't match.",
                     ));
+                };
+                if let Some(svc) = &self.svc {
+                    let mut remaining = tf.recovery.clone();
+                    remaining.remove(idx);
+                    let json_codes = serde_json::to_string(&remaining).unwrap_or_else(|_| "[]".into());
+                    let uid = acct.id.clone();
+                    let _ = svc.store().write(|tx| {
+                        tx.execute(
+                            "UPDATE credential SET recovery_codes = ?1 WHERE user_id = ?2",
+                            rusqlite::params![json_codes, uid],
+                        )?;
+                        Ok(())
+                    });
                 }
             }
         }
@@ -185,7 +214,7 @@ impl Credentials for ServerCredentials {
 /// (team server or LAN host).
 pub fn install_authority(app: &App) {
     if let Some(rt) = server::runtime(app) {
-        authority::settings(app).set_credentials(ServerCredentials::new(rt));
+        authority::settings(app).set_credentials(ServerCredentials::new(rt, app.service()));
     }
     crate::features::sync_s2::wiring::install_authority(app);
 }
@@ -285,6 +314,10 @@ impl HttpsTransport {
     }
 
     fn raw_http(&self, req: &SyncReq) -> std::result::Result<SyncRes, Unreachable> {
+        let has_ctl = |s: &str| s.bytes().any(|b| b == b'\r' || b == b'\n' || b == 0);
+        if has_ctl(&req.path) || req.token.as_deref().is_some_and(has_ctl) {
+            return Err(Unreachable("Invalid control characters in sync request".into()));
+        }
         let sock = self.resolve()?;
         let host_hdr = self.host_header();
         let host = self.host.clone();
@@ -384,6 +417,11 @@ impl Transport for HttpsTransport {
             .as_str()
             .ok_or_else(|| Unreachable("Missing instance_id in /api/instance".into()))?
             .to_string();
+        if let Some(expected) = &self.expected_instance_id
+            && expected != &instance_id
+        {
+            return Err(Unreachable(format!("{} answered with a different workspace id ({instance_id})", self.origin)));
+        }
         let counter = v["epoch"]["counter"].as_i64().or_else(|| v["epoch_counter"].as_i64()).unwrap_or(0);
         let nonce = v["epoch"]["nonce"].as_str().or_else(|| v["epoch_nonce"].as_str()).unwrap_or("").to_string();
         let min = v["sync_protocols"]["min"].as_u64().unwrap_or(1) as u32;
@@ -837,11 +875,8 @@ async fn local_move_and_sync(State(app): State<Arc<App>>, Json(b): Json<MoveAndS
 
     let svc = crate::api::handlers::service(&app)?;
     let dir = app.dir.clone();
-    let origin2 = origin.clone();
     let tar_bytes = blocking(move || {
         let rep = crate::ops::backup::backup(&dir, None)?;
-        let actor = crate::service::Actor { user_id: None, via: crate::service::Via::App, agent: None };
-        svc.command(&actor, None, |w| crate::features::moves::service::lock(w, Some(&origin2)))?;
         Ok(std::fs::read(&rep.path)?)
     })
     .await?;
@@ -879,6 +914,15 @@ async fn local_move_and_sync(State(app): State<Arc<App>>, Json(b): Json<MoveAndS
             let msg = String::from_utf8_lossy(&res.body);
             return Err(Error::Refused(format!("The server refused the upload ({}): {msg}", res.status)));
         }
+        Ok(())
+    })
+    .await?;
+
+    // Lock the local copy read-only only AFTER the server accepted the upload.
+    let origin2 = origin.clone();
+    blocking(move || {
+        let actor = crate::service::Actor { user_id: None, via: crate::service::Via::App, agent: None };
+        svc.command(&actor, None, |w| crate::features::moves::service::lock(w, Some(&origin2)))?;
         Ok(())
     })
     .await?;

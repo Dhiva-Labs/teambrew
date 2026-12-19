@@ -555,8 +555,15 @@ impl TeamCopy {
         }
     }
 
-    /// Settles a hold. Needs a connection (6.13).
+    /// Settles a hold. Needs a connection (6.13) and a `read_edit` copy.
     pub fn resolve(&self, hold_id: &str, req: &ResolveRequest) -> std::result::Result<ResolveResponse, CallError> {
+        if self.level() != "read_edit" {
+            return Err(CallError::Sync(SyncError::new(
+                409,
+                "read_only_copy",
+                format!("{}'s admin allows read-only copies", self.team),
+            )));
+        }
         let out = self.transport.resolve(hold_id, req)?;
         self.refresh_holds();
         if !out.events.is_empty() {

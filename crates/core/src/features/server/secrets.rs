@@ -38,8 +38,15 @@ pub fn path(dir: &Path) -> PathBuf {
     dir.join(FILE)
 }
 
+static FILE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 /// Reads the secrets file, making it on first start.
 pub fn load_or_create(dir: &Path) -> Result<Secrets> {
+    let _g = FILE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    load_or_create_unlocked(dir)
+}
+
+fn load_or_create_unlocked(dir: &Path) -> Result<Secrets> {
     let p = path(dir);
     if p.exists() {
         return load(dir);
@@ -50,7 +57,7 @@ pub fn load_or_create(dir: &Path) -> Result<Secrets> {
         smtp_password: None,
         other: Default::default(),
     };
-    save(dir, &s)?;
+    save_unlocked(dir, &s)?;
     Ok(s)
 }
 
@@ -65,10 +72,35 @@ pub fn load(dir: &Path) -> Result<Secrets> {
     Ok(s)
 }
 
-/// Writes atomically, readable only by this user.
+/// Writes atomically, readable only by this user, preserving any extra keys
+/// written to `other` on disk by other slices (e.g. calendar or oauth).
 pub fn save(dir: &Path, s: &Secrets) -> Result<()> {
+    let _g = FILE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut merged = s.clone();
+    if let Ok(disk) = load(dir) {
+        for (k, v) in disk.other {
+            merged.other.entry(k).or_insert(v);
+        }
+    }
+    save_unlocked(dir, &merged)
+}
+
+/// Atomically updates keys inside `Secrets.other` under the shared file lock,
+/// creating a valid `secrets.json` if it does not exist yet.
+pub fn update_other<T>(
+    dir: &Path,
+    f: impl FnOnce(&mut serde_json::Map<String, serde_json::Value>) -> Result<T>,
+) -> Result<T> {
+    let _g = FILE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut s = load_or_create_unlocked(dir)?;
+    let out = f(&mut s.other)?;
+    save_unlocked(dir, &s)?;
+    Ok(out)
+}
+
+fn save_unlocked(dir: &Path, s: &Secrets) -> Result<()> {
     let p = path(dir);
-    let tmp = dir.join(format!("{FILE}.tmp"));
+    let tmp = dir.join(format!("{FILE}.{}.tmp", std::process::id()));
     {
         use std::io::Write;
         use std::os::unix::fs::OpenOptionsExt;

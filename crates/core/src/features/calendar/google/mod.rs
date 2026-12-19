@@ -16,8 +16,6 @@ pub mod worker;
 
 use std::collections::HashMap;
 use std::fs;
-use std::io::Write;
-use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, RwLock};
 use std::time::{Duration, Instant};
@@ -160,7 +158,7 @@ impl GoogleState {
 /// The secrets file shared with the server slice (`secrets.json`), kept beside
 /// the database with mode 0600 and included in every backup and restore.
 pub fn secrets_path(dir: &Path) -> PathBuf {
-    dir.join("secrets.json")
+    crate::features::server::secrets::path(dir)
 }
 
 fn legacy_secrets_path(dir: &Path) -> PathBuf {
@@ -168,88 +166,83 @@ fn legacy_secrets_path(dir: &Path) -> PathBuf {
 }
 
 #[derive(Default, Serialize, Deserialize)]
-struct Secrets {
+struct LegacySecrets {
     #[serde(default)]
     token_key: Option<String>,
     #[serde(default)]
     google_client_secret: Option<String>,
-    #[serde(flatten)]
-    other: serde_json::Map<String, Value>,
 }
 
-fn read_secrets(dir: &Path) -> Result<Secrets> {
-    let mut s: Secrets = match fs::read_to_string(secrets_path(dir)) {
-        Ok(raw) => {
-            serde_json::from_str(&raw).map_err(|e| Error::Refused(format!("the secrets file is damaged: {e}")))?
-        }
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Secrets::default(),
-        Err(e) => return Err(e.into()),
-    };
-    // One-time migration from legacy `calendar-secrets.json`.
+/// One-time migration from legacy `calendar-secrets.json` into `secrets.json`.
+fn migrate_legacy(dir: &Path) {
     let legacy = legacy_secrets_path(dir);
-    if (s.token_key.is_none() || s.google_client_secret.is_none())
-        && let Ok(raw) = fs::read_to_string(&legacy)
-        && let Ok(old) = serde_json::from_str::<Secrets>(&raw)
+    if let Ok(raw) = fs::read_to_string(&legacy)
+        && let Ok(old) = serde_json::from_str::<LegacySecrets>(&raw)
     {
-        let mut changed = false;
-        if s.token_key.is_none() && old.token_key.is_some() {
-            s.token_key = old.token_key;
-            changed = true;
-        }
-        if s.google_client_secret.is_none() && old.google_client_secret.is_some() {
-            s.google_client_secret = old.google_client_secret;
-            changed = true;
-        }
-        if changed && write_secrets(dir, &s).is_ok() {
+        let moved = crate::features::server::secrets::update_other(dir, |other| {
+            if !other.contains_key("token_key")
+                && let Some(tk) = old.token_key
+            {
+                other.insert("token_key".into(), Value::String(tk));
+            }
+            if !other.contains_key("google_client_secret")
+                && let Some(cs) = old.google_client_secret
+            {
+                other.insert("google_client_secret".into(), Value::String(cs));
+            }
+            Ok(())
+        });
+        if moved.is_ok() {
             let _ = fs::remove_file(&legacy);
         }
     }
-    Ok(s)
 }
 
-fn write_secrets(dir: &Path, s: &Secrets) -> Result<()> {
-    let path = secrets_path(dir);
-    let tmp = dir.join(format!(".secrets.{}.tmp", std::process::id()));
-    {
-        let mut f = fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&tmp)?;
-        f.write_all(serde_json::to_string_pretty(s)?.as_bytes())?;
-        f.sync_all()?;
-    }
-    fs::rename(&tmp, &path)?;
-    crate::config::tighten_file(&path)?;
-    Ok(())
-}
-
-static SECRETS_LOCK: Mutex<()> = Mutex::new(());
-
-/// The 256-bit key for refresh tokens, made on first use.
+/// The 256-bit key for refresh tokens, made on first use inside `secrets.json`.
 pub fn token_key(dir: &Path) -> Result<[u8; 32]> {
-    let _g = SECRETS_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let mut s = read_secrets(dir)?;
-    if let Some(k) = s.token_key.as_deref().and_then(|k| data_encoding::HEXLOWER.decode(k.as_bytes()).ok())
-        && k.len() == 32
-    {
+    migrate_legacy(dir);
+    crate::features::server::secrets::update_other(dir, |other| {
+        if let Some(k) = other
+            .get("token_key")
+            .and_then(Value::as_str)
+            .and_then(|k| data_encoding::HEXLOWER.decode(k.as_bytes()).ok())
+            && k.len() == 32
+        {
+            let mut out = [0u8; 32];
+            out.copy_from_slice(&k);
+            return Ok(out);
+        }
+        let k = util::random_bytes(32)?;
+        other.insert("token_key".into(), Value::String(data_encoding::HEXLOWER.encode(&k)));
         let mut out = [0u8; 32];
         out.copy_from_slice(&k);
-        return Ok(out);
-    }
-    let k = util::random_bytes(32)?;
-    s.token_key = Some(data_encoding::HEXLOWER.encode(&k));
-    write_secrets(dir, &s)?;
-    let mut out = [0u8; 32];
-    out.copy_from_slice(&k);
-    Ok(out)
+        Ok(out)
+    })
 }
 
 pub fn client_secret(dir: &Path) -> Result<Option<String>> {
-    Ok(read_secrets(dir)?.google_client_secret)
+    migrate_legacy(dir);
+    let p = secrets_path(dir);
+    if !p.exists() {
+        return Ok(None);
+    }
+    let s = crate::features::server::secrets::load(dir)?;
+    Ok(s.other.get("google_client_secret").and_then(Value::as_str).map(str::to_string))
 }
 
 fn set_client_secret(dir: &Path, secret: Option<&str>) -> Result<()> {
-    let _g = SECRETS_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let mut s = read_secrets(dir)?;
-    s.google_client_secret = secret.map(str::to_string);
-    write_secrets(dir, &s)
+    migrate_legacy(dir);
+    crate::features::server::secrets::update_other(dir, |other| {
+        match secret {
+            Some(v) => {
+                other.insert("google_client_secret".into(), Value::String(v.to_string()));
+            }
+            None => {
+                other.remove("google_client_secret");
+            }
+        }
+        Ok(())
+    })
 }
 
 /// Encrypts a refresh token for the database: "v1:" and base64url of the

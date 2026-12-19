@@ -159,7 +159,12 @@ function openCopyViewWindow(msg) {
   copyViewWindows.set(msg.team_id, win);
   win.on('closed', () => {
     if (copyViewWindows.get(msg.team_id) === win) copyViewWindows.delete(msg.team_id);
+    copyViews.delete(viewPort);
   });
+}
+
+function isLocalOrigin(url) {
+  return (port !== null && isAppOrigin(url, port)) || copyViewPortForUrl(url) !== null;
 }
 
 function copyViewPortForUrl(url) {
@@ -324,14 +329,14 @@ function hardenContents(contents) {
   };
   contents.on('will-navigate', (event, url) => {
     const t = team();
-    if (t ? !isTeamUrl(url, t.origin) : !isAppOrigin(url, port)) {
+    if (t ? !isTeamUrl(url, t.origin) : !isLocalOrigin(url)) {
       event.preventDefault();
       openOutside(url);
     }
   });
   contents.on('will-redirect', (event, url) => {
     const t = team();
-    if (t ? !isTeamUrl(url, t.origin) : !isAppOrigin(url, port)) event.preventDefault();
+    if (t ? !isTeamUrl(url, t.origin) : !isLocalOrigin(url)) event.preventDefault();
   });
   contents.on('will-attach-webview', (event) => event.preventDefault());
   contents.setWindowOpenHandler(({ url }) => {
@@ -358,8 +363,8 @@ function hardenContents(contents) {
       openTeamWindow(teamId);
       return { action: 'deny' };
     }
-    if (isAppOrigin(url, port)) {
-      // A new window of the app: same session, same rules, same header.
+    if (isLocalOrigin(url)) {
+      // A new window of the app or copy view: same session, same rules, same header.
       return {
         action: 'allow',
         overrideBrowserWindowOptions: {

@@ -156,10 +156,12 @@ fn run_team_bridge(dir: &Path, team_ref: &str, token: Option<String>) -> anyhow:
                 "result": {
                     "tools": [
                         { "name": "list_projects", "description": "List projects (offline copy, read-only)" },
-                        { "name": "list_tasks", "description": "List tasks (offline copy, read-only)" },
-                        { "name": "get_task", "description": "Get task details (offline copy, read-only)" },
+                        { "name": "get_project", "description": "Get project details (offline copy, read-only)" },
                         { "name": "search_tasks", "description": "Search tasks (offline copy, read-only)" },
-                        { "name": "my_work", "description": "List your assigned tasks (offline copy, read-only)" }
+                        { "name": "get_task", "description": "Get task details (offline copy, read-only)" },
+                        { "name": "my_work", "description": "List your assigned tasks (offline copy, read-only)" },
+                        { "name": "get_activity", "description": "Read activity feed (offline copy, read-only)" },
+                        { "name": "get_timeline", "description": "Read project timeline (offline copy, read-only)" }
                     ]
                 }
             }),

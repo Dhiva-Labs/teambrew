@@ -464,25 +464,90 @@ async fn loopback_reply(State(app): State<Arc<App>>, Query(r): Query<Reply>) -> 
     reply_page(&msg)
 }
 
-/// The server's callback route (`GET /api/calendar/google/callback`).
-pub async fn callback(app: &Arc<App>, headers: &axum::http::HeaderMap, r: Reply) -> Response {
-    let Some(flow_id) = r.state.as_deref().and_then(|s| flow_for(&app.slices.calendar.google, s)) else {
-        return reply_page("This link has expired or was already used. Start again in Crewline.");
-    };
-    if app.kind == AppKind::Server {
-        let expected = {
-            let flows = app.slices.calendar.google.flows.lock().unwrap_or_else(|e| e.into_inner());
-            flows.get(&flow_id).and_then(|f| f.session_hash.clone())
-        };
-        if let Some(expected_hash) = expected {
-            let got = crate::features::server::runtime(app)
-                .and_then(|rt| crate::features::server::auth::cookie_token(&rt.cfg, headers))
-                .map(|t| crate::features::server::crypto::sha256_hex(&t));
-            if got.as_deref() != Some(expected_hash.as_str()) {
-                return reply_page("Start Google Calendar sign-in from the same browser session in Crewline.");
+pub const FLOW_COOKIE: &str = "crewline_gcal_flow";
+
+pub fn flow_set_cookie(nonce: &str, secure: bool) -> String {
+    let sec = if secure { "; Secure" } else { "" };
+    format!("{FLOW_COOKIE}={nonce}; HttpOnly; SameSite=Lax; Path=/api/calendar/google/callback; Max-Age=600{sec}")
+}
+
+fn flow_clear_cookie(secure: bool) -> String {
+    let sec = if secure { "; Secure" } else { "" };
+    format!("{FLOW_COOKIE}=; HttpOnly; SameSite=Lax; Path=/api/calendar/google/callback; Max-Age=0{sec}")
+}
+
+fn flow_cookie_value(headers: &axum::http::HeaderMap) -> Option<String> {
+    for hv in headers.get_all(header::COOKIE) {
+        let Ok(s) = hv.to_str() else { continue };
+        for part in s.split(';') {
+            if let Some((k, v)) = part.trim().split_once('=')
+                && k.trim() == FLOW_COOKIE
+                && !v.trim().is_empty()
+            {
+                return Some(v.trim().to_string());
             }
         }
     }
+    None
+}
+
+enum FlowLookup {
+    Ok(String),
+    WrongSession,
+    NotFound,
+}
+
+/// Checks state AND (when bound) session cookie hash in one lock before
+/// consuming `state_hash`, so a wrong-session hit never burns the single-use
+/// state of a legitimate in-progress flow.
+fn flow_for_bound(st: &GoogleState, state: &str, cookie_hash: Option<&str>) -> FlowLookup {
+    let h = util::sha256_hex(state);
+    let mut flows = st.flows.lock().unwrap_or_else(|e| e.into_inner());
+    let Some((id, f)) = flows.iter_mut().find(|(_, f)| {
+        use subtle::ConstantTimeEq;
+        !f.state_hash.is_empty()
+            && bool::from(f.state_hash.as_bytes().ct_eq(h.as_bytes()))
+            && matches!(f.status, FlowStatus::Waiting)
+            && !f.expired()
+    }) else {
+        return FlowLookup::NotFound;
+    };
+    if let Some(expected_hash) = f.session_hash.as_deref() {
+        let matched = cookie_hash.is_some_and(|got| crate::features::server::crypto::same(got, expected_hash));
+        if !matched {
+            return FlowLookup::WrongSession;
+        }
+    }
+    f.state_hash = String::new();
+    FlowLookup::Ok(id.clone())
+}
+
+/// The server's callback route (`GET /api/calendar/google/callback`).
+pub async fn callback(app: &Arc<App>, headers: &axum::http::HeaderMap, r: Reply) -> Response {
+    let cookie_hash = if app.kind == AppKind::Server {
+        flow_cookie_value(headers).map(|v| crate::features::server::crypto::sha256_hex(&v))
+    } else {
+        None
+    };
+    let Some(state) = r.state.as_deref() else {
+        return reply_page("This link has expired or was already used. Start again in Crewline.");
+    };
+    let flow_id = match flow_for_bound(&app.slices.calendar.google, state, cookie_hash.as_deref()) {
+        FlowLookup::Ok(id) => id,
+        FlowLookup::WrongSession => {
+            return reply_page("Start Google Calendar sign-in from the same browser session in Crewline.");
+        }
+        FlowLookup::NotFound => {
+            return reply_page("This link has expired or was already used. Start again in Crewline.");
+        }
+    };
     let msg = handle_reply(app, &flow_id, r).await;
-    reply_page(&msg)
+    let mut res = reply_page(&msg);
+    if app.kind == AppKind::Server {
+        let secure = crate::features::server::runtime(app).is_some_and(|rt| rt.cfg.public_url.starts_with("https://"));
+        if let Ok(hv) = axum::http::HeaderValue::from_str(&flow_clear_cookie(secure)) {
+            res.headers_mut().append(header::SET_COOKIE, hv);
+        }
+    }
+    res
 }
