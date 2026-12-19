@@ -452,10 +452,8 @@ test('Google Calendar: set up, connect, check now and disconnect', async ({ brow
       context.waitForEvent('page'),
       google.getByRole('button', { name: 'Connect Google Calendar' }).click(),
     ]);
-    await expect(popup.locator('body')).toContainText('Go back to Crewline and confirm');
+    await expect(popup.locator('body')).toContainText('Crewline is connected to asha@example.com');
     await popup.close();
-    await expect(google.getByRole('heading', { name: 'Connect asha@example.com?' })).toBeVisible();
-    await google.getByRole('button', { name: 'Connect asha@example.com' }).click();
     await expect(google).toContainText('Connected as');
     await expect(google).toContainText('asha@example.com');
     await expect(google).toContainText('Crewline: Northwind Studio');
@@ -547,13 +545,11 @@ test('One-click Google Calendar and Google Drive with the client that comes with
 
     let [popup] = await Promise.all([context.waitForEvent('page'), google.getByRole('button', { name: 'Connect Google Calendar' }).click()]);
     await popup.close();
-    await google.getByRole('button', { name: 'Connect asha@example.com' }).click();
     await expect(google).toContainText('Connected as');
 
     // Drive: incremental consent for drive.file on the same Google account.
     [popup] = await Promise.all([context.waitForEvent('page'), drive.getByRole('button', { name: 'Connect Google Drive' }).click()]);
     await popup.close();
-    await drive.getByRole('button', { name: 'Connect asha@example.com' }).click();
     await expect(drive).toContainText('Connected as');
     await expect(drive.getByRole('link', { name: 'Open the Crewline folder in Drive' })).toBeVisible();
     const lastScopes = fake.authScopes[fake.authScopes.length - 1].split(' ');

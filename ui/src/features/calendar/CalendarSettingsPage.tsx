@@ -353,6 +353,19 @@ function ConnectFlow({ status, reconnect, onDone }: { status: GoogleStatus; reco
       timer.current = window.setInterval(async () => {
         try {
           const s = await api.get<FlowStatus>(`/api/calendar/google/connect/${r.flow_id}`);
+          if (s.state === 'confirm') {
+            // Google's own consent screen already showed the account, so
+            // finish at once. Google asks which account each time (select_account);
+            // Disconnect, then Connect, switches to another one.
+            stopPolling();
+            await api.post(`/api/calendar/google/connect/${r.flow_id}/confirm`);
+            setError(null);
+            setFlow(null);
+            setFs(null);
+            refresh();
+          onDone();
+            return;
+          }
           setFs(s);
           if (s.state !== 'waiting') stopPolling();
         } catch (e) {

@@ -577,7 +577,7 @@ impl Env {
 
     fn connect(&self, purpose: oauth::Purpose) -> String {
         let (flow, page) = self.consent(purpose);
-        assert!(page.contains("Go back to Crewline"), "{page}");
+        assert!(page.contains("Crewline is connected to"), "{page}");
         let c = oauth::take_confirmed(self.st(), &flow, &self.me).unwrap();
         push::save_confirmed(&self.svc, self.st(), AppKind::Desktop, &self.owner, &self.dir, &c).unwrap()
     }
@@ -1128,7 +1128,7 @@ fn a_team_server_connects_through_the_relay() {
     let to_server = to_server.unwrap();
     assert!(to_server.starts_with(&format!("{server_url}/api/calendar/google/callback?")), "{to_server}");
     let (_, _, page) = fetch(&to_server);
-    assert!(page.contains("Go back to Crewline"), "{page}");
+    assert!(page.contains("Crewline is connected to"), "{page}");
     // The server's own state is single-use, through the relay too.
     let (_, _, page) = fetch(&to_server);
     assert!(page.contains("expired or was already used"), "{page}");
@@ -1170,7 +1170,7 @@ fn cancelling_another_accounts_consent_revokes_only_its_grant() {
     e.connect(oauth::Purpose::Calendar);
     e.fake.lock().unwrap().next_email = "bob@example.com".into();
     let (flow, page) = e.consent(oauth::Purpose::Drive);
-    assert!(page.contains("Go back to Crewline"), "{page}");
+    assert!(page.contains("Crewline is connected to"), "{page}");
     oauth::cancel(e.st(), &flow, &e.me);
     assert!(e.fake.lock().unwrap().grants["bob@example.com"].revoked);
     assert!(e.grant_live());

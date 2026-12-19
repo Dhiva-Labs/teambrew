@@ -75,10 +75,12 @@ async fn auth(State(f): State<FakeState>, Query(q): Query<HashMap<String, String
         ("response_type", "code"),
         ("code_challenge_method", "S256"),
         ("access_type", "offline"),
-        ("prompt", "consent"),
     ] {
         assert_eq!(q.get(k).map(String::as_str), Some(v), "{k}");
     }
+    // Consent is forced (a refresh token every time) and Google shows its account picker.
+    let prompt: Vec<&str> = q.get("prompt").map(|p| p.split(' ').collect()).unwrap_or_default();
+    assert!(prompt.contains(&"consent") && prompt.contains(&"select_account"), "prompt");
     assert_eq!(q["client_id"], CLIENT_ID);
     assert!(q["scope"].split(' ').any(|s| s == "https://www.googleapis.com/auth/calendar.app.created"));
     assert!(q["scope"].split(' ').any(|s| s == "openid") && q["scope"].split(' ').any(|s| s == "email"));
@@ -437,7 +439,7 @@ impl Env {
 
     fn connect(&self) -> String {
         let (flow, page) = self.connect_flow("mine", vec![]);
-        assert!(page.contains("Go back to Crewline"), "{page}");
+        assert!(page.contains("Crewline is connected to"), "{page}");
         self.confirm(&flow)
     }
 
@@ -1057,7 +1059,7 @@ fn a_server_callback_the_policy_and_the_domain() {
         f.next_hd = Some("example.com".into());
     }
     let (flow, page) = e.connect_flow("projects", vec![e.web.clone()]);
-    assert!(page.contains("Go back to Crewline"), "{page}");
+    assert!(page.contains("Crewline is connected to"), "{page}");
     let link = e.confirm(&flow);
     e.push_full(&link);
     assert_eq!(e.live_events(&link).len(), 3, "all tasks in the project");

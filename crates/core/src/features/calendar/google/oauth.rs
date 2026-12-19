@@ -230,7 +230,7 @@ pub async fn start_for(
     let ep = st.endpoints();
     let scope = needed.iter().copied().chain(["openid", "email"]).collect::<Vec<_>>().join(" ");
     let auth_url = format!(
-        "{}?response_type=code&client_id={}&redirect_uri={}&scope={}&state={}&code_challenge={}&code_challenge_method=S256&access_type=offline&prompt=consent&include_granted_scopes=true",
+        "{}?response_type=code&client_id={}&redirect_uri={}&scope={}&state={}&code_challenge={}&code_challenge_method=S256&access_type=offline&prompt=consent%20select_account&include_granted_scopes=true",
         ep.auth,
         enc(&client_id),
         enc(&redirect_uri),
@@ -555,7 +555,7 @@ pub async fn handle_reply(app: &Arc<App>, flow_id: &str, reply: Reply) -> String
                     .await;
                 return "This connection attempt has ended, so Crewline kept nothing. Start again in Crewline.".into();
             }
-            format!("Google answered for {email}. Go back to Crewline and confirm to finish. You can close this tab.")
+            format!("Crewline is connected to {email}. You can close this tab and go back to Crewline.")
         }
         Err(message) => {
             set_status(st, flow_id, FlowStatus::Failed { message: message.clone() }, None);
