@@ -18,16 +18,20 @@ use crewline_core::service::{Actor, Service, Via, query};
 
 #[derive(Subcommand)]
 pub enum Cmd {
-    /// Write this desktop workspace as one file for a team server, and lock
-    /// it here ("Move to a server"). Sessions and tokens are left out.
+    /// Write a workspace file: `--bundle` for a team server ("Move to a
+    /// server"), or `--to-desktop` to export a hosted/server workspace as a
+    /// standalone desktop file (credentials stripped, history kept).
     Export {
         /// Write a workspace bundle, for `crewline import` or the server's setup page.
-        #[arg(long, required = true)]
+        #[arg(long, conflicts_with = "to_desktop")]
         bundle: bool,
+        /// Export a hosted or server workspace to a standalone desktop archive (credentials stripped).
+        #[arg(long, conflicts_with = "bundle")]
+        to_desktop: bool,
         /// Where to write it (default: exports/ in the data folder).
         #[arg(long)]
         out: Option<PathBuf>,
-        /// The server's address, if it exists yet; named in the lock message here.
+        /// The server's address, if it exists yet; named in the lock message here (--bundle only).
         #[arg(long)]
         moved_to: Option<String>,
         #[command(flatten)]
@@ -46,8 +50,30 @@ pub enum Cmd {
 
 pub fn run(cmd: Cmd) -> anyhow::Result<ExitCode> {
     match cmd {
-        Cmd::Export { bundle: _, out, moved_to, dir } => {
+        Cmd::Export { bundle: is_bundle, to_desktop, out, moved_to, dir } => {
+            if !is_bundle && !to_desktop {
+                anyhow::bail!("pass either --bundle (for a team server) or --to-desktop (for a local desktop file)");
+            }
             let d = dir.resolve()?;
+            if to_desktop {
+                let r = crewline_core::features::lan::host::export_to_desktop_archive(
+                    &d,
+                    out.as_deref(),
+                    false,
+                    true,
+                    "crewline-desktop-",
+                )?;
+                println!(
+                    "Wrote desktop workspace archive {} ({} KB, {} events; credentials stripped, history kept).",
+                    r.path.display(),
+                    r.bytes.div_ceil(1024),
+                    r.events
+                );
+                println!(
+                    "Open it on any desktop with Settings > Where this workspace lives > Replace with a backup or exported workspace."
+                );
+                return Ok(ExitCode::SUCCESS);
+            }
             let path = ops::db_path(&d);
             if !path.exists() {
                 anyhow::bail!("there is no workspace in {}", d.display());

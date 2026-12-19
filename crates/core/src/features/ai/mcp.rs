@@ -73,7 +73,7 @@ impl Opened {
     /// path is looked at before and after, so a file replaced meanwhile is
     /// never taken for the one opened.
     fn open(dir: &Path) -> Opened {
-        let path = crate::ops::db_path(dir);
+        let path = crate::features::lan::host::active_desktop_db(dir);
         for _ in 0..3 {
             let before = file_id(&path);
             let (svc, problem) = open_for_stdio(dir);
@@ -134,11 +134,11 @@ impl CrewlineMcp {
                 let (svc, file) = {
                     let mut o = open.lock().unwrap_or_else(|e| e.into_inner());
                     if let Some(dir) = dir
-                        && (o.svc.is_none() || file_id(&crate::ops::db_path(dir)) != o.file)
+                        && (o.svc.is_none() || file_id(&crate::features::lan::host::active_desktop_db(dir)) != o.file)
                     {
-                        // Replaced (a restore), made since, or not servable
-                        // before: open it again. The old service closes
-                        // once calls still using it finish.
+                        // Replaced (a restore), converted to/from hosted, or
+                        // not servable before: open it again. The old service
+                        // closes once calls still using it finish.
                         *o = Opened::open(dir);
                     }
                     if let Some(p) = &o.problem {
@@ -368,7 +368,7 @@ where
 /// data-folder lock (the app may hold it) and without upgrading: answers the
 /// service, or why there is none (said to Claude on every call).
 pub fn open_for_stdio(dir: &std::path::Path) -> (Option<Arc<Service>>, Option<String>) {
-    let path = crate::ops::db_path(dir);
+    let path = crate::features::lan::host::active_desktop_db(dir);
     if !path.exists() {
         return (
             None,
@@ -387,15 +387,21 @@ pub fn open_for_stdio(dir: &std::path::Path) -> (Option<Arc<Service>>, Option<St
             return Ok(Some(p));
         }
         crate::db::migrate::check_schema(c)?;
-        let mode: Option<String> =
-            rusqlite::OptionalExtension::optional(c.query_row("SELECT mode FROM instance LIMIT 1", [], |r| r.get(0)))?;
-        Ok(match mode.as_deref() {
-            Some("desktop") => None,
-            Some("server") => Some(
+        let row: Option<(String, Option<String>)> = rusqlite::OptionalExtension::optional(c.query_row(
+            "SELECT mode, hosted_by FROM instance LIMIT 1",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        ))?;
+        Ok(match row.as_ref().map(|(m, h)| (m.as_str(), h.as_deref())) {
+            Some(("desktop", _)) => None,
+            // A desktop host (`hosted_by = 'desktop_app'`) keeps the owner's
+            // Claude working over stdio with no config change (plan 2.7, D7).
+            Some(("server", Some("desktop_app"))) => None,
+            Some(("server", _)) => Some(
                 "This is a team server's workspace file. Connect Claude to the server's https://<server>/mcp instead."
                     .to_string(),
             ),
-            Some(other) => {
+            Some((other, _)) => {
                 Some(format!("This is a {other} workspace file; crewline mcp opens only desktop workspaces."))
             }
             None => Some("This workspace is not set up yet. Open the Crewline app first.".to_string()),

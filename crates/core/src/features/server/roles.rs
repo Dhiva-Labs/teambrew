@@ -397,6 +397,7 @@ pub fn authorize(
             Err(Denied("That is for the desktop app, not a team server.".into()))
         }
         (Some("admin"), _, _) => require_workspace(who, WsRole::Admin),
+        (Some("lan"), _, _) => require_workspace(who, WsRole::Owner),
         (Some("server"), _, _) => {
             // Only the owner runs setup; the rest is admin.
             if seg.get(3) == Some(&"setup") {

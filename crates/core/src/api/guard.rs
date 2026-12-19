@@ -29,7 +29,7 @@ fn refuse(status: StatusCode, msg: &'static str) -> Response {
     (status, [(header::CONTENT_TYPE, "text/plain; charset=utf-8")], msg).into_response()
 }
 
-pub async fn check(State(app): State<Arc<App>>, req: Request<Body>, next: Next) -> Response {
+pub async fn check(State(app): State<Arc<App>>, mut req: Request<Body>, next: Next) -> Response {
     let origin_ok = format!("http://127.0.0.1:{}", app.port);
     let host_ok = format!("127.0.0.1:{}", app.port);
     let headers = req.headers();
@@ -63,6 +63,22 @@ pub async fn check(State(app): State<Arc<App>>, req: Request<Body>, next: Next) 
             StatusCode::UNAUTHORIZED,
             "This address belongs to a Crewline desktop window and answers only that window.",
         );
+    }
+    // On a desktop host (localhost listener with launch secret), the owner's
+    // own window acts as the workspace owner for admin/server routes too.
+    if has_secret
+        && app.slices.server.runtime().is_some()
+        && let Some(svc) = app.service()
+        && let Ok(Some(owner)) = tokio::task::spawn_blocking(move || svc.store().read(crate::service::query::owner))
+            .await
+            .unwrap_or(Ok(None))
+    {
+        req.extensions_mut().insert(crate::features::server::roles::Principal {
+            user_id: owner.id,
+            name: owner.name,
+            role: crate::features::server::roles::WsRole::Owner,
+            session_id: None,
+        });
     }
     app.note_served(&method, &path, has_secret);
     let mut res = next.run(req).await;

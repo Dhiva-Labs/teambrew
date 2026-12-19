@@ -37,20 +37,26 @@ impl DataDir {
 
 #[derive(Subcommand)]
 enum Cmd {
-    /// Run the app. The desktop window starts it with --desktop.
+    /// Run the app. The desktop window starts it with --desktop (or --hosted).
     Serve {
         /// Run for the desktop window: loopback only, launch secret on stdin.
         #[arg(long)]
         desktop: bool,
+        /// Run as a desktop host: loopback window listener + LAN HTTPS listener.
+        #[arg(long)]
+        hosted: bool,
         #[command(flatten)]
         dir: DataDir,
         /// Listen on this port (default: the last one, else any free port).
         #[arg(long)]
         port: Option<u16>,
+        /// LAN HTTPS listener port for --hosted (default: stored port or 47300).
+        #[arg(long)]
+        lan_port: Option<u16>,
         /// Open a workspace on a network drive anyway (WAL mode may corrupt it).
         #[arg(long = "i-understand-network-fs")]
         network_fs: bool,
-        /// Team server options (without --desktop).
+        /// Team server options (without --desktop or --hosted).
         #[command(flatten)]
         server: slices::server::ServeArgs,
     },
@@ -132,7 +138,25 @@ fn main() -> ExitCode {
 
 fn run(cli: Cli) -> anyhow::Result<ExitCode> {
     match cli.cmd {
-        Cmd::Serve { desktop: is_desktop, dir, port, network_fs, server } => {
+        Cmd::Serve { desktop: is_desktop, hosted: is_hosted, dir, port, lan_port, network_fs, server } => {
+            if is_hosted {
+                let data_dir = dir.resolve()?;
+                let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build()?;
+                let opts = crewline_core::features::lan::hosted::HostedOptions {
+                    data_dir,
+                    port,
+                    lan_port,
+                    allow_network_fs: network_fs,
+                };
+                return match rt.block_on(crewline_core::features::lan::hosted::run(opts)) {
+                    Ok(()) => Ok(ExitCode::SUCCESS),
+                    Err(e) => {
+                        desktop::emit(serde_json::json!({ "event": "error", "message": e.to_string() }));
+                        eprintln!("crewline: {e}");
+                        Ok(ExitCode::from(2))
+                    }
+                };
+            }
             if !is_desktop {
                 // A team server (the server slice).
                 return slices::server::serve(dir.resolve()?, port, network_fs, server);

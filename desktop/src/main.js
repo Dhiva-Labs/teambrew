@@ -11,8 +11,9 @@ const http = require('node:http');
 const path = require('node:path');
 const readline = require('node:readline');
 const { spawn } = require('node:child_process');
-const { app, BrowserWindow, Menu, dialog, nativeTheme, session, shell } = require('electron');
+const { app, BrowserWindow, Menu, dialog, nativeTheme, powerSaveBlocker, session, shell } = require('electron');
 const { isAppOrigin, isExternalWebLink } = require('./origin');
+const { createSharingController } = require('./sharing');
 const { checkTeam, gestureGate, isTeamUrl, teamOpenRequest, withTeamCsp } = require('./teams');
 
 const HEADER = 'X-Crewline-Launch';
@@ -48,6 +49,10 @@ let port = null;
 let secret = null;
 let quitting = false;
 const windows = new Set();
+const sharing = createSharingController({
+  powerSaveBlocker,
+  showMessageBoxSync: (win, opts) => (win ? dialog.showMessageBoxSync(win, opts) : dialog.showMessageBoxSync(opts)),
+});
 
 /** Starts crewline and waits for its ready line. */
 function startCore() {
@@ -71,6 +76,7 @@ function startCore() {
       } catch {
         return;
       }
+      sharing.handleCoreMessage(msg);
       if (msg.event === 'ready') resolve(msg);
       else if (msg.event === 'error') reject(new Error(msg.message));
     });
@@ -122,6 +128,11 @@ function createWindow(url) {
     webPreferences: PREFS,
   });
   windows.add(win);
+  win.on('close', (event) => {
+    if (!sharing.confirmStopAndQuit(win, { remainingWindows: windows.size })) {
+      event.preventDefault();
+    }
+  });
   win.on('closed', () => windows.delete(win));
   win.once('ready-to-show', () => win.show());
   if (url) win.loadURL(url);
@@ -353,11 +364,17 @@ function main() {
   });
 
   app.on('window-all-closed', () => {
+    sharing.dispose();
     quitting = true;
     stopCore();
     app.quit();
   });
-  app.on('before-quit', () => {
+  app.on('before-quit', (event) => {
+    if (!sharing.confirmStopAndQuit([...windows][0] || null, { remainingWindows: 1 })) {
+      event.preventDefault();
+      return;
+    }
+    sharing.dispose();
     quitting = true;
     stopCore();
   });

@@ -16,20 +16,25 @@
 //! [`routes`] is kept out of `features::routes()` until wave 2 mounts it on
 //! the LAN listener.
 
+pub mod backup;
 pub mod client;
 pub mod discovery;
+pub mod host;
+pub mod hosted;
 pub mod identity;
 pub mod join;
 pub mod listener;
 pub mod net;
 pub mod pin;
+pub mod routes;
 pub mod runner;
 pub mod service;
 pub mod tls;
 
-use std::sync::{Arc, RwLock};
+use std::collections::BTreeSet;
+use std::sync::{Arc, Mutex, RwLock};
 
-use axum::extract::{Query, State};
+use axum::extract::{Query, State as AxumState};
 use axum::http::{Method, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
@@ -89,7 +94,7 @@ struct NonceQuery {
     nonce: Option<String>,
 }
 
-async fn instance(State(st): State<Arc<LanState>>, Query(q): Query<NonceQuery>) -> Response {
+async fn instance(AxumState(st): AxumState<Arc<LanState>>, Query(q): Query<NonceQuery>) -> Response {
     // A device sends its own nonce; without one the answer still carries a
     // signed hello, but over a random nonce no device can call fresh.
     let nonce = match q.nonce.as_deref() {
@@ -102,17 +107,184 @@ async fn instance(State(st): State<Arc<LanState>>, Query(q): Query<NonceQuery>) 
     Json(st.answer(&nonce)).into_response()
 }
 
-/// The LAN engine's routes: `GET /api/instance`, open (no credential).
+/// The LAN engine's standalone `/api/instance` router (used in unit tests).
 pub fn routes<S: Clone + Send + Sync + 'static>(state: Arc<LanState>) -> Router<S> {
     Router::new().route("/api/instance", get(instance)).with_state(state)
 }
 
-/// Paths the LAN listener answers without a credential (section 10's open
-/// routes that this engine serves).
+/// The LAN feature's `/api/lan/...` routes, mounted in `features::routes()`.
+pub fn api_routes() -> Router<Arc<crate::api::App>> {
+    routes::api_routes()
+}
+
+/// Paths this slice serves without a session or launch secret:
+/// - `GET /api/instance`, `GET /healthz`: identity and liveness
+/// - `GET /api/lan/ca.pem`: public team CA certificate download
+/// - `POST /api/lan/fence`: cryptographic self-fencing (verified against this
+///   host's own Ed25519 instance key and rate-limited by peer IP)
 pub fn is_open(method: &Method, path: &str) -> bool {
-    method == Method::GET && matches!(path, "/api/instance" | "/healthz")
+    (*method == Method::GET && matches!(path, "/api/instance" | "/healthz" | "/api/lan/ca.pem"))
+        || (*method == Method::POST && path == "/api/lan/fence")
 }
 
 /// Tables this engine adds that are not content tables: none (it adds
 /// instance columns only).
 pub const NOT_CONTENT: &[&str] = &[];
+
+/// A warning shown on the Sharing panel (two claims, unverified duplicate).
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct LanWarning {
+    pub kind: String,
+    pub message: String,
+    pub at: String,
+}
+
+/// The LAN feature's state on `App` (`app.slices.lan`). Shared between
+/// desktop hosts, `init --lan` boxes, and standalone servers (which still
+/// hold an `identity` so `GET /api/instance` answers with a signed hello).
+#[derive(Default)]
+pub struct State {
+    identity: RwLock<Option<Arc<LanState>>>,
+    host: RwLock<Option<Arc<hosted::HostRuntime>>>,
+    allowlist: RwLock<Option<Arc<listener::HostAllowlist>>>,
+    lan_port: RwLock<Option<u16>>,
+    retired: RwLock<Option<host::RetiredNotice>>,
+    told_apps: Mutex<BTreeSet<String>>,
+    warnings: Mutex<Vec<LanWarning>>,
+    hosted_lock: Mutex<Option<Arc<crate::ops::DataLock>>>,
+}
+
+impl State {
+    pub fn install_identity(&self, st: Arc<LanState>) {
+        if let Ok(mut g) = self.identity.write() {
+            *g = Some(st);
+        }
+    }
+
+    pub fn identity(&self) -> Option<Arc<LanState>> {
+        self.identity.read().ok().and_then(|g| g.clone())
+    }
+
+    pub fn install_host(&self, rt: Arc<hosted::HostRuntime>) {
+        if let Ok(mut g) = self.host.write() {
+            *g = Some(rt);
+        }
+    }
+
+    pub fn host(&self) -> Option<Arc<hosted::HostRuntime>> {
+        self.host.read().ok().and_then(|g| g.clone())
+    }
+
+    pub fn hold_hosted_lock(&self, lock: Arc<crate::ops::DataLock>) {
+        if let Ok(mut g) = self.hosted_lock.lock() {
+            *g = Some(lock);
+        }
+    }
+
+    pub fn release_hosted_lock(&self) {
+        if let Ok(mut g) = self.hosted_lock.lock() {
+            *g = None;
+        }
+    }
+
+    pub fn set_allowlist(&self, a: Option<Arc<listener::HostAllowlist>>) {
+        if let Ok(mut g) = self.allowlist.write() {
+            *g = a;
+        }
+    }
+
+    pub fn allowed_hosts(&self) -> Vec<String> {
+        self.allowlist.read().ok().and_then(|g| g.as_ref().map(|a| a.list())).unwrap_or_default()
+    }
+
+    pub fn allows_host(&self, host_header: &str) -> bool {
+        self.allowlist.read().ok().and_then(|g| g.as_ref().map(|a| a.allows(host_header))).unwrap_or(false)
+    }
+
+    pub fn set_lan_port(&self, port: Option<u16>) {
+        if let Ok(mut g) = self.lan_port.write() {
+            *g = port;
+        }
+    }
+
+    pub fn lan_port(&self) -> Option<u16> {
+        self.lan_port.read().ok().and_then(|g| *g)
+    }
+
+    /// True if `origin` is `https://<allowed-host>` (with any port matching
+    /// the active LAN listener or omitted on 443).
+    pub fn allows_origin(&self, origin: &str) -> bool {
+        let Some(rest) = origin.strip_prefix("https://") else {
+            return false;
+        };
+        if rest.contains('/') {
+            return false;
+        }
+        self.allows_host(rest)
+    }
+
+    pub fn sync_epoch(&self, epoch: Epoch) {
+        if let Some(st) = self.identity()
+            && let Ok(mut info) = st.info.write()
+        {
+            info.epoch = epoch;
+        }
+    }
+
+    pub fn sync_public_url(&self, url: Option<String>) {
+        if let Some(st) = self.identity()
+            && let Ok(mut info) = st.info.write()
+        {
+            info.public_url = url;
+        }
+    }
+
+    pub fn ca_pem(&self) -> Option<String> {
+        self.identity().and_then(|st| st.tls.as_ref().map(|t| t.ca_pem()))
+    }
+
+    pub fn ca_fingerprint(&self) -> Option<String> {
+        self.identity().and_then(|st| st.tls.as_ref().map(|t| t.ca_pin().display()))
+    }
+
+    pub fn has_team_ca(&self) -> bool {
+        self.identity().is_some_and(|st| st.tls.is_some())
+    }
+
+    pub fn set_retired(&self, r: Option<host::RetiredNotice>) {
+        if let Ok(mut g) = self.retired.write() {
+            *g = r;
+        }
+    }
+
+    pub fn retired(&self) -> Option<host::RetiredNotice> {
+        self.retired.read().ok().and_then(|g| g.clone())
+    }
+
+    pub fn note_told(&self, id: &str) {
+        if let Ok(mut g) = self.told_apps.lock() {
+            g.insert(id.to_string());
+        }
+    }
+
+    pub fn told_count(&self) -> usize {
+        self.told_apps.lock().map(|g| g.len()).unwrap_or(0)
+    }
+
+    pub fn add_warning(&self, kind: &str, message: &str) {
+        if let Ok(mut g) = self.warnings.lock() {
+            g.retain(|w| w.kind != kind);
+            g.push(LanWarning { kind: kind.into(), message: message.into(), at: crate::clock::now() });
+        }
+    }
+
+    pub fn warnings(&self) -> Vec<LanWarning> {
+        self.warnings.lock().map(|g| g.clone()).unwrap_or_default()
+    }
+
+    pub fn clear_warnings(&self) {
+        if let Ok(mut g) = self.warnings.lock() {
+            g.clear();
+        }
+    }
+}

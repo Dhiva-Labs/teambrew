@@ -101,7 +101,8 @@ async fn guarded(
     }
     let headers = req.headers().clone();
     let host = header_str(&headers, header::HOST.as_str()).unwrap_or("");
-    if !host.eq_ignore_ascii_case(&cfg.authority) {
+    let host_ok = host.eq_ignore_ascii_case(&cfg.authority) || app.slices.lan.allows_host(host);
+    if !host_ok {
         return refuse(StatusCode::MISDIRECTED_REQUEST, &format!("This server answers only at {}.", cfg.public_url));
     }
     if headers.contains_key(crate::api::guard::SECRET_HEADER) {
@@ -111,8 +112,11 @@ async fn guarded(
         );
     }
 
-    // Who is calling: the peer, or the client a trusted proxy names.
-    let peer = req.extensions().get::<ConnectInfo<SocketAddr>>().map(|c| c.0.ip());
+    // Who is calling: the peer (from TCP ConnectInfo or the LAN listener's
+    // PeerAddr), or the client a trusted proxy names.
+    let peer = req.extensions().get::<ConnectInfo<SocketAddr>>().map(|c| c.0.ip()).or_else(|| {
+        req.extensions().get::<ConnectInfo<crate::features::lan::listener::PeerAddr>>().map(|c| c.0.0.ip())
+    });
     let xff = header_str(&headers, "x-forwarded-for");
     let (ip, via_proxy) = client_ip(cfg, peer, xff);
     let seen = Seen {
@@ -150,6 +154,7 @@ async fn guarded(
     let origin = header_str(&headers, header::ORIGIN.as_str());
     if let Some(o) = origin
         && o != cfg.origin
+        && !app.slices.lan.allows_origin(o)
     {
         return refuse(StatusCode::FORBIDDEN, "Wrong Origin.");
     }

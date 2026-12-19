@@ -64,6 +64,31 @@ pub fn open_app(dir: &Path, cfg: ServerConfig, allow_network_fs: bool) -> Result
     let app =
         Arc::new(App::new(Mode::Normal(svc.clone()), port, String::new(), lock, storage).with_kind(AppKind::Server));
     app.slices.server.install(Runtime::new(cfg, secrets));
+    // Install the Ed25519 instance identity (and built-in TLS when present,
+    // e.g. on an `init --lan` box) so `GET /api/instance` answers with a
+    // signed hello bound to public_url (D17).
+    if let Ok(key) = crate::features::lan::identity::InstanceKey::load_or_create(dir) {
+        let tls = crate::features::lan::tls::TlsManager::exists(dir)
+            .then(|| crate::features::lan::tls::TlsManager::open(dir).ok())
+            .flatten()
+            .map(Arc::new);
+        if let Ok((iid, ep)) = svc.store().read(|c| {
+            let id: String = c.query_row("SELECT instance_id FROM instance LIMIT 1", [], |r| r.get(0))?;
+            let e = store::epoch(c)?;
+            Ok((id, crate::features::lan::identity::Epoch { counter: e.counter.max(0) as u64, nonce: e.nonce }))
+        }) {
+            let lan_st = Arc::new(crate::features::lan::LanState {
+                key,
+                info: std::sync::RwLock::new(crate::features::lan::InstanceInfo {
+                    instance_id: iid,
+                    epoch: ep,
+                    public_url: Some(public_url.clone()),
+                }),
+                tls,
+            });
+            app.slices.lan.install_identity(lan_st);
+        }
+    }
     // /mcp's allowed Host and Origin, and the links in tool results.
     crate::features::ai::set_public_url(&app, &public_url);
     if let Some(revoke) = finish_restore(&svc, dir)? {
@@ -227,6 +252,68 @@ pub async fn run(opts: Options) -> Result<()> {
             "crewline: WARNING: plain http on {}: passwords and cookies cross the network unencrypted",
             cfg.public_url
         );
+    }
+
+    // On an `init --lan` box (built-in TLS, no Caddy), serve HTTPS directly
+    // through LanListener using the box's per-instance CA and leaf.
+    let lan_box = svc.store().read(|c| Ok(crate::features::lan::host::is_lan_box(c))).unwrap_or(false);
+    if lan_box
+        && let Some(lan_st) = app.slices.lan.identity()
+        && let Some(tls) = lan_st.tls.clone()
+    {
+        let bind_addr =
+            svc.store().read(|c| Ok(crate::features::lan::host::lan_box_bind(c, cfg.bind))).unwrap_or(cfg.bind);
+        let mut names = vec![cfg.host.trim_start_matches('[').trim_end_matches(']').to_string()];
+        if let Some(local) = crate::features::lan::tls::local_hostname() {
+            names.push(local);
+        }
+        tls.ensure_leaf(&names)?;
+        let hosts = crate::features::lan::listener::HostAllowlist::new(names);
+        app.slices.lan.set_allowlist(Some(hosts.clone()));
+        app.slices.lan.set_lan_port(Some(bind_addr.port()));
+        let rt = super::runtime(&app).expect("server runtime");
+        let hooks = crate::features::lan::hosted::build_lan_hooks(
+            svc.clone(),
+            rt,
+            crate::features::lan::listener::LanLimits::default(),
+        );
+        let lan_listener = crate::features::lan::listener::LanListener::start(
+            &[bind_addr],
+            true,
+            tls.server_config(),
+            router(app.clone()),
+            hooks,
+            hosts,
+        )
+        .await?;
+        let port = lan_listener.local_addrs().first().map(|a| a.port()).unwrap_or(bind_addr.port());
+        ops::write_run_info(
+            &dir,
+            &RunInfo {
+                pid: std::process::id(),
+                port,
+                started_at: crate::clock::now(),
+                version: upgrade::VERSION.into(),
+            },
+        )?;
+        eprintln!(
+            "crewline: LAN box {} listening (TLS) on {} for {} (CA {})",
+            upgrade::VERSION,
+            bind_addr,
+            cfg.public_url,
+            tls.ca_pin().display()
+        );
+        tokio::spawn(super::backups::scheduler(app.clone()));
+        crate::features::calendar::start(&app);
+        let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).ok();
+        tokio::select! {
+            _ = tokio::signal::ctrl_c() => {},
+            _ = async { if let Some(t) = term.as_mut() { t.recv().await; } else { std::future::pending::<()>().await } } => {},
+        }
+        eprintln!("crewline: stopping");
+        lan_listener.stop().await;
+        ops::remove_run_info(&opts.data_dir);
+        return Ok(());
     }
 
     let listener = TcpListener::bind(cfg.bind)

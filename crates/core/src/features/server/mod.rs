@@ -120,6 +120,10 @@ impl State {
         let _ = self.rt.set(Arc::new(rt));
         self.rt.get().expect("installed").clone()
     }
+
+    pub fn install_arc(&self, rt: Arc<Runtime>) {
+        let _ = self.rt.set(rt);
+    }
 }
 
 /// What the last request looked like, for setup's checks and `doctor`.
@@ -138,7 +142,7 @@ pub struct Runtime {
     pub secrets: RwLock<secrets::Secrets>,
     pub limiter: Mutex<limiter::Limiter>,
     /// The cap on password hashes running at once (plan, section 10).
-    pub hashing: tokio::sync::Semaphore,
+    pub hashing: Arc<tokio::sync::Semaphore>,
     owner_ready: AtomicBool,
     pub seen: Mutex<Option<Seen>>,
     /// When the last request seen was last written down for `doctor`.
@@ -148,11 +152,15 @@ pub struct Runtime {
 impl Runtime {
     pub fn new(cfg: config::ServerConfig, secrets: secrets::Secrets) -> Runtime {
         let cpus = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(2);
+        Self::new_with_hash_cap(cfg, secrets, (cpus / 2).clamp(1, 4))
+    }
+
+    pub fn new_with_hash_cap(cfg: config::ServerConfig, secrets: secrets::Secrets, hash_cap: usize) -> Runtime {
         Runtime {
             cfg,
             secrets: RwLock::new(secrets),
             limiter: Mutex::new(limiter::Limiter::default()),
-            hashing: tokio::sync::Semaphore::new((cpus / 2).clamp(1, 4)),
+            hashing: Arc::new(tokio::sync::Semaphore::new(hash_cap.max(1))),
             owner_ready: AtomicBool::new(false),
             seen: Mutex::new(None),
             seen_saved_at: std::sync::atomic::AtomicI64::new(0),

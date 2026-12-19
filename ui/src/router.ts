@@ -25,6 +25,7 @@ export type PageName =
   | 'settings'
   | 'settings-calendar'
   | 'settings-claude'
+  | 'settings-sharing'
   | 'deleted'
   | 'my-work'
   | 'people'
@@ -77,6 +78,7 @@ export function parse(path: string): Route {
   if (parts[0] === 'settings') {
     if (parts[1] === 'calendar') return { name: 'settings-calendar' };
     if (parts[1] === 'claude') return { name: 'settings-claude' };
+    if (parts[1] === 'sharing') return { name: 'settings-sharing' };
     return { name: 'settings' };
   }
   if (parts[0] && Object.hasOwn(PAGES, parts[0])) return { name: PAGES[parts[0]] };

@@ -125,7 +125,8 @@ pub async fn list_feeds(State(app): State<Arc<App>>, CurrentActor(actor): Curren
         Ok(rows)
     })
     .await?;
-    Ok(Json(json!({ "server": app.kind == AppKind::Server, "feeds": feeds })))
+    let lan_host = app.slices.lan.has_team_ca();
+    Ok(Json(json!({ "server": app.kind == AppKind::Server, "lan_host": lan_host, "feeds": feeds })))
 }
 
 #[derive(Deserialize)]

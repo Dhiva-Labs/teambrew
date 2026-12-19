@@ -113,8 +113,9 @@ pub fn is_network_fs(fstype: &str) -> bool {
     NET.contains(&fstype)
 }
 
-/// Is `dir` inside a Dropbox, OneDrive or Syncthing folder? Best effort:
-/// marker files and the folder names those tools use.
+/// Is `dir` inside a Dropbox, OneDrive, Syncthing, Google Drive, iCloud or
+/// Nextcloud folder? Best effort: marker files and the folder names those
+/// tools use.
 pub fn sync_folder(dir: &Path) -> Option<&'static str> {
     let dir = fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
     for a in dir.ancestors() {
@@ -124,12 +125,27 @@ pub fn sync_folder(dir: &Path) -> Option<&'static str> {
         if a.join(".dropbox").exists() || a.join(".dropbox.cache").exists() {
             return Some("Dropbox");
         }
+        if a.join(".owncloudsync.log").exists() || a.join(".sync_journal.db").exists() {
+            return Some("Nextcloud");
+        }
         let name = a.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
         if name == "Dropbox" || name.starts_with("Dropbox (") {
             return Some("Dropbox");
         }
         if name == "OneDrive" || name.starts_with("OneDrive - ") || name.starts_with("OneDrive-") {
             return Some("OneDrive");
+        }
+        if name == "Google Drive" || name == "GoogleDrive" || name.starts_with("Google Drive (") {
+            return Some("Google Drive");
+        }
+        if name == "Nextcloud" || name == "ownCloud" {
+            return Some("Nextcloud");
+        }
+        if name == "iCloud Drive" || name == "Mobile Documents" {
+            return Some("iCloud Drive");
+        }
+        if name == "pCloudDrive" {
+            return Some("pCloud");
         }
     }
     None

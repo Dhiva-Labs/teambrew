@@ -161,13 +161,31 @@ pub enum AdminCmd {
         #[command(flatten)]
         dir: DataDirArg,
     },
+    /// Change this server or LAN box's public URL (plan 2.6, 9.6).
+    SetPublicUrl {
+        /// New public URL, e.g. https://plan.example.com or https://192.168.1.20:47300
+        url: String,
+        #[command(flatten)]
+        dir: DataDirArg,
+    },
 }
 
 /// `crewline serve` without --desktop.
 pub fn serve(data_dir: PathBuf, port: Option<u16>, allow_network_fs: bool, a: ServeArgs) -> anyhow::Result<ExitCode> {
+    // If `--public-url` was omitted, check whether `init --lan` (or a prior
+    // `set-public-url`) stored one in `server_setting`.
+    let stored_url = if a.public_url.is_none() && ops::db_path(&data_dir).is_file() {
+        crewline_core::db::connect_untrusted(&ops::db_path(&data_dir))
+            .ok()
+            .and_then(|c| store::setting(&c, "public_url").ok().flatten())
+            .and_then(|v| v.as_str().map(str::to_string))
+    } else {
+        None
+    };
+    let pub_url = a.public_url.as_deref().or(stored_url.as_deref());
     let bind = a.bind.clone().or(port.map(|p| format!("127.0.0.1:{p}")));
     let cfg = match ServerConfig::from_input(&Input {
-        public_url: a.public_url.as_deref(),
+        public_url: pub_url,
         bind: bind.as_deref(),
         trusted_proxies: a.trusted_proxies.as_deref(),
         allow_insecure_http: a.allow_insecure_http,
@@ -200,25 +218,29 @@ pub fn serve(data_dir: PathBuf, port: Option<u16>, allow_network_fs: bool, a: Se
 /// The workspace for a shell command: the server's existing file, opened
 /// as it is. Admin commands never create, migrate or restore a file (plan,
 /// 9.5): only the server does, at its start. Under the lock when the server
-/// is stopped, or alongside the running server.
+/// is stopped, or alongside the running server. Works on both standalone
+/// servers and desktop hosts (`<data>/hosted/`).
 struct Opened {
+    dir: PathBuf,
     svc: Service,
     _lock: Option<DataLock>,
 }
 
 fn open_dir(dir: &Path) -> anyhow::Result<Opened> {
-    let path = ops::db_path(dir);
-    // Checked before anything is made in the folder: a wrong or default
-    // data folder must not quietly become a new server.
-    if !path.is_file() {
+    let resolved = if ops::db_path(dir).is_file() {
+        dir.to_path_buf()
+    } else if ops::db_path(&crewline_core::features::lan::host::hosted_dir(dir)).is_file() {
+        crewline_core::features::lan::host::hosted_dir(dir)
+    } else {
         anyhow::bail!(
-            "{} holds no team server workspace. Pass the server's data folder with --data-dir \
+            "{} holds no team server or desktop host workspace. Pass the data folder with --data-dir \
              (or CREWLINE_DATA_DIR); a new server starts with `crewline serve`.",
             dir.display()
         );
-    }
-    crewline_core::config::prepare_data_dir(dir)?;
-    let lock = DataLock::try_acquire(dir).ok();
+    };
+    let path = ops::db_path(&resolved);
+    crewline_core::config::prepare_data_dir(&resolved)?;
+    let lock = DataLock::try_acquire(&resolved).ok();
     let conn = crewline_core::db::connect_untrusted(&path)?;
     match migrate::plan(&conn)? {
         migrate::Plan::UpToDate => {}
@@ -233,7 +255,7 @@ fn open_dir(dir: &Path) -> anyhow::Result<Opened> {
     drop(conn);
     let store = Store::open(&path)?;
     store.set_synchronous_full()?;
-    Ok(Opened { svc: Service::new(Arc::new(store)), _lock: lock })
+    Ok(Opened { dir: resolved, svc: Service::new(Arc::new(store)), _lock: lock })
 }
 
 fn public_url(svc: &Service, given: Option<String>) -> anyhow::Result<ServerConfig> {
@@ -299,13 +321,21 @@ pub fn run(cmd: Cmd) -> anyhow::Result<ExitCode> {
                 println!("Lost the owner's password? Run: crewline admin reset-password <email>");
                 return Ok(ExitCode::SUCCESS);
             }
-            let token = sserve::setup_token(&d, true)?;
+            let token = sserve::setup_token(&o.dir, true)?;
             println!(
                 "Open this link to set up the server (it works once; the part after # never reaches a proxy's logs):"
             );
             println!();
             println!("  {}", sserve::setup_link(&cfg, &token));
             println!();
+            if crewline_core::features::lan::tls::TlsManager::exists(&o.dir)
+                && let Ok(m) = crewline_core::features::lan::tls::TlsManager::open(&o.dir)
+            {
+                let pin = m.ca_pin();
+                println!("Team CA fingerprint: {}", pin.display());
+                println!("Team CA SHA-256:     {}", pin.to_hex());
+                println!();
+            }
             if !no_check {
                 let r = setup_link::check(&cfg.public_url);
                 match &r.addresses {
@@ -419,6 +449,76 @@ fn admin(cmd: AdminCmd) -> anyhow::Result<ExitCode> {
             let o = open_dir(&dir.resolve()?)?;
             let n = o.svc.command(&shell_admin(), None, service::sign_out_everyone)?;
             println!("Signed everyone out ({n} session{}).", if n == 1 { "" } else { "s" });
+            Ok(ExitCode::SUCCESS)
+        }
+        AdminCmd::SetPublicUrl { url, dir } => {
+            let o = open_dir(&dir.resolve()?)?;
+            let cfg = ServerConfig::from_input(&Input {
+                public_url: Some(&url),
+                bind: None,
+                trusted_proxies: None,
+                allow_insecure_http: false,
+                backup_hour: None,
+            })?;
+            let new_url = cfg.public_url.clone();
+            let old_url =
+                o.svc.store().read(|c| store::setting(c, "public_url"))?.and_then(|v| v.as_str().map(str::to_string));
+            let old_u = old_url.clone();
+            let new_u = new_url.clone();
+            o.svc.command(&shell_admin(), None, move |w| {
+                store::set_setting(w.tx, "public_url", &serde_json::json!(new_u))?;
+                let iid: String = w.tx.query_row("SELECT instance_id FROM instance LIMIT 1", [], |r| r.get(0))?;
+                w.event(
+                    "instance",
+                    &iid,
+                    None,
+                    "updated",
+                    &[crewline_core::service::Change {
+                        field: "public_url".into(),
+                        old: serde_json::json!(old_u),
+                        new: serde_json::json!(new_u),
+                    }],
+                )?;
+                Ok(())
+            })?;
+            // If switching between a private LAN box IP and a public domain,
+            // update lan_box_ip / lan_box and reissue the leaf if still on LAN.
+            let host_clean = cfg.host.trim_start_matches('[').trim_end_matches(']');
+            if let Ok(ip) = host_clean.parse::<std::net::IpAddr>()
+                && crewline_core::features::lan::net::is_private(ip, true)
+            {
+                let port = cfg
+                    .authority
+                    .rsplit_once(':')
+                    .filter(|(_, p)| !p.contains(']'))
+                    .and_then(|(_, p)| p.parse::<u16>().ok())
+                    .unwrap_or(crewline_core::features::lan::DEFAULT_PORT);
+                o.svc.store().write(|tx| {
+                    store::set_setting(tx, "lan_box_ip", &serde_json::json!(ip.to_string()))?;
+                    crewline_core::features::lan::service::set_port(tx, port)
+                })?;
+                if crewline_core::features::lan::tls::TlsManager::exists(&o.dir)
+                    && let Ok(tls) = crewline_core::features::lan::tls::TlsManager::open(&o.dir)
+                {
+                    let mut names = vec![ip.to_string()];
+                    if let Some(n) = crewline_core::features::lan::tls::local_hostname() {
+                        names.push(n);
+                    }
+                    let _ = tls.ensure_leaf(&names);
+                }
+            } else {
+                o.svc.store().write(|tx| {
+                    store::set_setting(
+                        tx,
+                        crewline_core::features::lan::host::SETTING_LAN_BOX,
+                        &serde_json::json!(false),
+                    )
+                })?;
+            }
+            println!("Public address set to {new_url}.");
+            println!(
+                "Restart the server so the new address takes effect. Teammates' Claude Code connections must be re-added at {new_url}/mcp."
+            );
             Ok(ExitCode::SUCCESS)
         }
     }

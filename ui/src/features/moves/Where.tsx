@@ -4,6 +4,7 @@
 // banner a locked workspace shows everywhere.
 import { useEffect, useRef, useState } from 'react';
 import { api } from '../../api';
+import { HostedChooserRoutes, ShareOnNetworkForm, type LanStatus } from '../lan';
 import { linkProps } from '../../router';
 import { useFetch, useStore } from '../../store';
 import { ReplaceDialog } from './ReplaceDialog';
@@ -193,8 +194,10 @@ function Written({ r }: { r: ExportReport }) {
 
 export function WherePage() {
   const { data: status, error } = useFetch<MovesStatus>('/api/moves/status');
+  const { data: lanStatus } = useFetch<LanStatus>('/api/lan/status');
   const [changing, setChanging] = useState(false);
   const [moving, setMoving] = useState(false);
+  const [sharingForm, setSharingForm] = useState(false);
   const [written, setWritten] = useState<ExportReport | null>(null);
   const [unlocking, setUnlocking] = useState(false);
   const [replacing, setReplacing] = useState(false);
@@ -202,6 +205,7 @@ export function WherePage() {
   if (error) return <div className="view"><p className="error-text">{error}</p></div>;
   if (!status) return <div className="view"><p className="muted">Loading…</p></div>;
   const locked = status.locked === true;
+  const hosted = lanStatus?.hosted === true;
   const to = host(status.lock?.moved_to);
 
   return (
@@ -213,7 +217,8 @@ export function WherePage() {
           <dt>Kept on</dt>
           <dd>
             {locked ? <>Moved to <span className="mono">{to}</span>. This copy is read-only.</>
-              : status.desktop ? 'This computer' : <span className="mono">{location.host}</span>}
+              : hosted ? <>This computer (shared on your network)</>
+                : status.desktop ? 'This computer' : <span className="mono">{location.host}</span>}
           </dd>
           <dt>Workspace</dt><dd>{status.workspace_name}</dd>
           {locked && status.lock?.locked_at && (<><dt>Locked</dt><dd>{when(status.lock.locked_at)}</dd></>)}
@@ -223,12 +228,17 @@ export function WherePage() {
         <p className="muted small">
           {locked
             ? 'The workspace now lives on the server. Reading, History and exports still work here.'
-            : status.desktop
-              ? 'Nothing leaves this computer. Browsers, phones and teammates cannot reach it.'
-              : 'This team server is the workspace’s home. Its admin moves it with the server’s own backup and restore.'}
+            : hosted
+              ? 'This computer hosts the team on your local network while Crewline is open.'
+              : status.desktop
+                ? 'Nothing leaves this computer. Browsers, phones and teammates cannot reach it.'
+                : 'This team server is the workspace’s home. Its admin moves it with the server’s own backup and restore.'}
         </p>
-        {status.desktop && !changing && !moving && (
-          <div className="row"><button type="button" className="btn" onClick={() => setChanging(true)}>Change…</button></div>
+        {status.desktop && !changing && !moving && !sharingForm && (
+          <div className="row">
+            <button type="button" className="btn" onClick={() => setChanging(true)}>Change…</button>
+            {hosted && <a className="btn" {...linkProps('/settings/sharing')}>Sharing panel</a>}
+          </div>
         )}
       </section>
 
@@ -238,14 +248,20 @@ export function WherePage() {
         <MoveScreen status={status} onCancel={() => setMoving(false)} onDone={(r) => { setWritten(r); setMoving(false); setChanging(false); }} />
       )}
 
-      {status.desktop && changing && !moving && (
+      {status.desktop && sharingForm && !locked && !hosted && (
+        <ShareOnNetworkForm onCancel={() => setSharingForm(false)} onDone={() => { setSharingForm(false); setChanging(false); }} />
+      )}
+
+      {status.desktop && changing && !moving && !sharingForm && (
         <section className="panel form mv-chooser" aria-labelledby="h-change">
           <div className="row">
             <h2 id="h-change" className="grow">Change where this workspace lives</h2>
             <button type="button" className="btn small" onClick={() => setChanging(false)}>Close</button>
           </div>
           <p className="muted small">Only the options open from here are listed, each with what it changes first.</p>
-          {locked ? (
+          {hosted && lanStatus ? (
+            <HostedChooserRoutes status={lanStatus} onChanged={() => setChanging(false)} />
+          ) : locked ? (
             <>
               <Route title="Unlock and keep editing here" action={<button type="button" className="btn" onClick={() => setUnlocking(true)}>Unlock and keep editing here…</button>}>
                 <li>For when the move did not work: the server refused the file, or was never set up.</li>
@@ -272,8 +288,9 @@ export function WherePage() {
                 <li>After you confirm, this workspace is kept as a backup archive.</li>
                 <li>Then a backup, an exported file or a new workspace opens as this computer’s own.</li>
               </Route>
-              <Route title="Share on my network" later>
-                <li>This computer would host the team while Crewline is open. Teammates sign in; you set an email and password.</li>
+              <Route title="Share on my network" action={<button type="button" className="btn" onClick={() => setSharingForm(true)}>Share on my network…</button>}>
+                <li>This computer hosts the team while Crewline is open. Teammates sign in; you set an email and password.</li>
+                <li>Your current local file is kept as a backup archive, and your stdio tokens keep working here.</li>
               </Route>
               <Route title="Move and keep a synced copy" later>
                 <li>Uploads straight to the server, and keeps a read-only copy here.</li>

@@ -52,9 +52,10 @@ pub struct State {
 // ---------------------------------------------------------------------------
 // The lock
 
-/// Why a file stopped taking edits. Only `moved` exists in 1.0 (M5); the
-/// others come with sharing and offline copies.
+/// Why a file stopped taking edits.
 pub const LOCK_MOVED: &str = "moved";
+pub const LOCK_SUPERSEDED: &str = "superseded";
+pub const LOCK_MADE_LOCAL: &str = "made_local";
 
 /// The lock on this workspace file, when it has one.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -99,20 +100,40 @@ pub fn check_write(tx: &rusqlite::Transaction<'_>, via: Via, entity_type: &str) 
         return Ok(());
     }
     match lock_state(tx)? {
+        Some(lock) if lock.reason == LOCK_SUPERSEDED => Err(Error::Refused(
+            "This computer's copy of the workspace was replaced by a restore on another computer. It is read-only here."
+                .into(),
+        )),
+        Some(lock) if lock.reason == LOCK_MADE_LOCAL => Err(Error::Refused(
+            "This hosted copy was made local only. It is read-only here.".into(),
+        )),
         Some(lock) => Err(Error::Refused(moved_message(lock.moved_to.as_deref(), via == Via::Mcp))),
         None => Ok(()),
     }
 }
 
-/// The "Kept on" line: this computer, or where the workspace moved. A
-/// server-mode file says "This server": the server slice puts its public
-/// address there (its guard rewrites `kept_on` in /api/state), and the
-/// page falls back to its own address.
+/// The "Kept on" line: this computer, shared from this computer, or where
+/// the workspace moved. A server-mode file says "This server": the server
+/// slice puts its public address there (its guard rewrites `kept_on` in
+/// /api/state), and the page falls back to its own address.
 pub fn kept_on(c: &Connection) -> Result<String> {
-    let mode: Option<String> =
-        c.query_row("SELECT mode FROM instance ORDER BY id LIMIT 1", [], |r| r.get(0)).optional()?;
+    let row: Option<(String, Option<String>, Option<String>)> = c
+        .query_row("SELECT mode, hosted_by, sharing FROM instance ORDER BY id LIMIT 1", [], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+        })
+        .optional()?;
+    let (mode, hosted_by, sharing) = match row {
+        Some((m, h, s)) => (Some(m), h, s),
+        None => (None, None, None),
+    };
     Ok(match lock_state(c)? {
         Some(l) if l.reason == LOCK_MOVED => moved_to_name(l.moved_to.as_deref()),
+        Some(l) if l.reason == LOCK_SUPERSEDED => "Replaced by a restore".to_string(),
+        _ if hosted_by.as_deref() == Some("desktop_app") => match sharing.as_deref() {
+            Some("paused") => "Shared from this computer (paused)".to_string(),
+            Some("on") => "Shared from this computer".to_string(),
+            _ => "This computer".to_string(),
+        },
         _ if mode.as_deref() == Some("server") => "This server".to_string(),
         _ => "This computer".to_string(),
     })

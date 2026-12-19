@@ -331,7 +331,22 @@ pub fn diff(old: &NetworkSnapshot, new: &NetworkSnapshot) -> Option<NetChange> {
 /// Where snapshots come from (the OS, or a test).
 pub trait NetSource: Send + Sync + 'static {
     fn snapshot(&self) -> std::io::Result<NetworkSnapshot>;
+    /// Whether the OS marks the active network as Public (Windows network
+    /// profile, L1 spike 17). Sharing refuses to bind on a Public network.
+    fn is_public_network(&self) -> bool {
+        false
+    }
 }
+
+/// The message shown when sharing is refused on a Windows Public network.
+pub const PUBLIC_NETWORK_MESSAGE: &str = "This network is set to Public. Crewline will not share on a Public \
+    network (such as café or airport Wi-Fi). On Windows, open Settings -> Network & internet -> Properties and \
+    switch the network profile to Private to share here.";
+
+/// The firewall guidance for non-admin Windows users and blocked connections.
+pub const FIREWALL_MESSAGE: &str = "If teammates can see this team but cannot connect, check that your firewall \
+    allows Crewline on Private networks. On Windows without administrator rights, an administrator must allow \
+    Crewline through Windows Defender Firewall for Private networks.";
 
 /// This machine's network.
 #[derive(Debug, Default, Clone, Copy)]
@@ -340,6 +355,18 @@ pub struct SystemNet;
 impl NetSource for SystemNet {
     fn snapshot(&self) -> std::io::Result<NetworkSnapshot> {
         system_snapshot()
+    }
+
+    fn is_public_network(&self) -> bool {
+        #[cfg(windows)]
+        {
+            // Fail closed on Windows if profile detection reports Public or fails.
+            windows_profile_is_public().unwrap_or(true)
+        }
+        #[cfg(not(windows))]
+        {
+            false
+        }
     }
 }
 
