@@ -68,9 +68,11 @@ test('Export .ics, and subscribe links are server only on the desktop', async ({
   await api.post(`/api/projects/${K}/tasks`, { title: 'Plan the launch', planned_start: '2026-12-07', planned_end: '2026-12-11', assignee_id: me });
   await api.post(`/api/projects/${K}/tasks`, { title: 'Hand in the report', deadline: '2026-12-15' });
 
-  await page.goto('/settings');
-  await page.getByRole('link', { name: 'Calendar feeds and Google Calendar' }).click();
-  await expect(page.getByRole('heading', { level: 1, name: 'Calendar' })).toBeVisible();
+  // The old address opens Settings -> Connections.
+  await page.goto('/settings/calendar');
+  await expect(page.getByRole('heading', { level: 1, name: 'Connections' })).toBeVisible();
+  await expect(page).toHaveURL(/\/settings\/connections$/);
+  await page.getByRole('button', { name: 'Show details for Calendar feeds (.ics)' }).click();
   const feeds = page.getByRole('region', { name: 'Subscribe links' });
   await expect(feeds.getByText('Server only')).toBeVisible();
   await expect(feeds).toContainText("can't reach a workspace kept on this computer");
@@ -97,6 +99,7 @@ test('Export .ics, and subscribe links are server only on the desktop', async ({
   const google = page.getByRole('region', { name: 'Google Calendar' });
   await expect(google).toContainText("Google connection isn't available in this build");
   await expect(google.getByRole('heading', { name: 'Use your own Google client' })).toBeHidden();
+  await google.getByRole('button', { name: 'Show details for Google Calendar' }).click();
   await google.getByText('Advanced').click();
   await google.getByRole('button', { name: 'Use your own Google client' }).click();
   await expect(google.getByRole('heading', { name: 'Use your own Google client' })).toBeVisible();
@@ -434,6 +437,7 @@ test('Google Calendar: set up, connect, check now and disconnect', async ({ brow
     // No client in this build: never a setup wall; an own client is optional, under Advanced.
     await expect(google).toContainText("Google connection isn't available in this build");
     await expect(google.getByRole('link', { name: "Open Google's setup page" })).toBeHidden();
+    await google.getByRole('button', { name: 'Show details for Google Calendar' }).click();
     await google.getByText('Advanced').click();
     await google.getByRole('button', { name: 'Use your own Google client' }).click();
     await expect(google.getByRole('link', { name: "Open Google's setup page" })).toHaveAttribute('href', /console\.cloud\.google\.com/);
@@ -477,7 +481,8 @@ test('Google Calendar: set up, connect, check now and disconnect', async ({ brow
     await expect.poll(() => (live()[0].start as { date: string }).date).toBe('2026-12-07');
 
     // Change what goes: all of WEB.
-    await google.getByRole('button', { name: 'Change what goes' }).click();
+    await google.getByRole('button', { name: 'More actions for Google Calendar' }).click();
+    await google.getByRole('menuitem', { name: 'Change what goes' }).click();
     await google.getByRole('radio', { name: 'All tasks in these projects' }).check();
     await google.getByRole('checkbox', { name: 'WEB Website' }).check();
     await google.getByRole('button', { name: 'Save' }).click();
@@ -488,7 +493,8 @@ test('Google Calendar: set up, connect, check now and disconnect', async ({ brow
     // Disconnect while Google can't be reached: nothing is forgotten, the
     // link stops, and Crewline finishes once Google answers.
     fake.state.offline = true;
-    await google.getByRole('button', { name: 'Disconnect' }).click();
+    await google.getByRole('button', { name: 'More actions for Google Calendar' }).click();
+    await google.getByRole('menuitem', { name: 'Disconnect' }).click();
     await expect(google.getByRole('heading', { name: 'Disconnect Google Calendar?' })).toBeVisible();
     await google.getByRole('alertdialog').getByRole('button', { name: 'Disconnect' }).click();
     await expect(google).toContainText("Crewline couldn't reach Google, so it isn't disconnected yet.");
@@ -552,12 +558,14 @@ test('One-click Google Calendar and Google Drive with the client that comes with
     await popup.close();
     await expect(drive).toContainText('Connected as');
     await expect(drive.getByRole('link', { name: 'Open the Crewline folder in Drive' })).toBeVisible();
+    await expect(drive.getByText('Connected', { exact: true })).toBeVisible();
     const lastScopes = fake.authScopes[fake.authScopes.length - 1].split(' ');
     expect(lastScopes).toContain('https://www.googleapis.com/auth/drive.file');
     expect(lastScopes.filter((s) => s.includes('/auth/drive') && !s.endsWith('drive.file'))).toEqual([]);
     expect([...fake.files.values()].map((f) => f.name).sort()).toEqual(['Backups', 'Crewline – Northwind Studio', 'Reports']);
 
     // Backups: on, then one now; encrypted in Drive.
+    await drive.getByRole('button', { name: 'Show details for Google Drive' }).click();
     await drive.getByLabel('Also keep backups in Google Drive').click();
     await expect(drive.getByLabel('Also keep backups in Google Drive')).toBeChecked();
     await drive.getByRole('button', { name: 'Back up to Drive now' }).click();
@@ -589,7 +597,8 @@ test('One-click Google Calendar and Google Drive with the client that comes with
 
     // Disconnect Drive: the files stay; Calendar stays connected.
     await page.goto('/settings/calendar');
-    await drive.getByRole('button', { name: 'Disconnect Google Drive' }).click();
+    await drive.getByRole('button', { name: 'More actions for Google Drive' }).click();
+    await drive.getByRole('menuitem', { name: 'Disconnect Google Drive' }).click();
     await drive.getByRole('alertdialog').getByRole('button', { name: 'Disconnect' }).click();
     await expect(drive).toContainText('The files Crewline saved stay in your Google Drive');
     expect(fake.files.has(backup.id)).toBe(true);

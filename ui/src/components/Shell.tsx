@@ -23,7 +23,7 @@ const WORKSPACE_LINKS: [Route['name'], string, string, React.ReactNode][] = [
 type Crumb = { label: string; to?: string };
 
 function routeCrumbs(route: Route, projects: { key: string; name: string }[]): Crumb[] {
-  if (route.name === 'settings') return [{ label: 'Settings', to: '/settings' }, { label: SECTION_INFO[route.section].label }];
+  if (route.name === 'settings') return [{ label: 'Settings', to: '/settings' }, { label: SECTION_INFO[route.section].title ?? SECTION_INFO[route.section].label }];
   if (route.name === 'my-work') return [{ label: 'My Work' }];
   if (route.name === 'portfolio') return [{ label: 'Portfolio' }];
   if (route.name === 'workload') return [{ label: 'Workload' }];

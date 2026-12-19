@@ -176,9 +176,8 @@ test('a bad server address refuses the move before any email is saved', async ()
 
 test('Move to a server: the conditions, missing emails, the file, and the lock', async () => {
   await page.goto('/settings');
-  await page.getByRole('link', { name: 'Change…' }).click();
+  await page.getByRole('navigation', { name: 'Settings' }).getByRole('link', { name: /Where it lives/ }).click();
   await expect(page.getByRole('heading', { level: 1, name: 'Where this workspace lives' })).toBeVisible();
-  await page.getByRole('button', { name: 'Change…' }).click();
   const chooser = page.getByRole('region', { name: 'Change where this workspace lives' });
   await expect(chooser.getByRole('region', { name: 'Share on my network' })).toContainText('hosts the team while Crewline is open');
   await expect(chooser.getByRole('region', { name: 'Replace with a backup or a new workspace' })).toContainText('backup archive');
@@ -249,7 +248,6 @@ test('the file imports into a fresh server once, every event in its log marked i
 
 test('Unlock and keep editing here, after the fork warning', async () => {
   await page.goto('/where');
-  await page.getByRole('button', { name: 'Change…' }).click();
   await expect(page.getByRole('region', { name: 'Move to a server' })).toHaveCount(0);
   await page.getByRole('button', { name: 'Unlock and keep editing here…' }).click();
   const dialog = page.getByRole('dialog', { name: 'Unlock and keep editing here?' });
@@ -266,7 +264,6 @@ test('Unlock and keep editing here, after the fork warning', async () => {
 
 test('opening a moved file shows the fork warning, and replaces after confirming', async () => {
   await page.goto('/where');
-  await page.getByRole('button', { name: 'Change…' }).click();
   await page.getByRole('button', { name: 'Replace…' }).click();
   const dialog = page.getByRole('dialog', { name: 'Replace with a backup or a new workspace' });
   await dialog.getByRole('button', { name: /Written by Move to a server/ }).first().click();
@@ -285,7 +282,6 @@ test('opening a moved file shows the fork warning, and replaces after confirming
   await page.goto('/t/WEB-1');
   await expect(page.getByLabel('Title', { exact: true })).toHaveValue('Kick-off with the client');
   await page.goto('/where');
-  await page.getByRole('button', { name: 'Change…' }).click();
   await page.getByRole('button', { name: 'Replace…' }).click();
   await expect(page.getByRole('dialog').getByRole('button', { name: /Workspace kept when it was replaced/ })).toBeVisible();
   await page.getByRole('dialog').getByRole('button', { name: 'Cancel' }).click();

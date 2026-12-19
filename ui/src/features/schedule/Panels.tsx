@@ -266,11 +266,9 @@ export function Holidays() {
         </div>
       </form>
       <div className="panel form" aria-labelledby="h-holiday-list" role="group">
-        <div className="section-head row">
-          <div className="grow">
-            <h2 id="h-holiday-list">Holidays</h2>
-            <p className="muted small">{upcoming.length ? `${upcoming.length} coming up${upcoming[0] ? `, next: ${upcoming[0].name} on ${label(upcoming[0].date, true)}` : ''}.` : 'None coming up.'}</p>
-          </div>
+        <div className="section-head">
+          <h2 id="h-holiday-list">Holidays</h2>
+          <p className="muted small">{upcoming.length ? `${upcoming.length} coming up${upcoming[0] ? `, next: ${upcoming[0].name} on ${label(upcoming[0].date, true)}` : ''}.` : 'None coming up.'}</p>
         </div>
         <form className="sched-addholiday" onSubmit={async (e) => {
           e.preventDefault();

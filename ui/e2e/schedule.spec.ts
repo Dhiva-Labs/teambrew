@@ -502,8 +502,8 @@ test('portfolio and workload', async ({ page, browserName }) => {
 
 test('holidays and working days in settings, and links on the task page', async ({ page, browserName }) => {
   await ensureSetup(page);
-  await page.goto('/settings');
-  const panel = page.getByRole('region', { name: 'Holidays' });
+  await page.goto('/settings/holidays');
+  const panel = page.getByRole('region', { name: 'Holidays and working days' });
   const day = `2027-07-1${{ C: 1, F: 2, K: 3 }[B(browserName)] ?? 4}`;
   await panel.getByLabel('Holiday date').fill(day);
   await panel.getByLabel('Holiday name').fill('Founders day');

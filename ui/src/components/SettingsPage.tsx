@@ -33,18 +33,19 @@ const DATA = (
 );
 const SLIDERS = <path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0M14 4v4M8 10v4M16 16v4" />;
 
-export const SECTION_INFO: Record<SettingsSection, { label: string; icon: React.ReactNode; group: 'you' | 'workspace' }> = {
+/** Each section: its short name in the sub-navigation, and its full title. */
+export const SECTION_INFO: Record<SettingsSection, { label: string; title?: string; icon: React.ReactNode; group: 'you' | 'workspace' }> = {
   profile: { label: 'Profile', icon: icons.user, group: 'you' },
   appearance: { label: 'Appearance', icon: icons.sun, group: 'you' },
   notifications: { label: 'Notifications', icon: BELL, group: 'you' },
   shortcuts: { label: 'Keyboard shortcuts', icon: icons.keyboard, group: 'you' },
   workspace: { label: 'Workspace', icon: icons.box, group: 'workspace' },
-  holidays: { label: 'Holidays and working days', icon: HOLIDAY, group: 'workspace' },
+  holidays: { label: 'Holidays', title: 'Holidays and working days', icon: HOLIDAY, group: 'workspace' },
   connections: { label: 'Connections', icon: icons.share, group: 'workspace' },
-  where: { label: 'Where this workspace lives', icon: icons.server, group: 'workspace' },
-  access: { label: 'People and access', icon: icons.shield, group: 'workspace' },
-  backups: { label: 'Backups and data', icon: DATA, group: 'workspace' },
-  claude: { label: 'Claude', icon: icons.spark, group: 'workspace' },
+  where: { label: 'Where it lives', title: 'Where this workspace lives', icon: icons.server, group: 'workspace' },
+  access: { label: 'People & access', title: 'People and access', icon: icons.shield, group: 'workspace' },
+  backups: { label: 'Backups & data', title: 'Backups and data', icon: DATA, group: 'workspace' },
+  claude: { label: 'Claude', title: 'Connect Claude', icon: icons.spark, group: 'workspace' },
   advanced: { label: 'Advanced', icon: SLIDERS, group: 'workspace' },
 };
 
@@ -69,6 +70,7 @@ function SettingsNav({ section }: { section: SettingsSection }) {
         <a key={s} {...linkProps(settingsPath(s))} className="settings-nav-item" aria-current={s === section ? 'page' : undefined}>
           <Icon d={SECTION_INFO[s].icon} size={16} />
           <span>{SECTION_INFO[s].label}</span>
+          {SECTION_INFO[s].title && <span className="sr"> ({SECTION_INFO[s].title})</span>}
         </a>
       ))}
     </div>
