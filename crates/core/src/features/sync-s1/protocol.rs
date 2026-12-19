@@ -12,7 +12,7 @@ use serde_json::{Map, Value};
 /// The sync protocol this build speaks (S1 ships 1; S2 ships 2, adding push,
 /// preview, holds and the `client_at` event field). Kept apart from the app
 /// and schema versions (plan, 9.5).
-pub const PROTOCOL: u32 = 1;
+pub const PROTOCOL: u32 = 2;
 
 /// The header every sync call carries.
 pub const PROTOCOL_HEADER: &str = "crewline-sync-protocol";

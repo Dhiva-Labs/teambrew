@@ -52,6 +52,7 @@ pub fn routes() -> Router<Arc<App>> {
         .merge(ai::routes())
         .merge(lan::api_routes())
         .merge(sync_s1::routes())
+        .merge(sync_s2::routes())
 }
 
 /// Paths some slice serves on the desktop listener without the launch secret.

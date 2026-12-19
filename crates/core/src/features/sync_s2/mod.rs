@@ -85,6 +85,7 @@ pub mod error;
 pub mod hooks;
 pub mod protocol;
 pub mod service;
+pub mod wiring;
 
 use std::sync::{Arc, RwLock};
 

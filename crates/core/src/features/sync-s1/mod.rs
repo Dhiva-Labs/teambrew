@@ -94,16 +94,23 @@ pub fn is_open(_method: &Method, _path: &str) -> bool {
 /// (`DeviceCaller`, never a session cookie or REST API token).
 pub fn is_device_route(method: &Method, path: &str) -> bool {
     (*method == Method::GET && matches!(path, "/api/sync/v1/snapshot" | "/api/sync/v1/poke"))
-        || (*method == Method::POST && matches!(path, "/api/sync/v1/pull" | "/api/sync/v1/device/revoke"))
+        || (*method == Method::POST
+            && matches!(
+                path,
+                "/api/sync/v1/pull" | "/api/sync/v1/device/revoke" | "/api/sync/v1/push" | "/api/sync/v1/preview"
+            ))
 }
 
 /// Paths the server slice's guard lets through without a session: device
 /// sign-in carries its credentials in the body, `whoami` checks its `http`
-/// API token itself, and the one-time import upload/status carry their own
-/// single-use token header.
+/// API token itself, `holds` accepts either a device token or a browser
+/// session, and the one-time import upload/status carry their own single-use
+/// token header.
 pub fn server_open(method: &Method, path: &str) -> bool {
     (*method == Method::POST && matches!(path, "/api/sync/v1/device/sign-in" | "/api/sync/v1/import-upload"))
-        || (*method == Method::GET && matches!(path, "/api/sync/v1/import-status" | "/api/sync/v1/whoami"))
+        || (*method == Method::GET
+            && matches!(path, "/api/sync/v1/import-status" | "/api/sync/v1/whoami" | "/api/sync/v1/holds"))
+        || (*method == Method::POST && path.starts_with("/api/sync/v1/holds/") && path.ends_with("/resolve"))
         || is_device_route(method, path)
 }
 

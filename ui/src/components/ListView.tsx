@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { api, type Label, type Project, type Task } from '../api';
 import { againstPlan, shortDate } from '../format';
 import { linkProps, navigate } from '../router';
+import { PendingBadge } from '../features/sync_s2';
 import { useAct, useFetch, useStore } from '../store';
 import { TaskFilters, matches, useTaskFilters } from '../features/team/filters';
 import { usePeople } from '../features/team/people';
@@ -124,6 +125,7 @@ export function ListView({ project, newTaskSignal }: { project: Project; newTask
                     <span className="task-cell" style={{ paddingLeft: depth * 20 }}>
                       {depth > 0 && <span aria-hidden="true" className="sub-mark">↳</span>}
                       <a {...linkProps(`/t/${t.key}`)} className="task-link">{t.title}</a>
+                      <PendingBadge taskId={t.id} />
                       {t.milestone && (
                         <span className="milestone"><span aria-hidden="true" className="diamond" />Milestone</span>
                       )}

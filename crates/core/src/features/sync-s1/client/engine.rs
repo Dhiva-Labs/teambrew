@@ -123,6 +123,7 @@ pub struct TeamWorker {
     failures: u32,
     view: Option<Arc<App>>,
     notify: Option<Notify>,
+    s2: Option<Arc<crate::features::sync_s2::client::TeamCopy>>,
 }
 
 /// The engine's own failure inside a step: the authority answered an error.
@@ -177,13 +178,19 @@ impl TeamWorker {
         if settings.kept_on.is_empty() {
             settings.kept_on = transport.kept_on();
         }
-        Ok(TeamWorker { paths, transport, secrets, settings, failures: 0, view: None, notify: None })
+        Ok(TeamWorker { paths, transport, secrets, settings, failures: 0, view: None, notify: None, s2: None })
     }
 
     /// The copy view to close during swaps, refresh after pulls and stop on
     /// a wipe.
     pub fn set_view(&mut self, app: Arc<App>) {
         self.view = Some(app);
+    }
+
+    /// Attaches this team's S2 editable copy (`TeamCopy`) so push, pull,
+    /// holds, reset, and wipe run in lockstep (SYNC.md 12.1).
+    pub fn set_s2(&mut self, copy: Arc<crate::features::sync_s2::client::TeamCopy>) {
+        self.s2 = Some(copy);
     }
 
     /// Where each status change goes (the desktop shell's `sync.team`).
@@ -207,6 +214,18 @@ impl TeamWorker {
     /// The copy's status, read from the settings and the replica.
     pub fn status(&self) -> TeamStatus {
         let as_of = replica::peek_meta(&self.paths.replica()).map(|m| m.synced_at);
+        let (pending, held, failed) = self
+            .s2
+            .as_ref()
+            .and_then(|c| crate::features::sync_s2::client::review::changes_to_review(c).ok())
+            .map(|r| {
+                (
+                    u32::try_from(r.pending.max(0)).unwrap_or(u32::MAX),
+                    u32::try_from(r.needs_decision.len()).unwrap_or(u32::MAX),
+                    u32::try_from(r.couldnt_apply.len()).unwrap_or(u32::MAX),
+                )
+            })
+            .unwrap_or((0, 0, 0));
         TeamStatus {
             team_id: self.settings.team_id.clone(),
             team: self.team(),
@@ -219,9 +238,9 @@ impl TeamWorker {
             message: self.settings.message.clone(),
             why_not: self.settings.why_not,
             lost: self.settings.lost.clone(),
-            pending: 0,
-            held: 0,
-            failed: 0,
+            pending,
+            held,
+            failed,
         }
     }
 
@@ -400,6 +419,9 @@ impl TeamWorker {
         match out {
             Ok(()) => {}
             Err(StepError::Unreachable(_)) => {
+                if let Some(s2) = &self.s2 {
+                    s2.set_reachable(false);
+                }
                 // A copy another build made can't be served offline: it is
                 // rebuilt, never migrated, at the next contact (9.6).
                 if let Err(replica::OpenProblem::Rebuild(_)) = replica::open_read(&self.paths.replica()) {
@@ -428,6 +450,12 @@ impl TeamWorker {
             return Ok(());
         }
         let (_, protocol) = self.connect()?;
+        if let Some(s2) = &self.s2 {
+            s2.set_reachable(true);
+            if let Some(lvl) = self.settings.level {
+                s2.set_level(lvl.as_str());
+            }
+        }
         let Some(token) = self.secrets.get(&self.settings.instance_id)? else {
             self.settings.state = CopyState::SigninNeeded;
             self.settings.message = Some(format!("Sign in to {} to refresh this offline copy.", self.team()));
@@ -443,11 +471,21 @@ impl TeamWorker {
             }
             Err(_) => true,
         };
+        if !need_snapshot && let Some(s2) = &self.s2 {
+            let _ = s2.push_outbox();
+        }
         if need_snapshot {
             self.settings.state = CopyState::Building;
             self.snapshot(&token, protocol)?;
         }
         self.pull(&token, protocol)?;
+        if let Some(s2) = &self.s2 {
+            if let Some(lvl) = self.settings.level {
+                s2.set_level(lvl.as_str());
+            }
+            let _ = s2.after_pull(true);
+            s2.refresh_holds();
+        }
         self.settings.state = CopyState::Ready;
         self.settings.last_contact_at = Some(clock::now());
         self.compare_archive();
@@ -668,7 +706,10 @@ impl TeamWorker {
             self.stop("This address now answers for a different workspace.");
             return Err(StepError::Local(Error::Refused("another workspace answers here".into())));
         }
-        // "Export pending changes" comes first; S1 has no outbox, so it is empty.
+        // S2: drop working copy & renumber pending outbox under a fresh client_id before rebuild.
+        if let Some(s2) = &self.s2 {
+            let _ = s2.reset();
+        }
         let meta = self.download(token, protocol)?;
         if let Some(app) = &self.view {
             set_mode(app, Mode::Recovery(refreshing()));
@@ -760,6 +801,9 @@ impl TeamWorker {
     /// Takes the copy away from the view, then deletes the replica, a
     /// half-built one, and this team's archives.
     fn delete_copy(&mut self) {
+        if let Some(s2) = &self.s2 {
+            let _ = s2.delete_files();
+        }
         if let Some(app) = &self.view {
             set_mode(
                 app,

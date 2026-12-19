@@ -79,26 +79,41 @@ fn problem(reason: &'static str) -> Recovery {
 /// Makes the copy view's App for `instance_id`, served on `port` with
 /// `secret`. `lock` is the desktop app's own data-folder lock.
 pub fn view_app(lock: Arc<DataLock>, instance_id: &str, port: u16, secret: String) -> Result<Arc<App>> {
+    view_app_with_copy(lock, instance_id, port, secret, None)
+}
+
+/// Like [`view_app`], attaching an S2 [`TeamCopy`] when this copy allows
+/// offline edits.
+pub fn view_app_with_copy(
+    lock: Arc<DataLock>,
+    instance_id: &str,
+    port: u16,
+    secret: String,
+    copy: Option<Arc<crate::features::sync_s2::client::TeamCopy>>,
+) -> Result<Arc<App>> {
     let paths = Paths::new(lock.dir(), instance_id)?;
     let mode = mode_for(&paths.replica());
     let storage = Storage::inspect(lock.dir());
     let app = App::new(mode, port, secret, lock, storage);
     *app.slices.sync_s1.view.write().unwrap_or_else(|e| e.into_inner()) =
         Some(ViewInfo { instance_id: instance_id.to_string() });
+    *app.slices.sync_s2.copy.write().unwrap_or_else(|e| e.into_inner()) = copy;
     Ok(Arc::new(app))
 }
 
-/// The copy view's router: the core's routes (reads), the status route, the
-/// copy guard, then the desktop guard outermost.
+/// The copy view's router: the core's routes (reads), the S1 & S2 view routes,
+/// the S2 write intercept, the copy guard, then the desktop guard outermost.
 pub fn router(app: Arc<App>) -> Router {
     // The guards wrap the whole router as one service, so they also run
     // before a method the route doesn't have (no 405 slips past them).
     let inner = api::routes()
         .route(STATUS_PATH, get(status))
+        .merge(crate::features::sync_s2::client::view::routes())
         .with_state(app.clone())
         .method_not_allowed_fallback(|| async { (StatusCode::METHOD_NOT_ALLOWED, "Method not allowed") });
     Router::new()
         .fallback_service(inner)
+        .layer(middleware::from_fn_with_state(app.clone(), crate::features::sync_s2::client::view::intercept))
         .layer(middleware::from_fn_with_state(app.clone(), copy_guard))
         .layer(middleware::from_fn_with_state(app, api::guard::check))
         .layer(axum::extract::DefaultBodyLimit::max(1 << 20))
@@ -116,10 +131,19 @@ pub struct ViewHandle {
 
 /// Starts a copy view for `instance_id` on 127.0.0.1, on a free port.
 pub async fn start_view(lock: Arc<DataLock>, instance_id: &str) -> Result<ViewHandle> {
+    start_view_with_copy(lock, instance_id, None).await
+}
+
+/// Starts a copy view for `instance_id`, optionally wired to an S2 [`TeamCopy`].
+pub async fn start_view_with_copy(
+    lock: Arc<DataLock>,
+    instance_id: &str,
+    copy: Option<Arc<crate::features::sync_s2::client::TeamCopy>>,
+) -> Result<ViewHandle> {
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await?;
     let port = listener.local_addr()?.port();
     let secret = crate::features::sync_s1::authority::device::new_token().replace("crwd_", "");
-    let app = view_app(lock, instance_id, port, secret.clone())?;
+    let app = view_app_with_copy(lock, instance_id, port, secret.clone(), copy)?;
     let r = router(app.clone());
     let task = tokio::spawn(async move {
         if let Err(e) = axum::serve(listener, r).await {
@@ -186,7 +210,9 @@ pub async fn copy_guard(State(app): State<Arc<App>>, req: Request<Body>, next: N
     };
     let settings = paths_settings.map(|(_, s)| s).unwrap_or_default();
     let team = team_name(&settings);
-    let mut res = if !matches!(*req.method(), Method::GET | Method::HEAD) {
+    let allow_edit =
+        app.slices.sync_s2.copy().is_some_and(|c| c.level() == "read_edit") || path.starts_with("/api/sync/view/");
+    let mut res = if !matches!(*req.method(), Method::GET | Method::HEAD) && !allow_edit {
         refuse(StatusCode::CONFLICT, "read_only_copy", format!("This is a read-only offline copy of {team}."))
     } else if path.starts_with("/api/") && path != STATUS_PATH && {
         let app2 = app.clone();
@@ -225,6 +251,13 @@ pub fn status_json(app: &App) -> Result<Value> {
     let (paths, s) = settings_of(app).ok_or(Error::NotFound("offline copy"))?;
     let meta = replica::peek_meta(&paths.replica());
     let serving = app.service().is_some();
+    let (pending, held, failed) = app
+        .slices
+        .sync_s2
+        .copy()
+        .and_then(|c| crate::features::sync_s2::client::review::changes_to_review(&c).ok())
+        .map(|r| (r.pending, r.needs_decision.len(), r.couldnt_apply.len()))
+        .unwrap_or((0, 0, 0));
     Ok(json!({
         "team": team_name(&s),
         "team_id": s.team_id,
@@ -235,7 +268,7 @@ pub fn status_json(app: &App) -> Result<Value> {
         "state": s.state,
         "serving": serving,
         "message": s.message,
-        "pending": 0, "held": 0, "failed": 0,
+        "pending": pending, "held": held, "failed": failed,
         "locked": serving && locked(app, &s),
         "kept_on": s.kept_on,
     }))

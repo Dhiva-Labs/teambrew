@@ -181,11 +181,13 @@ impl Credentials for ServerCredentials {
     }
 }
 
-/// Installs [`ServerCredentials`] on an authority `App` (team server or LAN host).
+/// Installs [`ServerCredentials`] and S2 authority hooks on an authority `App`
+/// (team server or LAN host).
 pub fn install_authority(app: &App) {
     if let Some(rt) = server::runtime(app) {
         authority::settings(app).set_credentials(ServerCredentials::new(rt));
     }
+    crate::features::sync_s2::wiring::install_authority(app);
 }
 
 // ---------------------------------------------------------------------------
@@ -423,6 +425,18 @@ struct RunningWorker {
 pub struct LocalManager {
     workers: Mutex<HashMap<String, RunningWorker>>,
     views: Mutex<HashMap<String, Arc<ViewHandle>>>,
+    copies: Mutex<HashMap<String, Arc<crate::features::sync_s2::client::TeamCopy>>>,
+}
+
+struct WorkerPull {
+    nudge: std::sync::mpsc::Sender<()>,
+}
+
+impl crate::features::sync_s2::client::ConfirmedCopy for WorkerPull {
+    fn pull(&self) -> std::result::Result<bool, crate::features::sync_s2::client::CallError> {
+        let _ = self.nudge.send(());
+        Ok(true)
+    }
 }
 
 impl LocalManager {
@@ -436,6 +450,60 @@ impl LocalManager {
         for (_, vh) in vg.drain() {
             vh.task.abort();
         }
+    }
+
+    fn ensure_s2_copy(
+        &self,
+        app: &Arc<App>,
+        team: &Team,
+        iid: &str,
+        storage: TokenStorage,
+        rt_handle: tokio::runtime::Handle,
+    ) -> Option<Arc<crate::features::sync_s2::client::TeamCopy>> {
+        {
+            let cg = self.copies.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(c) = cg.get(iid) {
+                return Some(c.clone());
+            }
+        }
+        let paths_s1 = Paths::new(&app.dir, iid).ok()?;
+        let cfg = CopySettings::load(&paths_s1).ok().flatten()?;
+        if !paths_s1.replica().exists() {
+            return None;
+        }
+        let user_id = cfg.user_id.clone()?;
+        let device_id = cfg.device_id.clone()?;
+        let level = cfg.level.map(|l| l.as_str()).unwrap_or("read_only").to_string();
+        let transport: Arc<dyn Transport> = Arc::new(HttpsTransport::for_team(team, rt_handle).ok()?);
+        let secrets = keyring::store_for(&app.dir, storage).ok()?;
+        let push_tr =
+            Arc::new(crate::features::sync_s2::wiring::HttpPushTransport::new(iid.to_string(), transport, secrets));
+        let nudge = {
+            let g = self.workers.lock().unwrap_or_else(|e| e.into_inner());
+            g.get(&team.id).map(|rw| rw.nudge.clone())?
+        };
+        let confirmed = Arc::new(WorkerPull { nudge });
+        let dev =
+            crate::features::sync_s2::hooks::DeviceIdentity { device_id, user_id, name: "This computer".into(), level };
+        let paths_s2 = crate::features::sync_s2::client::Paths::new(&app.dir, iid).ok()?;
+        let copy = Arc::new(
+            crate::features::sync_s2::client::TeamCopy::open(
+                paths_s2,
+                &team.name,
+                dev,
+                confirmed,
+                push_tr,
+                crate::features::sync_s2::wiring::real_hooks(),
+            )
+            .ok()?,
+        );
+        self.copies.lock().unwrap_or_else(|e| e.into_inner()).insert(iid.to_string(), copy.clone());
+        if let Some(rw) = self.workers.lock().unwrap_or_else(|e| e.into_inner()).get(&team.id)
+            && let Ok(mut w) = rw.worker.lock()
+        {
+            w.set_s2(copy.clone());
+        }
+        Some(copy)
     }
 
     fn open_or_get_worker(
@@ -663,6 +731,7 @@ async fn local_start_view(State(app): State<Arc<App>>, Path(id): Path<String>) -
     let team = blocking(move || teams::get(&dir, &id)).await?;
     let iid = team
         .instance_id
+        .clone()
         .ok_or_else(|| ApiError(Error::Refused("No offline copy is set up for this team yet.".into())))?;
     {
         let vg = app.slices.sync_s1.local.views.lock().unwrap_or_else(|e| e.into_inner());
@@ -675,7 +744,23 @@ async fn local_start_view(State(app): State<Arc<App>>, Path(id): Path<String>) -
             })));
         }
     }
-    let vh = Arc::new(view::start_view(app.lock.clone(), &iid).await?);
+    let storage = Paths::new(&app.dir, &iid)
+        .ok()
+        .and_then(|p| CopySettings::load(&p).ok().flatten())
+        .map(|s| s.token_storage)
+        .unwrap_or(TokenStorage::File);
+    let app2 = app.clone();
+    let team_c = team.clone();
+    let iid_c = iid.clone();
+    let handle = tokio::runtime::Handle::current();
+    let s2_copy = tokio::task::spawn_blocking(move || {
+        let _ = app2.slices.sync_s1.local.open_or_get_worker(&app2, &team_c, storage, handle.clone());
+        app2.slices.sync_s1.local.ensure_s2_copy(&app2, &team_c, &iid_c, storage, handle)
+    })
+    .await
+    .ok()
+    .flatten();
+    let vh = Arc::new(view::start_view_with_copy(app.lock.clone(), &iid, s2_copy).await?);
     let port = vh.port;
     let secret = vh.secret.clone();
     app.slices.sync_s1.local.views.lock().unwrap_or_else(|e| e.into_inner()).insert(iid.clone(), vh);

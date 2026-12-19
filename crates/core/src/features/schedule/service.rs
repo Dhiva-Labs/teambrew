@@ -300,10 +300,38 @@ pub struct DependencyOutcome {
     pub batch: BatchRef,
 }
 
+/// Moves a set of tasks by `days` working days, with the pushes that follow,
+/// in the caller's command.
+pub fn move_tasks(w: &mut W<'_>, ids: &[String], days: i64) -> Result<MoveOutcome> {
+    require_workspace(w)?;
+    if days == 0 {
+        return Err(invalid("Move by at least one working day"));
+    }
+    if days.abs() > MAX_SHIFT {
+        return Err(invalid(format!("Move by at most {MAX_SHIFT} working days")));
+    }
+    let (cal, mut plan) = query::load_plan(w.tx)?;
+    plan.shift(&cal, ids, days);
+    plan.push(&cal, ids, false);
+    let moves = plan.moves();
+    write_moves(w, &moves)?;
+    Ok(MoveOutcome { moved: moves, batch: batch_ref(w)? })
+}
+
 /// Links two tasks, finish-to-start: the successor starts after the
 /// predecessor ends, plus the lag. Refuses loops. With auto-schedule on, a
 /// successor that now starts too early is pushed in the same batch.
 pub fn add_dependency(w: &mut W<'_>, input: &NewDependency) -> Result<DependencyOutcome> {
+    add_dependency_with_id(w, None, input)
+}
+
+/// Like [`add_dependency`], using a device-chosen id when creating a new row
+/// (for S2 offline edits).
+pub fn add_dependency_with_id(
+    w: &mut W<'_>,
+    chosen_id: Option<&str>,
+    input: &NewDependency,
+) -> Result<DependencyOutcome> {
     require_workspace(w)?;
     if input.kind.as_deref().is_some_and(|k| k != "fs") {
         return Err(invalid("Only finish-to-start dependencies are supported"));
@@ -358,7 +386,7 @@ pub fn add_dependency(w: &mut W<'_>, input: &NewDependency) -> Result<Dependency
             id
         }
         None => {
-            let id = clock::new_id();
+            let id = chosen_id.map(str::to_string).unwrap_or_else(clock::new_id);
             fields::insert(
                 w.tx,
                 "dependency",
@@ -464,6 +492,16 @@ pub struct NewBaseline {
 
 /// Saves a copy of every live task's planned dates in a project.
 pub fn take_baseline(w: &mut W<'_>, project_id: &str, input: &NewBaseline) -> Result<String> {
+    take_baseline_with_id(w, None, project_id, input)
+}
+
+/// Like [`take_baseline`], using a device-chosen id (for S2 offline edits).
+pub fn take_baseline_with_id(
+    w: &mut W<'_>,
+    chosen_id: Option<&str>,
+    project_id: &str,
+    input: &NewBaseline,
+) -> Result<String> {
     require_workspace(w)?;
     let name = clean_name(&input.name, "A baseline name", 80)?;
     let proj = fields::read(w.tx, "project", fields::PROJECT, project_id)?.ok_or(Error::NotFound("project"))?;
@@ -494,7 +532,7 @@ pub fn take_baseline(w: &mut W<'_>, project_id: &str, input: &NewBaseline) -> Re
     .as_object()
     .cloned()
     .expect("object");
-    let id = clock::new_id();
+    let id = chosen_id.map(str::to_string).unwrap_or_else(clock::new_id);
     fields::insert(
         w.tx,
         "baseline",

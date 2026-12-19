@@ -37,7 +37,8 @@ export type PageName =
   | 'signin'
   | 'setup-server'
   | 'where'
-  | 'welcome';
+  | 'welcome'
+  | 'review';
 
 export type Route =
   | { name: 'home' }
@@ -66,6 +67,7 @@ const PAGES: Record<string, PageName> = {
   'setup-server': 'setup-server',
   where: 'where',
   welcome: 'welcome',
+  review: 'review',
 };
 
 export function parse(path: string): Route {

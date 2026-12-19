@@ -17,6 +17,7 @@ import { SharingPage } from './features/lan';
 import { FirstLaunch, WhereItLives } from './features/moves';
 import { CalendarView, PortfolioPage, TimelineView, WorkloadPage } from './features/schedule';
 import { AdminPage, ServerSetupPage, SignInPage } from './features/server';
+import { ChangesToReview } from './features/sync_s2';
 import { AuditPage, BoardView, MyWorkPage, PeoplePage } from './features/team';
 import { navigate, useRoute, type PageName } from './router';
 import { useStore } from './store';
@@ -37,6 +38,7 @@ const PAGES: Partial<Record<PageName, () => React.ReactNode>> = {
   reports: () => <ReportsPage />,
   admin: () => <AdminPage />,
   where: () => <WhereItLives />,
+  review: () => <ChangesToReview />,
 };
 
 export function App() {

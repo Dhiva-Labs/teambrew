@@ -96,9 +96,16 @@ fn run_team_bridge(dir: &Path, team_ref: &str, token: Option<String>) -> anyhow:
         let method = req.get("method").and_then(Value::as_str).unwrap_or("");
         let is_notification = req.get("id").is_none();
 
-        // Try online first after verifying hello.
+        // Try online first after verifying hello (strip offline-only `include_pending` arg).
         if let Ok(hello) = transport.hello() {
-            let forward = SyncReq::post("/mcp", token.as_deref(), PROTOCOL, trimmed.as_bytes().to_vec());
+            let mut fwd_req = req.clone();
+            if method == "tools/call"
+                && let Some(args) = fwd_req.pointer_mut("/params/arguments").and_then(Value::as_object_mut)
+            {
+                args.remove("include_pending");
+            }
+            let payload = serde_json::to_vec(&fwd_req)?;
+            let forward = SyncReq::post("/mcp", token.as_deref(), PROTOCOL, payload);
             if let Ok(res) = transport.send(forward) {
                 if res.status == 200 {
                     if let Some(tok) = token.as_deref()
@@ -158,13 +165,38 @@ fn run_team_bridge(dir: &Path, team_ref: &str, token: Option<String>) -> anyhow:
             }),
             "tools/call" => {
                 let tool = req["params"]["name"].as_str().unwrap_or("");
-                let args = req["params"]["arguments"].as_object().cloned().unwrap_or_default();
+                let mut args = req["params"]["arguments"].as_object().cloned().unwrap_or_default();
+                let include_pending = args.remove("include_pending").and_then(|v| v.as_bool()).unwrap_or(false);
                 let iid = team.instance_id.as_deref().unwrap_or("");
                 if iid.is_empty() {
                     json!({ "jsonrpc": "2.0", "id": id, "result": { "isError": true, "content": [{ "type": "text", "text": "Can't reach the team and no offline copy is set up." }] } })
                 } else {
                     match bridge::call_offline(dir, iid, token.as_deref(), tool, &args) {
-                        bridge::Answer::Ok { text, .. } => {
+                        bridge::Answer::Ok { mut text, .. } => {
+                            if include_pending
+                                && let Ok(p2) = crewline_core::features::sync_s2::client::Paths::new(dir, iid)
+                                && p2.working().exists()
+                                && let Ok(c) =
+                                    crewline_core::features::sync_s2::client::engine::open_read(&p2.working())
+                            {
+                                let pending_note = if tool == "get_task" {
+                                    args.get("id").and_then(Value::as_str).and_then(|tid| {
+                                        let mut v =
+                                            serde_json::to_value(crewline_core::service::query::task(&c, tid).ok()?)
+                                                .ok()?;
+                                        let ents =
+                                            crewline_core::features::sync_s2::client::working::pending_entities(&c)
+                                                .unwrap_or_default();
+                                        crewline_core::features::sync_s2::client::mcp::mark_pending(&mut v, &ents);
+                                        serde_json::to_string_pretty(&v).ok()
+                                    })
+                                } else {
+                                    None
+                                };
+                                if let Some(extra) = pending_note {
+                                    text = format!("{text}\n\n(Including pending offline edits)\n{extra}");
+                                }
+                            }
                             json!({ "jsonrpc": "2.0", "id": id, "result": { "content": [{ "type": "text", "text": text }] } })
                         }
                         bridge::Answer::Refused(msg) => {

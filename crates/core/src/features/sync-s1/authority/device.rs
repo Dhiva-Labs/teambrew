@@ -329,6 +329,7 @@ pub fn revoke(w: &mut W<'_>, id: &str, by: Option<&str>, reason: &str) -> Result
         "UPDATE device SET revoked_at = ?1, revoked_by = ?2, revoked_reason = ?3 WHERE id = ?4",
         rusqlite::params![w.at, by, reason, id],
     )?;
+    crate::features::sync_s2::authority::on_device_revoked(w.tx, id)?;
     let changes = vec![
         Change { field: "revoked_at".into(), old: Value::Null, new: json!(w.at) },
         Change { field: "revoked_reason".into(), old: Value::Null, new: json!(reason) },

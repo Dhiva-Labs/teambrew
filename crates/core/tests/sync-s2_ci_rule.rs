@@ -84,10 +84,56 @@ async fn every_copy_write_ends_applied_held_or_rejected() {
     let t_delete = auth.task(&web, "Delete me", json!({}));
     let t_restore = auth.task(&web, "Restore me", json!({}));
     let t_move = auth.task(&web, "Move me", json!({}));
+    let t_dep_a = auth.task(&web, "Dep A", json!({}));
+    let t_dep_b = auth.task(&web, "Dep B", json!({}));
+    let t_dep_c = auth.task(&web, "Dep C", json!({}));
+    let dep_id = auth
+        .svc
+        .command(&auth.ws.owner, None, {
+            let a = t_dep_a.clone();
+            let b = t_dep_b.clone();
+            move |w| {
+                Ok(crewline_core::features::schedule::service::add_dependency(
+                    w,
+                    &crewline_core::features::schedule::service::NewDependency {
+                        predecessor_id: a,
+                        successor_id: b,
+                        kind: Some("fs".into()),
+                        lag_days: Some(json!(0)),
+                    },
+                )?
+                .id)
+            }
+        })
+        .unwrap();
+    let dep_del_id = auth
+        .svc
+        .command(&auth.ws.owner, None, {
+            let b = t_dep_b.clone();
+            let c = t_dep_c.clone();
+            move |w| {
+                Ok(crewline_core::features::schedule::service::add_dependency(
+                    w,
+                    &crewline_core::features::schedule::service::NewDependency {
+                        predecessor_id: b,
+                        successor_id: c,
+                        kind: Some("fs".into()),
+                        lag_days: Some(json!(0)),
+                    },
+                )?
+                .id)
+            }
+        })
+        .unwrap();
     let tid = t_restore.clone();
     auth.svc.command(&auth.ws.owner, None, move |w| crewline_core::service::task::delete(w, &tid)).unwrap();
-    let event_id: String =
-        auth.svc.store().read(|c| Ok(c.query_row("SELECT id FROM activity_event LIMIT 1", [], |r| r.get(0))?)).unwrap();
+    let event_id: String = auth
+        .svc
+        .store()
+        .read(
+            |c| Ok(c.query_row("SELECT id FROM activity_event WHERE entity_type = 'task' LIMIT 1", [], |r| r.get(0))?),
+        )
+        .unwrap();
     let dev = support::device(&auth, &ravi, "Ravi's ThinkPad");
     dev.offline(true);
 
@@ -124,6 +170,38 @@ async fn every_copy_write_ends_applied_held_or_rejected() {
             ("DELETE", "/api/tasks/{id}") => (format!("/api/tasks/{t_delete}"), json!({})),
             ("POST", "/api/tasks/{id}/restore") => (format!("/api/tasks/{t_restore}/restore"), json!({})),
             ("POST", "/api/tasks/{id}/move") => (format!("/api/tasks/{t_move}/move"), json!({"project_id": ops})),
+            ("POST", "/api/tasks/{id}/comments") => {
+                (format!("/api/tasks/{t_patch}/comments"), json!({"body": "Offline comment"}))
+            }
+            ("POST", "/api/tasks/{id}/watchers") => {
+                (format!("/api/tasks/{t_patch}/watchers"), json!({"watching": true}))
+            }
+            ("POST", "/api/team/board/{id}/place") => {
+                (format!("/api/team/board/{t_patch}/place"), json!({"status": "in_progress"}))
+            }
+            ("POST", "/api/events/{event_id}/revert") => {
+                (format!("/api/events/{event_id}/revert"), json!({"batch": false}))
+            }
+            ("POST", "/api/schedule/tasks/{id}/dates") => (
+                format!("/api/schedule/tasks/{t_patch}/dates"),
+                json!({"planned_start": "2026-06-01", "planned_end": "2026-06-05"}),
+            ),
+            ("POST", "/api/schedule/projects/{id}/shift") => {
+                (format!("/api/schedule/projects/{web}/shift"), json!({"days": 2}))
+            }
+            ("POST", "/api/schedule/projects/{id}/baselines") => {
+                (format!("/api/schedule/projects/{web}/baselines"), json!({"name": "Offline base"}))
+            }
+            ("POST", "/api/schedule/dependencies") => (
+                "/api/schedule/dependencies".into(),
+                json!({"predecessor_id": t_patch, "successor_id": t_dep_a, "lag_days": 0}),
+            ),
+            ("PATCH", "/api/schedule/dependencies/{id}") => {
+                (format!("/api/schedule/dependencies/{dep_id}"), json!({"lag_days": 1}))
+            }
+            ("DELETE", "/api/schedule/dependencies/{id}") => {
+                (format!("/api/schedule/dependencies/{dep_del_id}"), json!({}))
+            }
             _ => {
                 let p = pattern
                     .replace("/api/projects/{id}", &format!("/api/projects/{web}"))
@@ -152,11 +230,21 @@ async fn every_copy_write_ends_applied_held_or_rejected() {
     assert_eq!(
         mapped,
         vec![
+            "DELETE /api/schedule/dependencies/{id}",
             "DELETE /api/tasks/{id}",
+            "PATCH /api/schedule/dependencies/{id}",
             "PATCH /api/tasks/{id}",
+            "POST /api/events/{event_id}/revert",
             "POST /api/projects/{id}/tasks",
+            "POST /api/schedule/dependencies",
+            "POST /api/schedule/projects/{id}/baselines",
+            "POST /api/schedule/projects/{id}/shift",
+            "POST /api/schedule/tasks/{id}/dates",
+            "POST /api/tasks/{id}/comments",
             "POST /api/tasks/{id}/move",
             "POST /api/tasks/{id}/restore",
+            "POST /api/tasks/{id}/watchers",
+            "POST /api/team/board/{id}/place",
         ]
     );
     // The answers came from the copy the view serves.
@@ -175,7 +263,7 @@ async fn every_copy_write_ends_applied_held_or_rejected() {
     })
     .await
     .unwrap();
-    assert_eq!(report.applied + report.held + report.rejected, 6, "{report:?}");
+    assert_eq!(report.applied + report.held + report.rejected, mapped.len() + 1, "{report:?}");
     assert!(dev.copy.outbox.is_empty().unwrap());
     assert_eq!(auth.row(&t_patch)["title"], "Edited in the view");
     assert!(auth.row(&t_delete)["deleted_at"].is_string());

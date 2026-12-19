@@ -274,10 +274,7 @@ fn a_locked_authority_answers_locked_and_keeps_the_outbox() {
     auth.svc
         .store()
         .write(|tx| {
-            tx.execute_batch(
-                "ALTER TABLE instance ADD COLUMN lock TEXT; ALTER TABLE instance ADD COLUMN moved_to TEXT;
-                 UPDATE instance SET lock = 'moved', moved_to = 'https://team.example.com';",
-            )?;
+            tx.execute_batch("UPDATE instance SET lock = 'moved', moved_to = 'https://team.example.com';")?;
             Ok(())
         })
         .unwrap();
@@ -306,14 +303,10 @@ fn a_locked_authority_answers_locked_and_keeps_the_outbox() {
 }
 
 fn lock_authority(auth: &support::Auth) {
-    // Moves' step 5 adds these columns; added here by hand.
     auth.svc
         .store()
         .write(|tx| {
-            tx.execute_batch(
-                "ALTER TABLE instance ADD COLUMN lock TEXT; ALTER TABLE instance ADD COLUMN moved_to TEXT;
-                 UPDATE instance SET lock = 'moving';",
-            )?;
+            tx.execute_batch("UPDATE instance SET lock = 'moving';")?;
             Ok(())
         })
         .unwrap();

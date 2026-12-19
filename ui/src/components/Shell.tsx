@@ -1,6 +1,7 @@
 import { MovedBanner, TeamsGroup, WhereItLives } from '../features/moves';
 import { ServerBanners, ServerNav } from '../features/server';
 import { OfflineCopyBanner } from '../features/sync';
+import { SyncHeader } from '../features/sync_s2';
 import { NotificationsBell } from '../features/team';
 import { useStore } from '../store';
 import { linkProps, type Route } from '../router';
@@ -80,6 +81,7 @@ export function Shell({ route, children, onNewProject, onNewTask, onShortcuts }:
       </nav>
       <main className="main">
         <div className="topbar">
+          <SyncHeader />
           <div className="push" />
           <NotificationsBell />
           {onNewTask && (

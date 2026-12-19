@@ -69,9 +69,10 @@ function fmtAsOf(iso: string | null): string {
   }
 }
 
-/** Top banner shown only inside an offline copy view window. */
+/** Top banner shown only inside an offline copy view window (also binds Ctrl+Z undo in read_edit copies). */
 export function OfflineCopyBanner() {
   const [status, setStatus] = useState<ViewStatus | null>(null);
+  const { refresh } = useStore();
 
   useEffect(() => {
     let alive = true;
@@ -85,6 +86,23 @@ export function OfflineCopyBanner() {
       alive = false;
     };
   }, []);
+
+  useEffect(() => {
+    if (!status || status.level !== 'read_edit' || status.locked) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.key.toLowerCase() !== 'z') return;
+      const el = document.activeElement;
+      if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || (el as HTMLElement).isContentEditable)) return;
+      e.preventDefault();
+      fetch('/api/sync/view/undo', { method: 'POST', credentials: 'same-origin' })
+        .then((r) => {
+          if (r.ok) refresh();
+        })
+        .catch(() => undefined);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [status, refresh]);
 
   if (!status) return null;
 
@@ -311,6 +329,7 @@ export function TeamOfflineControl({ team }: { team: Team }) {
   const [password, setPassword] = useState('');
   const [code, setCode] = useState('');
   const [deviceName, setDeviceName] = useState('');
+  const [choice, setChoice] = useState<'read_only' | 'read_edit'>('read_edit');
   const [storage, setStorage] = useState<'keyring' | 'file' | 'session'>('keyring');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -334,7 +353,7 @@ export function TeamOfflineControl({ team }: { team: Team }) {
         password,
         code: code.trim() || undefined,
         device_name: deviceName.trim() || undefined,
-        choice: 'read_only',
+        choice,
         token_storage: storage,
       });
       setSigningIn(false);
@@ -433,6 +452,13 @@ export function TeamOfflineControl({ team }: { team: Team }) {
               <input value={deviceName} onChange={(e) => setDeviceName(e.target.value)} placeholder="This computer" />
             </label>
             <label className="field">
+              <span>Offline mode</span>
+              <select value={choice} onChange={(e) => setChoice(e.target.value as 'read_only' | 'read_edit')}>
+                <option value="read_edit">Read and edit</option>
+                <option value="read_only">Read-only</option>
+              </select>
+            </label>
+            <label className="field">
               <span>Device token storage</span>
               <select value={storage} onChange={(e) => setStorage(e.target.value as typeof storage)}>
                 <option value="keyring">OS keyring</option>
@@ -444,7 +470,7 @@ export function TeamOfflineControl({ team }: { team: Team }) {
           <div className="row end">
             <button type="button" className="btn small" onClick={() => setSigningIn(false)}>Cancel</button>
             <button type="submit" className="btn small primary" disabled={busy}>
-              {busy ? 'Syncing…' : 'Enable read-only copy'}
+              {busy ? 'Syncing…' : 'Enable offline copy'}
             </button>
           </div>
         </form>

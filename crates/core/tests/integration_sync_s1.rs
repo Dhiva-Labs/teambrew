@@ -250,7 +250,7 @@ async fn s1_worker_sync_copy_view_and_wipe_on_revoke() {
     assert_eq!(inst.status, StatusCode::OK, "{:?}", inst.body);
     let iid = inst.body["instance_id"].as_str().unwrap().to_string();
     assert_eq!(inst.body["sync_protocols"]["min"], 1);
-    assert_eq!(inst.body["sync_protocols"]["max"], 1);
+    assert_eq!(inst.body["sync_protocols"]["max"], 2);
 
     let client_dir = tempfile::tempdir().unwrap();
     let origin = format!("http://127.0.0.1:{port}");
