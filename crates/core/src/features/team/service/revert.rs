@@ -61,6 +61,9 @@ struct Ev {
     changes: Vec<Change>,
     batch_id: Option<String>,
     origin_event_id: Option<String>,
+    /// True when an earlier non-copied event already wrote this entity (e.g. a
+    /// repeat merge-import that updated an existing row with action `imported`).
+    has_prior_local: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -74,7 +77,14 @@ enum Kind {
 
 fn kind(e: &Ev) -> Kind {
     match e.action.as_str() {
-        "created" | "imported" | "commented" => Kind::Create,
+        "created" | "commented" => Kind::Create,
+        "imported" => {
+            if e.has_prior_local || e.changes.iter().any(|c| !c.old.is_null()) {
+                Kind::Update
+            } else {
+                Kind::Create
+            }
+        }
         "deleted" => Kind::Delete,
         "restored" => Kind::Restore,
         "moved" | "left_project" => Kind::Move,
@@ -91,7 +101,9 @@ fn cols_of(entity_type: &str) -> Option<Vec<Col>> {
     }
 }
 
-const EVENT_COLS: &str = "seq, id, entity_type, entity_id, project_id, action, changes, batch_id, origin_event_id";
+const EVENT_COLS: &str = "seq, id, entity_type, entity_id, project_id, action, changes, batch_id, origin_event_id, \
+    EXISTS(SELECT 1 FROM activity_event p WHERE p.entity_type = activity_event.entity_type \
+           AND p.entity_id = activity_event.entity_id AND p.origin_event_id IS NULL AND p.seq < activity_event.seq)";
 
 fn ev_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Ev> {
     let changes: String = r.get(6)?;
@@ -105,6 +117,7 @@ fn ev_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Ev> {
         changes: serde_json::from_str(&changes).unwrap_or_default(),
         batch_id: r.get(7)?,
         origin_event_id: r.get(8)?,
+        has_prior_local: r.get(9)?,
     })
 }
 

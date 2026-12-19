@@ -62,7 +62,7 @@ function ChangeRow({ c, e, names, people }: { c: Change; e: LogEvent; names: Nam
   }
   const mono = DATE_FIELDS.has(c.field);
   const label = TEAM_FIELDS[c.field] ?? fieldName(c.field);
-  if (e.action === 'created' || e.action === 'commented' || e.action === 'imported') {
+  if (e.action === 'created' || e.action === 'commented' || (e.action === 'imported' && c.old === null)) {
     return (
       <div className="change">
         <dt>{label}</dt>
