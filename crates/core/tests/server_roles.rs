@@ -191,6 +191,12 @@ fn body_for(m: &Method, path: &str, ids: &Ids) -> Option<Value> {
         "/api/calendar/import" | "/api/calendar/import/preview" => {
             return Some(json!({ "project": ids.project, "csv": "Title\nImported\n" }));
         }
+        "/api/ops/update-check" => {
+            return Some(json!({ "enabled": false }));
+        }
+        "/api/ops/reminders" => {
+            return Some(json!({ "overdue": true }));
+        }
         _ => {}
     }
     (*m != Method::DELETE).then(|| json!({}))
@@ -225,6 +231,10 @@ fn the_walk_finds_the_write_routes() {
         (Method::DELETE, "/api/labels/{id}"),
         (Method::POST, "/api/tasks/{id}/move"),
         (Method::PUT, "/api/admin/users/{id}/projects/{project_id}"),
+        (Method::POST, "/api/ops/update-check"),
+        (Method::PUT, "/api/ops/update-check"),
+        (Method::POST, "/api/ops/reminders"),
+        (Method::PUT, "/api/ops/reminders"),
     ] {
         assert!(routes.iter().any(|(m, p)| *m == want.0 && p == want.1), "{want:?} not found in {routes:?}");
     }
@@ -746,4 +756,59 @@ async fn a_guest_editors_drag_names_nothing_of_projects_they_cannot_see() {
     assert_eq!(g.status, StatusCode::OK, "{:?}", g.body);
     assert!(!g.body.to_string().contains(&hidden_task), "{:?}", g.body);
     assert!(g.body["moved"].as_array().unwrap().iter().any(|m| m["id"] == json!(ids.other_task)));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn release_ops_routes_enforce_roles() {
+    let s = server();
+    let (owner, ids) = world(&s).await;
+    let admin = s.join(&owner, "ada@example.com", "admin", json!([])).await;
+    let member = s.join(&owner, "mo@example.com", "member", json!([])).await;
+    let guest =
+        s.join(&owner, "client@example.com", "guest", json!([{ "project_id": ids.project, "role": "viewer" }])).await;
+
+    // Everyone signed in can read update status (for the update notice in the shell).
+    for who in [&owner, &admin, &member, &guest] {
+        let r = s.get("/api/ops/update-check", Some(who)).await;
+        assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
+    }
+
+    // Only owners and admins can switch the update check; members and guests get 403.
+    for method in [Method::POST, Method::PUT] {
+        for who in [&member, &guest] {
+            let r = s.call(method.clone(), "/api/ops/update-check", Some(who), Some(json!({ "enabled": false }))).await;
+            assert_eq!(r.status, StatusCode::FORBIDDEN, "{method} -> {:?}", r.body);
+        }
+        for who in [&owner, &admin] {
+            let r = s.call(method.clone(), "/api/ops/update-check", Some(who), Some(json!({ "enabled": false }))).await;
+            // Test builds have no release key -> 409 Conflict (past the role check, never 403).
+            assert_eq!(r.status, StatusCode::CONFLICT, "{method} -> {:?}", r.body);
+            assert!(r.error().contains("no release key"), "{:?}", r.body);
+        }
+    }
+
+    // Every signed-in role can read and update their own reminder and digest switches,
+    // without touching anyone else's switches.
+    for (who, email) in [
+        (&owner, "asha@example.com"),
+        (&admin, "ada@example.com"),
+        (&member, "mo@example.com"),
+        (&guest, "client@example.com"),
+    ] {
+        let r = s.get("/api/ops/reminders", Some(who)).await;
+        assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
+        assert_eq!(r.body["email"]["address"], json!(email));
+        let r = s
+            .call(Method::POST, "/api/ops/reminders", Some(who), Some(json!({ "digest": false, "overdue": false })))
+            .await;
+        assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
+        assert_eq!(r.body["kinds"][1]["enabled"], json!(false));
+        assert_eq!(r.body["kinds"][2]["enabled"], json!(false));
+    }
+    // Re-enabling for member does not affect guest.
+    let r = s.call(Method::PUT, "/api/ops/reminders", Some(&member), Some(json!({ "digest": true }))).await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
+    assert_eq!(r.body["kinds"][2]["enabled"], json!(true));
+    let g = s.get("/api/ops/reminders", Some(&guest)).await;
+    assert_eq!(g.body["kinds"][2]["enabled"], json!(false));
 }

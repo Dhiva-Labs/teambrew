@@ -4,6 +4,7 @@
 // comes back to the step reached.
 import { useEffect, useState } from 'react';
 import { ApiError } from '../../api';
+import { UpdateCheckNote } from '../release_ops';
 import { linkProps } from '../../router';
 import { errorText, raw, server, useHashParam, type Check, type ChecklistItem, type Me, type ServerStatus, type Smtp } from './client';
 import { EmailForm } from './EmailForm';
@@ -268,6 +269,7 @@ function StepChecks({ onDone }: { onDone: () => void }) {
               </li>
             ))}
           </ul>
+          <UpdateCheckNote onChange={load} />
           <div className="row">
             <button type="button" className="btn" onClick={load}>Check again</button>
             <button type="button" className="btn primary big" onClick={finish}>Finish setup</button>

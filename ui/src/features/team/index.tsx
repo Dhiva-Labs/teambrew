@@ -3,7 +3,7 @@
 import './styles.css';
 
 export { AuditPage } from './audit';
-export { NotificationsBell } from './bell';
+export { EventNotificationSwitches, NotificationsBell } from './bell';
 export { BoardView } from './board';
 export { MyWorkPage, PeoplePage } from './pages';
 export { TaskComments, TaskPeople } from './taskblocks';

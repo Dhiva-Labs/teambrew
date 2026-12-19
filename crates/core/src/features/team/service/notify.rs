@@ -293,6 +293,65 @@ pub fn reminders(store: &Store, today: chrono::NaiveDate) -> Result<usize> {
     })
 }
 
+/// "Due tomorrow" and "overdue" for each assigned, open task at `now`, using
+/// each person's timezone, else the workspace's, else UTC
+/// (`features::release_ops::when::person_zone`).
+pub fn reminders_at(store: &Store, now: chrono::DateTime<chrono::Utc>) -> Result<usize> {
+    let at = clock::now();
+    store.write(|tx| {
+        let ws_tz: Option<String> = crate::service::query::workspace(tx)?.map(|w| w.timezone);
+        let due: Vec<(String, String, String, String, Option<String>)> = {
+            let mut stmt = tx.prepare(&format!(
+                "SELECT t.id, t.project_id, t.assignee_id, substr(coalesce(t.deadline, t.planned_end), 1, 10), u.timezone
+                 FROM task t JOIN project p ON p.id = t.project_id JOIN user u ON u.id = t.assignee_id
+                 WHERE t.deleted_at IS NULL AND p.deleted_at IS NULL
+                   AND u.deleted_at IS NULL AND u.disabled = 0
+                   AND coalesce(t.deadline, t.planned_end) IS NOT NULL AND {NOT_DONE}"
+            ))?;
+            stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))?
+                .collect::<rusqlite::Result<_>>()?
+        };
+        let mut n = 0;
+        for (task, project, uid, raw_due, user_tz) in due {
+            let Some(due_date) = crate::features::release_ops::when::date_part(&raw_due) else {
+                continue;
+            };
+            let tz = crate::features::release_ops::when::person_zone(user_tz.as_deref(), ws_tz.as_deref());
+            let today = now.with_timezone(&tz).date_naive();
+            let tomorrow = today + chrono::Duration::days(1);
+            let kind = if due_date == tomorrow {
+                "due_tomorrow"
+            } else if due_date < today {
+                "overdue"
+            } else {
+                continue;
+            };
+            let date = due_date.format("%Y-%m-%d").to_string();
+            n += add(tx, &uid, kind, None, &task, Some(&project), None, &date, &at)?;
+        }
+        Ok(n)
+    })
+}
+
+/// One "due tomorrow" or "overdue" reminder from the scheduler
+/// (`features::release_ops`), inside its write transaction. The same rules
+/// as [`reminders`]: the person's switch, what they may see, and once per
+/// task, kind and due date (`ref` is the due date), so the two never show
+/// the same reminder twice. Returns how many rows it added (0 or 1).
+pub fn remind(
+    tx: &Transaction<'_>,
+    uid: &str,
+    kind: &str,
+    task_id: &str,
+    project_id: &str,
+    due: &str,
+) -> Result<usize> {
+    if !matches!(kind, "due_tomorrow" | "overdue") {
+        return Err(crate::error::invalid(format!("{kind} is not a reminder kind")));
+    }
+    add(tx, uid, kind, None, task_id, Some(project_id), None, due, &clock::now())
+}
+
 /// Marks some (or, with None, all) of a person's notifications read.
 pub fn mark_read(store: &Store, uid: &str, ids: Option<&[String]>) -> Result<usize> {
     let now = clock::now();

@@ -367,9 +367,10 @@ pub fn is_move(method: &Method, path: &str) -> bool {
 }
 
 /// Paths a signed-in person uses for their own account and inbox. Anyone
-/// signed in may write to them; the handlers act only on the caller.
+/// signed in may write to them; the handlers act only on the caller. Their
+/// own reminder and digest switches (release_ops) are among them.
 pub fn is_personal(path: &str) -> bool {
-    path.starts_with("/api/auth/") || path.starts_with("/api/notifications")
+    path.starts_with("/api/auth/") || path.starts_with("/api/notifications") || path == "/api/ops/reminders"
 }
 
 /// Decides one request from its method and path. `body_project` is the
@@ -397,6 +398,8 @@ pub fn authorize(
             Err(Denied("That is for the desktop app, not a team server.".into()))
         }
         (Some("admin"), _, _) => require_workspace(who, WsRole::Admin),
+        // The install's update check (release_ops): owners and admins switch it.
+        (Some("ops"), Some("update-check"), _) if write => require_workspace(who, WsRole::Admin),
         (Some("server"), _, _) => {
             // Only the owner runs setup; the rest is admin.
             if seg.get(3) == Some(&"setup") {

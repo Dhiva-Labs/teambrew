@@ -1,0 +1,32 @@
+# Caddy in front of the Crewline package (plan, 9.2 route 2, step 4).
+# Paste this site block into /etc/caddy/Caddyfile, put your own name in
+# place of plan.example.com, then:
+#   sudo systemctl reload caddy
+# Caddy gets a publicly trusted certificate by itself: DNS must point here
+# and ports 80 and 443 must be open. No public ports? See docs/HOME-SERVER.md.
+#
+# Crewline listens on 127.0.0.1:8080 (CREWLINE_BIND) and believes forwarded
+# client addresses only from CREWLINE_TRUSTED_PROXIES=127.0.0.1. Caddy sets
+# X-Forwarded-For to the client it sees, ignoring what the client sent, and
+# passes the Host header on unchanged, which Crewline checks against
+# CREWLINE_PUBLIC_URL.
+
+plan.example.com {
+	reverse_proxy 127.0.0.1:8080 {
+		# Live updates (/api/events/live) and /mcp stream: pass every event
+		# on at once, never buffered.
+		flush_interval -1
+	}
+
+	# No `encode` here on purpose: sign-in replies stay uncompressed
+	# (BREACH), and the assets are small.
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		-Server
+	}
+
+	log {
+		output file /var/log/caddy/crewline-access.log
+	}
+}

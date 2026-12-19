@@ -6,7 +6,8 @@
 //! - With no owner yet it is in setup mode: it writes a one-time setup token
 //!   to `<data>/setup-token` and logs the setup link, unless an unattended
 //!   owner is given (`CREWLINE_OWNER_EMAIL` and a password file).
-//! - It runs the backup scheduler, and stops on SIGTERM or Ctrl-C.
+//! - It runs the backup scheduler and the reminders, digest and update check
+//!   (`release_ops::wiring`), and stops on SIGTERM or Ctrl-C.
 
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
@@ -240,6 +241,8 @@ pub async fn run(opts: Options) -> Result<()> {
     eprintln!("crewline: team server {} listening on {} for {}", upgrade::VERSION, cfg.bind, cfg.public_url);
 
     tokio::spawn(super::backups::scheduler(app.clone()));
+    // Reminders, the email digest and the update check (release_ops).
+    crate::features::release_ops::wiring::start_server(&app);
     // The Google Calendar pusher (calendar slice) runs while the server does.
     crate::features::calendar::start(&app);
 

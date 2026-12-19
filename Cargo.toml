@@ -51,6 +51,10 @@ sha1 = "=0.10.6"
 tower = { version = "=0.5.3", features = ["util"] }
 url = "=2.5.9"
 webpki-roots = "=1.0.6"
+# Release and operations (reminders across timezones, the signed update check).
+# It also uses ureq, listed above.
+chrono-tz = "=0.10.4"
+ring = "=0.17.14"
 
 [profile.release]
 opt-level = 3

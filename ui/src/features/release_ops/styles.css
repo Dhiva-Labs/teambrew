@@ -1,0 +1,9 @@
+/* Release and operations: the update note and notice, reminder switches. */
+.update-check-note label { display: inline-flex; gap: 6px; align-items: baseline; }
+.update-notice {
+  display: flex; gap: 8px; align-items: baseline; padding: 6px 12px;
+  border-bottom: 1px solid var(--border); background: var(--panel); font-size: 13px;
+}
+.update-notice.security { font-weight: 600; }
+.reminder-switches { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.reminder-switches label { display: inline-flex; gap: 8px; align-items: baseline; }

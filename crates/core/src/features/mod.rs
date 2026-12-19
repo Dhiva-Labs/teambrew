@@ -5,6 +5,9 @@
 pub mod ai;
 pub mod calendar;
 pub mod moves;
+// Release and operations (M4, M5): reminders, the digest, the update check,
+// the desktop scheduler and `migrate --check`. Not one of the six slices.
+pub mod release_ops;
 pub mod schedule;
 pub mod server;
 pub mod team;
@@ -39,6 +42,7 @@ pub fn routes() -> Router<Arc<App>> {
         .merge(schedule::routes())
         .merge(calendar::routes())
         .merge(ai::routes())
+        .merge(release_ops::routes())
 }
 
 /// Paths some slice serves on the desktop listener without the launch secret.
@@ -49,6 +53,7 @@ pub fn is_open(method: &Method, path: &str) -> bool {
         || schedule::is_open(method, path)
         || calendar::is_open(method, path)
         || ai::is_open(method, path)
+        || release_ops::is_open(method, path)
 }
 
 /// Every table that is not a content table: the core's and each slice's.
@@ -56,7 +61,7 @@ pub fn is_open(method: &Method, path: &str) -> bool {
 pub fn not_content_tables() -> Vec<&'static str> {
     [fields::NOT_CONTENT, server::NOT_CONTENT, moves::NOT_CONTENT, team::NOT_CONTENT, schedule::NOT_CONTENT]
         .into_iter()
-        .chain([calendar::NOT_CONTENT, ai::NOT_CONTENT])
+        .chain([calendar::NOT_CONTENT, ai::NOT_CONTENT, release_ops::NOT_CONTENT])
         .flatten()
         .copied()
         .collect()

@@ -1,5 +1,7 @@
 import { useState } from 'react';
+import { ReminderSwitches, UpdateCheckNote } from '../features/release_ops';
 import { HolidaysPanel } from '../features/schedule';
+import { EventNotificationSwitches } from '../features/team';
 import { linkProps } from '../router';
 import { useStore } from '../store';
 import { getTheme, setTheme, type ThemeChoice } from '../theme';
@@ -25,6 +27,11 @@ export function SettingsPage() {
           ))}
         </div>
       </section>
+      <section className="panel form" aria-labelledby="h-notifications">
+        <h2 id="h-notifications">Notifications</h2>
+        <EventNotificationSwitches />
+        <ReminderSwitches />
+      </section>
       <section className="panel form" aria-labelledby="h-where">
         <h2 id="h-where">Where this workspace lives</h2>
         <dl className="facts">
@@ -34,6 +41,7 @@ export function SettingsPage() {
           <dt>Data folder</dt><dd className="mono">{app?.data_dir}</dd>
           <dt>Version</dt><dd className="mono">Crewline {app?.version}, schema {app?.schema}</dd>
         </dl>
+        {(app?.me?.role === 'owner' || app?.me?.role === 'admin') && <UpdateCheckNote />}
         <p className="muted small">
           Backups: run <code>crewline backup</code>. To check this install, run <code>crewline doctor</code>.
         </p>

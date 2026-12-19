@@ -44,6 +44,8 @@ rustls.workspace = true
 sha1.workspace = true
 url.workspace = true
 webpki-roots.workspace = true
+chrono-tz.workspace = true
+ring.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

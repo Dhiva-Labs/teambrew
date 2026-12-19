@@ -4,6 +4,7 @@
 // project". The other two cards join a team, or start here to move later.
 import { useRef, useState } from 'react';
 import { api } from '../../api';
+import { UpdateCheckNote } from '../release_ops';
 import { linkProps, navigate } from '../../router';
 import { useFetch, useStore } from '../../store';
 import { ReplaceDialog } from './ReplaceDialog';
@@ -228,6 +229,7 @@ export function FirstLaunchPage() {
       </div>
 
       <div className="welcome-foot">
+        {status?.desktop !== false && <UpdateCheckNote />}
         {status?.desktop !== false && (
           <button type="button" className="link-button" onClick={() => setOpening(true)}>
             Open a backup or exported workspace

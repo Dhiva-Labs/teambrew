@@ -31,6 +31,15 @@ pub const STEPS: &[Step] = &[
     Step { version: 7, name: "schedule", sql: include_str!("../../migrations/0007_schedule.sql") },
     Step { version: 8, name: "calendar", sql: include_str!("../../migrations/0008_calendar.sql") },
     Step { version: 9, name: "ai", sql: include_str!("../../migrations/0009_ai.sql") },
+    // Steps 10 to 14 are comment-only placeholders on this branch, so the
+    // runner stays contiguous; the final merge swaps in each real file.
+    Step { version: 10, name: "lan", sql: include_str!("../../migrations/0010_placeholder.sql") },
+    Step { version: 11, name: "sync", sql: include_str!("../../migrations/0011_placeholder.sql") },
+    Step { version: 12, name: "oauth", sql: include_str!("../../migrations/0012_placeholder.sql") },
+    Step { version: 13, name: "merge_import", sql: include_str!("../../migrations/0013_placeholder.sql") },
+    Step { version: 14, name: "sync_s2", sql: include_str!("../../migrations/0014_placeholder.sql") },
+    // Step 15: reminders, the digest and the update check (features/release_ops).
+    Step { version: 15, name: "release_ops", sql: include_str!("../../migrations/0015_release_ops.sql") },
 ];
 
 pub const LATEST: i64 = STEPS.len() as i64;

@@ -112,6 +112,10 @@ enum Cmd {
 
     #[command(flatten)]
     Ai(slices::ai::Cmd),
+
+    // Release and operations: migrate --check, update-check, reminders.
+    #[command(flatten)]
+    ReleaseOps(slices::release_ops::Cmd),
 }
 
 fn main() -> ExitCode {
@@ -147,6 +151,7 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
         }
         Cmd::Backup { dir, out } => {
             let d = dir.resolve()?;
+            slices::release_ops::refuse_foreign(&d)?;
             let r = backup::backup(&d, out.as_deref())?;
             println!(
                 "Backup written: {} ({} KB, schema {}, {} events)",
@@ -239,5 +244,7 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
         Cmd::Calendar(c) => slices::calendar::run(c),
 
         Cmd::Ai(c) => slices::ai::run(c),
+
+        Cmd::ReleaseOps(c) => slices::release_ops::run(c),
     }
 }

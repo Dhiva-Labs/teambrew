@@ -250,15 +250,27 @@ pub async fn email(State(app): State<Arc<App>>, Extension(me): Extension<Princip
     Ok(ok(json!({ "ok": true, "step": 4 })))
 }
 
-fn checklist(rt: &Runtime, two_factor: bool, people: usize) -> serde_json::Value {
+/// The checklist's update-check line (release_ops, plan 9.3 and 9.5): what
+/// it does and whether it is on. The switch is beside the checklist.
+fn updates_item(st: &crate::features::release_ops::update::Status) -> serde_json::Value {
+    let (done, text) = match (&st.reason, st.enabled) {
+        (Some(why), _) => (true, format!("{why} Watch the release notes for security fixes.")),
+        (None, true) => (true, format!("The update check is on. {}", st.what_it_does)),
+        (None, false) => {
+            (false, "The update check is off. Watch the release notes for security fixes, or turn it on.".to_string())
+        }
+    };
+    json!({ "id": "updates", "done": done, "text": text })
+}
+
+fn checklist(rt: &Runtime, two_factor: bool, people: usize, updates: serde_json::Value) -> serde_json::Value {
     json!([
         { "id": "two_factor", "done": two_factor, "text": "Set up two-factor sign-in for your account." },
         { "id": "invite", "done": people > 1, "text": "Invite people: Admin, then Invites." },
         { "id": "claude", "done": false, "text": "Connect Claude: Settings, then Connect Claude." },
         { "id": "offsite", "done": false,
           "text": "Set up an off-server copy of the backups folder (restic or rclone; see the install guide). A copy on the same disk is not a backup." },
-        { "id": "updates", "done": false,
-          "text": "The update check is not in this build yet; watch the release notes for security fixes." },
+        updates,
         { "id": "address", "done": true, "text": format!("Teammates open {}.", rt.cfg.public_url) },
     ])
 }
@@ -273,10 +285,14 @@ pub async fn checks(State(app): State<Arc<App>>, Extension(me): Extension<Princi
         .await
         .map_err(|e| fail(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
     let uid = me.user_id.clone();
-    let (acct, users) = read(&app, move |c| Ok((store::account(c, &uid)?, store::users(c)?))).await?;
+    let (acct, users, updates) = read(&app, move |c| {
+        let policy = crate::features::release_ops::update::Policy::from_build();
+        Ok((store::account(c, &uid)?, store::users(c)?, crate::features::release_ops::update::status(c, &policy)?))
+    })
+    .await?;
     let two = acct.is_some_and(|a| a.two_factor);
     let people = users.iter().filter(|u| u.account.can_sign_in).count();
-    Ok(ok(json!({ "checks": items, "checklist": checklist(&rt, two, people) })))
+    Ok(ok(json!({ "checks": items, "checklist": checklist(&rt, two, people, updates_item(&updates)) })))
 }
 
 /// POST /api/server/setup/finish: closes setup for good.

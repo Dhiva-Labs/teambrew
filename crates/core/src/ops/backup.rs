@@ -53,6 +53,7 @@ pub fn backup(dir: &Path, out: Option<&Path>) -> Result<BackupReport> {
     };
     fs::create_dir_all(&folder)?;
     let copy = folder.join(format!(".crewline-backup-{stamp}.db.tmp"));
+    let mut unfinished = Unfinished(vec![copy.clone()]);
     vacuum_into(&conn, &copy)?;
     drop(conn);
 
@@ -67,6 +68,7 @@ pub fn backup(dir: &Path, out: Option<&Path>) -> Result<BackupReport> {
         None => folder.join(format!("crewline-backup-{stamp}.tar")),
     };
     let tmp = dest.with_extension("tar.tmp");
+    unfinished.0.push(tmp.clone());
     {
         let f = File::create(&tmp)?;
         crate::config::tighten_file(&tmp)?;
@@ -100,6 +102,7 @@ pub fn backup(dir: &Path, out: Option<&Path>) -> Result<BackupReport> {
     }
     fs::remove_file(&copy)?;
     fs::rename(&tmp, &dest)?;
+    unfinished.0.clear();
     super::fsync_dir(&folder);
     if out.is_none() {
         prune(&folder, "crewline-backup-", KEEP_BACKUPS)?;
@@ -162,4 +165,16 @@ pub fn last_backup(dir: &Path) -> Option<PathBuf> {
         .collect();
     names.sort();
     names.pop()
+}
+
+/// The files of a backup that has not finished: removed if it stops early,
+/// so a failure (a full disk, say) leaves nothing behind.
+struct Unfinished(Vec<PathBuf>);
+
+impl Drop for Unfinished {
+    fn drop(&mut self) {
+        for p in &self.0 {
+            let _ = fs::remove_file(p);
+        }
+    }
 }
