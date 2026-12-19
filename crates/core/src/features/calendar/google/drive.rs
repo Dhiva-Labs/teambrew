@@ -750,21 +750,27 @@ pub fn start(app: &std::sync::Arc<crate::api::App>) {
         st.drive_worker_started.store(false, Ordering::SeqCst);
         return;
     }
-    let app = app.clone();
+    // A weak handle: the worker never keeps the app (and its data-folder
+    // lock) alive; it stops once the app is gone.
+    let weak = std::sync::Arc::downgrade(app);
     tokio::spawn(async move {
         loop {
+            let Some(app) = weak.upgrade() else { return };
             let poll = app.slices.calendar.google.timing().poll;
             if let Some(svc) = app.service() {
-                let app2 = app.clone();
+                let kind = app.kind;
+                let weak2 = std::sync::Arc::downgrade(&app);
                 let _ = tokio::task::spawn_blocking(move || {
+                    let Some(app) = weak2.upgrade() else { return };
                     let dir = super::data_dir(svc.store());
                     let tz = svc.store().read(crate::service::query::workspace).ok().flatten().map(|w| w.timezone);
                     let zone = crate::features::release_ops::when::person_zone(None, tz.as_deref());
                     let today = chrono::Utc::now().with_timezone(&zone).date_naive();
-                    tick(&svc, &app2.slices.calendar.google, app2.kind, &dir, today);
+                    tick(&svc, &app.slices.calendar.google, kind, &dir, today);
                 })
                 .await;
             }
+            drop(app);
             tokio::time::sleep(poll).await;
         }
     });
