@@ -1,7 +1,7 @@
 {
   "name": "crewline-desktop",
   "productName": "Crewline",
-  "version": "0.1.0",
+  "version": "0.2.0-pre.1",
   "description": "Crewline, a team project planner. Pre-release build.",
   "private": true,
   "main": "src/main.js",

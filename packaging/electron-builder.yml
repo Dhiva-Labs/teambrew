@@ -2,7 +2,7 @@
 #   npm run dist        (after scripts/build-static.sh)
 appId: com.dhivalabs.crewline
 productName: Crewline
-artifactName: crewline-desktop_${version}-pre.1_${arch}.${ext}
+artifactName: crewline-desktop_${version}_${arch}.${ext}
 directories:
   output: dist
 files:
@@ -26,10 +26,11 @@ linux:
   category: Office
   icon: ../packaging/icons
   executableName: crewline-desktop
-  synopsis: A team project planner. Pre-release (M0) build.
+  synopsis: A team project planner with offline copies and local-network sharing.
   description: >-
-    Crewline plans projects with dates, subtasks and labels, and logs every
-    change. This pre-release keeps the workspace on this computer.
+    Crewline plans projects with dates, subtasks, dependencies, baselines,
+    calendar feeds, Claude MCP integration, local-network sharing, and
+    offline copies, logging every change.
   desktop:
     entry:
       Name: Crewline

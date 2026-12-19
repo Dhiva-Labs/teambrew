@@ -104,7 +104,7 @@ test('Connect Claude: commands, reach table and tokens', async ({ page, browserN
   await expect(cmd).toContainText(` mcp --data-dir ${process.env.CREWLINE_E2E_DATA}`);
   await expect(stdio.getByLabel('the Claude Desktop config', { exact: true })).toContainText('"mcpServers"');
   await expect(page.getByRole('region', { name: "A project's shared .mcp.json" })).toContainText('${CREWLINE_TOKEN}');
-  await expect(page.getByRole('region', { name: 'claude.ai and custom connectors' })).toContainText('Team and Enterprise');
+  await expect(page.getByRole('region', { name: 'claude.ai and Claude Desktop custom connectors' })).toContainText('connectors connect from Anthropic');
 
   // An empty state, then a token made and shown once.
   const panel = page.getByRole('region', { name: 'Personal tokens' });

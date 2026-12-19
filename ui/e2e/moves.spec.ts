@@ -180,7 +180,7 @@ test('Move to a server: the conditions, missing emails, the file, and the lock',
   await expect(page.getByRole('heading', { level: 1, name: 'Where this workspace lives' })).toBeVisible();
   await page.getByRole('button', { name: 'Change…' }).click();
   const chooser = page.getByRole('region', { name: 'Change where this workspace lives' });
-  await expect(chooser.getByRole('region', { name: 'Share on my network' })).toContainText('Comes later');
+  await expect(chooser.getByRole('region', { name: 'Share on my network' })).toContainText('hosts the team while Crewline is open');
   await expect(chooser.getByRole('region', { name: 'Replace with a backup or a new workspace' })).toContainText('backup archive');
   await chooser.getByRole('button', { name: 'Move to a server…' }).click();
 
