@@ -79,8 +79,9 @@ pub struct RelayConfig {
 }
 
 impl RelayConfig {
-    /// From `CREWLINE_RELAY_PUBLIC_URL`, `CREWLINE_RELAY_CLIENT_ID`,
-    /// `CREWLINE_RELAY_CLIENT_SECRET` and `CREWLINE_RELAY_KEY` (hex).
+    /// From `CREWLINE_RELAY_PUBLIC_URL`, `CREWLINE_RELAY_CLIENT_ID` and
+    /// `CREWLINE_RELAY_CLIENT_SECRET` (or `CREWLINE_RELAY_CLIENT_JSON`, the
+    /// path of Google's client file), and `CREWLINE_RELAY_KEY` (hex).
     pub fn from_env() -> Result<RelayConfig, String> {
         let var = |k: &str| std::env::var(k).ok().map(|v| v.trim().to_string()).filter(|v| !v.is_empty());
         let public_url = var("CREWLINE_RELAY_PUBLIC_URL").ok_or("CREWLINE_RELAY_PUBLIC_URL is not set")?;
@@ -91,10 +92,32 @@ impl RelayConfig {
             .and_then(|k| data_encoding::HEXLOWER_PERMISSIVE.decode(k.as_bytes()).ok())
             .filter(|k| k.len() >= 32)
             .ok_or("CREWLINE_RELAY_KEY must be at least 32 random bytes, in hex (openssl rand -hex 32)")?;
+        // The Web application client: two variables, or Google's downloaded
+        // JSON file (`{"web": {...}}`) at CREWLINE_RELAY_CLIENT_JSON.
+        let from_file = match var("CREWLINE_RELAY_CLIENT_JSON") {
+            Some(path) => {
+                let raw = std::fs::read_to_string(&path).map_err(|e| format!("CREWLINE_RELAY_CLIENT_JSON: {e}"))?;
+                let v: Value =
+                    serde_json::from_str(&raw).map_err(|_| "CREWLINE_RELAY_CLIENT_JSON is not Google's client file")?;
+                let w = &v["web"];
+                match (w["client_id"].as_str(), w["client_secret"].as_str()) {
+                    (Some(i), Some(s)) => Some((i.to_string(), s.to_string())),
+                    _ => return Err("CREWLINE_RELAY_CLIENT_JSON is not a Web application client file".into()),
+                }
+            }
+            None => None,
+        };
+        let (client_id, client_secret) = match from_file {
+            Some(x) => x,
+            None => (
+                var("CREWLINE_RELAY_CLIENT_ID").ok_or("CREWLINE_RELAY_CLIENT_ID is not set")?,
+                var("CREWLINE_RELAY_CLIENT_SECRET").ok_or("CREWLINE_RELAY_CLIENT_SECRET is not set")?,
+            ),
+        };
         Ok(RelayConfig {
             public_url: public_url.trim_end_matches('/').to_string(),
-            client_id: var("CREWLINE_RELAY_CLIENT_ID").ok_or("CREWLINE_RELAY_CLIENT_ID is not set")?,
-            client_secret: var("CREWLINE_RELAY_CLIENT_SECRET").ok_or("CREWLINE_RELAY_CLIENT_SECRET is not set")?,
+            client_id,
+            client_secret,
             key,
             google: Endpoints::google(),
             allow_loopback: false,
