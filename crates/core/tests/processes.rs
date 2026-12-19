@@ -74,7 +74,7 @@ fn child_writer() {
         }
         i += 1;
         // A little work between commands, outside the lock, as real callers have.
-        std::thread::sleep(Duration::from_micros(300));
+        std::thread::sleep(Duration::from_millis(1));
     }
     std::fs::write(out, lines).unwrap();
 }

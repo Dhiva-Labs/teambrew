@@ -55,7 +55,7 @@ fn rehearses_the_m0_fixture_without_touching_it() {
     assert_eq!(r.steps.len() as i64, migrate::LATEST - 1);
     assert_eq!(r.steps.first().map(|s| s.name), Some("labels"));
     assert!(r.steps.iter().any(|s| s.name == "release_ops" && !s.empty));
-    assert!(r.steps.iter().any(|s| s.name == "sync_s2" && s.empty));
+    assert!(r.steps.iter().any(|s| s.name == "sync_s2" && !s.empty));
     assert_eq!(r.log_kept, Some(true));
     assert!(r.events > 0 && r.head_seq > 0);
     assert!(r.error.is_none());

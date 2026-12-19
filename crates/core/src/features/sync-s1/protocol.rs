@@ -360,7 +360,7 @@ mod tests {
         assert_eq!(negotiate(r(2, 3), r(1, 2)), Ok(2));
         assert_eq!(negotiate(r(1, 1), r(2, 3)), Err(Outdated::Device));
         assert_eq!(negotiate(r(3, 3), r(1, 2)), Err(Outdated::Authority));
-        assert_eq!(ProtocolRange::served(), r(1, 1));
+        assert_eq!(ProtocolRange::served(), r(1, 2));
     }
 
     #[test]

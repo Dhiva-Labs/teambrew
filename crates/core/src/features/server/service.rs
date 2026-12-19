@@ -334,7 +334,9 @@ pub fn create_owner(w: &mut W<'_>, input: &OwnerInput) -> Result<OwnerCreated> {
         // Step 2 names the workspace; until then it has a placeholder.
         let id = clock::new_id();
         w.workspace_id = id.clone();
-        let ws = obj(json!({ "name": "My team", "timezone": tz.unwrap_or("UTC"), "working_days": "1,2,3,4,5" }));
+        let ws = obj(
+            json!({ "name": "My team", "timezone": tz.unwrap_or("UTC"), "working_days": "1,2,3,4,5", "offline_copies": "members_choose" }),
+        );
         fields::insert(
             w.tx,
             "workspace",

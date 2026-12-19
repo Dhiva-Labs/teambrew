@@ -78,7 +78,8 @@ fn snapshot_holds_no_credential_rows_or_events() {
             SnapshotLine::Event { event } => {
                 types.insert(event["entity_type"].as_str().unwrap().to_string());
                 assert!(!event.contains_key("client_op_id"));
-                let want: BTreeSet<&str> = feed::event_fields(1).into_iter().collect();
+                let want: BTreeSet<&str> =
+                    feed::event_fields(crewline_core::features::sync_s1::protocol::PROTOCOL).into_iter().collect();
                 assert_eq!(event.keys().map(String::as_str).collect::<BTreeSet<_>>(), want);
                 if event["entity_type"] == "user" {
                     for ch in event["changes"].as_array().unwrap() {

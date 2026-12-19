@@ -26,26 +26,37 @@ fn indexed(ws: &Ws, task_id: &str) -> i64 {
 
 #[test]
 fn step_nine_indexes_the_tasks_a_workspace_already_has() {
-    let ws = workspace();
-    let web = project(&ws, "WEB", "Website");
-    task(&ws, &web, "Draft the homepage copy", json!({ "description": "Warm tone, short sentences" }));
-    task(&ws, &web, "Choose fonts", json!({}));
-    // Take the workspace back to schema 8, as a file from before this step,
-    // then run step 9 the way an upgrade does.
-    let path = ws.path();
+    // Build a real schema-8 workspace with two tasks, then run step 9 as an
+    // upgrade does and verify FTS5 indexes every existing task.
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("crewline.db");
     let mut conn = rusqlite::Connection::open(&path).unwrap();
-    conn.execute_batch(
-        "DROP TRIGGER task_fts_insert; DROP TRIGGER task_fts_update; DROP TRIGGER task_fts_delete;
-         DROP TABLE task_fts; DROP TABLE pending_confirmation; DROP TABLE api_token;
-         PRAGMA user_version = 8;",
-    )
+    migrate::apply(&mut conn, 8).unwrap();
+    let ts = "2026-01-01T00:00:00.000Z";
+    conn.execute_batch(&format!(
+        "INSERT INTO instance (id, mode, instance_id, created_at, created_by_version) VALUES (1, 'desktop', 'i1', '{ts}', '0');
+         INSERT INTO workspace (id, name, timezone, working_days, created_at, updated_at) VALUES ('w1', 'Test', 'UTC', '1,2,3,4,5', '{ts}', '{ts}');
+         INSERT INTO project (id, workspace_id, key, name, colour, status, statuses, sort_key, created_at, updated_at)
+           VALUES ('p1', 'w1', 'WEB', 'Website', '#000', 'active', '[]', 'a', '{ts}', '{ts}');
+         INSERT INTO task (id, workspace_id, project_id, number, title, description, status, sort_key, created_at, updated_at)
+           VALUES ('t1', 'w1', 'p1', 1, 'Draft the homepage copy', 'Warm tone, short sentences', 'planned', 'a', '{ts}', '{ts}');
+         INSERT INTO task (id, workspace_id, project_id, number, title, status, sort_key, created_at, updated_at)
+           VALUES ('t2', 'w1', 'p1', 2, 'Choose fonts', 'planned', 'b', '{ts}', '{ts}');"
+    ))
     .unwrap();
     migrate::apply(&mut conn, 9).unwrap();
     migrate::check_schema(&conn).unwrap();
+    migrate::apply(&mut conn, migrate::LATEST).unwrap();
     drop(conn);
-    assert_eq!(find(&ws, "homepage"), vec!["WEB-1"]);
-    assert_eq!(find(&ws, "warm"), vec!["WEB-1"]);
-    assert_eq!(find(&ws, "fonts"), vec!["WEB-2"]);
+    let store = crewline_core::db::Store::open(&path).unwrap();
+    let ws_svc = crewline_core::service::Service::new(std::sync::Arc::new(store));
+    let search = |q: &str| -> Vec<String> {
+        let f = Filter { text: Some(q.into()), include_done: true, ..Filter::default() };
+        ws_svc.store().read(|c| search::search(c, &f, None, 0, 50)).unwrap().into_iter().map(|r| r.key).collect()
+    };
+    assert_eq!(search("homepage"), vec!["WEB-1"]);
+    assert_eq!(search("warm"), vec!["WEB-1"]);
+    assert_eq!(search("fonts"), vec!["WEB-2"]);
 }
 
 #[test]

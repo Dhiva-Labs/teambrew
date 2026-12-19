@@ -272,7 +272,7 @@ fn hostile_rows_and_events_are_refused() {
         ("an id that is not text", format!("{fk_off} UPDATE label SET id = x'00ff'"), "refused"),
         ("a name with control characters", "UPDATE user SET name = 'Ben' || char(7)".to_string(), "person"),
         ("a task counter behind", "UPDATE project SET next_task_number = 1".to_string(), "counter"),
-        ("a bad holiday", "INSERT INTO holiday VALUES ('h1', (SELECT id FROM workspace), 'someday', 'Party', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z', NULL)".to_string(), "holiday"),
+        ("a bad holiday", "INSERT INTO holiday (id, workspace_id, date, name, created_at, updated_at, deleted_at) VALUES ('h1', (SELECT id FROM workspace), 'someday', 'Party', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z', NULL)".to_string(), "holiday"),
         ("an access field in an event", event("task", &s.task, "updated", r#"[{"field":"password_hash","old":null,"new":"x"}]"#, &at(5, 9)), "may not"),
         ("a role change in a task event", event("task", &s.task, "updated", r#"[{"field":"role","old":"member","new":"owner"}]"#, &at(5, 9)), "may not"),
         ("an event about a row elsewhere", event("task", "elsewhere", "updated", "[]", &at(5, 9)), "outside the bundle"),

@@ -122,7 +122,12 @@ fn bridge_asks_to_rebuild_on_schema_tag_mismatch() {
     assert_eq!(st.message.as_deref(), Some("Connect once to rebuild your offline copy."));
     d.offline(false);
     assert_eq!(d.step().state, CopyState::Ready);
-    assert_eq!(d.copy().1.schema_tag, crewline_core::features::sync_s1::client::replica::schema_tag(1));
+    assert_eq!(
+        d.copy().1.schema_tag,
+        crewline_core::features::sync_s1::client::replica::schema_tag(
+            crewline_core::features::sync_s1::protocol::PROTOCOL
+        )
+    );
 }
 
 #[test]

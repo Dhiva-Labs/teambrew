@@ -67,8 +67,17 @@ fn write_fixture_for_this_build() {
     .unwrap();
     s.command(o, None, |w| task::update(w, &audit, &obj(json!({"status": "done", "completed_at": "2026-12-11"}))))
         .unwrap();
+    let lbl = s
+        .command(o, None, |w| {
+            crewline_core::service::label::create(
+                w,
+                &web,
+                &crewline_core::service::label::NewLabel { name: "Design".into(), colour: Some("#B07A2E".into()) },
+            )
+        })
+        .unwrap();
     let wire = s
-        .command(o, None, |w| task::create(w, &web, &NewTask { title: "Wireframes".into(), rest: obj(json!({"planned_start": "2026-12-14", "planned_end": "2026-12-23", "progress": 60, "status": "in_progress"})) }))
+        .command(o, None, |w| task::create(w, &web, &NewTask { title: "Wireframes".into(), rest: obj(json!({"planned_start": "2026-12-14", "planned_end": "2026-12-23", "progress": 60, "status": "in_progress", "labels": [lbl]})) }))
         .unwrap();
     s.command(o, None, |w| task::update(w, &wire, &obj(json!({"planned_end": "2026-12-21"})))).unwrap();
     s.command(o, None, |w| task::create(w, &web, &NewTask { title: "Launch".into(), rest: obj(json!({"milestone": true, "planned_start": "2027-01-29", "planned_end": "2027-01-29", "deadline": "2027-01-29"})) })).unwrap();

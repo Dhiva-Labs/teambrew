@@ -219,14 +219,19 @@ fn every_releases_database_upgrades_to_the_latest_with_a_snapshot() {
         let lock = DataLock::try_acquire(d.path()).unwrap();
         let store = match upgrade::open_desktop(&lock).unwrap() {
             upgrade::Opened::Ready { store, upgraded } => {
-                assert_eq!(upgraded, Some((schema, migrate::LATEST)), "{}", file.display());
+                let want = if schema < migrate::LATEST { Some((schema, migrate::LATEST)) } else { None };
+                assert_eq!(upgraded, want, "{}", file.display());
                 store
             }
             _ => panic!("{} should open", file.display()),
         };
         let snaps = ops::list_snapshots(d.path());
-        assert_eq!(snaps.len(), 1, "{}", file.display());
-        assert_eq!((snaps[0].kind.as_str(), snaps[0].info.schema), ("pre-upgrade", schema));
+        if schema < migrate::LATEST {
+            assert_eq!(snaps.len(), 1, "{}", file.display());
+            assert_eq!((snaps[0].kind.as_str(), snaps[0].info.schema), ("pre-upgrade", schema));
+        } else {
+            assert!(snaps.is_empty(), "{}", file.display());
+        }
         store
             .read(|c| {
                 assert_eq!(migrate::user_version(c)?, migrate::LATEST);
