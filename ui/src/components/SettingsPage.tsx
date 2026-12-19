@@ -1,6 +1,7 @@
 // Settings: one area with its own sub-navigation, one section at a time at
 // /settings/<section> (router.ts, SETTINGS_SECTIONS).
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { api } from '../api';
 import { ConnectClaudePage } from '../features/ai';
 import { CalendarFeedsCard, DriveBackupsBlock, DriveCard, GoogleCalendarCard } from '../features/calendar';
 import { SharingPage, ShareOnNetworkForm, type LanStatus } from '../features/lan';
@@ -11,7 +12,8 @@ import { HolidaysPanel } from '../features/schedule';
 import { AdminPage, useMe } from '../features/server';
 import { EventNotificationSwitches } from '../features/team';
 import { linkProps, navigate, settingsPath, type SettingsSection } from '../router';
-import { useFetch, useStore } from '../store';
+import { useAct, useFetch, useStore } from '../store';
+import { timeZones } from '../format';
 import { getTheme, setTheme, type ThemeChoice } from '../theme';
 import { ConnectionCard } from './ConnectionCard';
 import { Icon, icons } from './bits';
@@ -246,23 +248,75 @@ function ShortcutsSection() {
 
 const DAY_NAMES = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
 
+/** The workspace's name and timezone, for owners and admins. */
+function WorkspaceForm({ name: savedName, timezone: savedTz }: { name: string; timezone: string }) {
+  const { notify } = useStore();
+  const act = useAct();
+  const [name, setName] = useState(savedName);
+  const [tz, setTz] = useState(savedTz);
+  const [saving, setSaving] = useState(false);
+  const zones = useMemo(() => timeZones(savedTz), [savedTz]);
+  const dirty = name.trim() !== savedName || tz !== savedTz;
+  const save = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!name.trim()) return;
+    setSaving(true);
+    const ok = await act(() => api.patch('/api/workspace', { name: name.trim(), timezone: tz }));
+    setSaving(false);
+    if (ok !== undefined) notify('Workspace updated');
+  };
+  return (
+    <form onSubmit={save} aria-label="Workspace name and timezone">
+      <div className="grid">
+        <label className="field">
+          <span>Workspace name</span>
+          <input value={name} onChange={(e) => setName(e.target.value)} maxLength={80} required />
+        </label>
+        <label className="field">
+          <span>Workspace timezone</span>
+          <select value={tz} onChange={(e) => setTz(e.target.value)}>
+            {zones.map((z) => (
+              <option key={z} value={z}>{z}</option>
+            ))}
+          </select>
+        </label>
+      </div>
+      <div className="row end">
+        <button type="submit" className="btn primary" disabled={saving || !dirty || !name.trim()}>
+          {saving ? 'Saving…' : 'Save workspace'}
+        </button>
+      </div>
+    </form>
+  );
+}
+
 function WorkspaceSection() {
   const { app, projects } = useStore();
   const ws = app?.workspace;
   const days = (ws?.working_days ?? '').split(',').filter(Boolean).map((d) => DAY_NAMES[Number(d) - 1]?.slice(0, 3)).join(', ');
+  const canEdit = app?.me?.role === 'owner' || app?.me?.role === 'admin';
   return (
     <div className="view">
       <Header title="Workspace" sub="The basics everyone in this workspace shares." />
       <section className="panel form" aria-labelledby="h-ws-general">
         <h2 id="h-ws-general">General</h2>
+        {canEdit && ws ? (
+          <WorkspaceForm key={`${ws.name}|${ws.timezone}`} name={ws.name} timezone={ws.timezone} />
+        ) : (
+          <dl className="facts facts-roomy">
+            <dt>Name</dt><dd><strong>{ws?.name}</strong></dd>
+            <dt>Timezone</dt><dd className="mono">{ws?.timezone}</dd>
+          </dl>
+        )}
         <dl className="facts facts-roomy">
-          <dt>Name</dt><dd><strong>{ws?.name}</strong></dd>
-          <dt>Timezone</dt><dd className="mono">{ws?.timezone}</dd>
           <dt>Working days</dt><dd>{days || '—'} <a {...linkProps('/settings/holidays')} className="small">Change</a></dd>
           <dt>Projects</dt><dd>{projects.filter((p) => !p.deleted_at).length} open · <a {...linkProps('/deleted')} className="small">Deleted projects</a></dd>
           <dt>Kept on</dt><dd>{app?.kept_on} · <a {...linkProps('/settings/where')} className="small">Where it lives</a></dd>
         </dl>
-        <p className="muted small">The workspace name and timezone are set when it is made; plan dates follow its timezone.</p>
+        <p className="muted small">
+          Plan dates follow the workspace timezone, so everyone sees the same day.
+          {canEdit ? '' : ' Owners and admins can change the name and timezone.'}
+        </p>
       </section>
       <div className="tile-grid">
         <a {...linkProps('/settings/holidays')} className="tile">

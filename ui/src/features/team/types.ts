@@ -10,6 +10,8 @@ export type PersonRow = {
   can_sign_in: boolean;
   disabled: boolean;
   deleted_at: string | null;
+  /** Their own timezone; null follows the workspace's. */
+  timezone: string | null;
   open_tasks: number;
 };
 

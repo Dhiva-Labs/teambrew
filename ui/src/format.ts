@@ -169,3 +169,13 @@ export function numberAsKey(n: unknown, projectId: unknown, names: Names): strin
   const p = typeof projectId === 'string' ? names.projects.get(projectId) : undefined;
   return p ? `${p.key}-${n}` : String(n);
 }
+
+/** Every IANA timezone this browser knows, UTC first, plus `keep` (the
+ * saved value) if the browser doesn't list it. */
+export function timeZones(keep?: string | null): string[] {
+  const s = (Intl as unknown as { supportedValuesOf?: (k: string) => string[] }).supportedValuesOf;
+  const list = (s ? s('timeZone') : []).filter((z) => z !== 'UTC');
+  const out = ['UTC', ...list];
+  if (keep && !out.includes(keep)) out.push(keep);
+  return out;
+}

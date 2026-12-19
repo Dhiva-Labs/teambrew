@@ -98,3 +98,41 @@ test('Settings: a sub-navigation, one section at a time, deep links and the keyb
   const spill = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
   expect(spill).toBeLessThanOrEqual(0);
 });
+
+test('Settings: the owner renames the workspace, sets its timezone, and sets their own', async ({ page }) => {
+  await ensureSetup(page);
+  await page.goto('/settings/workspace');
+  const form = page.getByRole('form', { name: 'Workspace name and timezone' });
+  const name = form.getByLabel('Workspace name');
+  const before = await name.inputValue();
+  const tzBefore = await form.getByLabel('Workspace timezone').inputValue();
+  const save = form.getByRole('button', { name: 'Save workspace' });
+  await expect(save).toBeDisabled();
+
+  await name.fill('Northwind Studio Renamed');
+  await form.getByLabel('Workspace timezone').selectOption('America/New_York');
+  await save.click();
+  await expect(page.getByText('Workspace updated')).toBeVisible();
+  await expect(form.getByLabel('Workspace name')).toHaveValue('Northwind Studio Renamed');
+  await expect(form.getByLabel('Workspace timezone')).toHaveValue('America/New_York');
+
+  // The person's own timezone, on Profile.
+  await page.goto('/settings/profile');
+  const mine = page.getByLabel('Your timezone');
+  await expect(mine).toBeEnabled();
+  await mine.selectOption('Europe/Berlin');
+  await page.getByRole('button', { name: 'Save timezone' }).click();
+  await expect(page.getByText('Timezone updated')).toBeVisible();
+  await page.reload();
+  await expect(page.getByLabel('Your timezone')).toHaveValue('Europe/Berlin');
+  await page.getByLabel('Your timezone').selectOption('');
+  await page.getByRole('button', { name: 'Save timezone' }).click();
+  await expect(page.getByText('Timezone updated')).toBeVisible();
+
+  // Put the workspace back for the other specs.
+  await page.goto('/settings/workspace');
+  await form.getByLabel('Workspace name').fill(before);
+  await form.getByLabel('Workspace timezone').selectOption(tzBefore);
+  await form.getByRole('button', { name: 'Save workspace' }).click();
+  await expect(form.getByLabel('Workspace name')).toHaveValue(before);
+});

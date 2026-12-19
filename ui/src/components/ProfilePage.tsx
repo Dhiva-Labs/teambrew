@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api';
 import type { PersonRow } from '../features/team/types';
+import { timeZones } from '../format';
 import { linkProps } from '../router';
 import { useAct, useFetch, useStore } from '../store';
 import { signOut, useMe } from '../features/server';
@@ -69,7 +70,6 @@ export function ProfilePage() {
   };
 
   const previewName = name.trim() || me.name;
-  const zone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
 
   return (
     <div className="view settings-view">
@@ -161,17 +161,7 @@ export function ProfilePage() {
         </div>
       </form>
 
-      <section className="panel form" aria-labelledby="h-profile-time">
-        <h2 id="h-profile-time">Time and dates</h2>
-        <dl className="facts">
-          <dt>Workspace timezone</dt><dd className="mono">{app?.workspace?.timezone}</dd>
-          <dt>This computer</dt><dd className="mono">{zone}</dd>
-        </dl>
-        <p className="muted small">
-          Dates in plans follow the workspace timezone, so everyone sees the same day. Reminders arrive at their hour
-          in your timezone; see <a {...linkProps('/settings/notifications')}>Notifications</a>.
-        </p>
-      </section>
+      <MyTimezone key={fullMe?.timezone ?? ''} saved={fullMe?.timezone ?? null} loaded={!!fullMe} />
 
       <SignInBlock />
     </div>
@@ -179,6 +169,56 @@ export function ProfilePage() {
 }
 
 /** On a team server: password, two-step sign-in, sessions and Sign out. */
+/** Time and dates: the person's own timezone (PUT /api/me/timezone). */
+function MyTimezone({ saved, loaded }: { saved: string | null; loaded: boolean }) {
+  const { app, notify } = useStore();
+  const act = useAct();
+  const [tz, setTz] = useState(saved ?? '');
+  const [saving, setSaving] = useState(false);
+  const zones = useMemo(() => timeZones(saved), [saved]);
+  const here = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+  const wsTz = app?.workspace?.timezone ?? 'UTC';
+  const save = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSaving(true);
+    const ok = await act(() => api.put('/api/me/timezone', { timezone: tz || null }));
+    setSaving(false);
+    if (ok !== undefined) notify('Timezone updated');
+  };
+  return (
+    <form className="panel form" onSubmit={save} aria-labelledby="h-profile-time">
+      <h2 id="h-profile-time">Time and dates</h2>
+      <label className="field">
+        <span>Your timezone</span>
+        <select value={tz} onChange={(e) => setTz(e.target.value)} disabled={!loaded}>
+          <option value="">Same as the workspace ({wsTz})</option>
+          {zones.map((z) => (
+            <option key={z} value={z}>{z}</option>
+          ))}
+        </select>
+      </label>
+      <dl className="facts">
+        <dt>Workspace timezone</dt><dd className="mono">{wsTz}</dd>
+        <dt>This computer</dt><dd className="mono">{here}</dd>
+      </dl>
+      <p className="muted small">
+        Dates in plans follow the workspace timezone, so everyone sees the same day. Reminders arrive at their hour
+        in your timezone; see <a {...linkProps('/settings/notifications')}>Notifications</a>.
+      </p>
+      <div className="row end">
+        {here !== tz && (
+          <button type="button" className="btn" onClick={() => setTz(here)}>
+            Use this computer's
+          </button>
+        )}
+        <button type="submit" className="btn primary" disabled={saving || !loaded || tz === (saved ?? '')}>
+          {saving ? 'Saving…' : 'Save timezone'}
+        </button>
+      </div>
+    </form>
+  );
+}
+
 function SignInBlock() {
   const me = useMe();
   if (!me) return null;
