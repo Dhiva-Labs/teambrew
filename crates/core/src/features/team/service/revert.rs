@@ -45,6 +45,8 @@ const NOT_UNDOABLE: &[&str] = &[
     "device",
     "two_factor",
     "google_link",
+    "google_drive",
+    "drive_file",
 ];
 
 /// Fields that revert as sets.

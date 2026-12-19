@@ -246,6 +246,8 @@ fn every_calendar_write_is_logged_exactly() {
                 selection: "mine",
                 projects: &[],
                 refresh_token_enc: sealed,
+                purpose: "calendar",
+                scopes: "https://www.googleapis.com/auth/calendar.app.created",
             },
         )
     });
@@ -261,6 +263,8 @@ fn every_calendar_write_is_logged_exactly() {
                 selection: "mine",
                 projects: &[],
                 refresh_token_enc: "v1:another-sealed-token",
+                purpose: "calendar",
+                scopes: "https://www.googleapis.com/auth/calendar.app.created",
             },
         )
     });

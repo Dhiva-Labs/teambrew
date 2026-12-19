@@ -152,6 +152,8 @@ fn the_json_export_holds_content_and_no_credentials() {
                     selection: "mine",
                     projects: &[],
                     refresh_token_enc: "v1:SEALEDTOKEN",
+                    purpose: "calendar",
+                    scopes: "https://www.googleapis.com/auth/calendar.app.created",
                 },
             )
         })

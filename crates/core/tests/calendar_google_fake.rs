@@ -834,12 +834,16 @@ fn refusals_reconnect_and_backoff() {
     assert!(summaries(&e.live_events(&link)).contains(&"WEB-1 After revoke".to_string()));
     let calendars = e.fake.lock().unwrap().calendars.len();
     assert_eq!(calendars, 1, "no second calendar");
-    // Reconnecting while connected revokes the token it replaces.
+    // Reconnecting while connected keeps the token it replaces unrevoked:
+    // at Google one grant covers the account and client, and a revoke of the
+    // old token would end the new one too (calendar_drive.rs models that).
     let before: Vec<String> =
         e.fake.lock().unwrap().refresh.iter().filter(|(_, r)| !**r).map(|(t, _)| t.clone()).collect();
     assert_eq!(before.len(), 1);
     e.connect();
-    assert!(e.fake.lock().unwrap().refresh[&before[0]], "the previous token was revoked");
+    assert!(!e.fake.lock().unwrap().refresh[&before[0]], "the previous token was not revoked");
+    let live = e.link(&link);
+    assert_eq!(live.status, "active");
 
     // Access removed in Google, then reconnected as another Google account:
     // the old account's link ends as Disconnect ends it, and the new one gets

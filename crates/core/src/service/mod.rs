@@ -85,6 +85,10 @@ pub const ENTITY_TYPES: &[&str] = &[
     // Where the workspace lives: its lock after a move, and an import's
     // summary (moves slice). Not content: never synced, never reverted.
     "instance",
+    // Google Drive (calendar slice): a person's Drive folders and switches,
+    // the workspace's backups to Drive, and the files saved there.
+    "google_drive",
+    "drive_file",
 ];
 pub const ACTIONS: &[&str] = &[
     "created",

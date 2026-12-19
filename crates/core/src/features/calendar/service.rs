@@ -496,6 +496,10 @@ pub struct LinkInput<'a> {
     pub selection: &'a str,
     pub projects: &'a [String],
     pub refresh_token_enc: &'a str,
+    /// What this consent was for: "calendar" or "drive".
+    pub purpose: &'a str,
+    /// The scopes Google granted, space separated.
+    pub scopes: &'a str,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -518,58 +522,105 @@ pub fn check_selection(selection: &str, projects: &[String]) -> Result<()> {
     }
 }
 
-/// Saves a link after the person confirmed "Connect <address>?".
+/// Saves a link after the person confirmed "Connect <address>?". A consent
+/// for Calendar turns Calendar on (and is a Reconnect when it already was);
+/// a consent for Drive turns Drive on and leaves Calendar as it is. The
+/// token is replaced either way: Google's new token carries every scope the
+/// person granted.
 pub fn link_save(w: &mut W<'_>, input: &LinkInput<'_>) -> Result<LinkSaved> {
     require_workspace(w)?;
     check_selection(input.selection, input.projects)?;
+    let for_drive = match input.purpose {
+        "calendar" => false,
+        "drive" => true,
+        _ => return Err(invalid("A Google consent is for calendar or drive")),
+    };
     let projects = serde_json::to_string(input.projects)?;
-    let found: Option<(String, String, String, String, String, Option<String>)> =
+    type Found = (String, String, String, String, String, Option<String>, bool, bool, Option<String>);
+    let found: Option<Found> =
         w.tx.query_row(
-            "SELECT id, google_email, selection, projects, status, refresh_token FROM google_link WHERE user_id = ?1",
+            "SELECT id, google_email, selection, projects, status, refresh_token, calendar_on, drive_on, scopes
+               FROM google_link WHERE user_id = ?1",
             [input.user_id],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?, r.get(8)?)),
         )
         .optional()?;
     match found {
-        Some((id, email, sel, projs, status, prev)) => {
-            // Reconnect: same calendar_id, a fresh token, a full check.
-            w.tx.execute(
-                "UPDATE google_link SET google_email = ?1, selection = ?2, projects = ?3, refresh_token = ?4,
-                   status = 'active', paused_reason = NULL, last_error = NULL, check_requested = 1,
-                   last_seq = NULL, last_event_id = NULL, google_hd = ?7, updated_at = ?5 WHERE id = ?6",
-                params![
-                    input.google_email,
-                    input.selection,
-                    projects,
-                    input.refresh_token_enc,
-                    w.at,
-                    id,
-                    input.google_hd
-                ],
-            )?;
+        Some((id, email, sel, projs, status, prev, calendar_on, drive_on, scopes)) => {
             let mut changes = vec![];
-            for (f, o, n) in [
-                ("google_email", email.as_str(), input.google_email),
-                ("selection", sel.as_str(), input.selection),
-                ("projects", projs.as_str(), projects.as_str()),
-                ("status", status.as_str(), "active"),
-            ] {
-                if o != n {
-                    let parse =
-                        |s: &str| if f == "projects" { serde_json::from_str(s).unwrap_or(json!(s)) } else { json!(s) };
-                    changes.push(ch(f, parse(o), parse(n)));
+            if email != input.google_email {
+                changes.push(ch("google_email", json!(email), json!(input.google_email)));
+            }
+            if scopes.as_deref() != Some(input.scopes) {
+                changes.push(ch("scopes", json!(scopes), json!(input.scopes)));
+            }
+            if for_drive {
+                // Drive joins the link; a link Google refused works again.
+                let new_status = if status == "reconnect" { "active" } else { status.as_str() };
+                w.tx.execute(
+                    "UPDATE google_link SET google_email = ?1, refresh_token = ?2, drive_on = 1, scopes = ?3,
+                       status = ?4, last_error = NULL, google_hd = ?5, updated_at = ?6 WHERE id = ?7",
+                    params![
+                        input.google_email,
+                        input.refresh_token_enc,
+                        input.scopes,
+                        new_status,
+                        input.google_hd,
+                        w.at,
+                        id
+                    ],
+                )?;
+                if !drive_on {
+                    changes.push(ch("drive_on", json!(false), json!(true)));
+                }
+                if new_status != status {
+                    changes.push(ch("status", json!(status), json!(new_status)));
+                }
+            } else {
+                // Reconnect (or Calendar joining a Drive link): same
+                // calendar_id, a fresh token, a full check.
+                w.tx.execute(
+                    "UPDATE google_link SET google_email = ?1, selection = ?2, projects = ?3, refresh_token = ?4,
+                       status = 'active', paused_reason = NULL, last_error = NULL, check_requested = 1,
+                       last_seq = NULL, last_event_id = NULL, google_hd = ?7, calendar_on = 1, scopes = ?8,
+                       updated_at = ?5 WHERE id = ?6",
+                    params![
+                        input.google_email,
+                        input.selection,
+                        projects,
+                        input.refresh_token_enc,
+                        w.at,
+                        id,
+                        input.google_hd,
+                        input.scopes
+                    ],
+                )?;
+                for (f, o, n) in [
+                    ("selection", sel.as_str(), input.selection),
+                    ("projects", projs.as_str(), projects.as_str()),
+                    ("status", status.as_str(), "active"),
+                ] {
+                    if o != n {
+                        let parse = |s: &str| {
+                            if f == "projects" { serde_json::from_str(s).unwrap_or(json!(s)) } else { json!(s) }
+                        };
+                        changes.push(ch(f, parse(o), parse(n)));
+                    }
+                }
+                if !calendar_on {
+                    changes.push(ch("calendar_on", json!(false), json!(true)));
                 }
             }
             changes.push(ch("token", json!("previous"), json!("replaced")));
             w.event("google_link", &id, None, "updated", &changes)?;
-            Ok(LinkSaved { id, previous_token: prev, reconnected: true })
+            Ok(LinkSaved { id, previous_token: prev, reconnected: calendar_on && !for_drive })
         }
         None => {
             let id = crate::clock::new_id();
             w.tx.execute(
                 "INSERT INTO google_link (id, workspace_id, user_id, google_email, selection, projects, refresh_token,
-                   status, check_requested, created_at, updated_at, google_hd)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'active', 1, ?8, ?8, ?9)",
+                   status, check_requested, created_at, updated_at, google_hd, calendar_on, drive_on, scopes)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'active', ?10, ?8, ?8, ?9, ?11, ?12, ?13)",
                 params![
                     id,
                     w.workspace_id,
@@ -579,7 +630,11 @@ pub fn link_save(w: &mut W<'_>, input: &LinkInput<'_>) -> Result<LinkSaved> {
                     projects,
                     input.refresh_token_enc,
                     w.at,
-                    input.google_hd
+                    input.google_hd,
+                    !for_drive,
+                    !for_drive,
+                    for_drive,
+                    input.scopes
                 ],
             )?;
             w.event(
@@ -593,11 +648,59 @@ pub fn link_save(w: &mut W<'_>, input: &LinkInput<'_>) -> Result<LinkSaved> {
                     ch("selection", Value::Null, json!(input.selection)),
                     ch("projects", Value::Null, json!(input.projects)),
                     ch("status", Value::Null, json!("active")),
+                    ch("calendar_on", Value::Null, json!(!for_drive)),
+                    ch("drive_on", Value::Null, json!(for_drive)),
+                    ch("scopes", Value::Null, json!(input.scopes)),
                 ],
             )?;
             Ok(LinkSaved { id, previous_token: None, reconnected: false })
         }
     }
+}
+
+/// Turns Google Calendar off on a link that keeps Google Drive (Disconnect
+/// with Drive on, after its events left Google): the link stays, with its
+/// token, and forgets its calendar.
+pub fn link_calendar_off(w: &mut W<'_>, link_id: &str, why: &str) -> Result<()> {
+    let found: Option<(String, bool)> =
+        w.tx.query_row("SELECT status, calendar_on FROM google_link WHERE id = ?1", [link_id], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })
+        .optional()?;
+    let Some((status, calendar_on)) = found else { return Ok(()) };
+    // A Disconnect that waited for Google, or a paused calendar, no longer
+    // stops the link: Drive goes on.
+    let new_status = if status == "reconnect" { "reconnect" } else { "active" };
+    w.tx.execute("DELETE FROM google_event WHERE link_id = ?1", [link_id])?;
+    w.tx.execute(
+        "UPDATE google_link SET calendar_on = 0, calendar_id = NULL, status = ?1, paused_reason = NULL,
+           last_seq = NULL, last_event_id = NULL, last_full_check_at = NULL, last_push_at = NULL,
+           check_requested = 0, last_error = NULL, updated_at = ?2 WHERE id = ?3",
+        params![new_status, w.at, link_id],
+    )?;
+    let mut changes = vec![];
+    if calendar_on {
+        changes.push(ch("calendar_on", json!(true), json!(false)));
+    }
+    if status != new_status {
+        changes.push(ch("status", json!(status), json!(new_status)));
+    }
+    changes.push(ch("reason", Value::Null, json!(why)));
+    w.event("google_link", link_id, None, "updated", &changes)?;
+    Ok(())
+}
+
+/// Turns Google Drive off on a link that keeps Google Calendar. The files
+/// stay in Drive, and so does the record of them.
+pub fn link_drive_off(w: &mut W<'_>, link_id: &str) -> Result<()> {
+    let on: Option<bool> =
+        w.tx.query_row("SELECT drive_on FROM google_link WHERE id = ?1", [link_id], |r| r.get(0)).optional()?;
+    if on != Some(true) {
+        return Ok(());
+    }
+    w.tx.execute("UPDATE google_link SET drive_on = 0, updated_at = ?1 WHERE id = ?2", params![w.at, link_id])?;
+    w.event("google_link", link_id, None, "updated", &[ch("drive_on", json!(true), json!(false))])?;
+    Ok(())
 }
 
 /// Changes what goes to Google ("My tasks" or "All tasks in these projects").
@@ -710,4 +813,180 @@ pub fn link_request_check(w: &mut W<'_>, link_id: &str) -> Result<()> {
 /// The category of a task's status, for the report.
 pub fn category(statuses_json: &str, status: &str) -> String {
     status_info(statuses_json, status).1
+}
+
+// ---- Google Drive (google_drive and drive_file events) ----
+
+/// The row id of the workspace's one drive_backup row.
+pub const DRIVE_BACKUP_ROW: &str = "workspace";
+
+/// Records a person's Drive folders: "Crewline – <workspace>" and its
+/// Backups and Reports folders.
+pub fn drive_folders_set(w: &mut W<'_>, user_id: &str, root: &str, backups: &str, reports: &str) -> Result<()> {
+    let old: Option<(Option<String>, Option<String>, Option<String>)> =
+        w.tx.query_row(
+            "SELECT folder_id, backups_folder_id, reports_folder_id FROM google_drive WHERE user_id = ?1",
+            [user_id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .optional()?;
+    let action = if old.is_some() { "updated" } else { "created" };
+    let (o1, o2, o3) = old.unwrap_or((None, None, None));
+    w.tx.execute(
+        "INSERT INTO google_drive (user_id, folder_id, backups_folder_id, reports_folder_id, created_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?5)
+         ON CONFLICT (user_id) DO UPDATE SET folder_id = ?2, backups_folder_id = ?3, reports_folder_id = ?4, updated_at = ?5",
+        params![user_id, root, backups, reports, w.at],
+    )?;
+    let mut changes = vec![];
+    for (f, o, n) in [("folder_id", o1, root), ("backups_folder_id", o2, backups), ("reports_folder_id", o3, reports)] {
+        if o.as_deref() != Some(n) {
+            changes.push(ch(f, json!(o), json!(n)));
+        }
+    }
+    if !changes.is_empty() {
+        w.event("google_drive", user_id, None, action, &changes)?;
+    }
+    Ok(())
+}
+
+/// "Save the weekly Done report every Monday", for one person.
+pub fn drive_weekly_set(w: &mut W<'_>, user_id: &str, on: bool) -> Result<()> {
+    let old: Option<bool> =
+        w.tx.query_row("SELECT weekly_report FROM google_drive WHERE user_id = ?1", [user_id], |r| r.get(0))
+            .optional()?;
+    if old == Some(on) || (old.is_none() && !on) {
+        return Ok(());
+    }
+    w.tx.execute(
+        "INSERT INTO google_drive (user_id, weekly_report, created_at, updated_at) VALUES (?1, ?2, ?3, ?3)
+         ON CONFLICT (user_id) DO UPDATE SET weekly_report = ?2, updated_at = ?3",
+        params![user_id, on, w.at],
+    )?;
+    let action = if old.is_some() { "updated" } else { "created" };
+    w.event("google_drive", user_id, None, action, &[ch("weekly_report", json!(old.unwrap_or(false)), json!(on))])?;
+    Ok(())
+}
+
+/// The workspace's backups to Drive: whose Drive keeps them (None: off) and
+/// how many stay there.
+pub fn drive_backup_set(w: &mut W<'_>, user_id: Option<&str>, keep: i64) -> Result<()> {
+    if !(1..=365).contains(&keep) {
+        return Err(invalid("Keep between 1 and 365 backups in Google Drive"));
+    }
+    let old: Option<(Option<String>, i64)> =
+        w.tx.query_row("SELECT user_id, keep FROM drive_backup WHERE id = ?1", [DRIVE_BACKUP_ROW], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })
+        .optional()?;
+    let action = if old.is_some() { "updated" } else { "created" };
+    let (old_user, old_keep) = old.clone().unwrap_or((None, 14));
+    if old.is_some() && old_user.as_deref() == user_id && old_keep == keep {
+        return Ok(());
+    }
+    w.tx.execute(
+        "INSERT INTO drive_backup (id, user_id, keep, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?4)
+         ON CONFLICT (id) DO UPDATE SET user_id = ?2, keep = ?3, last_error = NULL, last_error_at = NULL, updated_at = ?4",
+        params![DRIVE_BACKUP_ROW, user_id, keep, w.at],
+    )?;
+    let mut changes = vec![];
+    if old.is_none() || old_user.as_deref() != user_id {
+        changes.push(ch("user_id", json!(old_user), json!(user_id)));
+    }
+    if old.is_none() || old_keep != keep {
+        changes.push(ch("keep", if old.is_none() { Value::Null } else { json!(old_keep) }, json!(keep)));
+    }
+    w.event("google_drive", DRIVE_BACKUP_ROW, None, action, &changes)?;
+    Ok(())
+}
+
+/// "Export backup key": logged (never the key), so the audit shows who took
+/// a copy of it and when.
+pub fn drive_backup_key_exported(w: &mut W<'_>, with_passphrase: bool) -> Result<()> {
+    let old: Option<Option<String>> =
+        w.tx.query_row("SELECT key_exported_at FROM drive_backup WHERE id = ?1", [DRIVE_BACKUP_ROW], |r| r.get(0))
+            .optional()?;
+    w.tx.execute(
+        "INSERT INTO drive_backup (id, key_exported_at, created_at, updated_at) VALUES (?1, ?2, ?2, ?2)
+         ON CONFLICT (id) DO UPDATE SET key_exported_at = ?2, updated_at = ?2",
+        params![DRIVE_BACKUP_ROW, w.at],
+    )?;
+    let action = if old.is_some() { "updated" } else { "created" };
+    let mut changes = vec![ch("key_exported_at", json!(old.flatten()), json!(w.at))];
+    changes.push(ch("passphrase", Value::Null, json!(if with_passphrase { "set" } else { "none" })));
+    w.event("google_drive", DRIVE_BACKUP_ROW, None, action, &changes)?;
+    Ok(())
+}
+
+/// A file Crewline saved in someone's Drive.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NewDriveFile {
+    pub kind: String,
+    pub name: String,
+    pub drive_file_id: String,
+    pub web_view_link: Option<String>,
+    pub size: Option<i64>,
+    pub google_email: String,
+    pub created_by: Option<String>,
+}
+
+pub fn drive_file_add(w: &mut W<'_>, f: &NewDriveFile) -> Result<String> {
+    require_workspace(w)?;
+    if !matches!(f.kind.as_str(), "backup" | "report" | "export") {
+        return Err(invalid("A saved file is a backup, a report or an export"));
+    }
+    let id = crate::clock::new_id();
+    w.tx.execute(
+        "INSERT INTO drive_file (id, workspace_id, kind, name, drive_file_id, web_view_link, size, google_email,
+           created_by, deleted, created_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 0, ?10, ?10)",
+        params![
+            id,
+            w.workspace_id,
+            f.kind,
+            f.name,
+            f.drive_file_id,
+            f.web_view_link,
+            f.size,
+            f.google_email,
+            f.created_by,
+            w.at
+        ],
+    )?;
+    w.event(
+        "drive_file",
+        &id,
+        None,
+        "created",
+        &[
+            ch("kind", Value::Null, json!(f.kind)),
+            ch("name", Value::Null, json!(f.name)),
+            ch("drive_file_id", Value::Null, json!(f.drive_file_id)),
+            ch("web_view_link", Value::Null, json!(f.web_view_link)),
+            ch("size", Value::Null, json!(f.size)),
+            ch("google_email", Value::Null, json!(f.google_email)),
+            ch("created_by", Value::Null, json!(f.created_by)),
+            ch("deleted", Value::Null, json!(false)),
+        ],
+    )?;
+    Ok(id)
+}
+
+/// Marks a saved file as gone from Drive: deleted or trashed there
+/// ("in_drive"), or removed by the backups' retention ("retention").
+pub fn drive_file_gone(w: &mut W<'_>, id: &str, why: &str) -> Result<bool> {
+    let deleted: Option<bool> =
+        w.tx.query_row("SELECT deleted FROM drive_file WHERE id = ?1", [id], |r| r.get(0)).optional()?;
+    if deleted != Some(false) {
+        return Ok(false);
+    }
+    w.tx.execute("UPDATE drive_file SET deleted = 1, updated_at = ?1 WHERE id = ?2", params![w.at, id])?;
+    w.event(
+        "drive_file",
+        id,
+        None,
+        "updated",
+        &[ch("deleted", json!(false), json!(true)), ch("reason", Value::Null, json!(why))],
+    )?;
+    Ok(true)
 }

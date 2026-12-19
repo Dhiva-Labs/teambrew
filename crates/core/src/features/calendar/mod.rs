@@ -50,6 +50,18 @@ pub fn routes() -> Router<Arc<App>> {
         .route("/api/calendar/google/check", post(h::google_check_now))
         .route("/api/calendar/google/recreate", post(h::google_recreate))
         .route("/api/calendar/google/disconnect", post(h::google_disconnect))
+        .route("/api/calendar/drive", get(h::drive_status))
+        .route("/api/calendar/drive/connect", post(h::drive_connect))
+        .route("/api/calendar/drive/disconnect", post(h::drive_disconnect))
+        .route("/api/calendar/drive/weekly", post(h::drive_weekly))
+        .route("/api/calendar/drive/save", post(h::drive_save))
+        .route("/api/calendar/drive/files", get(h::drive_files))
+        .route("/api/calendar/drive/files/refresh", post(h::drive_refresh))
+        .route("/api/calendar/drive/backup", post(h::drive_backup_settings))
+        .route("/api/calendar/drive/backup/now", post(h::drive_backup_now))
+        .route("/api/calendar/drive/backups", get(h::drive_backups))
+        .route("/api/calendar/drive/backups/restore", post(h::drive_restore))
+        .route("/api/calendar/drive/backup-key", post(h::drive_backup_key))
 }
 
 /// Paths this slice serves on the desktop listener without the launch secret.
@@ -73,8 +85,16 @@ pub fn is_open_on_server(method: &Method, path: &str) -> bool {
 /// Tables this slice adds that are not content tables (never logged).
 /// Listed in safe delete order with foreign keys on (`google_event` points
 /// at `google_link`).
-pub const NOT_CONTENT: &[&str] =
-    &["feed_token", "google_client", "google_event", "google_link", "google_calendar_kept"];
+pub const NOT_CONTENT: &[&str] = &[
+    "feed_token",
+    "google_client",
+    "google_event",
+    "google_link",
+    "google_calendar_kept",
+    "drive_file",
+    "drive_backup",
+    "google_drive",
+];
 
 /// This slice's state on `App` (`app.slices.calendar`), made with Default.
 #[derive(Default)]
@@ -86,6 +106,7 @@ pub struct State {
 /// catches up at launch. Safe to call more than once.
 pub fn start(app: &Arc<App>) {
     google::worker::start(app);
+    google::drive::start(app);
 }
 
 // ---- Hooks for the other slices ----

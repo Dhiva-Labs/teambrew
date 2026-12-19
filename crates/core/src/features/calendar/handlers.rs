@@ -402,6 +402,8 @@ fn link_json(l: &push::Link) -> Value {
         "last_push_at": l.last_push_at,
         "last_full_check_at": l.last_full_check_at,
         "last_error": l.last_error,
+        "calendar_on": l.calendar_on,
+        "drive_on": l.drive_on,
     })
 }
 
@@ -410,14 +412,22 @@ pub async fn google_status(State(app): State<Arc<App>>, CurrentActor(actor): Cur
     let uid = actor.user_id.clone();
     let svc = service(&app)?;
     let dir = google::data_dir(svc.store());
-    let client_kind = if app.kind == AppKind::Desktop { "desktop" } else { "web" };
     let mode = if app.kind == AppKind::Server { "server" } else { "desktop" };
-    let (client, policy, link, ws) = read(&app, move |c| {
+    let app2 = app.clone();
+    let a = actor.clone();
+    let (client, policy, link, ws, admin) = read(&app, move |c| {
         let link = match &uid {
             Some(u) => push::link_of_user(c, u)?,
             None => None,
         };
-        Ok((google::client(c, &dir, client_kind)?, google::policy(c)?, link, query::workspace(c)?.map(|w| w.name)))
+        use crate::features::server::roles::{WsRole, check_workspace};
+        Ok((
+            google::client_for(c, &dir, app2.kind, &app2.slices.calendar.google)?,
+            google::policy(c)?,
+            link,
+            query::workspace(c)?.map(|w| w.name),
+            check_workspace(c, &a, WsRole::Admin).is_ok(),
+        ))
     })
     .await?;
     Ok(Json(json!({
@@ -429,7 +439,10 @@ pub async fn google_status(State(app): State<Arc<App>>, CurrentActor(actor): Cur
             "redirect_uri": c.web_redirect(),
             "has_secret": c.secret.is_some(),
             "bundled": c.bundled,
+            "relay": c.relay,
         })),
+        // Owners and admins may set up the install's own client (Advanced).
+        "can_admin": admin,
         "policy": { "google_calendar": policy.0, "google_domain": policy.1 },
         "calendar_name": push::calendar_name(&ws.unwrap_or_default()),
         "link": link.as_ref().map(link_json),
@@ -581,7 +594,26 @@ pub async fn google_confirm(
         let dir = google::data_dir(svc.store());
         let st = &app2.slices.calendar.google;
         let id = push::save_confirmed(&svc, st, app2.kind, &actor, &dir, &confirmed)?;
-        let _ = push::push_link(&svc, st, app2.kind, &id, true);
+        if confirmed.purpose == oauth::Purpose::Drive {
+            // The folders now, so the first save is quick. A failure here
+            // shows on the Drive card and is tried again at the first save.
+            if let Some(uid) = actor.user_id.as_deref()
+                && let Err(e) =
+                    drive::Session::open(&svc, st, app2.kind, uid).and_then(|s| s.folders(&actor).map(|_| ()))
+            {
+                let msg = e.to_string();
+                let uid = uid.to_string();
+                let _ = svc.store().write(|tx| {
+                    tx.execute(
+                        "UPDATE google_drive SET last_error = ?1 WHERE user_id = ?2",
+                        rusqlite::params![msg, uid],
+                    )?;
+                    Ok(())
+                });
+            }
+        } else {
+            let _ = push::push_link(&svc, st, app2.kind, &id, true);
+        }
         Ok(id)
     })
     .await?;
@@ -653,4 +685,349 @@ pub async fn google_disconnect(State(app): State<Arc<App>>, CurrentActor(actor):
     })
     .await?;
     to_json(out)
+}
+
+// ---- Google Drive ----
+
+use super::google::{crypt, drive};
+
+fn drive_err(e: Error) -> ApiError {
+    ApiError(e)
+}
+
+/// The person's Google Drive: connected or not, their folder, their saved
+/// files, and (for owners and admins) the workspace's backups to Drive.
+pub async fn drive_status(State(app): State<Arc<App>>, CurrentActor(actor): CurrentActor) -> ApiResult {
+    super::start(&app);
+    let svc = service(&app)?;
+    let dir = google::data_dir(svc.store());
+    let kind = app.kind;
+    let a = actor.clone();
+    let app2 = app.clone();
+    let (mut v, files, client) = read(&app, move |c| {
+        let v = drive::status(c, &a, kind)?;
+        let uid = a.user_id.clone().unwrap_or_default();
+        let files = drive::saved_files(c, &uid, drive::may_back_up(c, &a).is_ok())?;
+        Ok((v, files, google::client_for(c, &dir, kind, &app2.slices.calendar.google)?))
+    })
+    .await?;
+    v["files"] = json!(files);
+    v["client"] = json!(client.is_some());
+    v["writable"] = json!(drive::check_writable(&svc).err().map(|e| e.to_string()));
+    Ok(Json(v))
+}
+
+/// Starts the consent that adds Google Drive to the person's Google link
+/// (the same flow, callback and checks as Google Calendar's).
+pub async fn drive_connect(
+    State(app): State<Arc<App>>,
+    CurrentActor(actor): CurrentActor,
+) -> Result<Response, ApiError> {
+    let uid = me(&actor)?;
+    let svc = service(&app)?;
+    drive::check_writable(&svc).map_err(drive_err)?;
+    let (cookie_nonce, session_hash) = if app.kind == AppKind::Server {
+        let nonce = crate::features::server::crypto::new_token();
+        let hash = crate::features::server::crypto::sha256_hex(&nonce);
+        (Some(nonce), Some(hash))
+    } else {
+        (None, None)
+    };
+    let selection = read(&app, {
+        let uid = uid.clone();
+        move |c| Ok(push::link_of_user(c, &uid)?.map(|l| (l.selection, l.projects)))
+    })
+    .await?
+    .unwrap_or_else(|| ("mine".into(), vec![]));
+    let started = oauth::start_for(&app, &uid, session_hash, &selection.0, selection.1, oauth::Purpose::Drive)
+        .await
+        .map_err(ApiError)?;
+    let mut res = Json(serde_json::to_value(started).map_err(Error::from)?).into_response();
+    if let Some(nonce) = cookie_nonce {
+        let secure = crate::features::server::runtime(&app).is_some_and(|rt| rt.cfg.public_url.starts_with("https://"));
+        if let Ok(hv) = axum::http::HeaderValue::from_str(&oauth::flow_set_cookie(&nonce, secure)) {
+            res.headers_mut().append(header::SET_COOKIE, hv);
+        }
+    }
+    Ok(res)
+}
+
+pub async fn drive_disconnect(State(app): State<Arc<App>>, CurrentActor(actor): CurrentActor) -> ApiResult {
+    let uid = me(&actor)?;
+    let svc = service(&app)?;
+    let app2 = app.clone();
+    let message =
+        blocking(move || drive::disconnect(&svc, &app2.slices.calendar.google, app2.kind, &actor, &uid)).await?;
+    Ok(Json(json!({ "message": message })))
+}
+
+#[derive(Deserialize)]
+pub struct WeeklyBody {
+    on: bool,
+}
+
+/// "Save the weekly Done report to Google Drive every Monday".
+pub async fn drive_weekly(
+    State(app): State<Arc<App>>,
+    CurrentActor(actor): CurrentActor,
+    Json(b): Json<WeeklyBody>,
+) -> ApiResult {
+    let svc = service(&app)?;
+    blocking(move || drive::set_weekly(&svc, &actor, b.on, util::today())).await?;
+    Ok(Json(json!({ "ok": true })))
+}
+
+#[derive(Deserialize)]
+pub struct SaveBody {
+    /// done_csv | done_html | tasks_csv | workspace_json
+    what: String,
+    #[serde(default)]
+    from: Option<String>,
+    #[serde(default)]
+    to: Option<String>,
+    #[serde(default)]
+    today: Option<String>,
+    #[serde(default)]
+    filter: Option<export::TaskFilter>,
+}
+
+/// "Save to Google Drive" on the Reports page: the Done report (CSV, or a
+/// page that prints well) and the exports, in the person's Reports folder.
+pub async fn drive_save(
+    State(app): State<Arc<App>>,
+    CurrentActor(actor): CurrentActor,
+    Json(b): Json<SaveBody>,
+) -> ApiResult {
+    let a = actor.clone();
+    let (file_kind, name, mime, body) = read(&app, move |c| {
+        let today = b.today.as_deref().and_then(util::date).unwrap_or_else(util::today);
+        let period = || -> crate::Result<(String, String)> {
+            match (&b.from, &b.to) {
+                (Some(f), Some(t)) => Ok((f.clone(), t.clone())),
+                _ => Err(invalid("Choose the report's period")),
+            }
+        };
+        Ok(match b.what.as_str() {
+            "done_csv" | "done_html" => {
+                let (from, to) = period()?;
+                let r = report::done_report(c, &from, &to, today)?;
+                if b.what == "done_csv" {
+                    ("report", format!("crewline-done-{from}-to-{to}.csv"), "text/csv", report::done_csv(&r)?)
+                } else {
+                    ("report", format!("crewline-done-{from}-to-{to}.html"), "text/html", report::done_html(&r))
+                }
+            }
+            "tasks_csv" => {
+                let f = b.filter.unwrap_or_default();
+                let name = match f.project.as_deref().filter(|p| !p.is_empty()) {
+                    Some(p) => format!("crewline-tasks-{}.csv", slug(p)),
+                    None => "crewline-tasks.csv".to_string(),
+                };
+                ("export", name, "text/csv", export::tasks_csv(c, &f)?)
+            }
+            "workspace_json" => {
+                // The whole workspace: the admins', as its download is.
+                use crate::features::server::roles::{WsRole, check_workspace};
+                check_workspace(c, &a, WsRole::Admin)?;
+                let ws = query::workspace(c)?.map(|w| w.name).unwrap_or_default();
+                let body = serde_json::to_string_pretty(&export::workspace_json(c)?)?;
+                let day = util::today().format("%Y-%m-%d");
+                ("export", format!("crewline-{}-{day}.json", slug(&ws)), "application/json", body)
+            }
+            _ => return Err(invalid("Save a Done report, a tasks CSV or the workspace JSON")),
+        })
+    })
+    .await?;
+    let svc = service(&app)?;
+    let app2 = app.clone();
+    let saved = blocking(move || {
+        drive::save(&svc, &app2.slices.calendar.google, app2.kind, &actor, file_kind, &name, mime, body.as_bytes())
+    })
+    .await?;
+    to_json(saved)
+}
+
+pub async fn drive_files(State(app): State<Arc<App>>, CurrentActor(actor): CurrentActor) -> ApiResult {
+    let files = read(&app, move |c| {
+        let uid = actor.user_id.clone().unwrap_or_default();
+        drive::saved_files(c, &uid, drive::may_back_up(c, &actor).is_ok())
+    })
+    .await?;
+    Ok(Json(json!({ "files": files })))
+}
+
+/// "Refresh": marks the saved files deleted or trashed in Drive.
+pub async fn drive_refresh(State(app): State<Arc<App>>, CurrentActor(actor): CurrentActor) -> ApiResult {
+    let svc = service(&app)?;
+    let app2 = app.clone();
+    let marked = blocking(move || {
+        let admin = svc.store().read(|c| Ok(drive::may_back_up(c, &actor).is_ok()))?;
+        drive::refresh(&svc, &app2.slices.calendar.google, app2.kind, &actor, admin)
+    })
+    .await?;
+    Ok(Json(json!({ "marked": marked })))
+}
+
+async fn may_back_up(app: &Arc<App>, actor: &Actor) -> Result<(), ApiError> {
+    let a = actor.clone();
+    read(app, move |c| drive::may_back_up(c, &a)).await
+}
+
+#[derive(Deserialize)]
+pub struct BackupBody {
+    on: bool,
+    #[serde(default)]
+    keep: Option<i64>,
+}
+
+/// "Also keep backups in Google Drive": owners and admins, from their own
+/// Drive.
+pub async fn drive_backup_settings(
+    State(app): State<Arc<App>>,
+    CurrentActor(actor): CurrentActor,
+    headers: HeaderMap,
+    Json(b): Json<BackupBody>,
+) -> ApiResult {
+    may_back_up(&app, &actor).await?;
+    let uid = me(&actor)?;
+    let svc = service(&app)?;
+    drive::check_writable(&svc).map_err(drive_err)?;
+    let current = read(&app, drive::backup_settings).await?;
+    let keep = b.keep.unwrap_or(current.keep);
+    if b.on {
+        let u = uid.clone();
+        read(&app, move |c| drive::drive_link(c, &u))
+            .await?
+            .ok_or_else(|| ApiError(Error::Refused("Connect Google Drive first.".into())))?;
+    }
+    let user = if b.on { Some(uid) } else { None };
+    command(&app, &actor, &headers, move |w| cal::drive_backup_set(w, user.as_deref(), keep)).await?;
+    Ok(Json(json!({ "ok": true })))
+}
+
+/// "Back up to Drive now": a fresh backup, uploaded at once.
+pub async fn drive_backup_now(State(app): State<Arc<App>>, CurrentActor(actor): CurrentActor) -> ApiResult {
+    may_back_up(&app, &actor).await?;
+    let svc = service(&app)?;
+    let app2 = app.clone();
+    let out = blocking(move || {
+        let dir = google::data_dir(svc.store());
+        drive::backup_now(&svc, &app2.slices.calendar.google, app2.kind, &dir, true)
+    })
+    .await?;
+    to_json(out)
+}
+
+/// The workspace's backups in Drive, for "Restore from Drive".
+pub async fn drive_backups(State(app): State<Arc<App>>, CurrentActor(actor): CurrentActor) -> ApiResult {
+    may_back_up(&app, &actor).await?;
+    let uid = me(&actor)?;
+    let svc = service(&app)?;
+    let app2 = app.clone();
+    let files = blocking(move || drive::list_backups(&svc, &app2.slices.calendar.google, app2.kind, &uid)).await?;
+    Ok(Json(json!({ "backups": files })))
+}
+
+#[derive(Deserialize)]
+pub struct RestoreBody {
+    file_id: String,
+    /// A key file "Export backup key" wrote, for a backup made on another
+    /// computer, and its passphrase.
+    #[serde(default)]
+    key_file: Option<String>,
+    #[serde(default)]
+    passphrase: Option<String>,
+}
+
+/// "Restore from Drive": downloads and decrypts one backup into the
+/// existing restore flow, with the same checks of hostile files. On just
+/// this computer it is picked for "Replace this workspace"; a team server
+/// keeps it in backups/ for `crewline restore`.
+pub async fn drive_restore(
+    State(app): State<Arc<App>>,
+    CurrentActor(actor): CurrentActor,
+    Json(b): Json<RestoreBody>,
+) -> ApiResult {
+    may_back_up(&app, &actor).await?;
+    let uid = me(&actor)?;
+    let key = match b.key_file.as_deref().filter(|k| !k.trim().is_empty()) {
+        Some(k) => Some(crypt::import_key(k, b.passphrase.as_deref()).map_err(ApiError)?),
+        None => None,
+    };
+    let svc = service(&app)?;
+    let app2 = app.clone();
+    let out = blocking(move || {
+        let st = &app2.slices.calendar.google;
+        let dir = app2.dir.clone();
+        if app2.kind == AppKind::Desktop {
+            let uploads = crate::features::moves::replace::uploads_dir(&dir);
+            std::fs::create_dir_all(&uploads)?;
+            let dest = uploads.join(format!("{}.upload", crate::clock::new_id()));
+            let name = match drive::fetch_backup(&svc, st, app2.kind, &dir, &uid, &b.file_id, key, &dest) {
+                Ok(n) => n,
+                Err(e) => {
+                    let _ = std::fs::remove_file(&dest);
+                    return Err(e);
+                }
+            };
+            let picked = crate::features::moves::replace::pick(&app2, dest, true, name)?;
+            Ok(json!({ "picked": picked }))
+        } else {
+            let folder = dir.join("backups");
+            std::fs::create_dir_all(&folder)?;
+            let dest = folder.join(format!("crewline-drive-{}.tar", crate::clock::stamp()));
+            let checked = drive::fetch_backup(&svc, st, app2.kind, &dir, &uid, &b.file_id, key, &dest).and_then(|_| {
+                crate::ops::restore::prepare_mode(&dir, crate::ops::restore::Source::File(dest.clone()), "server")
+            });
+            match checked {
+                Ok(p) => {
+                    let summary = p.summary();
+                    p.discard();
+                    Ok(json!({
+                        "saved_as": dest.display().to_string(),
+                        "summary": summary,
+                        "command": format!("crewline restore --data-dir {} {}", dir.display(), dest.display()),
+                    }))
+                }
+                Err(e) => {
+                    let _ = std::fs::remove_file(&dest);
+                    Err(e)
+                }
+            }
+        }
+    })
+    .await?;
+    Ok(Json(out))
+}
+
+#[derive(Deserialize)]
+pub struct KeyBody {
+    #[serde(default)]
+    passphrase: Option<String>,
+}
+
+/// "Export backup key": the key to the backups in Drive, as a file to keep
+/// somewhere safe (optionally wrapped with a passphrase). A POST, never a
+/// link; logged, without the key.
+pub async fn drive_backup_key(
+    State(app): State<Arc<App>>,
+    CurrentActor(actor): CurrentActor,
+    headers: HeaderMap,
+    Json(b): Json<KeyBody>,
+) -> Result<Response, ApiError> {
+    may_back_up(&app, &actor).await?;
+    let svc = service(&app)?;
+    let ws = read(&app, |c| Ok(query::workspace(c)?.map(|w| w.name).unwrap_or_default())).await?;
+    let pass = b.passphrase.clone();
+    let body = blocking(move || {
+        let dir = google::data_dir(svc.store());
+        let key = crypt::backup_key(&dir)?;
+        crypt::export_key(&key, pass.as_deref(), &ws)
+    })
+    .await?;
+    let with = b.passphrase.as_deref().is_some_and(|p| !p.is_empty());
+    command(&app, &actor, &headers, move |w| cal::drive_backup_key_exported(w, with)).await?;
+    let mut res = download("application/json; charset=utf-8", "crewline-backup-key.json".into(), body);
+    res.headers_mut().insert(header::CACHE_CONTROL, axum::http::HeaderValue::from_static("no-store"));
+    Ok(res)
 }

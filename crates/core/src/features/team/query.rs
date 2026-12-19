@@ -246,6 +246,7 @@ pub const ACCESS_TYPES: &[&str] = &[
     "two_factor",
     "google_link",
     "instance",
+    "google_drive",
 ];
 
 /// One event of the audit log: the core's event, plus what it reverted and

@@ -56,11 +56,18 @@ pub struct Link {
     pub last_push_at: Option<String>,
     pub last_error: Option<String>,
     pub check_requested: bool,
+    /// Google Calendar is on for this link (schema 16; every older link is).
+    pub calendar_on: bool,
+    /// Google Drive is on for this link.
+    pub drive_on: bool,
+    /// The scopes Google granted, space separated.
+    pub scopes: Option<String>,
 }
 
 const LINK_COLS: &str =
     "id, user_id, google_email, calendar_id, selection, projects, refresh_token, status, paused_reason,
-    last_seq, last_event_id, last_full_check_at, last_push_at, last_error, check_requested, google_hd";
+    last_seq, last_event_id, last_full_check_at, last_push_at, last_error, check_requested, google_hd,
+    calendar_on, drive_on, scopes";
 
 fn link_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Link> {
     let projects: String = r.get(5)?;
@@ -81,6 +88,9 @@ fn link_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Link> {
         last_error: r.get(13)?,
         check_requested: r.get(14)?,
         google_hd: r.get(15)?,
+        calendar_on: r.get(16)?,
+        drive_on: r.get(17)?,
+        scopes: r.get(18)?,
     })
 }
 
@@ -223,7 +233,7 @@ fn ctx<'a>(svc: &'a Service, st: &'a GoogleState, kind: AppKind) -> Result<Optio
     let dir = super::data_dir(svc.store());
     let (client, info, ws, base_url) = svc.store().read(|c| {
         Ok((
-            super::client(c, &dir, if kind == AppKind::Desktop { "desktop" } else { "web" })?,
+            super::client_for(c, &dir, kind, st)?,
             crate::ops::file_info(c)?,
             crate::service::query::workspace(c)?,
             super::workspace_url(c, kind)?,
@@ -242,6 +252,37 @@ fn ctx<'a>(svc: &'a Service, st: &'a GoogleState, kind: AppKind) -> Result<Optio
         kind,
         base_url,
     }))
+}
+
+/// An access token for a link, for Google Drive. A token Google refuses
+/// turns the link to "reconnect" (Calendar and Drive share it). Errors come
+/// back in plain words, never with a token.
+pub fn access_for(svc: &Service, st: &GoogleState, kind: AppKind, l: &Link) -> Result<(Google, String)> {
+    let cx = ctx(svc, st, kind)?
+        .ok_or_else(|| Error::Refused("The Google client was removed. Set it up again in Settings.".into()))?;
+    match cx.access(l) {
+        Ok(t) => Ok((Google::new(st.endpoints(), st.timing()), t)),
+        Err(e) => Err(gerr(svc, st, &l.id, e)),
+    }
+}
+
+/// A Google error as plain words; a refused token turns the link to
+/// "reconnect".
+pub fn gerr(svc: &Service, st: &GoogleState, link_id: &str, e: GErr) -> Error {
+    match e {
+        GErr::Auth(_) => {
+            st.access.lock().unwrap_or_else(|e| e.into_inner()).remove(link_id);
+            let msg = "Google no longer accepts Crewline's access. Choose Reconnect Google.";
+            let _ = set_error(svc, link_id, Some(msg));
+            let _ = set_status(svc, link_id, "reconnect", None);
+            Error::Refused(msg.into())
+        }
+        GErr::NotFound => Error::Refused("That file is no longer in Google Drive.".into()),
+        e if e.is_unreachable() => {
+            Error::Refused(format!("Crewline couldn't reach Google Drive ({e}). Try again in a moment."))
+        }
+        e => Error::Refused(e.to_string()),
+    }
 }
 
 /// The set of tasks a link sends, after the admin's policy and guest access.
@@ -343,7 +384,7 @@ fn head(c: &Connection) -> Result<(i64, Option<String>)> {
 
 /// Does this link need a push now?
 pub fn due(c: &Connection, l: &Link, full_every: chrono::Duration) -> Result<bool> {
-    if l.status != "active" {
+    if l.status != "active" || !l.calendar_on {
         return Ok(false);
     }
     if l.check_requested || l.calendar_id.is_none() || full_check_due(l, full_every) {
@@ -425,6 +466,10 @@ fn push_link_locked(svc: &Service, st: &GoogleState, kind: AppKind, link_id: &st
     }
     if l.status != "active" {
         report.stopped = Some(format!("the link is {}", l.status));
+        return Ok(report);
+    }
+    if !l.calendar_on {
+        report.stopped = Some("Google Calendar is off for this link".into());
         return Ok(report);
     }
     let Some(cx) = ctx(svc, st, kind)? else {
@@ -690,6 +735,16 @@ pub fn disconnect(
     disconnect_locked(svc, st, kind, actor, link_id, why)
 }
 
+/// Does this Disconnect end only the Calendar part, keeping the link for
+/// Drive? Only the panel's Disconnect ("disconnected") and the admin's
+/// policy do; offboarding, a move and "Revoke every ..." end the whole link.
+/// Then Crewline removes its events but keeps the link and its access, and
+/// revokes nothing: Google's grant is one per account and client, so a
+/// revoke would end Drive too.
+fn calendar_only(l: &Link, why: &str) -> bool {
+    l.drive_on && l.calendar_on && matches!(why, "disconnected" | "policy")
+}
+
 /// What Disconnect managed at Google, when Google answered.
 struct AtGoogle {
     /// The fence is this copy's (or there is no calendar left).
@@ -733,7 +788,7 @@ fn remove_events(
 }
 
 /// Disconnect's part at Google. Err only when Google could not be reached.
-fn at_google(cx: &Ctx<'_>, l: &Link, out: &mut Disconnected) -> std::result::Result<AtGoogle, GErr> {
+fn at_google(cx: &Ctx<'_>, l: &Link, revoke: bool, out: &mut Disconnected) -> std::result::Result<AtGoogle, GErr> {
     let mut at = AtGoogle { ours: true, refused: false, problem: None };
     let step = match cx.access(l) {
         Ok(token) => match &l.calendar_id {
@@ -751,6 +806,7 @@ fn at_google(cx: &Ctx<'_>, l: &Link, out: &mut Disconnected) -> std::result::Res
     // Revoke even when the token was refused: Google answers an already
     // dead token with 400, which `revoke` takes as done.
     if at.ours
+        && revoke
         && let Some(sealed) = &l.refresh_token
         && let Ok(refresh) = super::open(&cx.key, sealed, &l.user_id)
     {
@@ -782,11 +838,12 @@ fn disconnect_locked(
         _ => why.to_string(),
     };
     let mut out = Disconnected::default();
+    let only_calendar = calendar_only(&l, &why);
     let cx = ctx(svc, st, kind)?;
     // Another copy's fence on the calendar: only forget the token here.
     let mut other_copy = l.status == "paused" && l.paused_reason.as_deref() == Some("other_copy");
     if let (Some(cx), false) = (&cx, other_copy) {
-        match at_google(cx, &l, &mut out) {
+        match at_google(cx, &l, !only_calendar, &mut out) {
             Err(e) => {
                 // Google could not be reached: keep the link and its token,
                 // stop pushing, and try again at the next push.
@@ -828,7 +885,9 @@ fn disconnect_locked(
             "Crewline forgot its access here. Its events stay in your Google calendar; remove them there if you like."
                 .into();
     }
-    st.access.lock().unwrap_or_else(|e| e.into_inner()).remove(link_id);
+    if !only_calendar {
+        st.access.lock().unwrap_or_else(|e| e.into_inner()).remove(link_id);
+    }
     // Keep the calendar's id (never a token), so connecting the same Google
     // account again adopts this calendar instead of making a second one.
     if let (Some(cal_id), false) = (&l.calendar_id, other_copy) {
@@ -842,7 +901,13 @@ fn disconnect_locked(
             Ok(())
         })?;
     }
-    svc.command(actor, None, |w| cal::link_forget(w, link_id, &why))?;
+    if only_calendar {
+        out.revoked = false;
+        out.message.push_str(" Crewline keeps its access for Google Drive.");
+        svc.command(actor, None, |w| cal::link_calendar_off(w, link_id, &why))?;
+    } else {
+        svc.command(actor, None, |w| cal::link_forget(w, link_id, &why))?;
+    }
     Ok(out)
 }
 
@@ -943,7 +1008,7 @@ pub fn apply_policy(svc: &Service, st: &GoogleState, kind: AppKind, actor: &Acto
     let mut removed = Vec::new();
     for l in all {
         let refused = policy == "off" || !super::domain_ok(domain.as_deref(), &l.google_email, l.google_hd.as_deref());
-        if refused {
+        if refused && l.calendar_on {
             disconnect(svc, st, kind, actor, &l.id, "policy")?;
             removed.push(l.id);
         } else if policy == "my_tasks" && l.selection == "projects" {
@@ -971,9 +1036,15 @@ pub fn save_confirmed(
     dir: &Path,
     c: &super::oauth::Confirmed,
 ) -> Result<String> {
+    let shares_grant = actor
+        .user_id
+        .as_deref()
+        .and_then(|u| svc.store().read(|x| link_of_user(x, u)).ok().flatten())
+        .is_some_and(|l| l.google_email.eq_ignore_ascii_case(&c.email));
     let saved = save_confirmed_inner(svc, st, kind, actor, dir, c);
-    if saved.is_err() {
-        // Nothing was kept, so the token Google gave goes back.
+    if saved.is_err() && !shares_grant {
+        // Nothing was kept, so the token Google gave goes back (never when
+        // it shares the grant of the person's link: that would end it too).
         let _ = Google::new(st.endpoints(), st.timing()).revoke(&c.refresh_token);
     }
     saved
@@ -989,7 +1060,24 @@ fn save_confirmed_inner(
 ) -> Result<String> {
     let refresh = c.refresh_token.as_str();
     let user_id = actor.user_id.clone().ok_or_else(|| Error::Refused("Set up the workspace first".into()))?;
-    if let Some(old) = svc.store().read(|x| link_of_user(x, &user_id))?
+    let existing = svc.store().read(|x| link_of_user(x, &user_id))?;
+    // Calendar and Drive share one Google account: adding one to a link
+    // of another account is refused, never a silent switch.
+    if let Some(old) = &existing
+        && !old.google_email.eq_ignore_ascii_case(&c.email)
+        && (c.purpose == super::oauth::Purpose::Drive || old.drive_on)
+    {
+        let other = if old.drive_on && c.purpose == super::oauth::Purpose::Calendar {
+            "Google Drive"
+        } else {
+            "Google Calendar"
+        };
+        return Err(Error::Refused(format!(
+            "{other} is connected as {}, and Crewline uses one Google account for both. Choose {} on Google's page, or disconnect {other} first.",
+            old.google_email, old.google_email
+        )));
+    }
+    if let Some(old) = existing
         && !old.google_email.eq_ignore_ascii_case(&c.email)
     {
         let out = disconnect(svc, st, kind, actor, &old.id, "account_changed")?;
@@ -1012,6 +1100,8 @@ fn save_confirmed_inner(
                 selection: &c.selection,
                 projects: &c.projects,
                 refresh_token_enc: &sealed,
+                purpose: c.purpose.as_str(),
+                scopes: &c.scopes,
             },
         )
     })?;
@@ -1024,13 +1114,10 @@ fn save_confirmed_inner(
             adopt_kept(svc, st, &saved.id, &user_id, &c.email, &token)?;
         }
     }
-    if let Some(prev) = saved.previous_token
-        && let Ok(old) = super::open(&key, &prev, &user_id)
-        && old != refresh
-    {
-        let g = Google::new(st.endpoints(), st.timing());
-        let _ = g.revoke(&old);
-    }
+    // The token it replaces is not revoked: Google keeps one grant per
+    // account and client, and the new token belongs to it, so revoking the
+    // old one would end the new one too. A token Google already refused is
+    // dead anyway.
     Ok(saved.id)
 }
 

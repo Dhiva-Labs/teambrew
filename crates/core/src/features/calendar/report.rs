@@ -294,3 +294,125 @@ pub fn done_csv(r: &DoneReport) -> Result<String> {
     let bytes = w.into_inner().map_err(|e| crate::Error::Refused(e.to_string()))?;
     Ok(String::from_utf8_lossy(&bytes).into_owned())
 }
+
+/// Escapes text for HTML: every task, project and person string goes
+/// through this.
+pub fn html_escape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&#39;"),
+            c if c.is_control() && c != '\n' && c != '\t' => {}
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// The report as one self-contained HTML page that prints well (saved to
+/// Google Drive): no scripts, no outside files, every value escaped.
+pub fn done_html(r: &DoneReport) -> String {
+    let e = html_escape;
+    let pct = r.totals.on_time_rate.map(|x| format!("{:.0}%", x * 100.0)).unwrap_or_else(|| "n/a".into());
+    let mut h = String::new();
+    h.push_str("<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\">\n");
+    h.push_str(
+        "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'\">\n",
+    );
+    h.push_str(&format!("<title>Done report, {} to {}: {}</title>\n", e(&r.from), e(&r.to), e(&r.workspace)));
+    h.push_str(
+        "<style>\n\
+         body{font:14px/1.45 system-ui,-apple-system,'Segoe UI',sans-serif;color:#1c1b19;background:#fff;max-width:960px;margin:32px auto;padding:0 24px}\n\
+         h1{font-size:22px;margin:0 0 4px}h2{font-size:16px;margin:28px 0 8px}p.meta{color:#4a463f;margin:0 0 16px}\n\
+         .totals{display:flex;flex-wrap:wrap;gap:6px 22px;margin:12px 0 4px;color:#4a463f}.totals strong{color:#1c1b19;font-size:18px;margin-right:4px}\n\
+         table{border-collapse:collapse;width:100%;font-size:13px}th,td{text-align:left;padding:5px 8px;border-bottom:1px solid #e2ddd3;vertical-align:top}\n\
+         th{font-weight:600;color:#4a463f;border-bottom-color:#c9c3b8}td.num{text-align:right;white-space:nowrap}.late{color:#8a2a12}.ok{color:#1f5233}\n\
+         @media print{body{margin:0;max-width:none;font-size:11px}h2{break-after:avoid}tr{break-inside:avoid}}\n\
+         </style></head><body>\n",
+    );
+    h.push_str(&format!("<h1>Done report: {}</h1>\n", e(&r.workspace)));
+    h.push_str(&format!(
+        "<p class=\"meta\">Finished from {} to {}. Made by Crewline on {}.</p>\n",
+        e(&r.from),
+        e(&r.to),
+        e(&r.today)
+    ));
+    h.push_str(&format!(
+        "<div class=\"totals\"><span><strong>{}</strong>done</span><span><strong>{}</strong>on time</span><span><strong>{}</strong>late</span><span><strong>{}</strong>no planned date</span><span><strong>{}</strong>on-time rate</span></div>\n",
+        r.totals.done, r.totals.on_time, r.totals.late, r.totals.no_date, e(&pct)
+    ));
+    let group_table = |title: &str, groups: &[Group]| {
+        let mut s = format!(
+            "<h2>{}</h2>\n<table><thead><tr><th>Name</th><th>Done</th><th>On time</th><th>Late</th><th>No date</th></tr></thead><tbody>\n",
+            e(title)
+        );
+        for g in groups {
+            s.push_str(&format!(
+                "<tr><td>{}</td><td class=\"num\">{}</td><td class=\"num\">{}</td><td class=\"num\">{}</td><td class=\"num\">{}</td></tr>\n",
+                e(&g.name),
+                g.totals.done,
+                g.totals.on_time,
+                g.totals.late,
+                g.totals.no_date
+            ));
+        }
+        s.push_str("</tbody></table>\n");
+        s
+    };
+    h.push_str(&group_table("By project", &r.by_project));
+    h.push_str(&group_table("By person", &r.by_person));
+    h.push_str("<h2>Finished tasks</h2>\n");
+    if r.tasks.is_empty() {
+        h.push_str("<p>Nothing was finished in this period.</p>\n");
+    } else {
+        h.push_str("<table><thead><tr><th>Key</th><th>Title</th><th>Project</th><th>Assignee</th><th>Planned end</th><th>Deadline</th><th>Finished</th><th>Result</th></tr></thead><tbody>\n");
+        for t in &r.tasks {
+            let class = match t.days_late {
+                Some(d) if d > 0 => "late",
+                Some(_) => "ok",
+                None => "",
+            };
+            h.push_str(&format!(
+                "<tr><td>{}</td><td>{}</td><td>{} {}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td class=\"{class}\">{}</td></tr>\n",
+                e(&t.key),
+                e(&t.title),
+                e(&t.project_key),
+                e(&t.project_name),
+                e(t.assignee_name.as_deref().unwrap_or("")),
+                e(t.planned_end.as_deref().unwrap_or("")),
+                e(t.deadline.as_deref().unwrap_or("")),
+                e(&t.completed_at),
+                e(&result_text(t))
+            ));
+        }
+        h.push_str("</tbody></table>\n");
+    }
+    let open_table = |title: &str, rows: &[OpenRow]| {
+        let mut s = format!("<h2>{}</h2>\n", e(title));
+        if rows.is_empty() {
+            s.push_str("<p>None.</p>\n");
+            return s;
+        }
+        s.push_str("<table><thead><tr><th>Key</th><th>Title</th><th>Assignee</th><th>Status</th><th>Due</th></tr></thead><tbody>\n");
+        for o in rows {
+            s.push_str(&format!(
+                "<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>\n",
+                e(&o.key),
+                e(&o.title),
+                e(o.assignee_name.as_deref().unwrap_or("")),
+                e(&o.status_name),
+                e(&o.due)
+            ));
+        }
+        s.push_str("</tbody></table>\n");
+        s
+    };
+    h.push_str(&open_table("Overdue", &r.overdue));
+    h.push_str(&open_table(&format!("Due in the next {} days", r.soon_days), &r.due_soon));
+    h.push_str("</body></html>\n");
+    h
+}
