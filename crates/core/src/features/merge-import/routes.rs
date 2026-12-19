@@ -134,10 +134,7 @@ async fn stream_to_file(data_dir: &Path, headers: &HeaderMap, body: Body) -> Res
     if let Some(len) = headers.get(header::CONTENT_LENGTH).and_then(|v| v.to_str().ok()?.parse::<u64>().ok())
         && len > MAX_BUNDLE_BYTES
     {
-        return Err(ApiError(Error::Refused(format!(
-            "The bundle is larger than {} MB.",
-            MAX_BUNDLE_BYTES >> 20
-        ))));
+        return Err(ApiError(Error::Refused(format!("The bundle is larger than {} MB.", MAX_BUNDLE_BYTES >> 20))));
     }
     let dir = staged_dir(data_dir);
     let dir_c = dir.clone();
@@ -163,10 +160,7 @@ async fn stream_to_file(data_dir: &Path, headers: &HeaderMap, body: Body) -> Res
         let chunk = chunk.map_err(|_| ApiError(invalid("The upload was cut off. Try again.")))?;
         total += chunk.len() as u64;
         if total > MAX_BUNDLE_BYTES {
-            return Err(ApiError(Error::Refused(format!(
-                "The bundle is larger than {} MB.",
-                MAX_BUNDLE_BYTES >> 20
-            ))));
+            return Err(ApiError(Error::Refused(format!("The bundle is larger than {} MB.", MAX_BUNDLE_BYTES >> 20))));
         }
         f.write_all(&chunk).await.map_err(|e| ApiError(e.into()))?;
     }
@@ -284,11 +278,7 @@ async fn export_bundle(
 
 /// POST /api/imports/preview: accepts either a raw bundle upload (staging it
 /// for a follow-up preview or import) or JSON `{staged_id, choices}`.
-async fn preview(
-    State(app): State<Arc<App>>,
-    CurrentActor(actor): CurrentActor,
-    req: Request,
-) -> ApiResult {
+async fn preview(State(app): State<Arc<App>>, CurrentActor(actor): CurrentActor, req: Request) -> ApiResult {
     require_admin(&app, &actor).await?;
     let headers = req.headers().clone();
     if is_json(&headers) {
@@ -297,11 +287,10 @@ async fn preview(
             .staged_id
             .filter(|s| !s.trim().is_empty())
             .ok_or_else(|| ApiError(invalid("Upload a project bundle first.")))?;
-        let path = app
-            .slices
-            .merge_import
-            .get_path(&sid, &actor.user_id)
-            .ok_or_else(|| ApiError(Error::Refused("That uploaded bundle expired; choose the file again.".into())))?;
+        let path =
+            app.slices.merge_import.get_path(&sid, &actor.user_id).ok_or_else(|| {
+                ApiError(Error::Refused("That uploaded bundle expired; choose the file again.".into()))
+            })?;
         let dir = app.dir.clone();
         let choices = body.choices;
         let bundle = blocking(move || bundle::open(&path, &dir)).await?;
@@ -329,11 +318,7 @@ async fn preview(
 /// POST /api/imports: imports a bundle (either JSON `{staged_id, choices}` or
 /// a direct binary upload) as one undoable batch. On a team server, adds the
 /// importer as lead on each newly imported project in the same command.
-async fn run_import(
-    State(app): State<Arc<App>>,
-    CurrentActor(actor): CurrentActor,
-    req: Request,
-) -> ApiResult {
+async fn run_import(State(app): State<Arc<App>>, CurrentActor(actor): CurrentActor, req: Request) -> ApiResult {
     require_admin(&app, &actor).await?;
     let headers = req.headers().clone();
     let (bundle_path, choices, staged_id, _temp_guard) = if is_json(&headers) {
@@ -342,11 +327,10 @@ async fn run_import(
             .staged_id
             .filter(|s| !s.trim().is_empty())
             .ok_or_else(|| ApiError(invalid("Upload a project bundle first.")))?;
-        let path = app
-            .slices
-            .merge_import
-            .get_path(&sid, &actor.user_id)
-            .ok_or_else(|| ApiError(Error::Refused("That uploaded bundle expired; choose the file again.".into())))?;
+        let path =
+            app.slices.merge_import.get_path(&sid, &actor.user_id).ok_or_else(|| {
+                ApiError(Error::Refused("That uploaded bundle expired; choose the file again.".into()))
+            })?;
         (path, body.choices, Some(sid), None)
     } else {
         let choices = choices_from_header(&headers)?;

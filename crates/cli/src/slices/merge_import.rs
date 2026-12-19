@@ -77,11 +77,8 @@ pub fn run(cmd: Cmd) -> anyhow::Result<ExitCode> {
             let path = open_ready(&d)?;
             let conn = db::connect(&path)?;
             let mode: Option<String> = ops::file_info(&conn)?.mode;
-            let exported_by = if mode.as_deref() == Some("desktop") {
-                query::owner(&conn)?.map(|o| o.id)
-            } else {
-                None
-            };
+            let exported_by =
+                if mode.as_deref() == Some("desktop") { query::owner(&conn)?.map(|o| o.id) } else { None };
             let report = export_projects(&conn, &ExportRequest { projects, exported_by }, &out)?;
             println!(
                 "Exported {} project(s) ({} events, {} KB) to {}.",
@@ -121,14 +118,14 @@ pub fn run(cmd: Cmd) -> anyhow::Result<ExitCode> {
                     .unwrap_or(k);
                 email_map.insert(uid, v);
             }
-            let mut choices = ImportChoices {
-                keys: key_map,
-                emails: email_map,
-                confirm_placeholders: confirm_placeholders || yes,
-            };
+            let mut choices =
+                ImportChoices { keys: key_map, emails: email_map, confirm_placeholders: confirm_placeholders || yes };
             let svc = Service::new(Arc::new(Store::open(&path)?));
             let preview = svc.store().read(|c| service::preview(c, &bundle, &choices))?;
-            println!("Bundle from \"{}\" ({}, exported {}):", preview.source_workspace, preview.source_mode, preview.exported_at);
+            println!(
+                "Bundle from \"{}\" ({}, exported {}):",
+                preview.source_workspace, preview.source_mode, preview.exported_at
+            );
             for p in &preview.projects {
                 if p.renamed {
                     println!("  project {} -> {}  {}", p.original_key, p.key, p.name);

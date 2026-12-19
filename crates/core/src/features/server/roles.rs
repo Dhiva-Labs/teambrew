@@ -369,9 +369,7 @@ pub fn is_move(method: &Method, path: &str) -> bool {
 /// Paths a signed-in person uses for their own account and inbox. Anyone
 /// signed in may write to them; the handlers act only on the caller.
 pub fn is_personal(path: &str) -> bool {
-    path.starts_with("/api/auth/")
-        || path.starts_with("/api/notifications")
-        || path.starts_with("/api/imports/people")
+    path.starts_with("/api/auth/") || path.starts_with("/api/notifications") || path.starts_with("/api/imports/people")
 }
 
 /// Decides one request from its method and path. `body_project` is the
