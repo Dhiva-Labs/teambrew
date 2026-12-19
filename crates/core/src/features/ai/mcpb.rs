@@ -17,8 +17,14 @@ use crate::ops::upgrade::VERSION;
 /// Bundle icon (128x128 PNG from `packaging/icons/`).
 const ICON_PNG: &[u8] = include_bytes!("../../../../../packaging/icons/128x128.png");
 
-/// Generates the MCPB `manifest.json` (`manifest_version: "0.3"`), with
-/// tool names, descriptions, and annotations matching `features/ai/tools.rs`.
+/// Generates the MCPB `manifest.json` (`manifest_version: "0.3"`), with tool
+/// names and descriptions from `features/ai/tools.rs`. This is the one
+/// manifest: the app's download and `scripts/build-mcpb.sh` (through
+/// `crewline mcpb-manifest`) both use it.
+///
+/// A tool entry holds only `name` and `description`, as the MCPB schema
+/// allows. The read-only and destructive hints reach Claude at runtime in
+/// `tools/list`.
 pub fn manifest_json(default_data_dir: Option<&str>) -> Value {
     let data_dir = default_data_dir.unwrap_or("${HOME}/.local/share/crewline");
     let tool_entries: Vec<Value> = tools::definitions()
@@ -27,13 +33,6 @@ pub fn manifest_json(default_data_dir: Option<&str>) -> Value {
             json!({
                 "name": d.name,
                 "description": d.description,
-                "annotations": {
-                    "title": d.title,
-                    "readOnlyHint": d.read_only,
-                    "destructiveHint": d.destructive,
-                    "idempotentHint": d.idempotent,
-                    "openWorldHint": false,
-                }
             })
         })
         .collect();
@@ -200,8 +199,10 @@ mod tests {
         assert_eq!(listed.len(), defs.len());
         for (d, t) in defs.iter().zip(listed.iter()) {
             assert_eq!(t["name"], d.name);
-            assert_eq!(t["annotations"]["readOnlyHint"], d.read_only);
-            assert_eq!(t["annotations"]["destructiveHint"], d.destructive);
+            assert_eq!(t["description"], d.description);
+            // The MCPB schema allows only these two keys in a tool entry.
+            let keys: Vec<&String> = t.as_object().unwrap().keys().collect();
+            assert_eq!(keys, ["description", "name"], "{t}");
         }
     }
 
