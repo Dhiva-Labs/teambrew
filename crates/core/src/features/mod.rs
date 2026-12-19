@@ -11,10 +11,11 @@ pub mod moves;
 pub mod schedule;
 pub mod server;
 pub mod team;
-// Offline copies (S1), kept in features/sync-s1/ (docs/dev/SYNC.md). Its
-// routes are not merged below until the integration wave.
+// Offline copies (S1), kept in features/sync-s1/ (docs/dev/SYNC.md).
 #[path = "sync-s1/mod.rs"]
 pub mod sync_s1;
+// Offline edits (S2; docs/dev/SYNC.md).
+pub mod sync_s2;
 
 use std::sync::Arc;
 
@@ -36,6 +37,7 @@ pub struct SliceState {
     pub ai: ai::State,
     pub lan: lan::State,
     pub sync_s1: sync_s1::State,
+    pub sync_s2: sync_s2::State,
 }
 
 /// Every slice's routes. Each slice uses full paths, so two slices must
@@ -68,7 +70,7 @@ pub fn is_open(method: &Method, path: &str) -> bool {
 pub fn not_content_tables() -> Vec<&'static str> {
     [fields::NOT_CONTENT, server::NOT_CONTENT, moves::NOT_CONTENT, team::NOT_CONTENT, schedule::NOT_CONTENT]
         .into_iter()
-        .chain([calendar::NOT_CONTENT, ai::NOT_CONTENT, lan::NOT_CONTENT, sync_s1::NOT_CONTENT])
+        .chain([calendar::NOT_CONTENT, ai::NOT_CONTENT, lan::NOT_CONTENT, sync_s1::NOT_CONTENT, sync_s2::NOT_CONTENT])
         .flatten()
         .copied()
         .collect()

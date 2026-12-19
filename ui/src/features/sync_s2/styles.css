@@ -1,0 +1,15 @@
+/* Offline edits (S2): "Changes to review", the header badge and the
+   pending badge. Imported by its index.tsx; uses the app's variables only. */
+.review { display: flex; flex-direction: column; gap: 20px; padding: 20px 28px; max-width: 860px; }
+.review h2 { font-size: 15px; margin: 0 0 8px; }
+.review-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.review-card { border: 1px solid var(--border); border-radius: 8px; background: var(--panel); padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; }
+.review-reason { margin: 0; }
+.review-items { width: 100%; border-collapse: collapse; font-size: 12px; }
+.review-items th, .review-items td { text-align: left; padding: 3px 8px 3px 0; border-top: 1px solid var(--border); }
+.review-items th { color: var(--ink-2); font-weight: 500; }
+.review-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.review-preview { margin: 0; padding-left: 18px; font-size: 12px; }
+.sync-badge { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--ink); text-decoration: none; }
+.sync-badge .count { min-width: 18px; padding: 0 6px; border-radius: 9px; background: var(--risk-bg); color: var(--risk-ink); font-weight: 600; text-align: center; }
+.pending-badge { display: inline-block; padding: 0 6px; border-radius: 4px; border: 1px dashed var(--border); color: var(--ink-2); font-size: 11px; }

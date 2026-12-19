@@ -19,3 +19,9 @@
 | [Windows network profile (17)](L1-windows-profile.md) | Not run | Pending |
 | [Strict snap: listener and multicast](L1-strict-snap.md) | Not run | Pending |
 | [MSIX firewall and non-admin first run](L1-msix.md) | Not run | Pending |
+
+## Later spikes
+
+| Spike | Result | Fallback used |
+|---|---|---|
+| [S2. The working copy: backup-API copy and rebuild cost](S2-working-copy.md) | At 10,000 tasks (35 MB): first offline command about 0.2 s, rebuild with 100 pending about 0.25 s, each later command about 5 ms | No: pulls stay on while commands are pending |

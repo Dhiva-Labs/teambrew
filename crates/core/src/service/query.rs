@@ -41,9 +41,14 @@ pub struct Project {
 #[derive(Debug, Serialize)]
 pub struct Task {
     pub id: String,
+    /// WEB-42. A task made in an offline copy's working copy has no key yet
+    /// (S2): here it holds the provisional key, and answers carry null.
+    #[serde(serialize_with = "confirmed_key")]
     pub key: String,
     pub project_id: String,
     pub project_key: String,
+    /// Below 1 only in a working copy (a placeholder); answers carry null.
+    #[serde(serialize_with = "confirmed_number")]
     pub number: i64,
     pub parent_id: Option<String>,
     pub title: String,
@@ -65,6 +70,20 @@ pub struct Task {
     pub created_at: String,
     pub updated_at: String,
     pub deleted_at: Option<String>,
+    /// S2: "WEB-•3f2a" for a task made offline and not yet synced (the last
+    /// four hex digits of its id); null once the authority gave it a key.
+    pub provisional_key: Option<String>,
+}
+
+/// The mark in a provisional key (S2; docs/dev/SYNC.md, 12.8).
+pub const PROVISIONAL_MARK: char = '\u{2022}';
+
+fn confirmed_key<S: serde::Serializer>(key: &str, s: S) -> std::result::Result<S::Ok, S::Error> {
+    if key.contains(PROVISIONAL_MARK) { s.serialize_none() } else { s.serialize_str(key) }
+}
+
+fn confirmed_number<S: serde::Serializer>(n: &i64, s: S) -> std::result::Result<S::Ok, S::Error> {
+    if *n < 1 { s.serialize_none() } else { s.serialize_i64(*n) }
 }
 
 #[derive(Debug, Serialize)]
@@ -157,7 +176,8 @@ pub fn project(c: &Connection, id_or_key: &str) -> Result<Project> {
 }
 
 fn task_sql() -> String {
-    "SELECT t.id, p.key || '-' || t.number, t.project_id, p.key, t.number, t.parent_id, t.title, t.description,
+    "SELECT t.id, CASE WHEN t.number > 0 THEN p.key || '-' || t.number ELSE p.key || '-\u{2022}' || substr(t.id, -4) END,
+        t.project_id, p.key, t.number, t.parent_id, t.title, t.description,
         t.status, t.priority, t.planned_start, t.planned_end, t.deadline, t.actual_start, t.completed_at,
         t.estimate_hours, t.progress, t.milestone, t.labels, t.sort_key, t.created_at, t.updated_at, t.deleted_at,
         t.assignee_id, t.watchers
@@ -168,12 +188,15 @@ fn task_sql() -> String {
 fn task_row(r: &Row<'_>) -> rusqlite::Result<Task> {
     let labels: String = r.get(18)?;
     let watchers: String = r.get(24)?;
+    let key: String = r.get(1)?;
+    let number: i64 = r.get(4)?;
     Ok(Task {
         id: r.get(0)?,
-        key: r.get(1)?,
+        provisional_key: (number < 1).then(|| key.clone()),
+        key,
         project_id: r.get(2)?,
         project_key: r.get(3)?,
-        number: r.get(4)?,
+        number,
         parent_id: r.get(5)?,
         title: r.get(6)?,
         description: r.get(7)?,
@@ -236,7 +259,8 @@ pub fn task(c: &Connection, id_or_key: &str) -> Result<Task> {
 }
 
 const EVENT_SQL: &str = "SELECT e.seq, e.id, e.at, e.project_id, e.actor_id, u.name, e.via, e.agent, e.entity_type,
-    e.entity_id, CASE WHEN e.entity_type = 'task' THEN p.key || '-' || t.number END,
+    e.entity_id, CASE WHEN e.entity_type = 'task' AND t.number > 0 THEN p.key || '-' || t.number
+                      WHEN e.entity_type = 'task' THEN p.key || '-\u{2022}' || substr(t.id, -4) END,
     CASE WHEN e.entity_type = 'task' THEN t.title WHEN e.entity_type = 'project' THEN pp.name
          WHEN e.entity_type = 'label' THEN l.name END,
     e.action, e.changes, e.batch_id, e.imported_at
