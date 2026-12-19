@@ -80,6 +80,7 @@ pub fn api_routes() -> Router<Arc<App>> {
         .route("/api/lan/restore-host", post(restore_host))
         .route("/api/lan/fence", post(fence))
         .route("/api/lan/claim-host", post(claim))
+        .merge(super::join_routes::routes())
 }
 
 fn require_desktop(app: &App) -> Result<(), ApiError> {

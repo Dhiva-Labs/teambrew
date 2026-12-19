@@ -23,6 +23,7 @@ pub mod host;
 pub mod hosted;
 pub mod identity;
 pub mod join;
+pub mod join_routes;
 pub mod listener;
 pub mod net;
 pub mod pin;

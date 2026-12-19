@@ -313,8 +313,16 @@ async fn open_team(
     let dir = app.dir.clone();
     let t = blocking(move || teams::open(&dir, &id)).await?;
     if q.json.is_some() {
-        let v: Value =
-            json!({ "id": t.id, "name": t.name, "origin": t.origin, "url": t.url, "partition": t.partition() });
+        let v: Value = json!({
+            "id": t.id,
+            "name": t.name,
+            "origin": t.origin,
+            "url": t.url,
+            "partition": t.partition(),
+            "ca_pin": t.ca_pin,
+            "ca_fingerprint": t.ca_fingerprint,
+            "instance_id": t.instance_id,
+        });
         return Ok(Json(v).into_response());
     }
     Ok((StatusCode::SEE_OTHER, [(header::LOCATION, t.url)]).into_response())

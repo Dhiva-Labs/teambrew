@@ -348,6 +348,88 @@ impl HostRuntime {
         if let Some(old) = g.replace(runner) {
             old.stop().await;
         }
+        drop(g);
+
+        // Background duplicate-host detector (L2, 2.7): checks mDNS adverts for
+        // our instance_id every 60s while sharing. Only a verified higher epoch
+        // signed by our own instance key stops sharing.
+        if let Some(id_state) = self.lan_app.slices.lan.identity() {
+            let own_pin = self.tls.ca_pin();
+            let own_key = id_state.key.public_key();
+            let hdir = self.hosted_dir.clone();
+            let svc_dup = svc.clone();
+            let lan_app_dup = self.lan_app.clone();
+            let own_port = self.port;
+            let mut status_rx = self.runner.lock().await.as_ref().map(|r| r.status());
+            tokio::spawn(async move {
+                loop {
+                    tokio::time::sleep(Duration::from_secs(60)).await;
+                    let Some(rx) = status_rx.as_mut() else { break };
+                    let (addrs, active) = match rx.borrow().clone() {
+                        SharingStatus::Sharing { addrs, .. } => {
+                            (addrs.into_iter().map(|s| s.ip()).collect::<Vec<_>>(), true)
+                        }
+                        SharingStatus::Stopped => break,
+                        _ => (Vec::new(), false),
+                    };
+                    if !active {
+                        continue;
+                    }
+                    let Ok(adverts) = tokio::task::spawn_blocking(|| {
+                        super::discovery::browse(Duration::from_secs(2), &[]).unwrap_or_default()
+                    })
+                    .await
+                    else {
+                        continue;
+                    };
+                    let Ok((iid, ep, ws_name)) = svc_dup.store().read(|c| {
+                        let iid: String = c.query_row("SELECT instance_id FROM instance LIMIT 1", [], |r| r.get(0))?;
+                        let ep = sstore::epoch(c)?;
+                        let ws: String = c
+                            .query_row("SELECT name FROM workspace LIMIT 1", [], |r| r.get(0))
+                            .unwrap_or_else(|_| "Crewline".into());
+                        Ok((iid, Epoch { counter: ep.counter.max(0) as u64, nonce: ep.nonce }, ws))
+                    }) else {
+                        continue;
+                    };
+                    for adv in &adverts {
+                        if let Some(outcome) = super::join_routes::check_duplicate_advert(
+                            &hdir, &svc_dup, &iid, &own_key, &ep, &addrs, own_port, own_pin, &ws_name, adv,
+                        )
+                        .await
+                        {
+                            match outcome {
+                                super::discovery::DuplicateOutcome::StopSharing { .. } => {
+                                    if let Some(rt) = lan_app_dup.slices.lan.host() {
+                                        rt.pause().await;
+                                    }
+                                    lan_app_dup.slices.lan.add_warning(
+                                        "duplicate_host",
+                                        &format!(
+                                            "This computer's copy of {ws_name} was replaced by a newer host on the network; sharing stopped."
+                                        ),
+                                    );
+                                    return;
+                                }
+                                super::discovery::DuplicateOutcome::TwoClaims { address } => {
+                                    lan_app_dup.slices.lan.add_warning(
+                                        "duplicate_host",
+                                        &format!("Two computers claim {ws_name} (also at {address}); choose one host."),
+                                    );
+                                }
+                                super::discovery::DuplicateOutcome::Warn { address, .. } => {
+                                    lan_app_dup.slices.lan.add_warning(
+                                        "duplicate_host",
+                                        &format!("Another device on this network claims to be {ws_name} at {address}."),
+                                    );
+                                }
+                                super::discovery::DuplicateOutcome::OlderCopy { .. } => {}
+                            }
+                        }
+                    }
+                }
+            });
+        }
         Ok(())
     }
 }

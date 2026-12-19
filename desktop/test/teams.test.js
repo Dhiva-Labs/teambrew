@@ -1,7 +1,7 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert');
-const { teamOpenRequest, teamOrigin, isTeamUrl, partitionFor, checkTeam, withTeamCsp, TEAM_CSP, gestureGate } = require('../src/teams');
+const { teamOpenRequest, teamOrigin, isTeamUrl, partitionFor, checkTeam, withTeamCsp, TEAM_CSP, gestureGate, inviteLinkFromArgv } = require('../src/teams');
 
 const ID = '01a285a4-d7fa-7432-86f7-9fb1337f2e72';
 
@@ -53,7 +53,10 @@ test('each team has its own persistent partition', () => {
 
 test("the app's answer is checked before a window opens", () => {
   const good = { id: ID, name: 'Acme', origin: 'https://plan.example.com', url: 'https://plan.example.com/invite#token=a' };
-  assert.deepEqual(checkTeam(good, ID), { ...good, partition: `persist:team-${ID}` });
+  assert.deepEqual(checkTeam(good, ID), { ...good, partition: `persist:team-${ID}`, ca_pin: null });
+  const pin = 'A'.repeat(43);
+  assert.deepEqual(checkTeam({ ...good, ca_pin: pin }, ID), { ...good, partition: `persist:team-${ID}`, ca_pin: pin });
+  assert.equal(checkTeam({ ...good, ca_pin: 'not-a-valid-pin' }, ID), null);
   assert.equal(checkTeam({ ...good, id: 'other' }, ID), null);
   assert.equal(checkTeam({ ...good, url: 'https://evil.example/' }, ID), null);
   assert.equal(checkTeam({ ...good, origin: 'http://plan.example.com', url: 'http://plan.example.com/' }, ID), null);
@@ -88,4 +91,12 @@ test('a team page opens the system browser only after a click, once per click', 
   g.note('keyDown');
   t += 5000;
   assert.equal(g.take(), false, 'too long after the key press');
+});
+
+test('inviteLinkFromArgv detects LAN and server invite URLs', () => {
+  const lan = 'https://192.168.1.5:47300/invite#t=abc&ca=' + 'A'.repeat(43) + '&id=inst-1';
+  assert.equal(inviteLinkFromArgv(['electron', '.', lan]), lan);
+  assert.equal(inviteLinkFromArgv(['electron', `--open-invite=${lan}`]), lan);
+  assert.equal(inviteLinkFromArgv(['electron', '.', 'http://192.168.1.5/invite#t=abc']), null);
+  assert.equal(inviteLinkFromArgv(['electron', '.', 'https://192.168.1.5/p/WEB']), null);
 });

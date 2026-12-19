@@ -25,6 +25,43 @@ export type Team = {
   url: string;
   added_at: string;
   opened_at: string | null;
+  ca_pin?: string | null;
+  ca_fingerprint?: string | null;
+  instance_id?: string | null;
+  reachable?: boolean | null;
+  last_reachable_at?: string | null;
+  moved_to?: string | null;
+};
+
+export type DiscoveredTeam = {
+  short_id: string;
+  ca_hex16: string;
+  version: number;
+  name: string | null;
+  host: string;
+  port: number;
+  addresses: string[];
+  address: string;
+  origin: string;
+};
+
+export type LanProbe = {
+  host: string;
+  port: number;
+  origin: string;
+  ca_pin: string;
+  ca_fingerprint: string;
+  ca_hex16: string;
+};
+
+export type TeamReachability = {
+  id: string;
+  name: string;
+  origin: string;
+  reachable: boolean;
+  lan: boolean;
+  moved_to?: string | null;
+  error?: string | null;
 };
 
 export type Archive = { name: string; kind: 'backup' | 'move' | 'replaced'; taken_at: string; bytes: number };
@@ -65,6 +102,34 @@ export function openTeam(id: string) {
 
 export async function addTeam(address: string, name?: string): Promise<Team> {
   return api.post<Team>('/api/moves/teams', { address, name: name || undefined });
+}
+
+export async function discoverLanTeams(): Promise<DiscoveredTeam[]> {
+  const r = await api.get<{ teams: DiscoveredTeam[] }>('/api/lan/discover');
+  return r.teams ?? [];
+}
+
+export async function probeLanHost(address: string): Promise<LanProbe> {
+  return api.post<LanProbe>('/api/lan/probe', { address });
+}
+
+export async function joinLanTeam(body: {
+  invite_link?: string;
+  address?: string;
+  ca_pin?: string;
+  confirmed?: boolean;
+  confirmed_fingerprint?: string;
+  name?: string;
+}): Promise<Team> {
+  return api.post<Team>('/api/lan/join', body);
+}
+
+export async function updateTeamAddress(id: string, address: string): Promise<Team> {
+  return api.post<Team>(`/api/lan/teams/${encodeURIComponent(id)}/address`, { address });
+}
+
+export async function checkTeamReachability(): Promise<TeamReachability[]> {
+  return api.get<TeamReachability[]>('/api/lan/teams/reachability');
 }
 
 /** Sends a chosen file as the request body; the page never sees its path. */
