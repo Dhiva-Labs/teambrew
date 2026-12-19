@@ -237,9 +237,18 @@ fn every_releases_database_upgrades_to_the_latest_with_a_snapshot() {
                 assert_eq!(migrate::user_version(c)?, migrate::LATEST);
                 assert_eq!(events(c), before, "the log came through untouched");
                 // Each slice's step is there: server, moves, team, calendar, ai.
-                for table in
-                    ["credential", "session", "notification", "revert_link", "feed_token", "api_token", "task_fts"]
-                {
+                for table in [
+                    "credential",
+                    "session",
+                    "notification",
+                    "revert_link",
+                    "feed_token",
+                    "api_token",
+                    "task_fts",
+                    "drive_file",
+                    "google_drive",
+                    "drive_backup",
+                ] {
                     let n: i64 =
                         c.query_row("SELECT count(*) FROM sqlite_master WHERE name = ?1", [table], |r| r.get(0))?;
                     assert_eq!(n, 1, "{table} after upgrading {}", file.display());
