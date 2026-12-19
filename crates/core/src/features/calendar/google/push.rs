@@ -1110,7 +1110,7 @@ fn save_confirmed_inner(
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .insert(saved.id.clone(), (token.clone(), Instant::now() + Duration::from_secs(exp)));
-        if !saved.reconnected {
+        if !saved.reconnected && c.purpose == super::oauth::Purpose::Calendar {
             adopt_kept(svc, st, &saved.id, &user_id, &c.email, &token)?;
         }
     }

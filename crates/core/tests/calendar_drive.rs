@@ -207,6 +207,11 @@ fn matches(q: &str, f: &FFile) -> bool {
     if q.contains("trashed = false") && f.trashed {
         return false;
     }
+    if let Some(n) = quoted_after(q, "name contains")
+        && !f.name.contains(n)
+    {
+        return false;
+    }
     if let Some(i) = q.find(" in parents") {
         let lit = q[..i].trim_end().trim_end_matches('\'');
         let parent = &lit[lit.rfind('\'').map(|j| j + 1).unwrap_or(0)..];
@@ -939,8 +944,9 @@ fn another_computer_restores_with_the_exported_key_file() {
     let Env { rt, fake, .. } = a;
     let b = env_with(Some(fake.clone()), Some(rt));
     b.connect(oauth::Purpose::Drive);
+    // B has its own instance id and folder, and still finds A's backup.
     let list = drive::list_backups(&b.svc, b.st(), AppKind::Desktop, &b.me).unwrap();
-    assert!(list.is_empty() || list.iter().all(|f| f.id != up.drive_file_id) || !list.is_empty());
+    assert!(list.iter().any(|f| f.id == up.drive_file_id), "{list:?}");
     let tmp = tempfile::tempdir().unwrap();
     let dest = tmp.path().join("r.tar");
     let err = drive::fetch_backup(&b.svc, b.st(), AppKind::Desktop, &b.dir, &b.me, &up.drive_file_id, None, &dest)
@@ -1154,4 +1160,23 @@ fn a_team_server_connects_through_the_relay() {
         .unwrap();
     let tokens: Vec<String> = fake.lock().unwrap().tokens.keys().cloned().collect();
     assert!(tokens.iter().all(|t| !log.join("\n").contains(t.as_str())));
+}
+
+/// The wrong Google account at "Connect <address>?", for a person who has a
+/// link: Cancel gives back that account's own new grant, and never the link's.
+#[test]
+fn cancelling_another_accounts_consent_revokes_only_its_grant() {
+    let e = env();
+    e.connect(oauth::Purpose::Calendar);
+    e.fake.lock().unwrap().next_email = "bob@example.com".into();
+    let (flow, page) = e.consent(oauth::Purpose::Drive);
+    assert!(page.contains("Go back to Crewline"), "{page}");
+    oauth::cancel(e.st(), &flow, &e.me);
+    assert!(e.fake.lock().unwrap().grants["bob@example.com"].revoked);
+    assert!(e.grant_live());
+    // The same account's consent, cancelled: its grant is the link's, kept.
+    e.fake.lock().unwrap().next_email = "asha@example.com".into();
+    let (flow, _) = e.consent(oauth::Purpose::Drive);
+    oauth::cancel(e.st(), &flow, &e.me);
+    assert!(e.grant_live());
 }

@@ -633,6 +633,7 @@ async fn my_link(app: &Arc<App>, actor: &Actor) -> Result<push::Link, ApiError> 
     let uid = me(actor)?;
     read(app, move |c| push::link_of_user(c, &uid))
         .await?
+        .filter(|l| l.calendar_on)
         .ok_or_else(|| ApiError(Error::Refused("Google Calendar is not connected".into())))
 }
 

@@ -552,14 +552,13 @@ fn retention(s: &Session<'_>, folders: &Folders, keep: usize) -> Result<usize> {
 /// this workspace, so a new computer can restore one).
 pub fn list_backups(svc: &Service, st: &GoogleState, kind: AppKind, user_id: &str) -> Result<Vec<DriveFile>> {
     let s = Session::open(svc, st, kind, user_id)?;
-    let q = format!(
-        "trashed = false and appProperties has {{ key={} and value={} }}",
-        q_lit(TAG_BACKUP),
-        q_lit(&s.instance_id)
-    );
-    let mut files = s.g.drive_list(&s.token, &q).map_err(|e| s.fail(e))?;
-    // Backups another install of this workspace made are tagged with its
-    // instance id; the folder's are listed too.
+    // By name, not by this install's id or folder: a new computer (a new
+    // instance id, a new folder) must find the backups another one made.
+    // drive.file shows only files Crewline made; the tag check below keeps
+    // only its backups.
+    let q = "name contains 'crewline-backup-' and trashed = false";
+    let mut files = s.g.drive_list(&s.token, q).map_err(|e| s.fail(e))?;
+    // And whatever is in this install's own Backups folder.
     let row = svc.store().read(|c| drive_row(c, user_id))?;
     if let Some(folder) = row.backups_folder_id {
         let q = format!("{} in parents and trashed = false", q_lit(&folder));

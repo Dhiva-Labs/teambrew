@@ -51,14 +51,16 @@ below, and a real account ("Your steps").
   own domain, so the browser can't come back to a loopback address, and
   Google retired the out-of-band copy-the-code flow
   (<https://developers.google.com/identity/protocols/oauth2/resources/oob-migration>).
-  That leaves a Web application client, which needs every redirect address
-  registered exactly, https with a public name
-  (<https://developers.google.com/identity/protocols/oauth2/web-server#uri-validation>),
-  and its client secret in the code exchange **and in every refresh**
-  (<https://developers.google.com/identity/protocols/oauth2/web-server#exchange-authorization-code>,
-  <https://developers.google.com/identity/protocols/oauth2/web-server#offline>).
-  Neither can be met by thousands of servers on their own domains without
-  handing every one of them Dhiva Labs' secret. So one stateless relay at one
+  That leaves a Web application client, whose redirect address "must exactly
+  match one of the authorized redirect URIs"
+  (<https://developers.google.com/identity/protocols/oauth2/web-server>, Step 1
+  and "Redirect URI validation rules"): thousands of servers on their own
+  domains can't all be registered. Google's page lists `client_secret` as
+  optional in the code exchange and the refresh; whether a Web application
+  client accepts PKCE without its secret is to be confirmed in the live run.
+  Until then the relay holds the secret and does both, which works either way;
+  if Google accepts PKCE alone, the exchange can move to each server and the
+  relay shrinks to the redirect step. So one stateless relay at one
   fixed address (`https://auth.dhivalabs.com/google/callback`, the only
   redirect address registered) holds the Web client's secret and does three
   things; the server does everything else. See "Team servers: the relay".
@@ -66,16 +68,21 @@ below, and a real account ("Your steps").
   one: Settings, Calendar and Google Drive, **Advanced** (owners and admins on
   a server). It replaces the bundled client or the relay for that install.
   People never see this unless they open it.
-- **Calendar and Drive share one Google link per person.** Google keeps one
-  grant per account and client, and a revoke of any token ends the whole
-  grant (<https://developers.google.com/identity/protocols/oauth2/web-server#tokenrevoke>).
+- **Calendar and Drive share one Google link per person.** Google says a
+  revoke "removes all OAuth 2.0 scopes previously granted to a project", and
+  that for a combined (incremental) authorization "access to all of that
+  authorization's scopes ... are revoked simultaneously"
+  (<https://developers.google.com/identity/protocols/oauth2/web-server>,
+  "Revoke a token" and "Incremental authorization").
   Adding Drive asks Google for exactly the scopes the link will use (Calendar's
   and `drive.file`) with `include_granted_scopes=true`
   (<https://developers.google.com/identity/protocols/oauth2/web-server#incrementalAuth>),
   and the new token replaces the old one without revoking it. Turning one off
   leaves the grant for the other; Crewline revokes only when both are off.
-  Checked against Google's documentation at the time of writing; re-check the
-  links when Google changes them.
+  The quotes above were read from Google's pages on 2026-12-20 (the
+  installed-app guide says "Desktop apps are public clients and cannot keep
+  secrets confidential" and "Always use PKCE"); re-check them when Google
+  changes the pages.
 
 ## The owner's one-time setup (Dhiva Labs)
 
@@ -240,12 +247,12 @@ The relay keeps nothing: no database, no log of codes, states or tokens.
 
 | Threat | What stops it |
 |---|---|
-| Open redirect: the relay sending someone's browser to an attacker | The relay forwards only to the address inside a state it signed itself within 10 minutes, only to https with a public name, and only to the fixed callback path. |
+| A forged redirect: the relay sending a browser somewhere no server asked for | The relay forwards only to the address inside a state it signed itself within 10 minutes, only to https with a public name, and only to the fixed callback path. |
+| **Phishing through the relay (open by design): anyone with a public https host can ask `/google/start` for a signed state naming their host** | Not stopped by the relay as built. An attacker can send someone a link to Google's real "Crewline" consent screen; after Allow, the code goes to the attacker's host, which exchanges it through `/google/token` (it has its own verifier) and gets that person's Crewline calendar and Crewline-made Drive files, including saved reports and workspace JSON. **Owner's decision before deploying `auth.dhivalabs.com`**: (a) an interstitial on the relay's callback, "Continue to plan.example.com?", one extra click for team-server users; (b) an allowlist of registered servers (`CREWLINE_RELAY_ALLOW_HOSTS`, not built yet); or (c) accept it, as any public OAuth client does. Desktop builds don't use the relay and are not affected. |
 | Code injection: an attacker's code pushed into someone's flow (linking the attacker's Google account) | The server's state is single-use and bound to the browser session that started; and the code was issued for the attacker's PKCE challenge, so the exchange with the victim server's verifier fails. |
 | A code stolen on the way (history, logs, a proxy) | Useless without the PKCE verifier, which never leaves the server except in its own back-channel call to the relay; codes are single-use. |
 | A forged or altered state | HMAC-SHA256 with the relay's key, compared in constant time; any change to the address or state breaks it. |
 | The relay's secret or key leaking | They live only in the relay's environment. Rotate: a new key invalidates only connect attempts in flight; a new client secret needs a relay restart and nothing on any server. |
-| A malicious server using the relay (it can start a flow, and exchange the codes it receives) | Inherent to any public client: Google's consent screen shows "Crewline" and the scopes, and the person chose to sign in to that server. The relay only ever forwards to the server named in a state that server asked for. An enterprise can run its own relay or use its own client (Advanced). |
 | The relay seeing tokens | It sees access and refresh tokens in transit (it must, to add the secret), over https, and keeps none. A server that would rather no third party ever sees them uses its own client (Advanced). |
 | Abuse: the relay as a token-refresh oracle | It refreshes only tokens the caller already holds, for Crewline's client and scopes. Put it behind a rate limit (the proxy below). |
 
@@ -473,11 +480,11 @@ npm --prefix desktop start -- --data-dir="$trial/data" --profile-dir="$trial/pro
 
 1. **One click:** start a build with the Dhiva Labs Desktop client bundled
    (the preview build, or `CREWLINE_GOOGLE_CLIENT_JSON` as above), press
-   **Connect Google Calendar**, check Google's consent screen says "Crewline"
-   and lists only "See, edit, share and permanently delete all the calendars
-   you create using Google Calendar" (and your email), press **Allow**, then
-   confirm in Crewline. Then **Connect Google Drive**: the consent screen asks
-   only for "the specific Google Drive files that you use with this app".
+   **Connect Google Calendar**, check Google's consent screen names Crewline
+   and asks only for Crewline's own calendars (and your email), press
+   **Allow**, then confirm in Crewline. Then **Connect Google Drive**: the
+   consent screen asks only for the Drive files Crewline uses. Note the exact
+   wording here.
 2. Check in Google Calendar: a calendar **Crewline: <workspace>** with your
    tasks as all-day events ending on their planned end, marked free.
 3. Rename a project's key in Crewline: its events are retitled within a minute.
@@ -513,7 +520,9 @@ npm --prefix desktop start -- --data-dir="$trial/data" --profile-dir="$trial/pro
     key** with a passphrase; **Restore from Drive** in a second trial data
     folder with that key file; save the Done report as a page and open it in
     Drive; trash it in Drive and press **Refresh**; **Disconnect Google Drive**
-    and check Calendar still works and the files stay.
+    and check Calendar still works and the files stay; connect Drive again,
+    then **Disconnect** Google Calendar and check Drive still saves (nothing
+    was revoked: myaccount.google.com/connections still lists Crewline).
 11. **Relay** (after deploying `auth.dhivalabs.com`): on a team server with a
     public https name and no own client, connect Calendar and Drive; the browser
     passes `auth.dhivalabs.com` on its way back.

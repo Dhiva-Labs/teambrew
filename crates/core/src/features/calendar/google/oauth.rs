@@ -76,7 +76,12 @@ pub struct Flow {
     /// The person already has a Google link: a token from this flow shares
     /// its grant (one per account and client at Google), so it is never
     /// revoked when the flow fails or ends, or the link's access would end too.
+    /// Set at start when the person has a link, and decided again once Google
+    /// says which account answered: another account's token has a grant of
+    /// its own, and is revoked when it is not kept.
     pub keep_grant: bool,
+    /// The account of the person's link, when they have one.
+    pub link_email: Option<String>,
     /// On a team server, SHA-256 hex of the browser session cookie that started
     /// this flow, checked on callback to bind the callback to the same session.
     pub session_hash: Option<String>,
@@ -158,6 +163,7 @@ pub async fn start_for(
     }
     let needed = scopes_for(purpose, link.as_ref());
     let keep_grant = link.is_some();
+    let link_email = link.as_ref().map(|l| l.google_email.clone());
     let state = util::new_secret()?;
     let verifier = util::new_secret()?;
     let challenge = util::b64url(&util::sha256(verifier.as_bytes()));
@@ -240,6 +246,7 @@ pub async fn start_for(
             purpose,
             needed,
             keep_grant,
+            link_email,
             session_hash,
             state_hash: util::sha256_hex(&state),
             verifier,
@@ -423,6 +430,7 @@ fn set_status(st: &GoogleState, flow_id: &str, status: FlowStatus, tokens: Optio
     // The state is single-use: a second reply with it finds nothing.
     f.state_hash = String::new();
     if let Some(t) = tokens {
+        f.keep_grant = t.keep_grant;
         f.refresh_token = Some(t.refresh);
         f.hd = t.hd;
         f.access = Some((t.access, t.expires_in));
@@ -458,10 +466,12 @@ fn missing_scope_message(scope: &str) -> &'static str {
 /// Answers the message for the browser tab.
 pub async fn handle_reply(app: &Arc<App>, flow_id: &str, reply: Reply) -> String {
     let st = &app.slices.calendar.google;
-    let (verifier, redirect_uri, needed, keep_grant) = {
+    let (verifier, redirect_uri, needed, keep_grant, link_email) = {
         let flows = st.flows.lock().unwrap_or_else(|e| e.into_inner());
         match flows.get(flow_id) {
-            Some(f) => (f.verifier.clone(), f.redirect_uri.clone(), f.needed.clone(), f.keep_grant),
+            Some(f) => {
+                (f.verifier.clone(), f.redirect_uri.clone(), f.needed.clone(), f.keep_grant, f.link_email.clone())
+            }
             None => return "This connection attempt has ended. Start again in Crewline.".into(),
         }
     };
@@ -521,6 +531,8 @@ pub async fn handle_reply(app: &Arc<App>, flow_id: &str, reply: Reply) -> String
             ));
         }
         let hd = claims["hd"].as_str().map(str::to_string);
+        // Only a token of the link's own account shares its grant.
+        let keep_grant = link_email.as_deref().is_some_and(|l| l.eq_ignore_ascii_case(&email));
         Ok(Granted {
             email,
             refresh,
