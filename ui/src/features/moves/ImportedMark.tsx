@@ -1,7 +1,7 @@
-// The "imported" mark on an event in History (plan, section 5): set on every
-// event a "Move to a server" import brought in, with its original author and
-// time kept. History itself belongs to the team slice; it renders this
-// beside the event's "via" chip.
+// The "imported" mark on an event in History (plan, section 5 and M7):
+// - Whole-workspace import (moves): sets `imported_at`; shows "imported".
+// - Project merge import (M7): also attaches `imported` provenance; shows
+//   "Imported by X, originally recorded as Y" (and "(undone)" if undone).
 import type { LogEvent } from '../../api';
 
 function day(iso: string): string {
@@ -9,7 +9,19 @@ function day(iso: string): string {
   return Number.isNaN(d.getTime()) ? iso : d.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
 }
 
-export function ImportedMark({ event }: { event: Pick<LogEvent, 'imported_at'> }) {
+export function ImportedMark({ event }: { event: Pick<LogEvent, 'imported_at' | 'imported'> }) {
+  if (event.imported) {
+    const p = event.imported;
+    const on = day(p.imported_at);
+    return (
+      <span className="mv-imported-wrap">
+        <span className="mv-imported" title={`From ${p.source_workspace} on ${on}. ${p.note}`}>
+          imported{p.undone ? ' (undone)' : ''}
+        </span>
+        <span className="muted small mv-imported-note">{p.note}</span>
+      </span>
+    );
+  }
   if (!event.imported_at) return null;
   const on = day(event.imported_at);
   return (

@@ -12,24 +12,30 @@ function valueText(c: Conflict, v: unknown, names: Names, people: Map<string, Pe
   if (v === 'deleted') return 'deleted';
   if (c.field === 'assignee_id' || c.field === 'author_id' || c.field === 'lead_id')
     return v ? people.get(String(v))?.name ?? 'someone' : 'nobody';
-  return showValue(c.field, v, names, projectId) ?? 'none';
+  return showValue(c.field ?? '', v, names, projectId) ?? 'none';
 }
 
 function conflictText(c: Conflict, names: Names, people: Map<string, PersonRow>, projectId: string | null): string {
+  if (c.reason && !c.changed_in && !c.changed_by) {
+    if (c.added_since) return `${c.added_since} ${c.entity_type}(s) ${c.reason}.`;
+    const fields = c.fields?.map(fieldName).join(', ') ?? (c.field ? fieldName(c.field) : null);
+    return `${c.entity_type}${fields ? ` (${fields})` : ''}: ${c.reason}.`;
+  }
+  const field = c.field ?? 'value';
   const who = c.changed_by ?? 'Someone';
-  if (c.field === 'subtask') {
+  if (field === 'subtask') {
     // A subtask that is not part of this revert, deleted with its parent.
     const sub = [c.entity_key, typeof c.current === 'string' ? c.current : null].filter(Boolean).join(' ') || 'A subtask';
     const last = c.changed_in ? ` ${who} last changed it in event ${c.changed_in}.` : '';
     return `${sub} is a subtask of this task and not part of this revert.${last} Reverting deletes it too.`;
   }
   const what = c.entity_key ? `${c.entity_key}: ` : '';
-  const now = valueText(c, c.current, names, people, projectId);
+  const now = valueText({ ...c, field }, c.current, names, people, projectId);
   const back =
     c.restore_to === 'deleted'
       ? 'Reverting deletes it anyway.'
-      : `Reverting sets it back to ${valueText(c, c.restore_to, names, people, projectId)}.`;
-  return `${what}${fieldName(c.field)} has changed since this event: ${who} set it to ${now}${c.changed_in ? ` in event ${c.changed_in}` : ''}. ${back}`;
+      : `Reverting sets it back to ${valueText({ ...c, field }, c.restore_to, names, people, projectId)}.`;
+  return `${what}${fieldName(field)} has changed since this event: ${who} set it to ${now}${c.changed_in ? ` in event ${c.changed_in}` : ''}. ${back}`;
 }
 
 export function RevertControl({ eventId, seq, batch, projectId, names, people, strong }: {

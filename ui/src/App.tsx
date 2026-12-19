@@ -13,6 +13,7 @@ import { ShortcutsDialog } from './components/Shortcuts';
 import { TaskPage } from './components/TaskPage';
 import { ConnectClaudePage } from './features/ai';
 import { CalendarSettingsPage } from './features/calendar';
+import { ProjectsTransferPage } from './features/merge-import';
 import { FirstLaunch, WhereItLives } from './features/moves';
 import { CalendarView, PortfolioPage, TimelineView, WorkloadPage } from './features/schedule';
 import { AdminPage, ServerSetupPage, SignInPage } from './features/server';
@@ -26,6 +27,7 @@ const PAGES: Partial<Record<PageName, () => React.ReactNode>> = {
   settings: () => <SettingsPage />,
   'settings-calendar': () => <CalendarSettingsPage />,
   'settings-claude': () => <ConnectClaudePage />,
+  'settings-projects': () => <ProjectsTransferPage />,
   deleted: () => <DeletedProjects />,
   'my-work': () => <MyWorkPage />,
   people: () => <PeoplePage />,

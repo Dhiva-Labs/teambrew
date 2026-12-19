@@ -227,7 +227,7 @@ fn process_page(store: &Store) -> Result<(usize, usize)> {
         let evs: Vec<Ev> = {
             let mut stmt = tx.prepare(
                 "SELECT seq, id, at, project_id, actor_id, via, agent, entity_type, entity_id, action, changes,
-                        imported_at IS NOT NULL
+                        imported_at IS NOT NULL OR import_batch_id IS NOT NULL OR action = 'imported'
                  FROM activity_event WHERE seq > ?1 ORDER BY seq LIMIT ?2",
             )?;
             stmt.query_map([seq, PAGE as i64], |r| {

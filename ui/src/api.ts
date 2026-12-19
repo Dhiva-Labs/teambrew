@@ -51,6 +51,24 @@ export type Label = { id: string; project_id: string; name: string; colour: stri
 
 export type Change = { field: string; old: unknown; new: unknown };
 
+export type ImportProvenance = {
+  seq: number;
+  origin_event_id: string;
+  import_batch_id: string;
+  imported_at: string;
+  imported_by_id: string | null;
+  imported_by_name: string | null;
+  source_workspace: string;
+  original_actor_name: string;
+  actor_id: string | null;
+  actor_name: string | null;
+  ai: boolean;
+  agent: string | null;
+  actor_label: string;
+  note: string;
+  undone: boolean;
+};
+
 export type LogEvent = {
   seq: number;
   id: string;
@@ -67,8 +85,10 @@ export type LogEvent = {
   action: string;
   changes: Change[];
   batch_id: string | null;
-  /** Set when an import brought this event in (moves slice). */
+  /** Set when an import brought this event in (moves or merge-import). */
   imported_at?: string | null;
+  /** Set on events copied by project merge-import (M7). */
+  imported?: ImportProvenance | null;
 };
 
 export type Person = { id: string; name: string; colour: string; role: string };

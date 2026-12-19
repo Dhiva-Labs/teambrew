@@ -60,6 +60,10 @@ struct Ev {
     action: String,
     changes: Vec<Change>,
     batch_id: Option<String>,
+    origin_event_id: Option<String>,
+    /// True when an earlier non-copied event already wrote this entity (e.g. a
+    /// repeat merge-import that updated an existing row with action `imported`).
+    has_prior_local: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -73,7 +77,14 @@ enum Kind {
 
 fn kind(e: &Ev) -> Kind {
     match e.action.as_str() {
-        "created" | "imported" | "commented" => Kind::Create,
+        "created" | "commented" => Kind::Create,
+        "imported" => {
+            if e.has_prior_local || e.changes.iter().any(|c| !c.old.is_null()) {
+                Kind::Update
+            } else {
+                Kind::Create
+            }
+        }
         "deleted" => Kind::Delete,
         "restored" => Kind::Restore,
         "moved" | "left_project" => Kind::Move,
@@ -90,7 +101,9 @@ fn cols_of(entity_type: &str) -> Option<Vec<Col>> {
     }
 }
 
-const EVENT_COLS: &str = "seq, id, entity_type, entity_id, project_id, action, changes, batch_id";
+const EVENT_COLS: &str = "seq, id, entity_type, entity_id, project_id, action, changes, batch_id, origin_event_id, \
+    EXISTS(SELECT 1 FROM activity_event p WHERE p.entity_type = activity_event.entity_type \
+           AND p.entity_id = activity_event.entity_id AND p.origin_event_id IS NULL AND p.seq < activity_event.seq)";
 
 fn ev_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Ev> {
     let changes: String = r.get(6)?;
@@ -103,6 +116,8 @@ fn ev_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Ev> {
         action: r.get(5)?,
         changes: serde_json::from_str(&changes).unwrap_or_default(),
         batch_id: r.get(7)?,
+        origin_event_id: r.get(8)?,
+        has_prior_local: r.get(9)?,
     })
 }
 
@@ -640,12 +655,46 @@ fn move_back(w: &mut W<'_>, e: &Ev, moving: &HashSet<String>) -> Result<()> {
 pub fn revert(w: &mut W<'_>, reference: &str, batch: bool, confirm: bool) -> Result<RevertOutcome> {
     require_workspace(w)?;
     let target = load_event(w, reference)?;
+    // When reverting the whole batch of a project merge-import, hand it to
+    // the merge-import engine so it undoes the import cleanly (newest first,
+    // placeholder checks, import_batch record).
+    if batch
+        && let Some(b) = target.batch_id.as_deref()
+        && crate::features::merge_import::service::is_import_batch(w.tx, b)?
+    {
+        let u = crate::features::merge_import::service::undo_import(w, b, confirm)?;
+        return Ok(if u.undone {
+            RevertOutcome {
+                reverted: true,
+                conflicts: u.conflicts,
+                batch_id: Some(w.batch_id.clone()),
+                message: (!u.kept_people.is_empty()).then(|| {
+                    format!(
+                        "The import was undone. Kept {} because rows made here still name them.",
+                        u.kept_people.join(", ")
+                    )
+                }),
+            }
+        } else {
+            RevertOutcome {
+                reverted: false,
+                conflicts: u.conflicts,
+                batch_id: None,
+                message: Some("Some values have changed since this import. Nothing was changed yet.".into()),
+            }
+        });
+    }
     let mut evs = match (&target.batch_id, batch, kind(&target)) {
         (Some(b), true, _) => batch_events(w, b)?,
         // A move is reverted whole: the task and the subtasks that went with it.
         (Some(b), false, Kind::Move) => batch_events(w, b)?.into_iter().filter(|e| kind(e) == Kind::Move).collect(),
         _ => vec![target.clone()],
     };
+    // Copied events from a project merge-import must belong to a live import
+    // and only name rows that came from that source.
+    for e in evs.iter().filter(|e| e.origin_event_id.is_some()) {
+        crate::features::merge_import::service::check_imported_event(w.tx, &e.id)?;
+    }
     let mut skipped = 0;
     evs.retain(|e| {
         let keep = !NOT_UNDOABLE.contains(&e.entity_type.as_str())

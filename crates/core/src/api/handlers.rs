@@ -327,7 +327,7 @@ pub async fn move_task(
 
 pub async fn task_history(State(app): State<Arc<App>>, Path(id): Path<String>) -> ApiResult {
     let id = task_id(&app, id).await?;
-    to_json(read(&app, move |c| query::task_history(c, &id)).await?)
+    to_json(read(&app, move |c| crate::features::merge_import::history::task_history(c, &id)).await?)
 }
 
 #[derive(Deserialize)]
@@ -338,7 +338,12 @@ pub struct Page {
 
 pub async fn project_activity(State(app): State<Arc<App>>, Path(id): Path<String>, Query(p): Query<Page>) -> ApiResult {
     let id = project_id(&app, id).await?;
-    to_json(read(&app, move |c| query::project_activity(c, &id, p.before, p.limit.unwrap_or(100))).await?)
+    to_json(
+        read(&app, move |c| {
+            crate::features::merge_import::history::project_activity(c, &id, p.before, p.limit.unwrap_or(100))
+        })
+        .await?,
+    )
 }
 
 pub async fn list_labels(State(app): State<Arc<App>>, Path(id): Path<String>) -> ApiResult {

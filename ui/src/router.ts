@@ -11,6 +11,7 @@ import { useEffect, useState } from 'react';
 //   /settings          workspace settings
 //   /settings/calendar calendar feeds and Google (calendar)
 //   /settings/claude   Connect Claude (ai)
+//   /settings/projects Export & import projects (merge-import)
 //   /deleted           deleted projects
 //   /my-work, /people, /audit                    (team)
 //   /portfolio, /workload                        (schedule)
@@ -25,6 +26,7 @@ export type PageName =
   | 'settings'
   | 'settings-calendar'
   | 'settings-claude'
+  | 'settings-projects'
   | 'deleted'
   | 'my-work'
   | 'people'
@@ -77,6 +79,7 @@ export function parse(path: string): Route {
   if (parts[0] === 'settings') {
     if (parts[1] === 'calendar') return { name: 'settings-calendar' };
     if (parts[1] === 'claude') return { name: 'settings-claude' };
+    if (parts[1] === 'projects') return { name: 'settings-projects' };
     return { name: 'settings' };
   }
   if (parts[0] && Object.hasOwn(PAGES, parts[0])) return { name: PAGES[parts[0]] };

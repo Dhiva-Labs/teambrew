@@ -53,16 +53,19 @@ export type AuditEvent = LogEvent & {
 export type BatchInfo = { total: number; events: AuditEvent[] };
 
 export type Conflict = {
-  event_seq: number;
+  event_seq?: number;
   entity_type: string;
-  entity_id: string;
-  entity_key: string | null;
-  field: string;
-  expected: unknown;
-  current: unknown;
-  restore_to: unknown;
-  changed_in: number | null;
-  changed_by: string | null;
+  entity_id?: string;
+  entity_key?: string | null;
+  field?: string;
+  fields?: string[];
+  added_since?: number;
+  reason?: string;
+  expected?: unknown;
+  current?: unknown;
+  restore_to?: unknown;
+  changed_in?: number | null;
+  changed_by?: string | null;
 };
 
 export type RevertOutcome = { reverted: boolean; conflicts: Conflict[]; batch_id: string | null; message: string | null };

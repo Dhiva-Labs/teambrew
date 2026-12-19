@@ -112,6 +112,9 @@ enum Cmd {
 
     #[command(flatten)]
     Ai(slices::ai::Cmd),
+
+    #[command(flatten)]
+    MergeImport(slices::merge_import::Cmd),
 }
 
 fn main() -> ExitCode {
@@ -239,5 +242,7 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
         Cmd::Calendar(c) => slices::calendar::run(c),
 
         Cmd::Ai(c) => slices::ai::run(c),
+
+        Cmd::MergeImport(c) => slices::merge_import::run(c),
     }
 }

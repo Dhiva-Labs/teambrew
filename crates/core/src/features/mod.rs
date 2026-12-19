@@ -4,6 +4,11 @@
 
 pub mod ai;
 pub mod calendar;
+// The M7 merge-import engine (joining a server that already has data). Its
+// folder name has a hyphen, so it is named here; its routes() is not merged
+// into routes() below until the integration wave.
+#[path = "merge-import/mod.rs"]
+pub mod merge_import;
 pub mod moves;
 pub mod schedule;
 pub mod server;
@@ -27,6 +32,7 @@ pub struct SliceState {
     pub schedule: schedule::State,
     pub calendar: calendar::State,
     pub ai: ai::State,
+    pub merge_import: merge_import::State,
 }
 
 /// Every slice's routes. Each slice uses full paths, so two slices must
@@ -39,6 +45,7 @@ pub fn routes() -> Router<Arc<App>> {
         .merge(schedule::routes())
         .merge(calendar::routes())
         .merge(ai::routes())
+        .merge(merge_import::routes())
 }
 
 /// Paths some slice serves on the desktop listener without the launch secret.
@@ -49,6 +56,7 @@ pub fn is_open(method: &Method, path: &str) -> bool {
         || schedule::is_open(method, path)
         || calendar::is_open(method, path)
         || ai::is_open(method, path)
+        || merge_import::is_open(method, path)
 }
 
 /// Every table that is not a content table: the core's and each slice's.
@@ -56,7 +64,7 @@ pub fn is_open(method: &Method, path: &str) -> bool {
 pub fn not_content_tables() -> Vec<&'static str> {
     [fields::NOT_CONTENT, server::NOT_CONTENT, moves::NOT_CONTENT, team::NOT_CONTENT, schedule::NOT_CONTENT]
         .into_iter()
-        .chain([calendar::NOT_CONTENT, ai::NOT_CONTENT])
+        .chain([calendar::NOT_CONTENT, ai::NOT_CONTENT, merge_import::NOT_CONTENT])
         .flatten()
         .copied()
         .collect()
