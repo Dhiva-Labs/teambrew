@@ -46,7 +46,16 @@ Run the window from source: `npm --prefix desktop start` (uses
 | `crewline restore FILE \| --pre-upgrade [--yes]` | Restores after the hostile-file checks; keeps the replaced file |
 | `crewline doctor` | Checks the data folder, filesystem, schema, log triggers and the running app |
 | `crewline healthcheck [--url URL]` | Exit 0 when the running app answers `/healthz` |
+| `crewline migrate --check` | Rehearses the next start's upgrade on a copy; the file is not touched ([docs/UPGRADE.md](docs/UPGRADE.md)) |
+| `crewline update-check [--on\|--off\|--now]` | The daily update check: state, switch, check now, or `--verify-file` a release file |
+| `crewline reminders` | What the reminders and the digest would send now, per person |
 
 All take `--data-dir` (default `~/.local/share/crewline`).
+
+Operations: [UPGRADE](docs/UPGRADE.md), [BACKUP](docs/BACKUP.md),
+[SECURITY](docs/SECURITY.md), [PROXY](docs/PROXY.md) (behind your existing
+proxy), [HOME-SERVER](docs/HOME-SERVER.md), [RELEASING](docs/RELEASING.md).
+Templates for the server package are in `packaging/` (systemd, Caddy, nginx,
+fail2ban) and the snap in `packaging/snap/`.
 
 No licence has been chosen yet (plan, D10): decide before the first public push.

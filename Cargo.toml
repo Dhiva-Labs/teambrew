@@ -61,6 +61,10 @@ tokio-rustls = { version = "=0.26.6", default-features = false, features = ["rin
 # Test certificates for the fake client-metadata host (dev-dependency only).
 rcgen = { version = "=0.14.10", default-features = false, features = ["crypto", "pem", "ring"] }
 webpki-roots = "=1.0.6"
+# Release and operations (reminders across timezones, the signed update check).
+# It also uses ureq, listed above.
+chrono-tz = "=0.10.4"
+ring = "=0.17.14"
 
 [profile.release]
 opt-level = 3

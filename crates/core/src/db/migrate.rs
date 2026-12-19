@@ -35,6 +35,8 @@ pub const STEPS: &[Step] = &[
     Step { version: 11, name: "sync", sql: include_str!("../../migrations/0011_placeholder.sql") },
     Step { version: 12, name: "oauth", sql: include_str!("../../migrations/0012_oauth.sql") },
     Step { version: 13, name: "merge_import", sql: include_str!("../../migrations/0013_merge_import.sql") },
+    Step { version: 14, name: "sync_s2", sql: include_str!("../../migrations/0014_placeholder.sql") },
+    Step { version: 15, name: "release_ops", sql: include_str!("../../migrations/0015_release_ops.sql") },
 ];
 
 pub const LATEST: i64 = STEPS.len() as i64;

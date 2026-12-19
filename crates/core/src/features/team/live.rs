@@ -112,6 +112,12 @@ impl Hub {
     pub fn subscribe(&self) -> broadcast::Receiver<Msg> {
         self.tx.subscribe()
     }
+
+    /// Tells every open window to refetch what it shows, for a change that
+    /// is not an event (the scheduler added reminders).
+    pub fn refresh(&self, why: &str) {
+        let _ = self.tx.send(Msg::Refresh(why.to_string()));
+    }
 }
 
 /// The file's epoch (plan, D17): the restore counter and its random part.
@@ -201,7 +207,7 @@ fn step(app: &App, p: &mut Pump, tx: &broadcast::Sender<Msg>, remind: bool) -> R
     }
     let dv: i64 = conn.query_row("PRAGMA data_version", [], |r| r.get(0))?;
     let changed = dv != p.data_version;
-    if (remind || changed) && notify::reminders(svc.store(), chrono::Local::now().date_naive())? > 0 {
+    if (remind || changed) && notify::reminders_at(svc.store(), chrono::Utc::now())? > 0 {
         // A new due date, or a new day, made a reminder due. Reminders are
         // not events, so nothing else would tell the windows' bells.
         let _ = tx.send(Msg::Refresh("reminders".into()));

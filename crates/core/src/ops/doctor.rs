@@ -139,6 +139,9 @@ pub fn run(dir: &Path) -> Vec<Check> {
         Some(p) => out.push(check("last backup", Level::Ok, p.display().to_string())),
         None => out.push(check("last backup", Level::Warn, "none yet; run `crewline backup`")),
     }
+    // Backup age, rollback, upgrade room, the update check and the scheduler
+    // (plan, 9.5 and 9.6).
+    out.extend(crate::features::release_ops::doctor::checks(dir));
 
     if DataLock::held_elsewhere(dir) {
         match read_run_info(dir) {

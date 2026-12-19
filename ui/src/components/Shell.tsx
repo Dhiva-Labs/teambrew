@@ -1,5 +1,6 @@
 import { PendingMatchesBanner } from '../features/merge-import';
 import { MovedBanner, TeamsGroup, WhereItLives } from '../features/moves';
+import { UpdateNotice } from '../features/release_ops';
 import { ServerBanners, ServerNav } from '../features/server';
 import { NotificationsBell } from '../features/team';
 import { useStore } from '../store';
@@ -94,6 +95,7 @@ export function Shell({ route, children, onNewProject, onNewTask, onShortcuts }:
             </span>
           )}
         </div>
+        <UpdateNotice />
         <MovedBanner />
         <PendingMatchesBanner />
         {app?.storage_warning && <div className="banner warn" role="status">{app.storage_warning}</div>}

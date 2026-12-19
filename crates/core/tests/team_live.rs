@@ -162,7 +162,7 @@ async fn a_new_reminder_tells_the_windows() {
     read_until(&mut s, &mut buf, "event: hello").await;
     // A due date set without an event (the day rolling over does the same):
     // the reminder it makes is no activity event, so the stream says so.
-    let tomorrow = (chrono::Local::now().date_naive() + chrono::Duration::days(1)).format("%Y-%m-%d").to_string();
+    let tomorrow = (chrono::Utc::now().date_naive() + chrono::Duration::days(1)).format("%Y-%m-%d").to_string();
     tokio::task::spawn_blocking(move || {
         other.store().write(|tx| Ok(tx.execute("UPDATE task SET deadline = ?1 WHERE id = ?2", [&tomorrow, &t])?))
     })
