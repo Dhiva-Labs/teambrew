@@ -24,10 +24,15 @@
 //! (D9), or a server on plain http, keeps personal tokens only:
 //! [`OAuthConfig::new`] and [`OAuthEngine::new`] refuse such an address.
 //!
-//! It is self-contained until the integration wave: [`routes`] is not
-//! merged into `features::routes()`, and `features::SliceState` has no
-//! field for it. A server that runs it builds an [`OAuthEngine`] and merges
-//! `routes(engine)` into its router.
+//! Where it is wired (docs/OAUTH.md, "Hooks"):
+//! - the server slice builds the engine in `serve::open_app` when the
+//!   public address is public https ([`install`]), keeps it in
+//!   `app.slices.oauth`, merges [`routes`] into its router, lets
+//!   [`is_open_on_server`] through its guard, and limits /oauth/token and
+//!   /oauth/revoke with the failed-token budget (`server::oauth`)
+//! - the ai slice answers /mcp's 401 and 403 with the engine's
+//!   WWW-Authenticate values, checks access tokens on every call and inside
+//!   every write, and keeps an api_token row per grant (`ai::service::ApiTokenRows`)
 
 pub mod cimd;
 pub mod config;
@@ -42,8 +47,37 @@ pub mod url;
 pub use config::{Level, OAuthConfig};
 pub use engine::{AccessGrant, GrantView, OAuthEngine, TokenRefusal, list_grants};
 pub use hooks::{ApiTokenLink, LinkedGrant, Member, NoLink, ServiceFn, Session, SignInGate, fixed_service};
-pub use http::{is_open_on_server, routes};
+pub use http::{CredentialCheck, is_open_on_server, routes};
 pub use ssrf::FetchPolicy;
+
+use std::sync::{Arc, OnceLock};
+
+use crate::api::App;
+
+/// The engine's place on `App` (`app.slices.oauth`): set once, on a server
+/// on public https, before it serves. Never set on a desktop, a LAN host or
+/// a server on plain http (D9).
+#[derive(Default)]
+pub struct State {
+    engine: OnceLock<Arc<OAuthEngine>>,
+}
+
+impl State {
+    pub fn engine(&self) -> Option<&Arc<OAuthEngine>> {
+        self.engine.get()
+    }
+}
+
+/// The running engine, if this app runs one.
+pub fn engine(app: &App) -> Option<Arc<OAuthEngine>> {
+    app.slices.oauth.engine().cloned()
+}
+
+/// Keeps `engine` on the app. Only the first one counts.
+pub fn install(app: &App, engine: Arc<OAuthEngine>) -> Arc<OAuthEngine> {
+    let _ = app.slices.oauth.engine.set(engine);
+    app.slices.oauth.engine.get().expect("installed").clone()
+}
 
 /// Tables this engine adds that are not content tables (never logged as
 /// content; grants and revocations are logged as api_token events).

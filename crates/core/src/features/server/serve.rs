@@ -37,10 +37,14 @@ pub struct Options {
     pub owner_password_file: Option<PathBuf>,
 }
 
-/// Every route behind the server guard.
+/// Every route behind the server guard. OAuth routes are merged only when
+/// the server runs an OAuth engine (public https only, D9).
 pub fn router(app: Arc<App>) -> Router {
-    api::routes()
-        .layer(middleware::from_fn_with_state(app.clone(), guard::check))
+    let mut r = api::routes();
+    if let Some(engine) = crate::features::oauth::engine(&app) {
+        r = r.merge(super::oauth::routes(app.clone(), engine));
+    }
+    r.layer(middleware::from_fn_with_state(app.clone(), guard::check))
         .with_state(app)
         .method_not_allowed_fallback(|| async { (axum::http::StatusCode::METHOD_NOT_ALLOWED, "Method not allowed") })
         .layer(axum::extract::DefaultBodyLimit::max(1 << 20))
@@ -49,6 +53,26 @@ pub fn router(app: Arc<App>) -> Router {
 /// Opens the data folder as a team server and builds the app, without
 /// listening: `run` serves it, and the tests call its router directly.
 pub fn open_app(dir: &Path, cfg: ServerConfig, allow_network_fs: bool) -> Result<Arc<App>> {
+    open_app_inner(dir, cfg, allow_network_fs, None)
+}
+
+/// [`open_app`] with a test [`FetchPolicy`] for the OAuth CIMD fetcher.
+#[cfg(feature = "oauth-test-override")]
+pub fn open_app_with_oauth_fetch(
+    dir: &Path,
+    cfg: ServerConfig,
+    allow_network_fs: bool,
+    fetch: crate::features::oauth::FetchPolicy,
+) -> Result<Arc<App>> {
+    open_app_inner(dir, cfg, allow_network_fs, Some(fetch))
+}
+
+fn open_app_inner(
+    dir: &Path,
+    cfg: ServerConfig,
+    allow_network_fs: bool,
+    oauth_fetch: Option<crate::features::oauth::FetchPolicy>,
+) -> Result<Arc<App>> {
     config::prepare_data_dir(dir)?;
     let storage = Storage::inspect(dir);
     storage.refuse_network(dir, allow_network_fs)?;
@@ -61,11 +85,21 @@ pub fn open_app(dir: &Path, cfg: ServerConfig, allow_network_fs: bool) -> Result
     let secrets = secrets::load_or_create(dir)?;
     let port = cfg.bind.port();
     let public_url = cfg.public_url.clone();
+    let oauth_cfg = cfg.clone();
     let app =
         Arc::new(App::new(Mode::Normal(svc.clone()), port, String::new(), lock, storage).with_kind(AppKind::Server));
     app.slices.server.install(Runtime::new(cfg, secrets));
     // /mcp's allowed Host and Origin, and the links in tool results.
     crate::features::ai::set_public_url(&app, &public_url);
+    // OAuth 2.1 for /mcp (M6): installed only on a public https server.
+    match oauth_fetch {
+        Some(fetch) => {
+            super::oauth::install_with_fetch(&app, &oauth_cfg, fetch);
+        }
+        None => {
+            super::oauth::install(&app, &oauth_cfg);
+        }
+    }
     if let Some(revoke) = finish_restore(&svc, dir)? {
         // A restore raised the epoch: Google links re-read their fences.
         crate::features::calendar::after_restore(&app)?;

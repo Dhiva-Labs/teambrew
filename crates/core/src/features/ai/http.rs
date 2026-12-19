@@ -1,8 +1,13 @@
 //! HTTP for the ai slice:
 //! - `/mcp`, Streamable HTTP for team servers: Host and Origin checks, no
 //!   token in a URL, the failed-token and per-token limits, then rmcp.
-//!   Every answer carries `X-Accel-Buffering: no`.
-//! - `/api/ai/...`: tokens, the Connect Claude facts, and search.
+//!   Every answer carries `X-Accel-Buffering: no`. On a server that runs
+//!   OAuth (M6, docs/OAUTH.md) it also takes OAuth access tokens, and its
+//!   401 points Claude at the sign-in (`WWW-Authenticate` with the
+//!   resource metadata); a read-only connection that asks to change
+//!   something gets 403 `insufficient_scope`.
+//! - `/api/ai/...`: tokens, OAuth connections, the Connect Claude facts,
+//!   and search.
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -24,10 +29,12 @@ use super::limits;
 use super::mcp::{Authed, CrewlineMcp};
 use super::search::{self, Filter};
 use super::service::{self as ai_service, NewToken};
-use super::tokens::{self, Channel, TokenInfo};
+use super::tokens::{self, Channel, Refusal, TokenInfo};
+use super::tools::{self, OAuthBearer};
 use crate::api::handlers::{ApiError, ApiResult, blocking, command, read, to_json};
 use crate::api::{App, AppKind, CurrentActor};
 use crate::error::{Error, invalid};
+use crate::features::oauth::{self, OAuthEngine, TokenRefusal};
 use crate::service::{Actor, Via};
 
 pub type McpService = StreamableHttpService<CrewlineMcp, LocalSessionManager>;
@@ -47,7 +54,10 @@ pub fn routes() -> Router<Arc<App>> {
     Router::new()
         .route("/api/ai/tokens", get(list_tokens).post(create_token))
         .route("/api/ai/tokens/{id}/revoke", post(revoke_token))
+        .route("/api/ai/connections", get(list_connections))
+        .route("/api/ai/connections/{id}/disconnect", post(disconnect))
         .route("/api/ai/connect", get(connect_info))
+        .route("/api/ai/claude-desktop.mcpb", get(download_mcpb))
         .route("/api/ai/search", get(search_tasks))
         .route("/mcp", any(mcp))
 }
@@ -158,13 +168,23 @@ pub async fn check_http_token(
     headers: &HeaderMap,
     addr: Option<std::net::IpAddr>,
 ) -> Result<(TokenInfo, String), Response> {
+    check_http_token_why(app, headers, addr).await.map_err(|(r, _)| r)
+}
+
+/// [`check_http_token`], with why a token was refused (None for a refusal
+/// that is not about the token: a limit, or recovery).
+async fn check_http_token_why(
+    app: &Arc<App>,
+    headers: &HeaderMap,
+    addr: Option<std::net::IpAddr>,
+) -> Result<(TokenInfo, String), (Response, Option<Refusal>)> {
     let group = limits::group_of(addr);
     let now = Instant::now();
     if let Some(retry) = lock_limits(app).banned(&group, now) {
-        return Err(too_many(retry, "Too many failed token checks from this address. Try again later."));
+        return Err((too_many(retry, "Too many failed token checks from this address. Try again later."), None));
     }
     let Some(svc) = app.service() else {
-        return Err(plain(StatusCode::SERVICE_UNAVAILABLE, "Crewline is in recovery; restore first."));
+        return Err((plain(StatusCode::SERVICE_UNAVAILABLE, "Crewline is in recovery; restore first."), None));
     };
     let secret = bearer(headers);
     let hash = secret.as_deref().map(tokens::hash).unwrap_or_default();
@@ -177,22 +197,124 @@ pub async fn check_http_token(
         Ok(r)
     })
     .await
-    .map_err(|e| e.into_response())?;
+    .map_err(|e| (e.into_response(), None))?;
     match checked {
         Ok(info) => {
             let mut l = lock_limits(app);
             l.passed(&group, now);
             if let Err(retry) = l.take(&info.id, now) {
-                return Err(too_many(retry, "This token is making calls too fast. Slow down and try again."));
+                return Err((too_many(retry, "This token is making calls too fast. Slow down and try again."), None));
             }
             Ok((info, hash))
+        }
+        // No token at all is not a guess: it never counts against the
+        // address, so a client's first, tokenless call (where Claude
+        // learns to sign in) always gets its 401.
+        Err(Refusal::Missing) => Err((unauthorized(&Refusal::Missing.message()), Some(Refusal::Missing))),
+        Err(refusal) => {
+            if let Some(retry) = lock_limits(app).failed(&group, now) {
+                return Err((too_many(retry, "Too many failed token checks. Try again later."), None));
+            }
+            Err((unauthorized(&refusal.message()), Some(refusal)))
+        }
+    }
+}
+
+/// A personal token's refusal, as the OAuth challenge names it.
+fn as_oauth_refusal(r: &Refusal) -> Option<TokenRefusal> {
+    match r {
+        Refusal::Missing => None,
+        Refusal::Malformed | Refusal::Unknown | Refusal::WrongChannel(_) => Some(TokenRefusal::Unknown),
+        Refusal::Revoked => Some(TokenRefusal::Revoked),
+        Refusal::Expired(_) => Some(TokenRefusal::Expired),
+        Refusal::PersonDisabled => Some(TokenRefusal::MemberInactive),
+    }
+}
+
+/// A 401 from /mcp on a server that runs OAuth: the engine's challenge, so
+/// Claude finds the resource metadata and starts sign-in (it does so only
+/// from a 401).
+fn challenge(engine: &OAuthEngine, mut res: Response, refusal: Option<&TokenRefusal>) -> Response {
+    if res.status() == StatusCode::UNAUTHORIZED
+        && let Ok(v) = HeaderValue::from_str(&engine.www_authenticate(refusal))
+    {
+        res.headers_mut().insert(header::WWW_AUTHENTICATE, v);
+    }
+    res
+}
+
+/// Checks an OAuth access token at the door, with the same failed-token and
+/// per-connection limits as personal tokens.
+async fn check_oauth_bearer(
+    app: &Arc<App>,
+    engine: &Arc<OAuthEngine>,
+    bearer: &OAuthBearer,
+    addr: Option<std::net::IpAddr>,
+) -> Result<oauth::AccessGrant, Response> {
+    let group = limits::group_of(addr);
+    let now = Instant::now();
+    if let Some(retry) = lock_limits(app).banned(&group, now) {
+        return Err(too_many(retry, "Too many failed token checks from this address. Try again later."));
+    }
+    let Some(svc) = app.service() else {
+        return Err(plain(StatusCode::SERVICE_UNAVAILABLE, "Crewline is in recovery; restore first."));
+    };
+    let (e2, b2) = (engine.clone(), bearer.bearer.clone());
+    let resource = engine.config().mcp_url.clone();
+    let checked = blocking(move || svc.store().read(|c| e2.verify_access_token(c, &b2, &resource)))
+        .await
+        .map_err(|e| e.into_response())?;
+    match checked {
+        Ok(grant) => {
+            let mut l = lock_limits(app);
+            l.passed(&group, now);
+            if let Err(retry) = l.take(&grant.grant_id, now) {
+                return Err(too_many(retry, "This connection is making calls too fast. Slow down and try again."));
+            }
+            Ok(grant)
         }
         Err(refusal) => {
             if let Some(retry) = lock_limits(app).failed(&group, now) {
                 return Err(too_many(retry, "Too many failed token checks. Try again later."));
             }
-            Err(unauthorized(&refusal.message()))
+            Err(challenge(engine, plain(StatusCode::UNAUTHORIZED, refusal.message()), Some(&refusal)))
         }
+    }
+}
+
+/// Does this JSON-RPC body ask to change something (a `tools/call` of a
+/// tool that is not read-only)? A batch counts if any of its calls does.
+fn asks_to_write(body: &[u8]) -> bool {
+    let Ok(v) = serde_json::from_slice::<serde_json::Value>(body) else { return false };
+    let one = |m: &serde_json::Value| {
+        m.get("method").and_then(|x| x.as_str()) == Some("tools/call")
+            && m.pointer("/params/name").and_then(|x| x.as_str()).and_then(tools::tool_reads_only) == Some(false)
+    };
+    match &v {
+        serde_json::Value::Array(calls) => calls.iter().any(one),
+        other => one(other),
+    }
+}
+
+/// Section 10's failed-token limits for another endpoint that checks a
+/// credential: the OAuth token and revocation endpoints (hook for the
+/// server slice). Before the call: Some(retry) when this address must wait.
+/// Anthropic's connector addresses are never refused here.
+pub fn credential_banned(app: &App, addr: Option<std::net::IpAddr>) -> Option<std::time::Duration> {
+    lock_limits(app).banned(&limits::group_of(addr), Instant::now())
+}
+
+/// After the call: counts a code or token that was not a live one of ours
+/// against the address and the global budget, and notes one that was.
+/// Some(retry) when the address or the budget is now spent.
+pub fn credential_checked(app: &App, addr: Option<std::net::IpAddr>, passed: bool) -> Option<std::time::Duration> {
+    let group = limits::group_of(addr);
+    let mut l = lock_limits(app);
+    if passed {
+        l.passed(&group, Instant::now());
+        None
+    } else {
+        l.failed(&group, Instant::now())
     }
 }
 
@@ -246,11 +368,60 @@ async fn mcp_gate(app: &Arc<App>, mut req: Request) -> Response {
         return plain(StatusCode::FORBIDDEN, "Wrong Origin for /mcp.");
     }
     let addr = client_addr(req.extensions());
-    let (_, hash) = match check_http_token(app, req.headers(), addr).await {
+    let engine = oauth::engine(app);
+    let secret = bearer(req.headers());
+    if let (Some(engine), Some(secret)) = (&engine, &secret)
+        && oauth::is_access_token(secret)
+    {
+        let cred = OAuthBearer { engine: engine.clone(), bearer: secret.clone() };
+        let grant = match check_oauth_bearer(app, engine, &cred, addr).await {
+            Ok(g) => g,
+            Err(r) => return r,
+        };
+        // A read-only connection asking to change something: 403 with the
+        // scope it needs, so Claude can ask the member to allow changes.
+        // The tools refuse it again inside the write, whatever comes here.
+        if !grant.can_write() && req.method() == Method::POST {
+            let (parts, body) = req.into_parts();
+            let Ok(bytes) = axum::body::to_bytes(body, 4 << 20).await else {
+                return plain(StatusCode::PAYLOAD_TOO_LARGE, "The request is too large.");
+            };
+            if asks_to_write(&bytes) {
+                let mut r = plain(
+                    StatusCode::FORBIDDEN,
+                    "This connection can only read. Connect Claude to Crewline again and allow changes.",
+                );
+                if let Ok(v) = HeaderValue::from_str(&engine.insufficient_scope()) {
+                    r.headers_mut().insert(header::WWW_AUTHENTICATE, v);
+                }
+                return r;
+            }
+            req = Request::from_parts(parts, Body::from(bytes));
+        }
+        req.extensions_mut().insert(Authed { token_hash: String::new(), oauth: Some(cred) });
+        let res = app.slices.ai.mcp.get_or_init(|| build_mcp(app)).handle(req).await.map(Body::new);
+        // "Last used", for the connection and its api_token row; not logged.
+        if let Some(svc) = app.service() {
+            let (e2, g) = (engine.clone(), grant);
+            tokio::task::spawn_blocking(move || {
+                e2.note_used(&svc, &g.grant_id);
+                if let Some(t) = &g.api_token_id {
+                    ai_service::touch(&svc, t);
+                }
+            });
+        }
+        return res;
+    }
+    let (_, hash) = match check_http_token_why(app, req.headers(), addr).await {
         Ok(x) => x,
-        Err(r) => return r,
+        Err((r, why)) => {
+            return match &engine {
+                Some(e) => challenge(e, r, why.as_ref().and_then(as_oauth_refusal).as_ref()),
+                None => r,
+            };
+        }
     };
-    req.extensions_mut().insert(Authed { token_hash: hash });
+    req.extensions_mut().insert(Authed { token_hash: hash, oauth: None });
     app.slices.ai.mcp.get_or_init(|| build_mcp(app)).handle(req).await.map(Body::new)
 }
 
@@ -405,6 +576,29 @@ async fn revoke_token(
     to_json(json!({ "ok": true }))
 }
 
+/// GET /api/ai/connections: the caller's own OAuth connections (M6), newest
+/// first, live or ended.
+async fn list_connections(State(app): State<Arc<App>>, CurrentActor(actor): CurrentActor) -> ApiResult {
+    let uid = person(&actor)?;
+    let list = read(&app, move |c| oauth::list_grants(c, Some(&uid))).await?;
+    to_json(json!({ "connections": list, "oauth": oauth::engine(&app).is_some() }))
+}
+
+/// POST /api/ai/connections/{id}/disconnect: ends one of the caller's own
+/// OAuth connections. Someone else's is not found; an admin ends anyone's
+/// from the admin page.
+async fn disconnect(
+    State(app): State<Arc<App>>,
+    CurrentActor(actor): CurrentActor,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+) -> ApiResult {
+    let uid = person(&actor)?;
+    command(&app, &actor, &headers, move |w| ai_service::disconnect(w, &id, Some(&uid), "disconnected by its owner"))
+        .await?;
+    to_json(json!({ "ok": true }))
+}
+
 /// What the Connect Claude screen prints. On the desktop: the program's
 /// absolute path and the data folder, for the stdio command. On a server
 /// only the /mcp address: its paths are the server's internals, and nobody
@@ -434,6 +628,9 @@ pub fn connect_facts(app: &App, workspace: Option<String>) -> serde_json::Value 
         "public_url": public,
         "workspace": workspace,
         "version": crate::ops::upgrade::VERSION,
+        // Whether people sign in to connect Claude here (M6): only a server
+        // on public https runs OAuth.
+        "oauth": oauth::engine(app).is_some(),
     })
 }
 
@@ -441,6 +638,33 @@ async fn connect_info(State(app): State<Arc<App>>, CurrentActor(actor): CurrentA
     person(&actor)?;
     let workspace = read(&app, crate::service::query::workspace).await?.map(|w| w.name);
     to_json(connect_facts(&app, workspace))
+}
+
+/// GET /api/ai/claude-desktop.mcpb: builds a `.mcpb` bundle around this
+/// desktop build's `crewline` executable (never embedding any token).
+/// Refused on a team server, where Claude connects over HTTPS OAuth.
+async fn download_mcpb(State(app): State<Arc<App>>, CurrentActor(actor): CurrentActor) -> Result<Response, ApiError> {
+    person(&actor)?;
+    if app.kind != AppKind::Desktop {
+        return Err(ApiError(Error::NotFound("Claude Desktop extension")));
+    }
+    let data_dir = app.dir.canonicalize().unwrap_or_else(|_| app.dir.clone()).display().to_string();
+    let bytes = blocking(move || {
+        let exe = std::env::current_exe()
+            .map_err(|e| Error::Refused(format!("Could not locate the Crewline executable: {e}")))?;
+        let exe = exe.canonicalize().unwrap_or(exe);
+        super::mcpb::build_bundle(&exe, Some(&data_dir))
+    })
+    .await?;
+    let mut res = (StatusCode::OK, bytes).into_response();
+    let h = res.headers_mut();
+    h.insert(header::CONTENT_TYPE, HeaderValue::from_static("application/octet-stream"));
+    h.insert(
+        header::CONTENT_DISPOSITION,
+        HeaderValue::from_static("attachment; filename=\"crewline-claude-desktop.mcpb\""),
+    );
+    h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    Ok(res)
 }
 
 #[derive(Deserialize, Default)]

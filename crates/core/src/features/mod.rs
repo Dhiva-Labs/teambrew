@@ -28,6 +28,7 @@ pub struct SliceState {
     pub schedule: schedule::State,
     pub calendar: calendar::State,
     pub ai: ai::State,
+    pub oauth: oauth::State,
 }
 
 /// Every slice's routes. Each slice uses full paths, so two slices must

@@ -519,19 +519,70 @@ function Invites({ me, overview }: { me: Me; overview: Overview | null }) {
 
 // --- Sessions, email, backups ---
 
+type AdminConnection = {
+  id: string;
+  user_id: string;
+  user_name: string;
+  name: string;
+  client_host: string;
+  access: string;
+  created_at: string;
+  last_used_at: string | null;
+  revoked_at: string | null;
+};
+
 function Sessions() {
+  const [conns, connErr, reloadConns] = useLoad<{ connections: AdminConnection[]; oauth: boolean }>('/api/admin/connections');
+  const liveConns = conns?.connections.filter((c) => !c.revoked_at) ?? [];
   return (
-    <section className="panel form" aria-labelledby="h-sessions">
-      <h2 id="h-sessions">Signed-in devices</h2>
-      <SessionList path="/api/admin/sessions" admin />
-      <div>
-        <button type="button" className="btn danger" onClick={async () => {
-          if (!confirm('Sign everyone out now, you too? Everyone signs in again with their password.')) return;
-          await server.post('/api/admin/sessions/sign-out-everyone', {}).catch(() => undefined);
-          location.assign('/signin');
-        }}>Sign everyone out now</button>
-      </div>
-    </section>
+    <>
+      <section className="panel form" aria-labelledby="h-sessions">
+        <h2 id="h-sessions">Signed-in devices</h2>
+        <SessionList path="/api/admin/sessions" admin />
+        <div>
+          <button type="button" className="btn danger" onClick={async () => {
+            if (!confirm('Sign everyone out now, you too? Everyone signs in again with their password.')) return;
+            await server.post('/api/admin/sessions/sign-out-everyone', {}).catch(() => undefined);
+            location.assign('/signin');
+          }}>Sign everyone out now</button>
+        </div>
+      </section>
+      {(conns?.oauth || liveConns.length > 0 || connErr) && (
+        <section className="panel form" aria-labelledby="h-admin-oauth">
+          <h2 id="h-admin-oauth">Connected Claude apps (OAuth)</h2>
+          <p className="muted">Disconnecting one member's Claude stops only that connection.</p>
+          {connErr && <p className="error-text" role="alert">{connErr}</p>}
+          {conns && liveConns.length === 0 && <p className="muted">No active OAuth connections.</p>}
+          {liveConns.length > 0 && (
+            <div className="table-wrap">
+              <table className="srv-table">
+                <thead>
+                  <tr><th>Member</th><th>App</th><th>Access</th><th>Host</th><th>Last used</th><th /></tr>
+                </thead>
+                <tbody>
+                  {liveConns.map((c) => (
+                    <tr key={c.id}>
+                      <td>{c.user_name}</td>
+                      <td>{c.name}</td>
+                      <td>{c.access === 'read_only' ? 'Read-only' : 'Read-write'}</td>
+                      <td className="mono">{c.client_host}</td>
+                      <td className="mono">{c.last_used_at ? when(c.last_used_at) : 'Never'}</td>
+                      <td>
+                        <button type="button" className="btn small danger" onClick={async () => {
+                          if (!confirm(`Disconnect ${c.user_name}'s ${c.name} connection?`)) return;
+                          await server.post(`/api/admin/connections/${c.id}/disconnect`, {});
+                          reloadConns();
+                        }}>Disconnect</button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
+      )}
+    </>
   );
 }
 

@@ -61,6 +61,7 @@ pub fn open_route(method: &Method, path: &str) -> bool {
             ))
         || crate::features::is_open(method, path)
         || crate::features::calendar::is_open_on_server(method, path)
+        || crate::features::oauth::is_open_on_server(method, path)
 }
 
 fn refuse(status: StatusCode, msg: &str) -> Response {
@@ -144,6 +145,13 @@ async fn guarded(
     // The ai slice's failed-token limits count the real caller too.
     if let Some(ip) = ip {
         req.extensions_mut().insert(crate::features::ai::http::ClientAddr(ip));
+    }
+
+    // OAuth 2.1 endpoints (M6, docs/OAUTH.md): mounted only on public https.
+    // Discovery, token and revocation are called by OAuth clients, and the
+    // consent pages check their own session, Origin and single-use request id.
+    if crate::features::oauth::engine(&app).is_some() && crate::features::oauth::is_open_on_server(method, path) {
+        return next.run(req).await;
     }
 
     // Cross-site requests and forged origins (the CSRF guard).
@@ -377,18 +385,25 @@ fn add_security_headers(rt: &Runtime, h: &mut HeaderMap, api: bool, path: &str) 
     let set = |h: &mut HeaderMap, k: &'static str, v: &'static str| {
         h.insert(k, HeaderValue::from_static(v));
     };
-    set(h, "content-security-policy", crate::api::guard::CSP);
+    let set_default = |h: &mut HeaderMap, k: &'static str, v: &'static str| {
+        if !h.contains_key(k) {
+            h.insert(k, HeaderValue::from_static(v));
+        }
+    };
+    set_default(h, "content-security-policy", crate::api::guard::CSP);
     set(h, "x-content-type-options", "nosniff");
-    set(h, "referrer-policy", "no-referrer");
+    set_default(h, "referrer-policy", "no-referrer");
     set(h, "x-frame-options", "DENY");
     set(h, "cross-origin-opener-policy", "same-origin");
-    set(h, "cross-origin-resource-policy", "same-origin");
+    if !path.starts_with("/.well-known/oauth-") {
+        set(h, "cross-origin-resource-policy", "same-origin");
+    }
     set(h, "permissions-policy", "camera=(), microphone=(), geolocation=(), usb=(), serial=()");
     if rt.cfg.https {
         set(h, "strict-transport-security", "max-age=31536000");
     }
     if api {
-        set(h, "cache-control", "no-store");
+        set_default(h, "cache-control", "no-store");
     }
     // Live updates and /mcp stream: a proxy must not hold them back.
     if path == "/api/events/live" || path == "/mcp" {

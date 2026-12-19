@@ -24,7 +24,10 @@ export const REACH: ReachRow[] = [
         status: 'notyet',
         note: "A desktop host's own Claude: stdio, as on the left. Teammates: with a token header and the team's CA, once sharing on your network is built.",
       },
-      { status: 'notyet', note: 'With a token header. Built and tested with a scripted client; not yet tried against a real server.' },
+      {
+        status: 'notyet',
+        note: 'OAuth sign-in (`claude mcp add --transport http crewline https://<server>/mcp`, then `/mcp`) or a personal token header. Tested in-process; not yet verified against a public server.',
+      },
     ],
   },
   {
@@ -32,7 +35,7 @@ export const REACH: ReachRow[] = [
     cells: [
       {
         status: 'notyet',
-        note: "Claude Desktop's Linux beta, the snap and the Windows Store build: not verified yet. macOS: no Crewline build in v1.",
+        note: 'One-click extension (.mcpb) for Linux x86_64; macOS and Windows builds are not built yet. Not verified in Claude Desktop yet.',
       },
       { status: 'notyet', note: "A desktop host's own: as on the left. Everyone else: only through the bridge (last row)." },
       { status: 'notyet', note: 'Through a custom connector: needs a public server to verify.' },
@@ -43,7 +46,10 @@ export const REACH: ReachRow[] = [
     cells: [
       { status: 'no' },
       { status: 'no', note: 'A LAN box with a public tunnel moves to the server column; a desktop host cannot.' },
-      { status: 'notyet', note: 'On every plan (Free allows one custom connector), with a personal token. Needs a public server to verify.' },
+      {
+        status: 'notyet',
+        note: 'Sign in with OAuth on every plan (Free, Pro, Max, Team and Enterprise), with each member logged as themselves. Needs a public server to verify.',
+      },
     ],
   },
   {

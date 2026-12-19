@@ -1,6 +1,11 @@
 //! Every write the ai slice makes, inside `Service::command` (the one write
 //! path, docs/dev/SLICES.md): tokens made and revoked (logged as api_token
 //! events, never with the hash), confirm ids, and comments added by Claude.
+//!
+//! OAuth connections (M6, docs/OAUTH.md) are api_token rows too, with
+//! source `oauth`: [`ApiTokenRows`] makes and revokes them for the OAuth
+//! engine, which logs both itself. Every revoke here that could reach one
+//! goes through the engine's own revoke, so the grant ends with its row.
 
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -13,6 +18,7 @@ use serde_json::{Value, json};
 use super::tokens::{self, Access, Channel};
 use crate::clock;
 use crate::error::{Error, Result, invalid};
+use crate::features::oauth;
 use crate::service::{Actor, Change, Service, Via, W};
 
 /// What a person asks for when making a token.
@@ -165,16 +171,24 @@ fn revoke_row(w: &mut W<'_>, id: &str, reason: &str) -> Result<bool> {
     Ok(true)
 }
 
-/// Revokes one token. With `owner`, only that person's own token.
+/// Revokes one token. With `owner`, only that person's own token. An OAuth
+/// connection's row (source `oauth`) is revoked through the engine, which
+/// ends the grant and its access and refresh tokens and logs it once.
 pub fn revoke_token(w: &mut W<'_>, id: &str, owner: Option<&str>, reason: &str) -> Result<()> {
-    let row: Option<(String, Option<String>)> =
-        w.tx.query_row("SELECT user_id, revoked_at FROM api_token WHERE id = ?1", [id], |r| Ok((r.get(0)?, r.get(1)?)))
-            .optional()?;
-    let Some((user_id, revoked_at)) = row else {
+    let row: Option<(String, Option<String>, String)> =
+        w.tx.query_row("SELECT user_id, revoked_at, source FROM api_token WHERE id = ?1", [id], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+        })
+        .optional()?;
+    let Some((user_id, revoked_at, source)) = row else {
         return Err(Error::NotFound("token"));
     };
     if owner.is_some_and(|o| o != user_id) {
         return Err(Error::NotFound("token"));
+    }
+    if source == OAUTH_SOURCE {
+        oauth::service::revoke_by_api_token(w, &ApiTokenRows, id, reason)?;
+        return Ok(());
     }
     if revoked_at.is_some() {
         return Ok(());
@@ -183,28 +197,81 @@ pub fn revoke_token(w: &mut W<'_>, id: &str, owner: Option<&str>, reason: &str) 
     Ok(())
 }
 
-/// Revokes every live token of one person, for example when they are
-/// disabled (hook for the team and server slices: call it inside the same
-/// command). Tokens of a disabled person already fail their checks; this
-/// makes the list say so too.
+/// Revokes every live token of one person, OAuth connections first, for
+/// example when they are disabled or removed (hook for the team and server
+/// slices: call it inside the same command). Tokens and connections of a
+/// disabled person already fail their checks; this makes the lists say so
+/// too.
 pub fn revoke_for_user(w: &mut W<'_>, user_id: &str, reason: &str) -> Result<usize> {
-    let ids = live_ids(w, Some(user_id))?;
-    let mut n = 0;
-    for id in ids {
+    // The engine marks each connection's row as it ends the grant, so the
+    // walk below finds only personal tokens and logs nothing twice.
+    let mut n = oauth::service::revoke_for_user(w, &ApiTokenRows, user_id, reason)?;
+    for id in live_ids(w, Some(user_id))? {
         n += revoke_row(w, &id, reason)? as usize;
     }
     Ok(n)
 }
 
-/// Revokes every live token in the workspace ("Revoke every API token and
-/// calendar link" after a restore, D19; hook for the server slice).
+/// Revokes every live token and OAuth connection in the workspace ("Revoke
+/// every API token and calendar link" after a restore, D19; hook for the
+/// server slice).
 pub fn revoke_all(w: &mut W<'_>, reason: &str) -> Result<usize> {
-    let ids = live_ids(w, None)?;
-    let mut n = 0;
-    for id in ids {
+    let mut n = oauth::service::revoke_all(w, &ApiTokenRows, reason)?;
+    for id in live_ids(w, None)? {
         n += revoke_row(w, &id, reason)? as usize;
     }
     Ok(n)
+}
+
+/// The source of an OAuth connection's api_token row.
+pub const OAUTH_SOURCE: &str = "oauth";
+
+/// The api_token rows of OAuth connections (the engine's
+/// [`oauth::ApiTokenLink`]). A row has the grant's id as its own, so the
+/// grant's events are its history; source `oauth` and channel `http`; and a
+/// token_hash no bearer token can ever match (`oauth:` and the grant id: a
+/// bearer's hash is 64 hex characters), since the engine checks access
+/// tokens itself, with their expiry and audience. Both calls run inside the
+/// engine's command and log nothing: the engine logs the grant and its end.
+pub struct ApiTokenRows;
+
+impl oauth::ApiTokenLink for ApiTokenRows {
+    fn grant_made(&self, w: &mut W<'_>, grant: &oauth::LinkedGrant) -> Result<Option<String>> {
+        let access = Access::parse(&grant.access).unwrap_or(Access::ReadOnly);
+        w.tx.execute(
+            "INSERT INTO api_token (id, workspace_id, user_id, name, access, channel, projects, token_hash, source,
+                                    created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, NULL, ?7, ?8, ?9, ?9)",
+            rusqlite::params![
+                grant.grant_id,
+                w.workspace_id,
+                grant.user_id,
+                grant.name,
+                access.as_str(),
+                Channel::Http.as_str(),
+                format!("oauth:{}", grant.grant_id),
+                OAUTH_SOURCE,
+                w.at,
+            ],
+        )?;
+        Ok(Some(grant.grant_id.clone()))
+    }
+
+    fn grant_revoked(&self, w: &mut W<'_>, api_token_id: &str, reason: &str) -> Result<()> {
+        w.tx.execute(
+            "UPDATE api_token SET revoked_at = ?1, revoked_reason = ?2, updated_at = ?1
+              WHERE id = ?3 AND source = ?4 AND revoked_at IS NULL",
+            rusqlite::params![w.at, reason, api_token_id, OAUTH_SOURCE],
+        )?;
+        Ok(())
+    }
+}
+
+/// Ends one OAuth connection. With `owner`, only that person's own (their
+/// "Disconnect" on the Connect Claude screen); without, anyone's (an
+/// admin's revoke). Every other connection keeps working.
+pub fn disconnect(w: &mut W<'_>, grant_id: &str, owner: Option<&str>, reason: &str) -> Result<()> {
+    oauth::service::revoke_grant(w, &ApiTokenRows, grant_id, owner, reason)
 }
 
 fn live_ids(w: &W<'_>, user_id: Option<&str>) -> Result<Vec<String>> {

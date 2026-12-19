@@ -70,6 +70,23 @@ pub fn is_open_on_server(method: &Method, path: &str) -> bool {
     }
 }
 
+/// What an answer of /oauth/token or /oauth/revoke says about the code or
+/// token that came, for the server's failed-token limits (plan, section
+/// 10). Set on the response's extensions: `Passed` when it was a live one
+/// of ours, `Failed` when it was not (an unknown, used, expired or revoked
+/// code or token, or one of another client). Answers about the request's
+/// shape carry neither.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CredentialCheck {
+    Passed,
+    Failed,
+}
+
+fn marked(mut r: Response, c: CredentialCheck) -> Response {
+    r.extensions_mut().insert(c);
+    r
+}
+
 /// The longest query or form body read.
 const MAX_PARAMS: usize = 8 * 1024;
 /// The longest state echoed back to the client.
@@ -609,7 +626,8 @@ async fn decide(State(e): State<Arc<OAuthEngine>>, headers: HeaderMap, body: Byt
 
 /// An OAuth error from the token or revocation endpoint (RFC 6749, 5.2).
 fn token_error(status: StatusCode, error: &str, description: &str) -> Response {
-    token_json(status, json!({ "error": error, "error_description": description }))
+    let r = token_json(status, json!({ "error": error, "error_description": description }));
+    if error == "invalid_grant" { marked(r, CredentialCheck::Failed) } else { r }
 }
 
 fn token_json(status: StatusCode, v: Value) -> Response {
@@ -713,15 +731,18 @@ async fn token(State(e): State<Arc<OAuthEngine>>, headers: HeaderMap, body: Byte
         None => return token_error(StatusCode::BAD_REQUEST, "invalid_request", "grant_type is required."),
     };
     match outcome {
-        Ok(Exchange::Issued { scope, .. }) => token_json(
-            StatusCode::OK,
-            json!({
-                "access_token": access,
-                "token_type": "Bearer",
-                "expires_in": e.config().access_ttl.as_secs(),
-                "refresh_token": refresh,
-                "scope": scope,
-            }),
+        Ok(Exchange::Issued { scope, .. }) => marked(
+            token_json(
+                StatusCode::OK,
+                json!({
+                    "access_token": access,
+                    "token_type": "Bearer",
+                    "expires_in": e.config().access_ttl.as_secs(),
+                    "refresh_token": refresh,
+                    "scope": scope,
+                }),
+            ),
+            CredentialCheck::Passed,
         ),
         Ok(Exchange::Refused { error, description }) => token_error(StatusCode::BAD_REQUEST, &error, &description),
         Err(err) => {
@@ -741,7 +762,7 @@ async fn revoke(State(e): State<Arc<OAuthEngine>>, headers: HeaderMap, body: Byt
     };
     // RFC 7009, 2.2: an unknown or malformed token is answered with 200 too.
     if !(secrets::well_formed(&tok, ACCESS_PREFIX) || secrets::well_formed(&tok, REFRESH_PREFIX)) {
-        return token_json(StatusCode::OK, json!({}));
+        return marked(token_json(StatusCode::OK, json!({})), CredentialCheck::Failed);
     }
     let Some(svc) = e.service() else {
         return token_error(
@@ -759,7 +780,10 @@ async fn revoke(State(e): State<Arc<OAuthEngine>>, headers: HeaderMap, body: Byt
     })
     .await
     {
-        Ok(_) => token_json(StatusCode::OK, json!({})),
+        Ok(found) => marked(
+            token_json(StatusCode::OK, json!({})),
+            if found { CredentialCheck::Passed } else { CredentialCheck::Failed },
+        ),
         Err(err) => {
             eprintln!("crewline: oauth: revocation failed: {err}");
             token_error(StatusCode::INTERNAL_SERVER_ERROR, "server_error", "The server could not complete the request.")

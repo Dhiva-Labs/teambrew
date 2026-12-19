@@ -18,6 +18,7 @@ pub mod guard;
 pub mod limiter;
 pub mod mail;
 pub mod markdown;
+pub mod oauth;
 pub mod open;
 pub mod restore;
 pub mod roles;
@@ -82,6 +83,8 @@ pub fn routes() -> Router<Arc<App>> {
         .route("/api/admin/backups/run", post(a::backup_now))
         .route("/api/admin/restore-notice/dismiss", post(a::dismiss_restore_notice))
         .route("/api/admin/restore/revoke-tokens", post(a::revoke_tokens))
+        .route("/api/admin/connections", get(a::connections))
+        .route("/api/admin/connections/{id}/disconnect", post(a::disconnect_connection))
         // The server itself and its first-run setup.
         .route("/api/server/status", get(s::status))
         .route("/api/server/setup", get(s::setup_state))
