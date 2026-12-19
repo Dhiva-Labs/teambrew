@@ -66,6 +66,10 @@ ring = "=0.17.14"
 rustls-webpki = { version = "=0.103.17", default-features = false, features = ["std", "ring"] }
 tokio-rustls = { version = "=0.26.6", default-features = false, features = ["ring", "tls12", "logging"] }
 
+# Offline copies (S1): device-token keyring.
+keyring-core = "=1.1.0"
+zbus-secret-service-keyring-store = { version = "=1.0.1", features = ["rt-tokio-crypto-rust"] }
+
 [profile.release]
 opt-level = 3
 lto = "thin"

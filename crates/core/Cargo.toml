@@ -45,6 +45,7 @@ pulldown-cmark.workspace = true
 rand.workspace = true
 rustls.workspace = true
 sha1.workspace = true
+tower.workspace = true
 url.workspace = true
 webpki-roots.workspace = true
 mdns-sd.workspace = true
@@ -53,6 +54,12 @@ rcgen.workspace = true
 ring.workspace = true
 rustls-webpki.workspace = true
 tokio-rustls.workspace = true
+keyring-core.workspace = true
+zbus-secret-service-keyring-store = { workspace = true, optional = true }
+
+[features]
+# The Secret Service store for device tokens (Linux, D-Bus).
+keyring-secret-service = ["dep:zbus-secret-service-keyring-store"]
 
 [dev-dependencies]
 tempfile.workspace = true
