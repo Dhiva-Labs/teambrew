@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { linkProps, navigate } from '../router';
 import { useStore } from '../store';
+import { signOut, useMe } from '../features/server';
 import { getTheme, setTheme, type ThemeChoice } from '../theme';
 import { Avatar, Icon, icons } from './bits';
 
@@ -16,6 +17,7 @@ export function ProfileMenu({ onShortcuts }: { onShortcuts: () => void }) {
   const [open, setOpen] = useState(false);
   const [theme, setThemeChoice] = useState<ThemeChoice>(getTheme());
   const wrapRef = useRef<HTMLDivElement>(null);
+  const serverMe = useMe();
 
   useEffect(() => {
     if (!open) return;
@@ -76,7 +78,7 @@ export function ProfileMenu({ onShortcuts }: { onShortcuts: () => void }) {
             </div>
           </div>
 
-          <a {...linkProps('/profile')} role="menuitem" className="profile-menu-item" onClick={(e) => { e.preventDefault(); go('/profile'); }}>
+          <a {...linkProps('/settings/profile')} role="menuitem" className="profile-menu-item" onClick={(e) => { e.preventDefault(); go('/settings/profile'); }}>
             <Icon d={icons.user} size={15} />
             <span>Edit profile</span>
           </a>
@@ -142,6 +144,15 @@ export function ProfileMenu({ onShortcuts }: { onShortcuts: () => void }) {
             <span>Keyboard shortcuts</span>
             <kbd className="push">?</kbd>
           </button>
+          {serverMe && (
+            <>
+              <div className="profile-menu-sep" />
+              <button type="button" role="menuitem" className="profile-menu-item" onClick={() => { setOpen(false); void signOut(); }}>
+                <Icon d={icons.back} size={15} />
+                <span>Sign out</span>
+              </button>
+            </>
+          )}
         </div>
       )}
     </div>

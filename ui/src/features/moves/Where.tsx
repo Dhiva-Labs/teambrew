@@ -4,7 +4,6 @@
 // banner a locked workspace shows everywhere.
 import { useEffect, useRef, useState } from 'react';
 import { api } from '../../api';
-import { PageBack } from '../../components/bits';
 import { HostedChooserRoutes, ShareOnNetworkForm, type LanStatus } from '../lan';
 import { LinkServerForm, MoveAndSyncForm } from '../sync';
 import { linkProps } from '../../router';
@@ -197,7 +196,7 @@ function Written({ r }: { r: ExportReport }) {
 export function WherePage() {
   const { data: status, error } = useFetch<MovesStatus>('/api/moves/status');
   const { data: lanStatus } = useFetch<LanStatus>('/api/lan/status');
-  const [changing, setChanging] = useState(false);
+  const setChanging = (_: boolean) => undefined;
   const [moving, setMoving] = useState(false);
   const [sharingForm, setSharingForm] = useState(false);
   const [moveSyncForm, setMoveSyncForm] = useState(false);
@@ -212,14 +211,39 @@ export function WherePage() {
   const hosted = lanStatus?.hosted === true;
   const to = host(status.lock?.moved_to);
 
+  const place = locked ? `Moved to ${to}` : hosted ? 'This computer, shared on your network' : status.desktop ? 'This computer' : location.host;
+  const meaning = locked
+    ? 'The workspace now lives on the server. Reading, History and exports still work here.'
+    : hosted
+      ? 'This computer hosts the team on your local network while Crewline is open.'
+      : status.desktop
+        ? 'Nothing leaves this computer. Browsers, phones and teammates cannot reach it.'
+        : 'This team server is the workspace’s home. Its admin moves it with the server’s own backup and restore.';
+  const formOpen = moving || sharingForm || moveSyncForm || linkServerForm;
+
   return (
     <div className="view where-view">
-      <PageBack to="/settings" label="Back to Settings" />
-      <header className="page-header"><h1>Where this workspace lives</h1></header>
-      <section className="panel form" aria-labelledby="h-kept">
-        <h2 id="h-kept">Kept on</h2>
-        <dl className="facts">
-          <dt>Kept on</dt>
+      <header className="page-header"><h1>Where this workspace lives</h1>
+        <p className="muted">Where the workspace file is kept, who can reach it, and how to move it.</p>
+      </header>
+      <section className={`panel where-hero${locked ? ' locked' : hosted ? ' shared' : ''}`} aria-labelledby="h-kept">
+        <div className="where-hero-main">
+          <span className="where-hero-icon" aria-hidden="true">
+            <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+              {status.desktop && !locked
+                ? <><rect x="3" y="4" width="18" height="12" rx="2" /><path d="M8 20h8M12 16v4" />{hosted && <path d="M17 9a5 5 0 0 0-10 0" />}</>
+                : <><rect x="4" y="3" width="16" height="7" rx="1.5" /><rect x="4" y="14" width="16" height="7" rx="1.5" /><path d="M8 6.5h.01M8 17.5h.01" /></>}
+            </svg>
+          </span>
+          <div className="grow">
+            <h2 id="h-kept" className="kicker">Kept on</h2>
+            <p className="where-place">{place}</p>
+            <p className="muted small where-meaning">{meaning}</p>
+          </div>
+          {hosted && <a className="btn" {...linkProps('/settings/sharing')}>Sharing settings</a>}
+        </div>
+        <dl className="facts where-facts">
+          <dt>Status</dt>
           <dd>
             {locked ? <>Moved to <span className="mono">{to}</span>. This copy is read-only.</>
               : hosted ? <>This computer (shared on your network)</>
@@ -230,21 +254,6 @@ export function WherePage() {
           {status.data_dir && (<><dt>Data folder</dt><dd className="mono">{status.data_dir}</dd></>)}
           <dt>Version</dt><dd className="mono">Crewline {status.version}</dd>
         </dl>
-        <p className="muted small">
-          {locked
-            ? 'The workspace now lives on the server. Reading, History and exports still work here.'
-            : hosted
-              ? 'This computer hosts the team on your local network while Crewline is open.'
-              : status.desktop
-                ? 'Nothing leaves this computer. Browsers, phones and teammates cannot reach it.'
-                : 'This team server is the workspace’s home. Its admin moves it with the server’s own backup and restore.'}
-        </p>
-        {status.desktop && !changing && !moving && !sharingForm && !moveSyncForm && !linkServerForm && (
-          <div className="row">
-            <button type="button" className="btn" onClick={() => setChanging(true)}>Change…</button>
-            {hosted && <a className="btn" {...linkProps('/settings/sharing')}>Sharing panel</a>}
-          </div>
-        )}
       </section>
 
       {written && <Written r={written} />}
@@ -265,13 +274,13 @@ export function WherePage() {
         <LinkServerForm defaultAddress={status.lock?.moved_to ?? ''} onCancel={() => setLinkServerForm(false)} onDone={() => { setLinkServerForm(false); setChanging(false); }} />
       )}
 
-      {status.desktop && changing && !moving && !sharingForm && !moveSyncForm && !linkServerForm && (
-        <section className="panel form mv-chooser" aria-labelledby="h-change">
-          <div className="row">
-            <h2 id="h-change" className="grow">Change where this workspace lives</h2>
-            <button type="button" className="btn small" onClick={() => setChanging(false)}>Close</button>
+      {status.desktop && !formOpen && (
+        <section className="mv-chooser" aria-labelledby="h-change">
+          <div className="section-head">
+            <h2 id="h-change">Change where this workspace lives</h2>
+            <p className="muted small">Only the options open from here are listed, each with what it changes first.</p>
           </div>
-          <p className="muted small">Only the options open from here are listed, each with what it changes first.</p>
+          <div className="mv-routes">
           {hosted && lanStatus ? (
             <HostedChooserRoutes status={lanStatus} onChanged={() => setChanging(false)} />
           ) : locked ? (
@@ -310,6 +319,7 @@ export function WherePage() {
               </Route>
             </>
           )}
+          </div>
         </section>
       )}
 
@@ -334,7 +344,7 @@ export function WherePage() {
           bundle and import it as one undoable batch.
         </p>
         <div className="row">
-          <a className="btn" {...linkProps('/settings/projects')}>Export or import projects…</a>
+          <a className="btn" {...linkProps('/settings/backups')}>Export or import projects…</a>
         </div>
       </section>
 

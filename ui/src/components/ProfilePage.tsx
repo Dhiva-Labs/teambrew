@@ -3,8 +3,8 @@ import { api } from '../api';
 import type { PersonRow } from '../features/team/types';
 import { linkProps } from '../router';
 import { useAct, useFetch, useStore } from '../store';
-import { getTheme, setTheme, type ThemeChoice } from '../theme';
-import { Avatar, Icon, PageBack, icons } from './bits';
+import { signOut, useMe } from '../features/server';
+import { Avatar } from './bits';
 
 const AVATAR_COLOURS = ['#E8D9C4', '#CFE0D8', '#DCD3EC', '#F1D4C2', '#CBDDF0', '#FBE3CF', '#D7EBDD', '#E4E1F7'];
 
@@ -26,7 +26,6 @@ export function ProfilePage() {
   const [email, setEmail] = useState(fullMe?.email ?? '');
   const [colour, setColour] = useState(me?.colour ?? AVATAR_COLOURS[0]);
   const [saving, setSaving] = useState(false);
-  const [theme, setThemeChoice] = useState<ThemeChoice>(getTheme());
   const seededEmail = useRef(false);
 
   useEffect(() => {
@@ -41,7 +40,6 @@ export function ProfilePage() {
   if (!me) {
     return (
       <div className="view settings-view">
-        <PageBack to="/settings" label="Back to Settings" />
         <header className="page-header">
           <h1>Profile</h1>
         </header>
@@ -70,18 +68,11 @@ export function ProfilePage() {
     if (ok !== undefined) notify('Profile updated');
   };
 
-  const pickTheme = (t: ThemeChoice) => {
-    setThemeChoice(t);
-    setTheme(t);
-    notify(`Theme set to ${t === 'system' ? 'system default' : t}`);
-  };
-
   const previewName = name.trim() || me.name;
-  const isServer = app?.kept_on && !app.kept_on.toLowerCase().includes('this computer');
+  const zone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
 
   return (
     <div className="view settings-view">
-      <PageBack to="/settings" label="Back to Settings" />
       <header className="page-header">
         <h1>My Profile</h1>
         <p className="muted small">Manage how you appear across tasks, comments, and activity history.</p>
@@ -170,55 +161,41 @@ export function ProfilePage() {
         </div>
       </form>
 
-      <section className="panel form" aria-labelledby="h-profile-appearance">
-        <h2 id="h-profile-appearance">Appearance</h2>
-        <div role="radiogroup" aria-labelledby="h-profile-appearance" className="seg">
-          {(['system', 'light', 'dark'] as ThemeChoice[]).map((t) => (
-            <button
-              key={t}
-              type="button"
-              role="radio"
-              aria-checked={theme === t}
-              className={theme === t ? 'on' : ''}
-              onClick={() => pickTheme(t)}
-            >
-              {t === 'system' ? 'Same as this computer' : t === 'light' ? 'Light' : 'Dark'}
-            </button>
-          ))}
-        </div>
+      <section className="panel form" aria-labelledby="h-profile-time">
+        <h2 id="h-profile-time">Time and dates</h2>
+        <dl className="facts">
+          <dt>Workspace timezone</dt><dd className="mono">{app?.workspace?.timezone}</dd>
+          <dt>This computer</dt><dd className="mono">{zone}</dd>
+        </dl>
+        <p className="muted small">
+          Dates in plans follow the workspace timezone, so everyone sees the same day. Reminders arrive at their hour
+          in your timezone; see <a {...linkProps('/settings/notifications')}>Notifications</a>.
+        </p>
       </section>
 
-      <section className="panel form" aria-labelledby="h-profile-links">
-        <h2 id="h-profile-links">Account &amp; Workspace</h2>
-        <div className="connect-grid">
-          <a {...linkProps('/settings')} className="connect-card">
-            <span className="connect-card-icon"><Icon d={icons.gear} size={18} /></span>
-            <span className="connect-card-body">
-              <span className="connect-card-title">Workspace settings</span>
-              <span className="connect-card-desc">Notifications, holidays, and keyboard shortcuts</span>
-            </span>
-            <span className="connect-card-arrow"><Icon d={icons.chevronRight} size={15} /></span>
-          </a>
-          <a {...linkProps('/settings/calendar')} className="connect-card">
-            <span className="connect-card-icon"><Icon d={icons.calendar} size={18} /></span>
-            <span className="connect-card-body">
-              <span className="connect-card-title">Calendar connection</span>
-              <span className="connect-card-desc">Google Calendar sync and .ics exports</span>
-            </span>
-            <span className="connect-card-arrow"><Icon d={icons.chevronRight} size={15} /></span>
-          </a>
-          {isServer && (
-            <a {...linkProps('/admin#account')} className="connect-card">
-              <span className="connect-card-icon"><Icon d={icons.shield} size={18} /></span>
-              <span className="connect-card-body">
-                <span className="connect-card-title">Password, 2FA &amp; sessions</span>
-                <span className="connect-card-desc">Manage sign-in security and offline devices</span>
-              </span>
-              <span className="connect-card-arrow"><Icon d={icons.chevronRight} size={15} /></span>
-            </a>
-          )}
-        </div>
-      </section>
+      <SignInBlock />
     </div>
+  );
+}
+
+/** On a team server: password, two-step sign-in, sessions and Sign out. */
+function SignInBlock() {
+  const me = useMe();
+  if (!me) return null;
+  return (
+    <section className="panel form" aria-labelledby="h-profile-signin">
+      <h2 id="h-profile-signin">Sign-in and security</h2>
+      <p className="muted small">You are signed in to this team server. Change your password, two-step sign-in and devices under Account.</p>
+      <div className="row wrap">
+        <a {...linkProps('/admin#account')} className="btn">Password, 2FA and sessions</a>
+        <SignOutButton />
+      </div>
+    </section>
+  );
+}
+
+export function SignOutButton({ className = 'btn' }: { className?: string }) {
+  return (
+    <button type="button" className={className} onClick={() => void signOut()}>Sign out</button>
   );
 }

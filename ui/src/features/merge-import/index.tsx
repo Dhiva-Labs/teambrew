@@ -1,7 +1,7 @@
 // Project export, merge import and email-match confirmation (plan, M7).
 import { useState } from 'react';
 import { api } from '../../api';
-import { PageBack, Swatch } from '../../components/bits';
+import { Swatch } from '../../components/bits';
 import { linkProps } from '../../router';
 import { useAct, useFetch, useStore } from '../../store';
 import './styles.css';
@@ -615,10 +615,9 @@ function PastImportsSection({ reloadKey }: { reloadKey: number }) {
 export function ProjectsTransferPage() {
   const [reloadKey, setReloadKey] = useState(0);
   return (
-    <div className="view mi-view">
-      <PageBack to="/settings" label="Back to Settings" />
-      <header className="page-header">
-        <h1>Export &amp; import projects</h1>
+    <div className="mi-view">
+      <header className="section-head">
+        <h2>Export &amp; import projects</h2>
         <p className="muted small">
           Move chosen projects between a desktop workspace, a desktop host and a team server without replacing existing
           data.

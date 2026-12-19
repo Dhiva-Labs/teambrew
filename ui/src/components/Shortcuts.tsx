@@ -1,18 +1,33 @@
 import { useEffect, useRef } from 'react';
 
-export const SHORTCUTS: [string, string][] = [
-  ['Ctrl+K', 'Quick jump to any project, page, or action'],
-  ['n', 'New task in this project'],
-  ['j / k', 'Next / previous task in the list'],
-  ['Enter or o', 'Open the selected task'],
-  ['Esc', 'Back to the list from a task'],
-  ['g then l', 'Go to the List'],
-  ['g then a', 'Go to the Activity feed'],
-  ['g then s', 'Go to project settings'],
-  ['[ / ]', 'Previous / next project'],
-  ['Shift+T', 'Switch between light and dark'],
-  ['?', 'Show these shortcuts'],
+/** The shortcuts, grouped for Settings -> Keyboard shortcuts. */
+export const SHORTCUT_GROUPS: { id: string; title: string; rows: [string, string][] }[] = [
+  {
+    id: 'general', title: 'Anywhere', rows: [
+      ['Ctrl+K', 'Quick jump to any project, page, or action'],
+      ['?', 'Show these shortcuts'],
+      ['Shift+T', 'Switch between light and dark'],
+    ],
+  },
+  {
+    id: 'nav', title: 'Moving around', rows: [
+      ['[ / ]', 'Previous / next project'],
+      ['g then l', 'Go to the List'],
+      ['g then a', 'Go to the Activity feed'],
+      ['g then s', 'Go to project settings'],
+    ],
+  },
+  {
+    id: 'tasks', title: 'Tasks and the List', rows: [
+      ['n', 'New task in this project'],
+      ['j / k', 'Next / previous task in the list'],
+      ['Enter or o', 'Open the selected task'],
+      ['Esc', 'Back to the list from a task'],
+    ],
+  },
 ];
+
+export const SHORTCUTS: [string, string][] = SHORTCUT_GROUPS.flatMap((g) => g.rows);
 
 export function ShortcutList() {
   return (

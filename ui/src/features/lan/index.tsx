@@ -1,7 +1,6 @@
 // LAN sharing panel and desktop-host chooser actions (plan, 2.7 and L1).
 import { useEffect, useState } from 'react';
 import { api } from '../../api';
-import { PageBack } from '../../components/bits';
 import { linkProps } from '../../router';
 import { useFetch, useStore } from '../../store';
 import './styles.css';
@@ -354,8 +353,9 @@ export function HostedChooserRoutes({ status, onChanged }: { status: LanStatus; 
   );
 }
 
-/** Dedicated Sharing panel (`/settings/sharing`): status, invite link & QR,
- * CA fingerprint & Download team CA, approved networks, and host backups. */
+/** The Sharing panel, inside the Sharing card in Settings -> Connections:
+ * invite link & QR, CA fingerprint & Download team CA, approved networks,
+ * and host backups. */
 export function SharingPage() {
   const { data: status, error } = useFetch<LanStatus>('/api/lan/status');
   const { refresh } = useStore();
@@ -386,21 +386,17 @@ export function SharingPage() {
     }
   };
 
-  if (error) return <div className="view"><p className="error-text">{error}</p></div>;
-  if (!status) return <div className="view"><p className="muted">Loading…</p></div>;
+  if (error) return <p className="error-text">{error}</p>;
+  if (!status) return <p className="muted">Loading…</p>;
 
   const info = statusLabel(status);
   const canHost = status.hosted || status.lan_box;
 
   return (
-    <div className="view settings-view">
-      <PageBack to="/settings" label="Back to Settings" />
-      <header className="page-header">
-        <h1>Sharing on my network</h1>
-        <p className="muted">
-          <span className={`lan-status-chip ${info.active ? 'on' : 'paused'}`}>{info.label}</span>
-        </p>
-      </header>
+    <div className="lan-embedded">
+      <p className="muted small">
+        <span className={`lan-status-chip ${info.active ? 'on' : 'paused'}`}>{info.label}</span>
+      </p>
 
       {err && <p className="error-text" role="alert">{err}</p>}
       {msg && <p className="muted" role="status">{msg}</p>}
@@ -621,10 +617,6 @@ export function SharingPage() {
           )}
         </>
       )}
-
-      <p className="muted small">
-        <a {...linkProps('/where')}>Where this workspace lives</a> · <a {...linkProps('/settings')}>Settings</a>
-      </p>
     </div>
   );
 }

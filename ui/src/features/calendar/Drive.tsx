@@ -2,6 +2,7 @@
 // Drive" list, and the "Save to Google Drive" buttons on the Reports page.
 import { useEffect, useRef, useState } from 'react';
 import { api } from '../../api';
+import { ConnectionCard, type ConnectionState, type MenuItem } from '../../components/ConnectionCard';
 import { useAct, useFetch, useStore } from '../../store';
 import { type DriveBackup, type DriveStatus, type FlowStatus, type SavedFile, when } from './types';
 
@@ -11,12 +12,15 @@ export function useConsent(startPath: string, onDone: () => void) {
   const [flow, setFlow] = useState<{ id: string; url: string } | null>(null);
   const [fs, setFs] = useState<FlowStatus | null>(null);
   const timer = useRef<number | null>(null);
+  // "Try again" asks for the same thing as the first try.
+  const last = useRef<unknown>({});
   const stop = () => {
     if (timer.current) window.clearInterval(timer.current);
     timer.current = null;
   };
   useEffect(() => stop, []);
-  const start = async (body: unknown = {}) => {
+  const start = async (body: unknown = last.current) => {
+    last.current = body;
     try {
       const r = await api.post<{ flow_id: string; auth_url: string }>(startPath, body);
       setError(null);
@@ -505,54 +509,76 @@ function Backups({ status }: { status: DriveStatus }) {
   );
 }
 
-export function DrivePanel() {
+const DRIVE_ICON = (
+  <>
+    <path d="M8.5 3h7l6 10.5-3.5 6h-12L2.5 13.5z" />
+    <path d="M8.5 3l6 10.5h7M2.5 13.5h12l-3.5 6" />
+  </>
+);
+
+/** Google Drive, in Settings -> Connections. */
+export function DriveCard() {
   const act = useAct();
   const { refresh, setError } = useStore();
   const { data: status, error } = useFetch<DriveStatus>('/api/calendar/drive');
   const c = useConsent('/api/calendar/drive/connect', refresh);
   const [asking, setAsking] = useState(false);
   const [done, setDone] = useState<string | null>(null);
+  const [open, setOpen] = useState(false);
+  const connected = !!status?.connected && status.link?.status !== 'reconnect';
+  const shown = open || asking || !!done || !!c.flow;
+
+  let state: ConnectionState = 'loading';
+  let note: React.ReactNode = null;
+  let primary: React.ReactNode = null;
+  const menu: MenuItem[] = [];
+  if (error) {
+    state = 'attention';
+    note = <span className="error-text">{error}</span>;
+  } else if (status && !status.client) {
+    state = 'unavailable';
+    note = "Google connection isn't available in this build of Crewline.";
+  } else if (status && !connected) {
+    state = status.connected ? 'attention' : 'off';
+    if (status.connected) note = "Google no longer accepts Crewline's access. Reconnect to carry on with the same folder.";
+    else if (status.writable) note = status.writable;
+    else if (status.link?.calendar_on) note = `Uses the same Google account as Google Calendar (${status.link.google_email}).`;
+    primary = (
+      <button type="button" className="btn primary" disabled={!!status.writable || !!c.flow} onClick={() => c.start()}>
+        {status.connected ? 'Reconnect Google' : 'Connect Google Drive'}
+      </button>
+    );
+  } else if (status) {
+    state = status.last_error ? 'attention' : 'on';
+    if (status.writable) note = status.writable;
+    if (status.folder_url)
+      primary = (
+        <a className="btn" href={status.folder_url} target="_blank" rel="noreferrer" aria-label="Open the Crewline folder in Drive">
+          Open folder
+        </a>
+      );
+    menu.push({ label: 'Disconnect Google Drive', danger: true, onSelect: () => setAsking(true) });
+  }
+
   return (
-    <section className="panel form cal-panel" id="drive" aria-labelledby="h-drive">
-      <h2 id="h-drive">Google Drive</h2>
-      {error && <p className="error-text">{error}</p>}
+    <ConnectionCard id="drive" title="Google Drive" icon={DRIVE_ICON}
+      purpose="Encrypted backups and saved reports in a Crewline folder. Crewline sees only the files it makes."
+      state={state} account={connected ? <>Connected as <strong>{status?.link?.google_email}</strong></> : undefined}
+      note={note} primary={primary} menu={menu} open={shown} onToggle={() => setOpen(!shown)}>
       {done ? (
         <div role="status" className="cal-done">
           <p>{done}</p>
           <button type="button" className="btn small" onClick={() => { setDone(null); refresh(); }}>OK</button>
         </div>
-      ) : !status ? (
-        <p className="muted">Loading…</p>
-      ) : !status.client ? (
-        <p className="muted cal-text">Google connection isn't available in this build of Crewline.</p>
       ) : c.flow ? (
         <ConsentSteps c={c} what="Google Drive" />
-      ) : !status.connected || status.link?.status === 'reconnect' ? (
-        <div className="cal-connect">
-          {status.link?.status === 'reconnect' && (
-            <div className="banner warn cal-banner" role="status">
-              <span className="grow">Google no longer accepts Crewline's access. Reconnect to carry on with the same folder.</span>
-            </div>
-          )}
-          <div className="row">
-            <button type="button" className="btn primary cal-big" disabled={!!status.writable} onClick={() => c.start()}>
-              {status.connected ? 'Reconnect Google' : 'Connect Google Drive'}
-            </button>
-          </div>
-          <p className="muted small cal-text">
-            {status.writable ??
-              `Crewline makes a folder "Crewline – …" in your Google Drive for backups and reports, and sees only the files it makes there, never your other files.${status.link?.calendar_on ? ` It uses the same Google account as Google Calendar (${status.link.google_email}).` : ''}`}
-          </p>
-        </div>
-      ) : (
+      ) : status && connected ? (
         <div className="cal-connected">
           <dl className="facts">
-            <dt>Connected as</dt><dd><strong>{status.link?.google_email}</strong></dd>
             <dt>Folder</dt>
             <dd>{status.folder_url ? <a href={status.folder_url} target="_blank" rel="noreferrer">Open the Crewline folder in Drive</a> : 'Made at the first save'}</dd>
             {status.last_error && (<><dt>Problem</dt><dd className="error-text">{status.last_error}</dd></>)}
           </dl>
-          {status.writable && <p className="banner warn cal-banner" role="status">{status.writable}</p>}
           <label className="check">
             <input
               type="checkbox"
@@ -563,7 +589,7 @@ export function DrivePanel() {
           </label>
           {status.can_back_up && status.backup && <Backups status={status} />}
           <SavedFiles files={status.files} />
-          {asking ? (
+          {asking && (
             <div className="cal-confirm" role="alertdialog" aria-labelledby="h-drive-disconnect">
               <h3 id="h-drive-disconnect">Disconnect Google Drive?</h3>
               <p className="muted cal-text">
@@ -590,13 +616,34 @@ export function DrivePanel() {
                 <button type="button" className="btn" onClick={() => setAsking(false)}>Keep it connected</button>
               </div>
             </div>
-          ) : (
-            <div className="row">
-              <button type="button" className="btn danger" onClick={() => setAsking(true)}>Disconnect Google Drive</button>
-            </div>
           )}
         </div>
+      ) : (
+        <p className="muted small cal-text">
+          Crewline makes a folder "Crewline – …" in your Google Drive for backups and reports, and sees only the files it
+          makes there, never your other files.
+        </p>
       )}
-    </section>
+    </ConnectionCard>
+  );
+}
+
+/** Settings -> Backups & data: backups in Google Drive, when Drive is connected. */
+export function DriveBackupsBlock({ onConnect }: { onConnect: () => void }) {
+  const { data: status } = useFetch<DriveStatus>('/api/calendar/drive');
+  if (!status) return <p className="muted small">Loading…</p>;
+  if (status.connected && status.link?.status !== 'reconnect' && status.can_back_up && status.backup)
+    return <Backups status={status} />;
+  return (
+    <div className="row wrap">
+      <p className="muted small grow">
+        {!status.client
+          ? "Google connection isn't available in this build of Crewline."
+          : status.connected && !status.can_back_up
+            ? 'Only owners and admins can keep workspace backups in Google Drive.'
+            : 'Connect Google Drive to keep an encrypted copy of each daily backup there.'}
+      </p>
+      {status.client && !status.connected && <button type="button" className="btn small" onClick={onConnect}>Go to Google Drive</button>}
+    </div>
   );
 }
