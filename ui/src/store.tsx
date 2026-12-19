@@ -9,6 +9,8 @@ type Store = {
   refresh: () => void;
   error: string | null;
   setError: (e: string | null) => void;
+  toast: string | null;
+  notify: (msg: string) => void;
 };
 
 const Ctx = createContext<Store | null>(null);
@@ -18,7 +20,16 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const [projects, setProjects] = useState<Project[]>([]);
   const [version, setVersion] = useState(0);
   const [error, setError] = useState<string | null>(null);
+  const [toast, setToast] = useState<string | null>(null);
   const refresh = useCallback(() => setVersion((v) => v + 1), []);
+  const notify = useCallback((msg: string) => {
+    setToast(msg);
+  }, []);
+  useEffect(() => {
+    if (!toast) return;
+    const t = setTimeout(() => setToast(null), 2800);
+    return () => clearTimeout(t);
+  }, [toast]);
 
   useEffect(() => {
     let live = true;
@@ -57,7 +68,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     };
   }, [app?.state, refresh]);
 
-  return <Ctx.Provider value={{ app, projects, version, refresh, error, setError }}>{children}</Ctx.Provider>;
+  return <Ctx.Provider value={{ app, projects, version, refresh, error, setError, toast, notify }}>{children}</Ctx.Provider>;
 }
 
 export function useStore(): Store {

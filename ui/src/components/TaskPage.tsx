@@ -91,10 +91,10 @@ export function TaskPage({ taskKey }: { taskKey: string }) {
   return (
     <div className="task-page">
       <div className="crumbs">
-        <a {...linkProps(`/p/${project.key}`)} className="back">
-          <Icon d={icons.back} />
-          <Swatch colour={project.colour} />
-          {project.name}
+        <a {...linkProps(`/p/${project.key}`)} className="back-pill">
+          <Icon d={icons.back} size={14} />
+          <Swatch colour={project.colour} size={10} />
+          <span>{project.name}</span>
         </a>
         {parent && (
           <>

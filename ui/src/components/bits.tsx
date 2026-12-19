@@ -1,4 +1,5 @@
 import type { Status } from '../api';
+import { linkProps } from '../router';
 
 export function initials(name: string): string {
   const parts = name.trim().split(/\s+/);
@@ -6,10 +7,23 @@ export function initials(name: string): string {
 }
 
 export function Avatar({ name, colour, size = 26 }: { name: string; colour: string; size?: number }) {
+  const fontSize = Math.max(10, Math.round(size * 0.4));
   return (
-    <span className="avatar" aria-hidden="true" style={{ width: size, height: size, background: colour }}>
+    <span className="avatar" aria-hidden="true" style={{ width: size, height: size, background: colour, fontSize }}>
       {initials(name)}
     </span>
+  );
+}
+
+/** Consistent top-of-page back navigation link for Settings and detail subpages. */
+export function PageBack({ to, label }: { to: string; label: string }) {
+  return (
+    <nav className="page-back-bar" aria-label="Breadcrumb">
+      <a {...linkProps(to)} className="back-pill">
+        <Icon d={icons.back} size={14} />
+        <span>{label}</span>
+      </a>
+    </nav>
   );
 }
 
@@ -50,6 +64,63 @@ export const icons = {
     </>
   ),
   back: <path d="M15 6l-6 6 6 6" />,
+  forward: <path d="M9 6l6 6-6 6" />,
+  chevronRight: <path d="M9 6l6 6-6 6" />,
+  chevronDown: <path d="M6 9l6 6 6-6" />,
+  search: (
+    <>
+      <circle cx="11" cy="11" r="7" />
+      <path d="M20 20l-3.5-3.5" />
+    </>
+  ),
+  user: (
+    <>
+      <circle cx="12" cy="8" r="4" />
+      <path d="M4.5 20c1.2-3.8 4-6 7.5-6s6.3 2.2 7.5 6" />
+    </>
+  ),
+  calendar: (
+    <>
+      <rect x="3" y="5" width="18" height="16" rx="2" />
+      <path d="M16 3v4M8 3v4M3 10h18" />
+    </>
+  ),
+  server: (
+    <>
+      <rect x="3" y="4" width="18" height="7" rx="2" />
+      <rect x="3" y="13" width="18" height="7" rx="2" />
+      <path d="M7 7.5h.01M7 16.5h.01" />
+    </>
+  ),
+  share: (
+    <>
+      <circle cx="18" cy="5" r="3" />
+      <circle cx="6" cy="12" r="3" />
+      <circle cx="18" cy="19" r="3" />
+      <path d="M8.6 13.5l6.8 4M15.4 6.5l-6.8 4" />
+    </>
+  ),
+  spark: <path d="M12 3l1.9 5.6L19.5 10.5l-5.6 1.9L12 18l-1.9-5.6-5.6-1.9 5.6-1.9z" />,
+  box: (
+    <>
+      <path d="M12 3l8 4.5v9L12 21l-8-4.5v-9L12 3z" />
+      <path d="M12 12l8-4.5M12 12v9M12 12L4 7.5" />
+    </>
+  ),
+  shield: <path d="M12 3l7 3v5c0 4.5-3 8.2-7 10-4-1.8-7-5.5-7-10V6l7-3z" />,
+  sun: (
+    <>
+      <circle cx="12" cy="12" r="4" />
+      <path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4" />
+    </>
+  ),
+  moon: <path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z" />,
+  monitor: (
+    <>
+      <rect x="3" y="4" width="18" height="12" rx="2" />
+      <path d="M8 20h8M12 16v4" />
+    </>
+  ),
   undo: <path d="M9 14L4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3" />,
   check: <path d="M4 12l5 5L20 6" />,
   grid: (

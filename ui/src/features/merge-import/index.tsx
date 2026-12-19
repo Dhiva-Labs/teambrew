@@ -1,7 +1,7 @@
 // Project export, merge import and email-match confirmation (plan, M7).
 import { useState } from 'react';
 import { api } from '../../api';
-import { Swatch } from '../../components/bits';
+import { PageBack, Swatch } from '../../components/bits';
 import { linkProps } from '../../router';
 import { useAct, useFetch, useStore } from '../../store';
 import './styles.css';
@@ -616,6 +616,7 @@ export function ProjectsTransferPage() {
   const [reloadKey, setReloadKey] = useState(0);
   return (
     <div className="view mi-view">
+      <PageBack to="/settings" label="Back to Settings" />
       <header className="page-header">
         <h1>Export &amp; import projects</h1>
         <p className="muted small">
@@ -626,7 +627,6 @@ export function ProjectsTransferPage() {
       <ExportSection />
       <ImportSection onImported={() => setReloadKey((k) => k + 1)} />
       <PastImportsSection reloadKey={reloadKey} />
-      <p className="muted small"><a {...linkProps('/settings')}>Back to Settings</a></p>
     </div>
   );
 }
