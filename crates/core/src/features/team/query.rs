@@ -18,6 +18,8 @@ pub struct PersonRow {
     pub can_sign_in: bool,
     pub disabled: bool,
     pub deleted_at: Option<String>,
+    /// Their own timezone; None follows the workspace's.
+    pub timezone: Option<String>,
     /// Open tasks assigned to them.
     pub open_tasks: i64,
 }
@@ -25,7 +27,7 @@ pub struct PersonRow {
 /// Everyone in the workspace, removed people too when asked.
 pub fn people(c: &Connection, include_deleted: bool) -> Result<Vec<PersonRow>> {
     let sql = format!(
-        "SELECT u.id, u.name, u.colour, u.email, u.role, u.can_sign_in, u.disabled, u.deleted_at,
+        "SELECT u.id, u.name, u.colour, u.email, u.role, u.can_sign_in, u.disabled, u.deleted_at, u.timezone,
            (SELECT count(*) FROM task t JOIN project p ON p.id = t.project_id
              WHERE t.assignee_id = u.id AND t.deleted_at IS NULL AND p.deleted_at IS NULL AND {NOT_DONE})
          FROM user u {} ORDER BY u.deleted_at IS NOT NULL, lower(u.name)",
@@ -42,7 +44,8 @@ pub fn people(c: &Connection, include_deleted: bool) -> Result<Vec<PersonRow>> {
             can_sign_in: r.get::<_, i64>(5)? != 0,
             disabled: r.get::<_, i64>(6)? != 0,
             deleted_at: r.get(7)?,
-            open_tasks: r.get(8)?,
+            timezone: r.get(8)?,
+            open_tasks: r.get(9)?,
         })
     })?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)

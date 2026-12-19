@@ -376,6 +376,7 @@ pub fn is_personal(path: &str) -> bool {
         || path == "/api/ops/reminders"
         || path.starts_with("/api/ai/connections")
         || path.starts_with("/api/sync/v1/devices")
+        || path == "/api/me/timezone"
 }
 
 /// Decides one request from its method and path. `body_project` is the
@@ -403,6 +404,8 @@ pub fn authorize(
             Err(Denied("That is for the desktop app, not a team server.".into()))
         }
         (Some("admin"), _, _) => require_workspace(who, WsRole::Admin),
+        // Settings → Workspace: its name and timezone.
+        (Some("workspace"), _, _) if write => require_workspace(who, WsRole::Admin),
         // The install's update check (release_ops): owners and admins switch it.
         (Some("ops"), Some("update-check"), _) if write => require_workspace(who, WsRole::Admin),
         (Some("lan"), _, _) => require_workspace(who, WsRole::Owner),

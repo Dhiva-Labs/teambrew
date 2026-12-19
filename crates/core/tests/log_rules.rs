@@ -14,6 +14,7 @@ use crewline_core::service::fields::{self, BOOKKEEPING, CONTENT_TABLES};
 use crewline_core::service::label::{self, NewLabel};
 use crewline_core::service::project::{self, NewProject};
 use crewline_core::service::task::{self, NewTask};
+use crewline_core::service::workspace::{self, WorkspacePatch};
 use crewline_core::service::{Actor, Service, Via, query};
 use rusqlite::Connection;
 use serde_json::{Map, Value, json};
@@ -252,6 +253,15 @@ fn every_write_is_logged_and_described_exactly() {
     ck.run("delete project", |w| project::set_deleted(w, &web, true));
     ck.run("restore project", |w| project::set_deleted(w, &web, false));
     ck.run("delete milestone", |w| task::delete(w, &t3));
+    ck.run("rename workspace", |w| {
+        workspace::update(w, &WorkspacePatch { name: Some("Northwind studio".into()), timezone: None })
+    });
+    ck.run("set workspace timezone", |w| {
+        workspace::update(w, &WorkspacePatch { name: None, timezone: Some("America/New_York".into()) })
+    });
+    ck.run("workspace no-op", |w| workspace::update(w, &WorkspacePatch::default()));
+    ck.run("set my timezone", |w| workspace::set_my_timezone(w, Some("Asia/Kolkata")));
+    ck.run("clear my timezone", |w| workspace::set_my_timezone(w, None));
     assert!(ck.commands >= 20);
 
     // No task or user "updated" event names an access field.

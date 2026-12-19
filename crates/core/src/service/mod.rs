@@ -10,6 +10,7 @@ pub mod query;
 pub mod setup;
 pub mod sortkey;
 pub mod task;
+pub mod workspace;
 
 use std::sync::Arc;
 
