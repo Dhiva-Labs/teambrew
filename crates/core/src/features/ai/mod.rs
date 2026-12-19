@@ -14,6 +14,7 @@
 pub mod http;
 pub mod limits;
 pub mod mcp;
+pub mod mcpb;
 pub mod rights;
 pub mod search;
 pub mod service;
@@ -46,8 +47,8 @@ pub fn is_open(_method: &Method, _path: &str) -> bool {
 /// are logged as api_token events, never with the hash); `task_fts` and its
 /// shadow tables are the search index, rebuilt from task rows by triggers.
 pub const NOT_CONTENT: &[&str] = &[
-    "api_token",
     "pending_confirmation",
+    "api_token",
     "task_fts",
     "task_fts_data",
     "task_fts_idx",

@@ -225,6 +225,11 @@ fn the_walk_finds_the_write_routes() {
         (Method::DELETE, "/api/labels/{id}"),
         (Method::POST, "/api/tasks/{id}/move"),
         (Method::PUT, "/api/admin/users/{id}/projects/{project_id}"),
+        (Method::POST, "/api/ai/connections/{id}/disconnect"),
+        (Method::POST, "/api/admin/connections/{id}/disconnect"),
+        (Method::POST, "/oauth/consent"),
+        (Method::POST, "/oauth/token"),
+        (Method::POST, "/oauth/revoke"),
     ] {
         assert!(routes.iter().any(|(m, p)| *m == want.0 && p == want.1), "{want:?} not found in {routes:?}");
     }

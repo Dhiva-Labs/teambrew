@@ -13,6 +13,26 @@ export type ConnectInfo = {
   public_url: string | null;
   workspace: string | null;
   version: string;
+  oauth: boolean;
+};
+
+export type ConnectionView = {
+  id: string;
+  user_id: string;
+  name: string;
+  client_id: string;
+  client_host: string;
+  access: 'read_only' | 'read_write';
+  created_at: string;
+  last_used_at: string | null;
+  revoked_at: string | null;
+  revoked_reason: string | null;
+  api_token_id: string | null;
+};
+
+export type ConnectionList = {
+  connections: ConnectionView[];
+  oauth: boolean;
 };
 
 export type TokenView = {
@@ -60,6 +80,10 @@ export function stdioCommand(info: ConnectInfo, token: string): string {
 
 export function httpCommand(url: string): string {
   return `claude mcp add --transport http crewline ${url} --header "Authorization: Bearer $CREWLINE_TOKEN"`;
+}
+
+export function httpOAuthCommand(url: string): string {
+  return `claude mcp add --transport http crewline ${url}`;
 }
 
 /** Claude Desktop's claude_desktop_config.json entry. */

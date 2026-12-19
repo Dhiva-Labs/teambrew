@@ -63,12 +63,16 @@ jobs:
           desktop/resources/crewline doctor --data-dir "$d"
       - name: Desktop .deb
         run: npm --prefix desktop ci && npm --prefix desktop test && npm --prefix desktop run dist
+      - name: Claude Desktop extension (.mcpb)
+        if: matrix.arch == 'x86_64'
+        run: ./scripts/build-mcpb.sh
       - uses: actions/upload-artifact@v4
         with:
           name: crewline-${{ matrix.arch }}
           path: |
             desktop/resources/crewline
             desktop/dist/*.deb
+            dist/*.mcpb
 
   ui-browsers:
     needs: rust

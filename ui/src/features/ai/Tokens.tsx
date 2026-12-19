@@ -17,7 +17,10 @@ function TokenRow({ t }: { t: TokenView }) {
   const [asking, setAsking] = useState(false);
   return (
     <tr data-token={t.name}>
-      <th scope="row">{t.name}</th>
+      <th scope="row">
+        {t.name}
+        {t.source === 'oauth' && <span className="chip ai-oauth-tag">OAuth</span>}
+      </th>
       <td>{ACCESS[t.access]}</td>
       <td><Projects t={t} /></td>
       <td><span className="ai-channel mono">{t.channel}</span></td>

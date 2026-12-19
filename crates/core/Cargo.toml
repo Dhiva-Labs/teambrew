@@ -43,8 +43,21 @@ rand.workspace = true
 rustls.workspace = true
 sha1.workspace = true
 url.workspace = true
+http-body-util.workspace = true
+hyper.workspace = true
+hyper-util.workspace = true
+tokio-rustls.workspace = true
 webpki-roots.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
 tower.workspace = true
+rcgen.workspace = true
+# The OAuth tests turn on the SSRF guard's test override (a single loopback
+# address and one extra trusted root); no other build has it.
+crewline-core = { path = ".", features = ["oauth-test-override"] }
+
+[features]
+# Test builds only, through the dev-dependency above. Never enable it in a
+# shipped build: it lets the client-metadata fetcher reach one loopback port.
+oauth-test-override = []

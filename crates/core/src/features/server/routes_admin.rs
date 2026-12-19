@@ -152,6 +152,49 @@ pub async fn revoke_tokens(State(app): State<Arc<App>>, Extension(me): Extension
     })))
 }
 
+/// GET /api/admin/connections: every member's OAuth connections, newest first.
+pub async fn connections(State(app): State<Arc<App>>) -> Res {
+    runtime(&app)?;
+    let list = read(&app, |c| {
+        let grants = crate::features::oauth::list_grants(c, None)?;
+        let mut names = std::collections::HashMap::<String, String>::new();
+        let mut stmt = c.prepare("SELECT id, name FROM user")?;
+        for row in stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))? {
+            let (id, name) = row?;
+            names.insert(id, name);
+        }
+        let mut out = Vec::with_capacity(grants.len());
+        for g in grants {
+            let mut v = serde_json::to_value(&g)?;
+            if let Some(m) = v.as_object_mut() {
+                m.insert(
+                    "user_name".into(),
+                    json!(names.get(&g.user_id).cloned().unwrap_or_else(|| g.user_id.clone())),
+                );
+            }
+            out.push(v);
+        }
+        Ok(out)
+    })
+    .await?;
+    Ok(ok(json!({ "connections": list, "oauth": crate::features::oauth::engine(&app).is_some() })))
+}
+
+/// POST /api/admin/connections/{id}/disconnect: an admin ends any member's
+/// OAuth connection. Every other member stays connected.
+pub async fn disconnect_connection(
+    State(app): State<Arc<App>>,
+    Extension(me): Extension<Principal>,
+    Path(id): Path<String>,
+) -> Res {
+    runtime(&app)?;
+    run(&app, Some(me.user_id), move |w| {
+        crate::features::ai::service::disconnect(w, &id, None, "disconnected by an admin")
+    })
+    .await?;
+    Ok(ok(json!({ "ok": true })))
+}
+
 /// POST /api/admin/users/{id}/enable
 pub async fn enable(State(app): State<Arc<App>>, Extension(me): Extension<Principal>, Path(id): Path<String>) -> Res {
     runtime(&app)?;

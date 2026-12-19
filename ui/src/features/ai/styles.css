@@ -97,3 +97,10 @@ td.ai-actions { text-align: right; }
   background: var(--selected); border: 1px solid var(--border);
 }
 .ai-once p { margin: 0; }
+.ai-oauth-tag { margin-left: 8px; font-size: 11px; font-weight: 600; background: var(--ai-badge-bg); color: var(--ai-badge-ink); }
+.ai-install-box {
+  display: flex; flex-direction: column; gap: 10px; padding: 14px 16px; border-radius: 8px;
+  background: var(--bg); border: 1px solid var(--border);
+}
+.ai-install-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; }
+.ai-steps { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: var(--ink-2); }

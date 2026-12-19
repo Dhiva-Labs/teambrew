@@ -131,7 +131,15 @@ fn every_tool_change_is_logged_and_described_exactly() {
     let secret = token(&ws, "Claude on laptop", "read_write", Channel::Stdio, None);
     let hash = tokens::hash(&secret);
     let info = ws.svc.store().read(|c| Ok(tools::preflight(c, &hash, Channel::Stdio))).unwrap().unwrap();
-    let ctx = Ctx { svc: &ws.svc, token: info, token_hash: hash, channel: Channel::Stdio, base_url: None, file: None };
+    let ctx = Ctx {
+        svc: &ws.svc,
+        token: info,
+        token_hash: hash,
+        channel: Channel::Stdio,
+        oauth: None,
+        base_url: None,
+        file: None,
+    };
     let conn = Connection::open(ws.path()).unwrap();
 
     let run = |name: &str, a: Value, expect_change: bool| -> Value {

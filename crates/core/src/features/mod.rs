@@ -10,6 +10,7 @@ pub mod calendar;
 #[path = "merge-import/mod.rs"]
 pub mod merge_import;
 pub mod moves;
+pub mod oauth;
 pub mod schedule;
 pub mod server;
 pub mod team;
@@ -33,6 +34,7 @@ pub struct SliceState {
     pub calendar: calendar::State,
     pub ai: ai::State,
     pub merge_import: merge_import::State,
+    pub oauth: oauth::State,
 }
 
 /// Every slice's routes. Each slice uses full paths, so two slices must
@@ -64,7 +66,7 @@ pub fn is_open(method: &Method, path: &str) -> bool {
 pub fn not_content_tables() -> Vec<&'static str> {
     [fields::NOT_CONTENT, server::NOT_CONTENT, moves::NOT_CONTENT, team::NOT_CONTENT, schedule::NOT_CONTENT]
         .into_iter()
-        .chain([calendar::NOT_CONTENT, ai::NOT_CONTENT, merge_import::NOT_CONTENT])
+        .chain([calendar::NOT_CONTENT, ai::NOT_CONTENT, merge_import::NOT_CONTENT, oauth::NOT_CONTENT])
         .flatten()
         .copied()
         .collect()

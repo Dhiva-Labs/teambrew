@@ -27,7 +27,7 @@ use serde_json::{Map, Value, json};
 use tokio::io::{AsyncRead, AsyncWrite};
 
 use super::tokens::{self, Channel};
-use super::tools::{self, Ctx, FileId, Outcome, file_id};
+use super::tools::{self, Ctx, FileId, OAuthBearer, Outcome, file_id};
 use crate::api::App;
 use crate::ops::upgrade::VERSION;
 use crate::service::Service;
@@ -40,10 +40,13 @@ Changes are logged under your token's name with an AI badge, and every batch can
 A change that would move more than 5 tasks (counting dependency pushes), and every delete, first returns a preview \
 and a confirm_id: show the preview to the person and apply it only if they agree. Links are paths in the Crewline app.";
 
-/// The request's token, set by the `/mcp` gate after it checked it.
+/// The request's token, set by the `/mcp` gate after it checked it: a
+/// personal token's hash, or an OAuth connection's access token (then
+/// `token_hash` is empty and every check asks the engine).
 #[derive(Clone, Debug)]
 pub struct Authed {
     pub token_hash: String,
+    pub oauth: Option<OAuthBearer>,
 }
 
 enum Source {
@@ -93,6 +96,7 @@ struct Caller {
     svc: Arc<Service>,
     token_hash: String,
     channel: Channel,
+    oauth: Option<OAuthBearer>,
     base_url: Option<String>,
     file: Option<FileId>,
 }
@@ -151,7 +155,14 @@ impl CrewlineMcp {
                 if !tokens::well_formed(token) {
                     return Err(tokens::Refusal::Malformed.message());
                 }
-                Ok(Caller { svc, token_hash: tokens::hash(token), channel: Channel::Stdio, base_url: None, file })
+                Ok(Caller {
+                    svc,
+                    token_hash: tokens::hash(token),
+                    channel: Channel::Stdio,
+                    oauth: None,
+                    base_url: None,
+                    file,
+                })
             }
             Source::Http { app } => {
                 let authed = cx
@@ -166,6 +177,7 @@ impl CrewlineMcp {
                     svc,
                     token_hash: authed.token_hash,
                     channel: Channel::Http,
+                    oauth: authed.oauth,
                     base_url: super::public_url(&app),
                     file: None,
                 })
@@ -180,7 +192,10 @@ impl CrewlineMcp {
             Err(m) => return Outcome::err(m),
         };
         tokio::task::spawn_blocking(move || {
-            let checked = caller.svc.store().read(|c| Ok(tools::preflight(c, &caller.token_hash, caller.channel)));
+            let checked = caller
+                .svc
+                .store()
+                .read(|c| Ok(tools::preflight_for(c, &caller.token_hash, caller.channel, caller.oauth.as_ref())));
             let token = match checked {
                 Ok(Ok(t)) => t,
                 Ok(Err(m)) => return Outcome::err(m),
@@ -191,6 +206,7 @@ impl CrewlineMcp {
                 token,
                 token_hash: caller.token_hash.clone(),
                 channel: caller.channel,
+                oauth: caller.oauth.clone(),
                 base_url: caller.base_url.clone(),
                 file: caller.file,
             };
@@ -207,7 +223,7 @@ impl CrewlineMcp {
             caller
                 .svc
                 .store()
-                .read(|c| Ok(tools::preflight(c, &caller.token_hash, caller.channel)))
+                .read(|c| Ok(tools::preflight_for(c, &caller.token_hash, caller.channel, caller.oauth.as_ref())))
                 .map(|r| r.map(|t| t.can_write()).unwrap_or(true))
                 .unwrap_or(true)
         })

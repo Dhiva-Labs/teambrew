@@ -71,8 +71,10 @@ pub fn is_open_on_server(method: &Method, path: &str) -> bool {
 }
 
 /// Tables this slice adds that are not content tables (never logged).
+/// Listed in safe delete order with foreign keys on (`google_event` points
+/// at `google_link`).
 pub const NOT_CONTENT: &[&str] =
-    &["feed_token", "google_client", "google_link", "google_event", "google_calendar_kept"];
+    &["feed_token", "google_client", "google_event", "google_link", "google_calendar_kept"];
 
 /// This slice's state on `App` (`app.slices.calendar`), made with Default.
 #[derive(Default)]
