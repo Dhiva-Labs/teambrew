@@ -779,3 +779,30 @@ dl.changes { margin: 0; display: flex; flex-direction: column; gap: 3px; }
   .conn-actions { width: 100%; justify-content: flex-end; }
   .conn-body { padding-left: 18px; }
 }
+
+/* ---------------------------------------------------------------------
+   App-wide layout pass
+   --------------------------------------------------------------------- */
+/* Screen-reader text inside a scrolling table stays inside it. */
+.table-wrap, .sched-scroll, .board-scroll { position: relative; }
+table.tasks td:first-child { white-space: nowrap; }
+table.tasks .task-cell { min-width: 220px; }
+table.tasks td .assignee-cell select, table.tasks td select { max-width: 170px; }
+/* Sidebar: one line per project, the full name on hover. */
+.sidebar .nav-item .grow { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* Reading pages keep a comfortable width; tables and boards use the room. */
+.view.my-work, .view.people-view, .view.audit-view, .task-page { max-width: 1320px; width: 100%; }
+.project-header { padding: var(--s5) var(--page-x) 0; }
+.tab[aria-current='page'] { box-shadow: inset 0 -2px 0 var(--action); }
+.tab { border-radius: 6px 6px 0 0; transition: color var(--ease), background var(--ease); }
+.tab:hover { background: var(--hover); }
+@media (max-width: 1100px) {
+  :root { --page-x: 20px; }
+  .topbar { padding: 9px 20px; }
+  .cmd-trigger span { display: none; }
+}
+@media (max-width: 1100px) and (min-width: 961px) {
+  .settings-layout { grid-template-columns: 196px minmax(0, 1fr); }
+  .settings-nav { padding-left: var(--s3); padding-right: var(--s2); }
+}
+.theme-choices { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }

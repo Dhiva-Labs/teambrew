@@ -84,7 +84,7 @@ export function Shell({ route, children, onNewProject, onNewTask, onShortcuts, o
         <div className="group">
           <div className="group-title">Projects</div>
           {projects.map((p) => (
-            <a key={p.id} {...linkProps(`/p/${p.key}`)} className="nav-item" aria-current={currentKey === p.key ? 'page' : undefined}>
+            <a key={p.id} {...linkProps(`/p/${p.key}`)} className="nav-item" title={p.name} aria-current={currentKey === p.key ? 'page' : undefined}>
               <Swatch colour={p.colour} />
               <span className="mono key">{p.key}</span>
               <span className="grow">{p.name}</span>
