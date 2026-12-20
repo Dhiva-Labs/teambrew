@@ -911,3 +911,39 @@ pub struct WorkWeek {
 pub fn work_week(c: &Connection) -> Result<WorkWeek> {
     Ok(WorkWeek { holidays: holidays(c)?, working_days: working_days(c)? })
 }
+
+/// Workload as a reader with only part of the workspace sees it
+/// (features/server/roles.rs, `Reach`): the people who are theirs, or who
+/// have work in a project they lead. Each person's hours stay whole, so
+/// capacity reads true, but only tasks the reader may see are listed. The
+/// unassigned row keeps only the projects they lead.
+pub fn narrow_workload(c: &Connection, w: &mut Workload, reach: &crate::features::server::roles::Reach) -> Result<()> {
+    use crate::features::server::roles::Reach;
+    let Reach::Some { projects, .. } = reach else { return Ok(()) };
+    let mut stmt = c.prepare(
+        "SELECT DISTINCT assignee_id FROM task WHERE project_id = ?1 AND deleted_at IS NULL AND assignee_id IS NOT NULL",
+    )?;
+    let mut theirs = std::collections::HashSet::new();
+    for p in projects {
+        for id in stmt.query_map([p], |r| r.get::<_, String>(0))? {
+            theirs.insert(id?);
+        }
+    }
+    w.people.retain(|p| reach.sees_person(p.id.as_deref()) || p.id.as_deref().is_some_and(|i| theirs.contains(i)));
+    for p in &mut w.people {
+        let id = p.id.clone();
+        for cell in &mut p.weeks {
+            cell.tasks.retain(|t| reach.sees(&t.project_id, id.as_deref()));
+        }
+    }
+    let mut total = 0.0;
+    for cell in &mut w.unassigned.weeks {
+        cell.tasks.retain(|t| reach.sees_project(&t.project_id));
+        cell.hours = round1(cell.tasks.iter().map(|t| t.hours).sum());
+        cell.over = false;
+        total += cell.hours;
+    }
+    w.unassigned.total_hours = round1(total);
+    w.unassigned.over_weeks = 0;
+    Ok(())
+}

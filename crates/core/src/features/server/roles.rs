@@ -546,9 +546,7 @@ pub fn authorize(
             require_workspace(who, WsRole::Member)?;
             require_action(c, who, Action::SeeEveryone, None)
         }
-        (Some("calendar"), Some("people" | "export.ics" | "export"), _) => {
-            require_workspace(who, WsRole::Member)
-        }
+        (Some("calendar"), Some("people" | "export.ics" | "export"), _) => require_workspace(who, WsRole::Member),
         // Project export and merge import: owners and admins only.
         // (Personal email-match confirmation under /api/imports/people is in is_personal.)
         (Some("imports"), _, _) => {
@@ -782,4 +780,102 @@ pub fn check_action(c: &Connection, actor_id: Option<&str>, action: Action, proj
 /// [`may`] for an actor id, without refusing.
 pub fn actor_may(c: &Connection, actor_id: Option<&str>, action: Action, project_id: Option<&str>) -> Result<bool> {
     Ok(check_action(c, actor_id, action, project_id).is_ok())
+}
+
+// --- What reports and workload show (docs/dev/PLAN-reports-roles.md, A.5) ---
+
+/// Which tasks a person's Reports, charts and saved reports may count.
+/// Owners and admins see everything, and so does everyone when the
+/// workspace gives "See Workload and Reports for everyone" to editors. A
+/// lead sees the projects they lead; a manager sees the tasks of the people
+/// who report to them (and of their reports' reports); everyone sees their
+/// own tasks.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Reach {
+    All,
+    Some { projects: std::collections::HashSet<String>, people: std::collections::HashSet<String> },
+}
+
+impl Reach {
+    /// Whether a task in `project_id`, assigned to `assignee`, is counted.
+    pub fn sees(&self, project_id: &str, assignee: Option<&str>) -> bool {
+        match self {
+            Reach::All => true,
+            Reach::Some { projects, people } => {
+                projects.contains(project_id) || assignee.is_some_and(|a| people.contains(a))
+            }
+        }
+    }
+
+    /// Whether a whole project's own figures (its plan, its baseline) are shown.
+    pub fn sees_project(&self, project_id: &str) -> bool {
+        match self {
+            Reach::All => true,
+            Reach::Some { projects, .. } => projects.contains(project_id),
+        }
+    }
+
+    /// Whether a person's own figures (their planned hours) are shown.
+    pub fn sees_person(&self, user_id: Option<&str>) -> bool {
+        match self {
+            Reach::All => true,
+            Reach::Some { people, .. } => user_id.is_some_and(|u| people.contains(u)),
+        }
+    }
+}
+
+/// The people who report to `user_id`, directly or through others.
+pub fn reports_of(c: &Connection, user_id: &str) -> Result<std::collections::HashSet<String>> {
+    let mut stmt = c.prepare(
+        "WITH RECURSIVE r(id) AS (
+           SELECT id FROM user WHERE manager_id = ?1 AND deleted_at IS NULL
+           UNION SELECT u.id FROM user u JOIN r ON u.manager_id = r.id WHERE u.deleted_at IS NULL)
+         SELECT id FROM r",
+    )?;
+    let ids = stmt.query_map([user_id], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
+    Ok(ids)
+}
+
+/// The projects `user_id` leads: by a lead row, or named its lead as a
+/// member with no row.
+pub fn led_projects(c: &Connection, user_id: &str) -> Result<std::collections::HashSet<String>> {
+    let mut stmt = c.prepare(
+        "SELECT m.project_id FROM membership m JOIN project p ON p.id = m.project_id
+          WHERE m.user_id = ?1 AND m.role = 'lead' AND m.deleted_at IS NULL AND p.deleted_at IS NULL
+         UNION SELECT p.id FROM project p WHERE p.lead_id = ?1 AND p.deleted_at IS NULL
+           AND NOT EXISTS (SELECT 1 FROM membership m WHERE m.project_id = p.id AND m.user_id = ?1 AND m.deleted_at IS NULL)",
+    )?;
+    let ids = stmt.query_map([user_id], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
+    Ok(ids)
+}
+
+/// What `who`'s reports may count.
+pub fn reach(c: &Connection, who: &Principal) -> Result<Reach> {
+    if who.role == WsRole::Owner {
+        return Ok(Reach::All);
+    }
+    let list = who_for(c, Action::SeeEveryone)?;
+    let has = |k: &str| list.iter().any(|x| x == k);
+    if (who.role >= WsRole::Admin && (has("admin") || has("lead"))) || (has("editor") && who.role >= WsRole::Member) {
+        return Ok(Reach::All);
+    }
+    let projects =
+        if has("lead") && who.role >= WsRole::Member { led_projects(c, &who.user_id)? } else { Default::default() };
+    let mut people = if has("manager") { reports_of(c, &who.user_id)? } else { Default::default() };
+    people.insert(who.user_id.clone());
+    Ok(Reach::Some { projects, people })
+}
+
+/// [`reach`] for an actor id. The system, the desktop before setup and the
+/// server's own admin see everything; an unknown person sees nothing.
+pub fn actor_reach(c: &Connection, actor_id: Option<&str>) -> Result<Reach> {
+    let Some(id) = actor_id else { return Ok(Reach::All) };
+    if id == crate::service::SERVER_ADMIN {
+        return Ok(Reach::All);
+    }
+    let actor = crate::service::Actor { user_id: Some(id.to_string()), via: crate::service::Via::System, agent: None };
+    match principal_for(c, &actor)? {
+        Some(p) => reach(c, &p),
+        None => Ok(Reach::Some { projects: Default::default(), people: Default::default() }),
+    }
 }

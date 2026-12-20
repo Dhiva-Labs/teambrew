@@ -6,17 +6,18 @@
 //! planned load for the coming weeks. The screen, the CSV and the HTML page
 //! saved to Google Drive all come from this one answer.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use chrono::{Datelike, Duration, NaiveDate};
 use rusqlite::{Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 
 use super::events::status_info;
-use super::report::{self, DoneRow, Group, Totals, html_escape};
+use super::report::{self, DoneRow, Group, Reach, Totals, html_escape};
 use super::{svg, util};
 use crate::error::{Result, invalid};
 use crate::features::schedule::query as schedule;
+use crate::features::server::roles;
 
 /// The most projects drawn as burn-up charts, and as slippage rows.
 pub const MAX_BURN: usize = 6;
@@ -41,6 +42,12 @@ pub struct Filter {
     /// A person's id, or "none" for tasks nobody is assigned to.
     #[serde(default)]
     pub person: Option<String>,
+    /// A team, as People names it: tasks of the people in it.
+    #[serde(default)]
+    pub team: Option<String>,
+    /// A person's id: tasks of the people who report to them.
+    #[serde(default)]
+    pub manager: Option<String>,
     /// "week", "month", or empty for weeks up to about a quarter and
     /// months past that.
     #[serde(default)]
@@ -163,6 +170,12 @@ pub struct Delivered {
     /// The filters, as names for headings ("WEB Website", "Asha Rao").
     pub project: Option<String>,
     pub person: Option<String>,
+    pub team: Option<String>,
+    /// "Reports to Asha Rao".
+    pub manager: Option<String>,
+    /// False when the reader sees only some of the workspace (the projects
+    /// they lead, the people who report to them, their own tasks).
+    pub everyone: bool,
     pub totals: Totals,
     pub throughput: Vec<Bucket>,
     pub by_project: Vec<Group>,
@@ -229,6 +242,44 @@ fn person_matches(person: Option<&str>, assignee: Option<&str>) -> bool {
     }
 }
 
+/// Which tasks the report counts: the person, team and manager filters
+/// together, within what the reader may see.
+struct Who<'a> {
+    person: Option<&'a str>,
+    /// The team's or the manager's people; None when neither is chosen.
+    people: Option<HashSet<String>>,
+    reach: &'a Reach,
+}
+
+impl Who<'_> {
+    fn keeps(&self, project_id: &str, assignee: Option<&str>) -> bool {
+        self.reach.sees(project_id, assignee) && self.person_ok(assignee)
+    }
+
+    /// The filters alone, for a person's own figures.
+    fn person_ok(&self, assignee: Option<&str>) -> bool {
+        person_matches(self.person, assignee)
+            && self.people.as_ref().is_none_or(|s| assignee.is_some_and(|a| s.contains(a)))
+    }
+}
+
+fn team_people(c: &Connection, team: Option<&str>, manager: Option<&str>) -> Result<Option<HashSet<String>>> {
+    let mut out: Option<HashSet<String>> = None;
+    if let Some(t) = team {
+        let mut stmt =
+            c.prepare("SELECT id FROM user WHERE deleted_at IS NULL AND lower(trim(team)) = lower(trim(?1))")?;
+        out = Some(stmt.query_map([t], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?);
+    }
+    if let Some(m) = manager {
+        let theirs = roles::reports_of(c, m)?;
+        out = Some(match out {
+            Some(t) => t.intersection(&theirs).cloned().collect(),
+            None => theirs,
+        });
+    }
+    Ok(out)
+}
+
 /// Groups rows by project and by person, as the Done report does.
 fn groups(rows: &[DoneRow]) -> (Vec<Group>, Vec<Group>) {
     let mut projects: BTreeMap<(String, String), Group> = BTreeMap::new();
@@ -292,7 +343,7 @@ struct TaskFacts {
 fn burn_for(
     c: &Connection,
     project: &ProjectRef,
-    person: Option<&str>,
+    who: &Who<'_>,
     marks: &[(NaiveDate, NaiveDate, String)],
     today: NaiveDate,
 ) -> Result<Burn> {
@@ -323,7 +374,7 @@ fn burn_for(
             TaskFacts { created, completed, hours: r.get::<_, Option<f64>>(5)?.unwrap_or(0.0), assignee: r.get(6)? },
         );
     }
-    let mine = |f: &TaskFacts| person_matches(person, f.assignee.as_deref());
+    let mine = |f: &TaskFacts| who.keeps(pid, f.assignee.as_deref());
     // The latest baseline: each task's planned end (or start) in it.
     let base = schedule::baselines(c, pid)?.into_iter().next();
     let base_tasks: Vec<(NaiveDate, f64)> = base
@@ -418,16 +469,33 @@ fn slip_bar(c: &Connection, project: &(String, String, String, String)) -> Resul
     }))
 }
 
-/// The whole report for `f`.
+/// The whole report for `f`, for a reader who sees everything.
 pub fn delivered(c: &Connection, f: &Filter) -> Result<Delivered> {
+    delivered_in(c, f, &Reach::All)
+}
+
+/// The report for `f`, counting only what `reach` lets its reader see
+/// (features/server/roles.rs): every total, chart and list is made from
+/// the tasks kept.
+pub fn delivered_in(c: &Connection, f: &Filter, reach: &Reach) -> Result<Delivered> {
     let (from, to, today, bucket) = f.resolve()?;
     let project = resolve_project(c, Filter::some(&f.project))?;
     let person = Filter::some(&f.person);
     let person_label = person_name(c, person)?;
+    let team = Filter::some(&f.team).map(str::to_string);
+    let manager = Filter::some(&f.manager);
+    let manager_label = match manager {
+        Some(m) => Some(format!("Reports to {}", person_name(c, Some(m))?.ok_or_else(|| invalid("No such person"))?)),
+        None => None,
+    };
+    if manager == Some("none") {
+        return Err(invalid("manager is a person's id"));
+    }
+    let who = Who { person, people: team_people(c, team.as_deref(), manager)?, reach };
     let rows: Vec<DoneRow> = report::finished(c, from, to)?
         .into_iter()
         .filter(|r| project.as_ref().is_none_or(|(id, _)| &r.project_id == id))
-        .filter(|r| person_matches(person, r.assignee_id.as_deref()))
+        .filter(|r| who.keeps(&r.project_id, r.assignee_id.as_deref()))
         .collect();
     let mut totals = Totals::default();
     rows.iter().for_each(|r| totals.add(r));
@@ -465,7 +533,7 @@ pub fn delivered(c: &Connection, f: &Filter) -> Result<Delivered> {
         while let Some(r) = q.next()? {
             let pid: String = r.get(0)?;
             let assignee: Option<String> = r.get(1)?;
-            if project.as_ref().is_some_and(|(id, _)| id != &pid) || !person_matches(person, assignee.as_deref()) {
+            if project.as_ref().is_some_and(|(id, _)| id != &pid) || !who.keeps(&pid, assignee.as_deref()) {
                 continue;
             }
             milestones.planned += 1;
@@ -498,6 +566,9 @@ pub fn delivered(c: &Connection, f: &Filter) -> Result<Delivered> {
     let mut ranked: Vec<(usize, ProjectRef, bool)> = all
         .into_iter()
         .filter(|p| project.as_ref().is_none_or(|(id, _)| id == &p.0))
+        // A reader who sees only part of the workspace gets burn-ups of the
+        // projects they lead, and of those their people finished work in.
+        .filter(|p| reach.sees_project(&p.0) || by_project.iter().any(|g| g.id.as_deref() == Some(p.0.as_str())))
         .map(|(id, key, name, colour, status)| {
             let n =
                 by_project.iter().find(|g| g.id.as_deref() == Some(id.as_str())).map(|g| g.totals.done).unwrap_or(0);
@@ -509,14 +580,14 @@ pub fn delivered(c: &Connection, f: &Filter) -> Result<Delivered> {
         .iter()
         .filter(|(n, _, live)| *n > 0 || (*live && project.is_some()))
         .take(MAX_BURN)
-        .map(|(_, p, _)| burn_for(c, p, person, &marks, today))
+        .map(|(_, p, _)| burn_for(c, p, &who, &marks, today))
         .collect::<Result<Vec<_>>>()?;
     let mut slippage = Vec::new();
     for (n, p, live) in &ranked {
         if slippage.len() >= MAX_SLIP {
             break;
         }
-        if *n == 0 && !*live {
+        if (*n == 0 && !*live) || !reach.sees_project(&p.0) {
             continue;
         }
         if let Some(s) = slip_bar(c, p)? {
@@ -525,9 +596,8 @@ pub fn delivered(c: &Connection, f: &Filter) -> Result<Delivered> {
     }
 
     let mut workload = schedule::workload(c, monday(today), LOAD_WEEKS)?;
-    if let Some(p) = person {
-        workload.people.retain(|x| person_matches(Some(p), x.id.as_deref()));
-    }
+    schedule::narrow_workload(c, &mut workload, reach)?;
+    workload.people.retain(|x| who.person_ok(x.id.as_deref()));
 
     Ok(Delivered {
         from: iso(from),
@@ -537,6 +607,9 @@ pub fn delivered(c: &Connection, f: &Filter) -> Result<Delivered> {
         workspace: crate::service::query::workspace(c)?.map(|w| w.name).unwrap_or_default(),
         project: project.map(|p| p.1),
         person: person_label,
+        team,
+        manager: manager_label,
+        everyone: *reach == Reach::All,
         totals,
         throughput,
         by_project,
@@ -596,7 +669,12 @@ fn pct(x: Option<f64>) -> String {
 pub fn delivered_html(r: &Delivered) -> String {
     let e = html_escape;
     let mut h = String::new();
-    let scope = [r.project.as_deref(), r.person.as_deref()].into_iter().flatten().collect::<Vec<_>>().join(", ");
+    let team = r.team.as_ref().map(|t| format!("Team {t}"));
+    let scope = [r.project.as_deref(), r.person.as_deref(), team.as_deref(), r.manager.as_deref()]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(", ");
     h.push_str("<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\">\n");
     h.push_str(
         "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'\">\n",

@@ -1377,10 +1377,13 @@ fn get_workload(c: &Connection, ctx: &Ctx<'_>, a: &Map<String, Value>) -> Result
         ))
     })?;
     let names = Names::load(c)?;
+    // Everyone's workload is for leads (their projects), managers (their
+    // people) and admins, as on the Workload page.
+    let reach = crate::features::server::roles::actor_reach(c, Some(&ctx.token.user_id))?;
     let mut per: BTreeMap<String, (i64, f64, i64, Vec<String>)> = BTreeMap::new();
     for row in rows {
         let (who, key, est, due, pid) = row?;
-        if !ctx.token.can_see(&pid) || only.as_ref().is_some_and(|o| o != &pid) {
+        if !ctx.token.can_see(&pid) || only.as_ref().is_some_and(|o| o != &pid) || !reach.sees(&pid, who.as_deref()) {
             continue;
         }
         let name = match who.as_deref() {
@@ -1519,7 +1522,11 @@ fn done_report(c: &Connection, ctx: &Ctx<'_>, a: &Map<String, Value>) -> Result<
     };
     let only = s(a, "project").map(|p| project_in_scope(c, ctx, p)).transpose()?;
     let today_d = chrono::NaiveDate::parse_from_str(&today, "%Y-%m-%d").map_err(|_| invalid("today is not a date"))?;
-    let r = report::done_report(c, &from, &to, today_d)?;
+    // The token's person sees in reports what their Reports page shows:
+    // everything for owners and admins, else the projects they lead, the
+    // people who report to them and their own tasks.
+    let reach = crate::features::server::roles::actor_reach(c, Some(&ctx.token.user_id))?;
+    let r = report::done_report_in(c, &from, &to, today_d, &reach)?;
     let keep = |pid: &str| ctx.token.can_see(pid) && only.as_ref().is_none_or(|p| p.id == pid);
 
     // Project keys to ids, for the open rows (they carry only the key).
@@ -2214,6 +2221,13 @@ fn write_tool(ctx: &Ctx<'_>, name: &str, a: &Map<String, Value>) -> Result<Value
         "shift_project" => change(ctx, name, a, false, |w, a| {
             let p = project_in_scope(w.tx, ctx, req(a, "project")?)?;
             may_edit(w, ctx, &p.id)?;
+            // Shifting a whole project is the lead's, as on the Timeline.
+            crate::features::server::roles::check_action(
+                w.tx,
+                Some(&ctx.token.user_id),
+                crate::features::server::roles::Action::ShiftBaselines,
+                Some(&p.id),
+            )?;
             let days = i(a, "days")?.ok_or_else(|| invalid("days is required"))?;
             if days == 0 {
                 return Err(invalid("days of 0 moves nothing."));

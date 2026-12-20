@@ -12,6 +12,7 @@ use serde::Serialize;
 use super::events::status_info;
 use super::util;
 use crate::error::{Result, invalid};
+pub use crate::features::server::roles::Reach;
 
 /// "Due soon" looks this many days ahead.
 pub const SOON_DAYS: i64 = 7;
@@ -85,6 +86,11 @@ pub struct OpenRow {
     pub title: String,
     pub project_key: String,
     pub project_name: String,
+    /// For narrowing to what the reader may see; not sent.
+    #[serde(skip)]
+    pub project_id: String,
+    #[serde(skip)]
+    pub assignee_id: Option<String>,
     pub assignee_name: Option<String>,
     pub status_name: String,
     pub planned_end: Option<String>,
@@ -117,6 +123,13 @@ fn days(a: NaiveDate, b: NaiveDate) -> i64 {
 
 /// The report for finished dates from `from` to `to`, both included.
 pub fn done_report(c: &Connection, from: &str, to: &str, today: NaiveDate) -> Result<DoneReport> {
+    done_report_in(c, from, to, today, &Reach::All)
+}
+
+/// [`done_report`] counting only the tasks `reach` lets its reader see
+/// (features/server/roles.rs, [`Reach`]): every total and group is made
+/// from the rows kept, so a project or person out of reach leaves no trace.
+pub fn done_report_in(c: &Connection, from: &str, to: &str, today: NaiveDate, reach: &Reach) -> Result<DoneReport> {
     let f = util::date(from).ok_or_else(|| invalid("from must be a date, YYYY-MM-DD"))?;
     let t = util::date(to).ok_or_else(|| invalid("to must be a date, YYYY-MM-DD"))?;
     if t < f {
@@ -125,7 +138,8 @@ pub fn done_report(c: &Connection, from: &str, to: &str, today: NaiveDate) -> Re
     if days(t, f) > 366 * 5 {
         return Err(invalid("Choose a period of at most five years"));
     }
-    let tasks = finished(c, f, t)?;
+    let tasks: Vec<DoneRow> =
+        finished(c, f, t)?.into_iter().filter(|r| reach.sees(&r.project_id, r.assignee_id.as_deref())).collect();
     let mut totals = Totals::default();
     let mut projects: BTreeMap<(String, String), Group> = BTreeMap::new();
     let mut people: BTreeMap<(u8, String, String), Group> = BTreeMap::new();
@@ -150,7 +164,9 @@ pub fn done_report(c: &Connection, from: &str, to: &str, today: NaiveDate) -> Re
         g.totals.add(r);
         g.tasks.push(r.clone());
     }
-    let (overdue, due_soon) = open_work(c, today)?;
+    let (mut overdue, mut due_soon) = open_work(c, today)?;
+    overdue.retain(|o| reach.sees(&o.project_id, o.assignee_id.as_deref()));
+    due_soon.retain(|o| reach.sees(&o.project_id, o.assignee_id.as_deref()));
     Ok(DoneReport {
         from: f.format("%Y-%m-%d").to_string(),
         to: t.format("%Y-%m-%d").to_string(),
@@ -224,7 +240,7 @@ pub(crate) fn finished(c: &Connection, f: NaiveDate, t: NaiveDate) -> Result<Vec
 pub fn open_work(c: &Connection, today: NaiveDate) -> Result<(Vec<OpenRow>, Vec<OpenRow>)> {
     let mut stmt = c.prepare(
         "SELECT t.id, p.key || '-' || t.number, t.title, p.key, p.name, u.name, t.status, p.statuses,
-                t.planned_end, t.deadline
+                t.planned_end, t.deadline, p.id, t.assignee_id
            FROM task t JOIN project p ON p.id = t.project_id LEFT JOIN user u ON u.id = t.assignee_id
           WHERE t.deleted_at IS NULL AND p.deleted_at IS NULL AND p.status <> 'archived'
             AND (t.planned_end IS NOT NULL OR t.deadline IS NOT NULL)",
@@ -250,6 +266,8 @@ pub fn open_work(c: &Connection, today: NaiveDate) -> Result<(Vec<OpenRow>, Vec<
             title: r.get(2)?,
             project_key: r.get(3)?,
             project_name: r.get(4)?,
+            project_id: r.get(10)?,
+            assignee_id: r.get(11)?,
             assignee_name: r.get(5)?,
             status_name,
             planned_end,

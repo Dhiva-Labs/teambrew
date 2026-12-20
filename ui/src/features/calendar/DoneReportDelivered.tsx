@@ -9,7 +9,7 @@ import { useEffect, useState } from 'react';
 import { shortDate } from '../../format';
 import { linkProps } from '../../router';
 import { useFetch } from '../../store';
-import { BurnChart, type Filters, OnTimeDonut, PeopleChart, ReportFilterBar, SlippageChart, ThroughputChart, reportPath } from './DoneReportCharts';
+import { BurnChart, type Filters, NO_FILTERS, OnTimeDonut, PeopleChart, ReachNote, ReportFilterBar, SlippageChart, ThroughputChart, reportPath, scopeText } from './DoneReportCharts';
 import { Present, type Slide } from './DoneReportPresent';
 import { DownloadButton } from './DownloadButton';
 import { SaveToDrive } from './Drive';
@@ -154,7 +154,7 @@ function Slips({ d }: { d: Delivered }) {
 
 /** The slides for Present: a title slide, then one chart per slide. */
 function slides(d: Delivered): Slide[] {
-  const title = `What we delivered${d.project ? `: ${d.project}` : ''}${d.person ? `: ${d.person}` : ''}`;
+  const title = `What we delivered${[d.project, d.person, d.team ? `Team ${d.team}` : null, d.manager].filter(Boolean).map((x) => `: ${x}`).join('')}`;
   return [
     { title, body: <div className="present-cover"><p className="muted">{d.workspace}, {shortDate(d.from)} to {shortDate(d.to)}</p><Tiles d={d} /></div> },
     { title: `Finished per ${d.bucket}`, body: <ThroughputChart buckets={d.throughput} bucket={d.bucket} height={380} /> },
@@ -172,7 +172,7 @@ export function DeliveredReport() {
   const [qYear, setQYear] = useState(year);
   const [q, setQ] = useState(Math.floor(new Date().getMonth() / 3) + 1);
   const [custom, setCustom] = useState(() => yearRange(year));
-  const [f, setF] = useState<Filters>({ project: '', person: '' });
+  const [f, setF] = useState<Filters>(NO_FILTERS);
   const [by, setBy] = useState<'project' | 'person'>('project');
   const [presenting, setPresenting] = useState(false);
   const period =
@@ -188,7 +188,7 @@ export function DeliveredReport() {
     document.body.classList.add('print-delivered');
     window.print();
   };
-  const save = { ...period, today: isoDay(new Date()), project: f.project || undefined, person: f.person || undefined };
+  const save = { ...period, today: isoDay(new Date()), project: f.project || undefined, person: f.person || undefined, team: f.team || undefined, manager: f.manager || undefined };
   return (
     <section className="panel form delivered-report" aria-labelledby="h-delivered">
       <div className="cal-head">
@@ -205,7 +205,7 @@ export function DeliveredReport() {
       </div>
       {data && (
         <p className="cal-print-only delivered-print-head">
-          {data.workspace}: finished {shortDate(data.from)} to {shortDate(data.to)}{data.project ? `, ${data.project}` : ''}{data.person ? `, ${data.person}` : ''}. Printed {shortDate(data.today)}.
+          {data.workspace}: finished {shortDate(data.from)} to {shortDate(data.to)}{scopeText(data)}. Printed {shortDate(data.today)}.
         </p>
       )}
       <div className="toolbar no-print" role="group" aria-label="Choose the report">
@@ -240,6 +240,7 @@ export function DeliveredReport() {
       </div>
       {!valid && <p className="error-text">The period ends before it starts.</p>}
       {error && <p className="error-text">{error}</p>}
+      {data && <ReachNote d={data} />}
       {data && (
         <>
           <Tiles d={data} />
@@ -247,7 +248,7 @@ export function DeliveredReport() {
             <div className="report-wide"><ThroughputChart buckets={data.throughput} bucket={data.bucket} /></div>
             <OnTimeDonut totals={data.totals} />
             <PeopleChart groups={data.by_person} />
-            {data.burn.length > 0 && <div className="report-wide"><BurnChart key={`${f.project}-${f.person}`} burn={data.burn} /></div>}
+            {data.burn.length > 0 && <div className="report-wide"><BurnChart key={`${f.project}-${f.person}-${f.team}-${f.manager}`} burn={data.burn} /></div>}
             {data.slippage.length > 0 && <div className="report-wide"><SlippageChart rows={data.slippage} /></div>}
           </div>
           <div className="cal-head">

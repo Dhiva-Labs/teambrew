@@ -429,3 +429,85 @@ async fn an_editor_cannot_unassign_or_revert_someone_elses_assignment() {
     assert_eq!(r.status, StatusCode::FORBIDDEN, "{:?}", r.body);
     assert_eq!(s.get("/api/schedule/workload", Some(&t.lee)).await.status, StatusCode::OK);
 }
+
+/// Reports, the year-end report and Workload show a lead the projects they
+/// lead and a manager their people (plan, A.5); owners see everyone; the
+/// team and manager filters narrow the report.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn reports_show_a_lead_their_projects_and_a_manager_their_people() {
+    let t = team().await;
+    let s = &t.s;
+    let r = patch(s, &t.owner, &format!("/api/people/{}", t.ben_id), json!({ "manager_id": t.eve_id, "team": "Ops" }))
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
+    // Finished today: one in WEB (nobody's), one in OPS for Ben, one in OPS for the owner.
+    let owner_id = s.me(&t.owner).await["user"]["id"].as_str().unwrap().to_string();
+    for (project, title, who) in [
+        (&t.web, "Web done", None),
+        (&t.ops, "Ben done", Some(t.ben_id.as_str())),
+        (&t.ops, "Owner done", Some(owner_id.as_str())),
+    ] {
+        let tk = s
+            .post(
+                &format!("/api/projects/{project}/tasks"),
+                Some(&t.owner),
+                json!({ "title": title, "assignee_id": who }),
+            )
+            .await;
+        assert_eq!(tk.status, StatusCode::OK, "{:?}", tk.body);
+        let id = tk.body["id"].as_str().unwrap();
+        let r =
+            s.call(Method::PATCH, &format!("/api/tasks/{id}"), Some(&t.owner), Some(json!({ "status": "done" }))).await;
+        assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
+    }
+    let today = chrono::Utc::now().date_naive();
+    let (from, to) = (today - chrono::Duration::days(3), today + chrono::Duration::days(3));
+    let titles = |v: &Value| -> Vec<String> {
+        let mut out: Vec<String> =
+            v["tasks"].as_array().unwrap().iter().map(|x| x["title"].as_str().unwrap().to_string()).collect();
+        out.sort();
+        out
+    };
+    let done = format!("/api/calendar/report?from={from}&to={to}");
+    let delivered = format!("/api/calendar/report/delivered?from={from}&to={to}");
+    // The owner sees all three.
+    let r = s.get(&delivered, Some(&t.owner)).await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
+    assert_eq!(titles(&r.body), ["Ben done", "Owner done", "Web done"]);
+    assert_eq!(r.body["everyone"], true);
+    // Lee leads WEB: WEB's task only, in totals too.
+    for path in [&done, &delivered] {
+        let r = s.get(path, Some(&t.lee)).await;
+        assert_eq!(r.status, StatusCode::OK, "{path} {:?}", r.body);
+        assert_eq!(titles(&r.body), ["Web done"], "{path}");
+        assert_eq!(r.body["totals"]["done"], 1, "{path}");
+    }
+    // Eve manages Ben: Ben's task only.
+    for path in [&done, &delivered] {
+        let r = s.get(path, Some(&t.eve)).await;
+        assert_eq!(r.status, StatusCode::OK, "{path} {:?}", r.body);
+        assert_eq!(titles(&r.body), ["Ben done"], "{path}");
+    }
+    let r = s.get(&delivered, Some(&t.eve)).await;
+    assert_eq!(r.body["everyone"], false);
+    assert!(r.body["slippage"].as_array().unwrap().is_empty(), "no project figures for a project she does not lead");
+    // The CSV follows the same rule.
+    let r = s.get(&format!("/api/calendar/report/delivered.csv?from={from}&to={to}"), Some(&t.lee)).await;
+    assert_eq!(r.status, StatusCode::OK);
+    // Ben neither leads nor manages: refused.
+    let ben = s.join(&t.owner, "ben2@example.com", "member", json!([])).await;
+    assert_eq!(s.get(&delivered, Some(&ben)).await.status, StatusCode::FORBIDDEN);
+    // The team and manager filters.
+    let r = s.get(&format!("{delivered}&team=ops"), Some(&t.owner)).await;
+    assert_eq!(titles(&r.body), ["Ben done"]);
+    assert_eq!(r.body["team"], "ops");
+    let r = s.get(&format!("{delivered}&manager={}", t.eve_id), Some(&t.owner)).await;
+    assert_eq!(titles(&r.body), ["Ben done"]);
+    assert_eq!(r.body["manager"], "Reports to eve");
+    // Workload: Eve sees herself and Ben, not the owner or Lee.
+    let w = s.get("/api/schedule/workload", Some(&t.eve)).await;
+    assert_eq!(w.status, StatusCode::OK, "{:?}", w.body);
+    let ids: Vec<&str> = w.body["people"].as_array().unwrap().iter().filter_map(|p| p["id"].as_str()).collect();
+    assert!(ids.contains(&t.ben_id.as_str()), "{ids:?}");
+    assert!(!ids.contains(&owner_id.as_str()) && !ids.contains(&t.lee_id.as_str()), "{ids:?}");
+}

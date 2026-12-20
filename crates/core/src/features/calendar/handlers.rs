@@ -259,26 +259,51 @@ fn today_of(p: &Period) -> chrono::NaiveDate {
     p.today.as_deref().and_then(util::date).unwrap_or_else(util::today)
 }
 
-pub async fn done_report(State(app): State<Arc<App>>, Query(p): Query<Period>) -> ApiResult {
-    let today = today_of(&p);
-    to_json(read(&app, move |c| report::done_report(c, &p.from, &p.to, today)).await?)
+/// What the reader's reports may count: everything for owners and admins,
+/// else the projects they lead, their people and their own tasks.
+fn reach_of(c: &rusqlite::Connection, actor: &crate::service::Actor) -> crate::Result<report::Reach> {
+    crate::features::server::roles::actor_reach(c, actor.user_id.as_deref())
 }
 
-pub async fn done_report_csv(State(app): State<Arc<App>>, Query(p): Query<Period>) -> Result<Response, ApiError> {
+pub async fn done_report(
+    State(app): State<Arc<App>>,
+    CurrentActor(actor): CurrentActor,
+    Query(p): Query<Period>,
+) -> ApiResult {
+    let today = today_of(&p);
+    to_json(read(&app, move |c| report::done_report_in(c, &p.from, &p.to, today, &reach_of(c, &actor)?)).await?)
+}
+
+pub async fn done_report_csv(
+    State(app): State<Arc<App>>,
+    CurrentActor(actor): CurrentActor,
+    Query(p): Query<Period>,
+) -> Result<Response, ApiError> {
     let today = today_of(&p);
     let (from, to) = (p.from.clone(), p.to.clone());
-    let body = read(&app, move |c| report::done_csv(&report::done_report(c, &p.from, &p.to, today)?)).await?;
+    let body = read(&app, move |c| {
+        report::done_csv(&report::done_report_in(c, &p.from, &p.to, today, &reach_of(c, &actor)?)?)
+    })
+    .await?;
     Ok(download("text/csv; charset=utf-8", format!("crewline-done-{from}-to-{to}.csv"), body))
 }
 
 /// "What we delivered": the charts on Reports and the year-end report.
-pub async fn delivered(State(app): State<Arc<App>>, Query(f): Query<dl::Filter>) -> ApiResult {
-    to_json(read(&app, move |c| dl::delivered(c, &f)).await?)
+pub async fn delivered(
+    State(app): State<Arc<App>>,
+    CurrentActor(actor): CurrentActor,
+    Query(f): Query<dl::Filter>,
+) -> ApiResult {
+    to_json(read(&app, move |c| dl::delivered_in(c, &f, &reach_of(c, &actor)?)).await?)
 }
 
-pub async fn delivered_csv(State(app): State<Arc<App>>, Query(f): Query<dl::Filter>) -> Result<Response, ApiError> {
+pub async fn delivered_csv(
+    State(app): State<Arc<App>>,
+    CurrentActor(actor): CurrentActor,
+    Query(f): Query<dl::Filter>,
+) -> Result<Response, ApiError> {
     let (name, body) = read(&app, move |c| {
-        let r = dl::delivered(c, &f)?;
+        let r = dl::delivered_in(c, &f, &reach_of(c, &actor)?)?;
         Ok((format!("crewline-delivered-{}-to-{}.csv", r.from, r.to), dl::delivered_csv(&r)?))
     })
     .await?;
@@ -286,9 +311,13 @@ pub async fn delivered_csv(State(app): State<Arc<App>>, Query(f): Query<dl::Filt
 }
 
 /// The same report as one HTML page with its charts, to keep or share.
-pub async fn delivered_html(State(app): State<Arc<App>>, Query(f): Query<dl::Filter>) -> Result<Response, ApiError> {
+pub async fn delivered_html(
+    State(app): State<Arc<App>>,
+    CurrentActor(actor): CurrentActor,
+    Query(f): Query<dl::Filter>,
+) -> Result<Response, ApiError> {
     let (name, body) = read(&app, move |c| {
-        let r = dl::delivered(c, &f)?;
+        let r = dl::delivered_in(c, &f, &reach_of(c, &actor)?)?;
         Ok((format!("crewline-delivered-{}-to-{}.html", r.from, r.to), dl::delivered_html(&r)))
     })
     .await?;
@@ -844,6 +873,10 @@ pub struct SaveBody {
     #[serde(default)]
     person: Option<String>,
     #[serde(default)]
+    team: Option<String>,
+    #[serde(default)]
+    manager: Option<String>,
+    #[serde(default)]
     bucket: Option<String>,
 }
 
@@ -866,7 +899,7 @@ pub async fn drive_save(
         Ok(match b.what.as_str() {
             "done_csv" | "done_html" => {
                 let (from, to) = period()?;
-                let r = report::done_report(c, &from, &to, today)?;
+                let r = report::done_report_in(c, &from, &to, today, &reach_of(c, &a)?)?;
                 if b.what == "done_csv" {
                     ("report", format!("crewline-done-{from}-to-{to}.csv"), "text/csv", report::done_csv(&r)?)
                 } else {
@@ -880,9 +913,11 @@ pub async fn drive_save(
                     today: b.today.clone(),
                     project: b.project.clone(),
                     person: b.person.clone(),
+                    team: b.team.clone(),
+                    manager: b.manager.clone(),
                     bucket: b.bucket.clone(),
                 };
-                let r = dl::delivered(c, &f)?;
+                let r = dl::delivered_in(c, &f, &reach_of(c, &a)?)?;
                 let stem = format!("crewline-delivered-{}-to-{}", r.from, r.to);
                 if b.what == "delivered_csv" {
                     ("report", format!("{stem}.csv"), "text/csv", dl::delivered_csv(&r)?)

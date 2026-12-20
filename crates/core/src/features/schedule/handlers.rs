@@ -333,13 +333,25 @@ pub struct WorkloadQuery {
     weeks: Option<i64>,
 }
 
-pub async fn workload(State(app): State<Arc<App>>, Query(q): Query<WorkloadQuery>) -> ApiResult {
+pub async fn workload(
+    State(app): State<Arc<App>>,
+    CurrentActor(actor): CurrentActor,
+    Query(q): Query<WorkloadQuery>,
+) -> ApiResult {
     let from = date_param(q.from.as_deref(), "from")?.unwrap_or_else(today);
     let weeks = q.weeks.unwrap_or(6);
     if !(1..=26).contains(&weeks) {
         return Err(ApiError(invalid("weeks is 1 to 26")));
     }
-    to_json(read(&app, move |c| query::workload(c, from, weeks)).await?)
+    to_json(
+        read(&app, move |c| {
+            let mut w = query::workload(c, from, weeks)?;
+            let reach = crate::features::server::roles::actor_reach(c, actor.user_id.as_deref())?;
+            query::narrow_workload(c, &mut w, &reach)?;
+            Ok(w)
+        })
+        .await?,
+    )
 }
 
 pub async fn work_week(State(app): State<Arc<App>>) -> ApiResult {

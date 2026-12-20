@@ -189,6 +189,13 @@ OAuth (M6) gives each person their own identity.
   change. Owners and admins lead every project; a member with no membership
   row is an editor. Tasks elsewhere that a task depends on, or blocks, are
   shown only as `{"key": null, "hidden": ...}`.
+- The workspace's "Who may do what" rules (features/server/roles.rs) bind
+  tokens too. Assigning someone else's task and moving a task between
+  projects are checked in the service, so every tool follows them;
+  `shift_project` needs the project's lead. `get_workload` and
+  `done_report` count only what the person's Reports page shows: everything
+  for owners and admins, else the projects they lead, the people who report
+  to them and their own tasks.
 
 ## Tools
 

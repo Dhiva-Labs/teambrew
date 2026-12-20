@@ -688,7 +688,11 @@ pub fn weekly(svc: &Service, st: &GoogleState, kind: AppKind, today: chrono::Nai
         let from = (monday - chrono::Duration::days(7)).to_string();
         let to = (monday - chrono::Duration::days(1)).to_string();
         let actor = Actor { user_id: Some(uid.clone()), via: Via::System, agent: None };
-        let report = svc.store().read(|c| crate::features::calendar::report::done_report(c, &from, &to, today))?;
+        // Each person's weekly report counts what their own Reports may.
+        let report = svc.store().read(|c| {
+            let reach = crate::features::server::roles::actor_reach(c, Some(&uid))?;
+            crate::features::calendar::report::done_report_in(c, &from, &to, today, &reach)
+        })?;
         let html = crate::features::calendar::report::done_html(&report);
         let csv = crate::features::calendar::report::done_csv(&report)?;
         let base = format!("crewline-done-{from}-to-{to}");

@@ -213,6 +213,11 @@ export type Delivered = {
   workspace: string;
   project: string | null;
   person: string | null;
+  team: string | null;
+  /** "Reports to Asha Rao". */
+  manager: string | null;
+  /** False when the reader sees only the projects they lead, their people and their own tasks. */
+  everyone: boolean;
   totals: Totals;
   throughput: Bucket[];
   by_project: Group[];
