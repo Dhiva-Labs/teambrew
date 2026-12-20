@@ -11,6 +11,7 @@ import { ReminderSwitches, UpdateCheckNote } from '../features/release_ops';
 import { HolidaysPanel } from '../features/schedule';
 import { AdminPage, useMe } from '../features/server';
 import { EventNotificationSwitches } from '../features/team';
+import { TipsSetting } from '../features/help';
 import { linkProps, navigate, settingsPath, type SettingsSection } from '../router';
 import { useAct, useFetch, useStore } from '../store';
 import { timeZones } from '../format';
@@ -176,6 +177,7 @@ function AppearanceSection() {
         </div>
         <p className="muted small">Shortcut: <kbd>Shift+T</kbd> switches between light and dark from anywhere.</p>
       </section>
+      <TipsSetting />
     </div>
   );
 }

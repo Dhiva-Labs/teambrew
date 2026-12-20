@@ -20,6 +20,7 @@ import { useEffect, useState } from 'react';
 //   /reports           Done, slippage and export (calendar, schedule)
 //   /admin, /signin, /setup-server               (server)
 //   /where, /welcome                             (moves)
+//   /help, /help/:article                        (help)
 
 export type ProjectTab = 'list' | 'board' | 'timeline' | 'calendar' | 'activity' | 'project-settings';
 
@@ -36,7 +37,8 @@ export type PageName =
   | 'setup-server'
   | 'welcome'
   | 'review'
-  | 'my-team';
+  | 'my-team'
+  | 'help';
 
 export type Route =
   | { name: 'home' }
@@ -85,6 +87,7 @@ const PAGES: Record<string, PageName> = {
   welcome: 'welcome',
   review: 'review',
   'my-team': 'my-team',
+  help: 'help',
 };
 
 export function parse(path: string): Route {
