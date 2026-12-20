@@ -1,0 +1,16 @@
+{
+  "name": "dhiva-labs",
+  "owner": {
+    "name": "Dhiva Labs",
+    "url": "https://github.com/Dhiva-Labs"
+  },
+  "description": "Claude Code plugins from Dhiva Labs.",
+  "plugins": [
+    {
+      "name": "crewline",
+      "source": "./plugins/crewline",
+      "description": "Plan projects, report status and reschedule work in Crewline, a self-hosted team planner.",
+      "category": "productivity"
+    }
+  ]
+}
