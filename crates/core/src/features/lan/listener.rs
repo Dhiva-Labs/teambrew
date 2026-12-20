@@ -414,6 +414,12 @@ async fn serve_conn(
             return;
         };
         slot.handshake_done();
+        if std::env::var_os("CREWLINE_TLS_DEBUG").is_some() {
+            // Which key exchange this connection used (docs/SECURITY-PQ.md):
+            // never keys, only the group's name.
+            let group = tls.get_ref().1.negotiated_key_exchange_group().map(|g| format!("{:?}", g.name()));
+            eprintln!("crewline: tls from {peer}: key exchange {}", group.as_deref().unwrap_or("unknown"));
+        }
         let svc = hyper::service::service_fn(move |mut req: hyper::Request<Incoming>| {
             req.extensions_mut().insert(ConnectInfo(PeerAddr(peer)));
             app.clone().call(req)

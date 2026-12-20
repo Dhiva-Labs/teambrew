@@ -155,7 +155,7 @@ export function JoinTeamDialog({ open, onClose, kind = 'any', initial = '' }: {
   open: boolean;
   onClose: () => void;
   /** Which first-launch card it came from, for the hint. */
-  kind?: 'any' | 'network' | 'server';
+  kind?: 'any' | 'network' | 'server' | 'claim';
   initial?: string;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
@@ -179,11 +179,11 @@ export function JoinTeamDialog({ open, onClose, kind = 'any', initial = '' }: {
       setBusy(false);
       setDiscovered(null);
       setProbed(null);
-      setClaiming(false);
+      setClaiming(kind === 'claim');
       d.showModal();
     }
     if (!open && d.open) d.close();
-  }, [open, initial]);
+  }, [open, initial, kind]);
 
   const scanNetwork = async () => {
     setDiscovering(true);
