@@ -12,7 +12,7 @@ keywords: my work, notification, bell, reminder, digest, email, overdue, due tom
 
 ## The bell
 
-The bell in the top bar shows notifications: you were assigned a task, mentioned in a comment, someone commented on a task you watch, someone else moved the dates of your task, a task of yours is due tomorrow or overdue, or an offline change overwrote your edit. The number is how many are unread. **Choose which notifications you get** under the bell, or in [Settings → Notifications](/settings/notifications).
+The bell in the top bar shows notifications: you were assigned a task, mentioned in a comment, someone commented on a task you watch, someone else moved the dates of your task, a task of yours is due tomorrow or overdue, or an offline change overwrote your edit. You're also told when a lead nudges you about a task, someone asks you to review a task or reviews yours, a task is flagged as blocked, or a request you sent is decided. Leads and managers hear about requests waiting for them and about their people's overdue tasks. The number is how many are unread. **Choose which notifications you get** under the bell, or in [Settings → Notifications](/settings/notifications).
 
 ## Reminders and the daily digest
 

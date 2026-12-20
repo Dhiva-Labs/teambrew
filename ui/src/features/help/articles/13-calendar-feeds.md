@@ -19,5 +19,3 @@ On a team server, **Make a link** gives you a **subscribe link**: for **My tasks
 - Subscribe links need a server your calendar app can reach. A workspace kept on your own computer can't serve them, so use **Export .ics** there.
 
 > **Tip:** Want live updates in Google Calendar without a server? Use [Google Calendar](help:google-calendar-and-drive) instead.
-
-> **Note:** Making a project's subscribe link will become a lead-only action once roles land. {{soon}}

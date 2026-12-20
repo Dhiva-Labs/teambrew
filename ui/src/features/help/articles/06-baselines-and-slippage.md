@@ -22,6 +22,8 @@ The **Slippage** report on the [Reports](/reports) page shows, per project:
 
 Pick the baseline to compare with from the list. A task added after the baseline shows as **Not in this baseline**.
 
+The charts at the top of [Reports](/reports) also draw each project's **burn-up** against its latest baseline (the dashed line), and a **Slippage by project** chart with the baseline end, the planned end and the actual finish on one line.
+
 > **Tip:** Take a baseline before work starts and another at each big change of plan. At the end, the first one tells you how far the whole project moved.
 
-> **Note:** Taking and deleting baselines will become a lead-only action once roles land. {{soon}}
+> **Note:** On a team server, taking, renaming and deleting baselines, and shifting a whole project, are for the project's lead and admins by default. See [Roles and permissions](help:roles-and-permissions).

@@ -11,7 +11,8 @@ Both are optional: Crewline works fully without Google. Find them in [Settings â
 Press **Connect Google Calendar**, choose your Google account, and press **Allow** on Google's page. Crewline makes a calendar called "Crewline: <your workspace>" and puts your tasks in it.
 
 - Each task becomes an all-day event on its planned dates, marked free, with no alarms. It holds the task's key, title and dates, and the project, status, assignee and deadline. Never descriptions, comments or email addresses.
-- It's one way. Crewline is the source of truth, and edits made in Google are put back at the next check.
+- **Bring date changes back from Google** (on by default): move a task's event to other days in Google Calendar and the task's dates change in Crewline too, logged as your edit. Only dates come back. A title or description changed in Google is put back, and deleting an event there never deletes the task. If the task's dates also changed in Crewline, or you may not edit it, Crewline's dates win and the event is put back.
+- Turn it off and Crewline only sends: dates changed in Google are put back at the next full check.
 - Changes reach Google a few seconds after you save them, while the app is open. A computer that was off catches up when Crewline starts.
 - **Check now** compares the whole calendar with Crewline and fixes any differences. It also runs daily.
 
@@ -19,7 +20,7 @@ Press **Connect Google Calendar**, choose your Google account, and press **Allow
 
 Press **Connect Google Drive** (it uses the same Google account). Crewline makes a folder **Crewline â€“ <workspace>** with **Backups** and **Reports** in it.
 
-- **Reports**: save the Done report, the tasks CSV and, for admins, the workspace JSON. **Saved in Google Drive** lists each file with **Open in Drive** and **Copy link**.
+- **Reports**: save the Done report, the What we delivered report, the tasks CSV and, for admins, the workspace JSON. **Saved in Google Drive** lists each file with **Open in Drive** and **Copy link**.
 - **Backups** (owners and admins): turn on **Also keep backups in Google Drive** to upload each daily backup, encrypted. **Back up to Drive now** sends one at once.
 
 > **Careful:** Drive backups are encrypted with a key kept on this computer. To restore on another computer you need that key: use **Export backup key** and keep the file somewhere safe, away from your Google account. Without it, nobody can read the backup, Dhiva Labs included.

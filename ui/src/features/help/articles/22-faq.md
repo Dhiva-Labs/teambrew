@@ -38,7 +38,7 @@ On your own computer, only you. On a team server, people with access to that pro
 
 ### Can a lead stop others from reassigning tasks?
 
-Not yet. Lead-only actions are planned. {{soon}} See [Roles and permissions](help:roles-and-permissions).
+Yes, on a team server. By default only the project's lead and admins can assign or reassign other people's tasks; others are offered **Ask the lead**. Owners and admins can change this in the **Who may do what** table on the [People](/people) page. See [Roles and permissions](help:roles-and-permissions).
 
 ### Where's the data folder?
 

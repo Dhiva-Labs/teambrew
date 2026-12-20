@@ -1,6 +1,6 @@
 ---
 title: What's new in this version
-summary: What arrived in this version of Crewline, and what's coming next.
+summary: What arrived in this version of Crewline, and what's still to come.
 group: Basics
 keywords: release, changes, new, version, update, changelog, roadmap
 ---
@@ -10,6 +10,12 @@ You're running Crewline {{version}}, a pre-release of 1.0. Your data carries int
 
 - **Help centre.** This library, built into the app and available offline. Search it, press [[F1]], or use the **?** button in the top bar for help on the page you're on. A short tip shows once on some screens. Turn tips off in [Settings → Appearance](/settings/appearance).
 - **Team servers.** Accounts, sign-in with two-factor, invites, roles, password resets and offboarding. See [Setting up a team server](help:setting-up-a-team-server).
+- **Leads and managers.** Job title, team and "Reports to" on each person; a **Members** section in project settings; a **Reviewer** on tasks with a "Require review" switch; **Flag as blocked**; and the **Who may do what** table, so only leads and admins reassign other people's tasks or move tasks between projects. Someone who can't is offered **Ask the lead**. See [Roles and permissions](help:roles-and-permissions).
+- **My team.** For leads and managers: each person's open, overdue and blocked work against their capacity, requests waiting for you, **Due soon and overdue** with **Nudge**, and a **Team calendar** where you drag tasks to new days or drop them on a person to assign them.
+- **Charts and the year-end report.** Charts at the top of [Reports](/reports), and **What we delivered** for a year, a quarter or any range, with **Present** for meetings. See [Reports and exports](help:reports-and-exports).
+- **A clearer Audit page.** An activity timeline, filter chips, an **Undone** filter, saved filters and a **By batch** view. See [History, Audit and undo](help:history-and-undo).
+- **Google Calendar both ways.** Move a task's event in Google Calendar and the task's dates change in Crewline too. See [Google Calendar and Drive](help:google-calendar-and-drive).
+- **The Claude Code plugin.** Crewline's tools plus five ready-made skills for Claude Code. See [Connecting Claude](help:connecting-claude).
 - **Team work.** People, assignees, watchers, comments with @mentions, notifications, My Work, the Board, filters, live updates, and the Audit page with revert.
 - **Scheduling.** The Timeline, dependencies with auto-schedule, baselines and slippage, the Calendar view, Portfolio, Workload, working days and holidays.
 - **Calendars and reports.** Calendar feeds (.ics), Google Calendar and Google Drive, the Done report, CSV and JSON export, and CSV import.
@@ -17,14 +23,7 @@ You're running Crewline {{version}}, a pre-release of 1.0. Your data carries int
 - **Sharing on your network, offline copies and moves.** Share a workspace from your computer, keep a copy that works offline, and move a workspace to a server. See [Where your workspace lives](help:where-your-workspace-lives).
 - **Project export and merge import.** Move projects between workspaces, with people matched by email.
 
-## Coming soon
+## Still to come
 
-These are planned and not built yet:
-
-- {{soon}} Job title, team and manager ("reports to") on each person.
-- {{soon}} A **Members** tab in project settings, a **Reviewer** on tasks and a "Require review" switch.
-- {{soon}} Lead-only actions (reassigning, moving between projects, sharing) with an "Ask the lead" request.
-- {{soon}} A team calendar for leads, deadline nudges and a "What we delivered" year-end report.
-- {{soon}} Charts on the Reports and Audit pages.
-
-See [Roles and permissions](help:roles-and-permissions) for how roles work today and what's planned.
+- {{soon}} Time off for each person on the team calendar. Today it shades the workspace's holidays and non-working days.
+- {{soon}} Nudges by email. Today a nudge is an in-app notification.
