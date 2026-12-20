@@ -185,11 +185,24 @@ fn team_commands_are_logged_and_described_exactly() {
     let mei = ck.run("add a person", |w| {
         people::create(
             w,
-            &people::NewPerson { name: "Mei Chen".into(), email: Some("mei@example.com".into()), colour: None, ..Default::default() },
+            &people::NewPerson {
+                name: "Mei Chen".into(),
+                email: Some("mei@example.com".into()),
+                colour: None,
+                ..Default::default()
+            },
         )
     });
     let tom = ck.run("add a person without email", |w| {
-        people::create(w, &people::NewPerson { name: "Tom Okafor".into(), email: None, colour: Some("#CFE0D8".into()), ..Default::default() })
+        people::create(
+            w,
+            &people::NewPerson {
+                name: "Tom Okafor".into(),
+                email: None,
+                colour: Some("#CFE0D8".into()),
+                ..Default::default()
+            },
+        )
     });
     ck.run("edit a person", |w| {
         people::update(
@@ -316,7 +329,8 @@ fn team_commands_are_logged_and_described_exactly() {
     });
     ck.run("permissions back to default", |w| lead::set_permissions(w, json!({"assign": null}).as_object().unwrap()));
     ck.run("require review", |w| project::update(w, &web, json!({"require_review": true}).as_object().unwrap()));
-    let t4 = ck.run("a task to review", |w| task::create(w, &web, &NewTask { title: "Hero copy".into(), rest: Map::new() }));
+    let t4 =
+        ck.run("a task to review", |w| task::create(w, &web, &NewTask { title: "Hero copy".into(), rest: Map::new() }));
     ck.run("a reviewer", |w| task::update(w, &t4, json!({"reviewer_id": mei}).as_object().unwrap()));
     ck.run("ready for review", |w| task::update(w, &t4, json!({"review_state": "ready"}).as_object().unwrap()));
     ck.run("approve and finish", |w| {

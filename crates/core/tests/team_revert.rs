@@ -68,7 +68,10 @@ fn a_field_change_reverts_and_warns_about_later_changes() {
     // Someone else moves it again.
     let mei = svc
         .command(a, None, |w| {
-            people::create(w, &people::NewPerson { name: "Mei Chen".into(), email: None, colour: None, ..Default::default() })
+            people::create(
+                w,
+                &people::NewPerson { name: "Mei Chen".into(), email: None, colour: None, ..Default::default() },
+            )
         })
         .unwrap();
     let as_mei = Actor { user_id: Some(mei), via: Via::Web, agent: None };
@@ -190,7 +193,12 @@ fn labels_and_watchers_revert_as_sets() {
     let me = a.user_id.clone().unwrap();
     let p = proj(svc, a, "WEB");
     let mei = svc
-        .command(a, None, |w| people::create(w, &people::NewPerson { name: "Mei".into(), email: None, colour: None, ..Default::default() }))
+        .command(a, None, |w| {
+            people::create(
+                w,
+                &people::NewPerson { name: "Mei".into(), email: None, colour: None, ..Default::default() },
+            )
+        })
         .unwrap();
     let t = new_task(svc, a, &p, "Copy", json!({}));
     let l1 = svc.command(a, None, |w| label::create(w, &p, &NewLabel { name: "One".into(), colour: None })).unwrap();
@@ -288,7 +296,15 @@ fn the_board_places_a_card_between_two_cards_that_share_a_key() {
 
 fn person(svc: &Service, a: &Actor, name: &str, email: Option<&str>) -> String {
     svc.command(a, None, |w| {
-        people::create(w, &people::NewPerson { name: name.into(), email: email.map(str::to_string), colour: None, ..Default::default() })
+        people::create(
+            w,
+            &people::NewPerson {
+                name: name.into(),
+                email: email.map(str::to_string),
+                colour: None,
+                ..Default::default()
+            },
+        )
     })
     .unwrap()
 }

@@ -132,13 +132,16 @@ pub fn permissions(c: &Connection, asker: Option<&str>) -> Result<Permissions> {
     let mut actions = Vec::new();
     for (a, list) in roles::permissions(c)? {
         let you = match &who {
-            Some(p) => {
-                roles::may(c, p, a, None)?
-                    || (a != Action::SeeEveryone && has_project_where(c, p, a)?)
-            }
+            Some(p) => roles::may(c, p, a, None)? || (a != Action::SeeEveryone && has_project_where(c, p, a)?),
             None => true,
         };
-        actions.push(PermissionRow { key: a.key(), label: a.label(), who: list, default: a.default_who().to_vec(), you });
+        actions.push(PermissionRow {
+            key: a.key(),
+            label: a.label(),
+            who: list,
+            default: a.default_who().to_vec(),
+            you,
+        });
     }
     Ok(Permissions { actions, choices: roles::WHO.to_vec(), can_edit })
 }
@@ -200,8 +203,9 @@ fn summary(c: &Connection, kind: &str, payload: &Value) -> Result<String> {
         },
         "move" => {
             let to = payload.get("project_id").and_then(Value::as_str).unwrap_or_default();
-            let p: Option<(String, String)> =
-                c.query_row("SELECT key, name FROM project WHERE id = ?1", [to], |r| Ok((r.get(0)?, r.get(1)?))).optional()?;
+            let p: Option<(String, String)> = c
+                .query_row("SELECT key, name FROM project WHERE id = ?1", [to], |r| Ok((r.get(0)?, r.get(1)?)))
+                .optional()?;
             match p {
                 Some((k, n)) => format!("Move to {n} ({k})"),
                 None => "Move to another project".into(),
@@ -260,7 +264,8 @@ fn may_decide(c: &Connection, uid: &str, r: &Request) -> Result<bool> {
         "assign" => roles::actor_may(c, me, Action::Assign, Some(&pid))?,
         "move" => {
             let to = r.payload.get("project_id").and_then(Value::as_str).unwrap_or_default();
-            roles::actor_may(c, me, Action::MoveTask, Some(&pid))? && roles::actor_may(c, me, Action::MoveTask, Some(to))?
+            roles::actor_may(c, me, Action::MoveTask, Some(&pid))?
+                && roles::actor_may(c, me, Action::MoveTask, Some(to))?
         }
         _ => false,
     })

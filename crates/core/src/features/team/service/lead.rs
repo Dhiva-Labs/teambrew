@@ -228,9 +228,8 @@ pub fn ask(w: &mut W<'_>, input: &NewRequest) -> Result<String> {
     }
     let payload = clean_payload(w, &input.kind, &row, &input.payload)?;
     let pid = row["project_id"].as_str().unwrap_or_default().to_string();
-    let open: Option<String> = w
-        .tx
-        .query_row(
+    let open: Option<String> =
+        w.tx.query_row(
             "SELECT id FROM access_request WHERE task_id = ?1 AND kind = ?2 AND requested_by = ?3 AND status = 'open'",
             rusqlite::params![tid, input.kind, me],
             |r| r.get(0),
@@ -341,7 +340,9 @@ pub(crate) fn may_follow_up(c: &rusqlite::Connection, actor_id: Option<&str>, ta
     }
     let Some(p) = roles::principal_for(c, &actor_of(me))? else { return Ok(false) };
     let (pid, assignee): (String, Option<String>) =
-        c.query_row("SELECT project_id, assignee_id FROM task WHERE id = ?1", [task_id], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        c.query_row("SELECT project_id, assignee_id FROM task WHERE id = ?1", [task_id], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })?;
     if roles::project_role(c, &p, &pid)? == Some(ProjectRole::Lead) {
         return Ok(true);
     }

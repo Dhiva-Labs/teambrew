@@ -478,7 +478,14 @@ pub fn remind(
 
 /// "Overdue" for the project's leads, once per task and due date, never
 /// to the assignee themselves.
-fn tell_leads(tx: &Transaction<'_>, assignee: &str, task_id: &str, project_id: &str, due: &str, at: &str) -> Result<usize> {
+fn tell_leads(
+    tx: &Transaction<'_>,
+    assignee: &str,
+    task_id: &str,
+    project_id: &str,
+    due: &str,
+    at: &str,
+) -> Result<usize> {
     let mut n = 0;
     for lead in project_leads(tx, project_id)?.into_iter().filter(|l| l != assignee) {
         n += add(tx, &lead, "team_overdue", None, task_id, Some(project_id), None, due, at)?;

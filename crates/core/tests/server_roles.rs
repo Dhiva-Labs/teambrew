@@ -338,9 +338,23 @@ async fn a_member_who_views_a_project_is_refused_its_writes() {
     let r = s.call(Method::DELETE, "/api/projects/OPS", Some(&viewer), None).await;
     assert_eq!(r.status, StatusCode::FORBIDDEN, "{:?}", r.body);
     assert_eq!(r.body["error"], "Only owners and admins can delete a project.");
-    let r = s.call(Method::PATCH, "/api/team/permissions", Some(&viewer), Some(json!({ "delete_project": ["lead", "admin"] }))).await;
+    let r = s
+        .call(
+            Method::PATCH,
+            "/api/team/permissions",
+            Some(&viewer),
+            Some(json!({ "delete_project": ["lead", "admin"] })),
+        )
+        .await;
     assert_eq!(r.status, StatusCode::FORBIDDEN, "{:?}", r.body);
-    let r = s.call(Method::PATCH, "/api/team/permissions", Some(&owner), Some(json!({ "delete_project": ["lead", "admin"] }))).await;
+    let r = s
+        .call(
+            Method::PATCH,
+            "/api/team/permissions",
+            Some(&owner),
+            Some(json!({ "delete_project": ["lead", "admin"] })),
+        )
+        .await;
     assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
     let r = s.call(Method::DELETE, "/api/projects/OPS", Some(&viewer), None).await;
     assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
