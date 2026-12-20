@@ -234,7 +234,16 @@ pub struct AuditFilter {
     /// are the admins' to read on a team server).
     #[serde(skip)]
     pub hide_types: Vec<String>,
+    /// "1" or "true": only events that were undone, and the reverts that
+    /// undid them.
+    pub undone: Option<String>,
 }
+
+/// An event that a revert undid (alone or with its batch), or one written
+/// by a revert.
+const UNDONE_SQL: &str = "(EXISTS (SELECT 1 FROM revert_link r2 WHERE r2.source_event_id = e.id
+        OR (r2.whole_batch = 1 AND r2.source_event_id IN (SELECT b.id FROM activity_event b WHERE b.batch_id = e.batch_id)))
+    OR EXISTS (SELECT 1 FROM revert_link r3 WHERE r3.batch_id = e.batch_id))";
 
 /// The log's account and access events (sessions, passwords, invites,
 /// tokens, feed and Google links): an admin's to read, not a member's.
@@ -412,6 +421,9 @@ fn audit_where(c: &Connection, f: &AuditFilter) -> Result<(String, Vec<rusqlite:
     if yes(&f.ai) {
         clauses.push("(e.agent IS NOT NULL OR e.via = 'mcp')".into());
     }
+    if yes(&f.undone) {
+        clauses.push(UNDONE_SQL.into());
+    }
     let sql = if clauses.is_empty() { String::new() } else { format!("WHERE {}", clauses.join(" AND ")) };
     Ok((sql, params))
 }
@@ -426,6 +438,35 @@ pub fn audit(c: &Connection, f: &AuditFilter) -> Result<Vec<AuditEvent>> {
         stmt.query_map(rusqlite::params_from_iter(params), audit_row)?.collect::<rusqlite::Result<_>>()?;
     attach_provenance(c, &mut rows)?;
     Ok(rows)
+}
+
+/// Events per day for the audit timeline: how many match `f` on each day
+/// where the viewer is (`tz`), and of those how many an AI made and how
+/// many were undone. Days with none are left out.
+#[derive(Debug, Serialize)]
+pub struct DayCount {
+    pub day: String,
+    pub events: i64,
+    pub ai: i64,
+    pub undone: i64,
+}
+
+pub fn days(c: &Connection, f: &AuditFilter, tz: chrono_tz::Tz) -> Result<Vec<DayCount>> {
+    let (wh, params) = audit_where(c, f)?;
+    let sql = format!("SELECT e.at, (e.agent IS NOT NULL OR e.via = 'mcp'), {UNDONE_SQL} FROM activity_event e {wh}");
+    let mut stmt = c.prepare(&sql)?;
+    let mut rows = stmt.query(rusqlite::params_from_iter(params))?;
+    let mut out: std::collections::BTreeMap<String, DayCount> = std::collections::BTreeMap::new();
+    while let Some(r) = rows.next()? {
+        let at: String = r.get(0)?;
+        let Ok(t) = chrono::DateTime::parse_from_rfc3339(&at) else { continue };
+        let day = t.with_timezone(&tz).format("%Y-%m-%d").to_string();
+        let d = out.entry(day.clone()).or_insert(DayCount { day, events: 0, ai: 0, undone: 0 });
+        d.events += 1;
+        d.ai += r.get::<_, i64>(1)?;
+        d.undone += r.get::<_, i64>(2)?;
+    }
+    Ok(out.into_values().collect())
 }
 
 /// Every event matching `f`, oldest first, for export (no limit).

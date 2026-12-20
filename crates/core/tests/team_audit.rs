@@ -162,3 +162,75 @@ fn dates_filter_by_the_day_where_the_person_is() {
     let rows = ws.svc.store().read(|c| query::export_rows(c, &filter(day(start - Duration::days(1))))).unwrap();
     assert!(rows.iter().all(|e| e.event.seq != seq));
 }
+
+/// The audit timeline counts events per day where the viewer is, with the
+/// log's own filters; "Undone" keeps the events a revert undid and the
+/// revert itself.
+#[test]
+fn days_and_undone() {
+    let ws = common::workspace();
+    let me = ws.owner.clone();
+    let web = ws
+        .svc
+        .command(&me, None, |w| {
+            project::create(
+                w,
+                &NewProject { key: "WEB".into(), name: "Web".into(), colour: None, description: None, status: None },
+            )
+        })
+        .unwrap();
+    let t = ws
+        .svc
+        .command(&me, None, |w| task::create(w, &web, &NewTask { title: "Copy".into(), rest: Default::default() }))
+        .unwrap();
+    ws.svc.command(&me, None, |w| task::update(w, &t, json!({"priority": "high"}).as_object().unwrap())).unwrap();
+    let ev: String = ws
+        .svc
+        .store()
+        .read(|c| {
+            Ok(c.query_row(
+                "SELECT id FROM activity_event WHERE entity_id = ?1 AND action = 'updated' ORDER BY seq DESC LIMIT 1",
+                [&t],
+                |r| r.get(0),
+            )?)
+        })
+        .unwrap();
+    let out = ws.svc.command(&me, None, |w| crewline_core::features::team::revert(w, &ev, false, true)).unwrap();
+    assert!(out.reverted);
+
+    let all = ws.svc.store().read(|c| query::audit(c, &filter(json!({})))).unwrap();
+    let undone = ws.svc.store().read(|c| query::audit(c, &filter(json!({"undone": "1"})))).unwrap();
+    // The priority change and its revert.
+    assert_eq!(undone.len(), 2, "{undone:?}");
+    assert!(undone.iter().any(|e| e.event.id == ev));
+    assert!(undone.iter().any(|e| e.reverts_event_id.as_deref() == Some(ev.as_str())));
+    let csv = ws.svc.store().read(|c| query::export_rows(c, &filter(json!({"undone": "1"})))).unwrap();
+    assert_eq!(csv.len(), 2);
+
+    let days =
+        |f: serde_json::Value, tz: chrono_tz::Tz| ws.svc.store().read(|c| query::days(c, &filter(f), tz)).unwrap();
+    let utc = days(json!({}), chrono_tz::UTC);
+    assert_eq!(utc.iter().map(|d| d.events).sum::<i64>(), all.len() as i64);
+    assert_eq!(utc.iter().map(|d| d.undone).sum::<i64>(), 2);
+    assert_eq!(days(json!({"undone": "1"}), chrono_tz::UTC).iter().map(|d| d.events).sum::<i64>(), 2);
+    assert_eq!(
+        days(json!({"project": "WEB"}), chrono_tz::UTC).iter().map(|d| d.events).sum::<i64>(),
+        all.iter().filter(|e| e.event.project_id.as_deref() == Some(web.as_str())).count() as i64
+    );
+    // The day is the viewer's: each event's day in Tokyo is its UTC instant there.
+    let tokyo = days(json!({}), chrono_tz::Asia::Tokyo);
+    for d in &tokyo {
+        let n = all
+            .iter()
+            .filter(|e| {
+                chrono::DateTime::parse_from_rfc3339(&e.event.at)
+                    .unwrap()
+                    .with_timezone(&chrono_tz::Asia::Tokyo)
+                    .format("%Y-%m-%d")
+                    .to_string()
+                    == d.day
+            })
+            .count();
+        assert_eq!(n as i64, d.events, "{}", d.day);
+    }
+}

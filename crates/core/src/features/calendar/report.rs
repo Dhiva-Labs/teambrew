@@ -34,6 +34,8 @@ pub struct DoneRow {
     pub against: Option<&'static str>,
     /// Finished minus target, in days: above 0 is late, 0 or less on time.
     pub days_late: Option<i64>,
+    /// A milestone task.
+    pub milestone: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -44,18 +46,26 @@ pub struct Totals {
     pub no_date: usize,
     /// on_time / (on_time + late); null when nothing had a date.
     pub on_time_rate: Option<f64>,
+    /// Days late, summed over the late tasks.
+    pub late_days: i64,
+    /// late_days / late; null when nothing was late.
+    pub avg_days_late: Option<f64>,
 }
 
 impl Totals {
-    fn add(&mut self, r: &DoneRow) {
+    pub(crate) fn add(&mut self, r: &DoneRow) {
         self.done += 1;
         match r.days_late {
-            Some(d) if d > 0 => self.late += 1,
+            Some(d) if d > 0 => {
+                self.late += 1;
+                self.late_days += d;
+            }
             Some(_) => self.on_time += 1,
             None => self.no_date += 1,
         }
         let dated = self.on_time + self.late;
         self.on_time_rate = (dated > 0).then(|| self.on_time as f64 / dated as f64);
+        self.avg_days_late = (self.late > 0).then(|| self.late_days as f64 / self.late as f64);
     }
 }
 
@@ -115,9 +125,53 @@ pub fn done_report(c: &Connection, from: &str, to: &str, today: NaiveDate) -> Re
     if days(t, f) > 366 * 5 {
         return Err(invalid("Choose a period of at most five years"));
     }
+    let tasks = finished(c, f, t)?;
+    let mut totals = Totals::default();
+    let mut projects: BTreeMap<(String, String), Group> = BTreeMap::new();
+    let mut people: BTreeMap<(u8, String, String), Group> = BTreeMap::new();
+    for r in &tasks {
+        totals.add(r);
+        let g = projects.entry((r.project_key.clone(), r.project_id.clone())).or_insert_with(|| Group {
+            id: Some(r.project_id.clone()),
+            name: format!("{} {}", r.project_key, r.project_name),
+            colour: Some(r.project_colour.clone()),
+            totals: Totals::default(),
+            tasks: Vec::new(),
+        });
+        g.totals.add(r);
+        g.tasks.push(r.clone());
+        let (rank, name) = match &r.assignee_name {
+            Some(n) => (0, n.clone()),
+            None => (1, "Nobody assigned".to_string()),
+        };
+        let g = people.entry((rank, name.clone(), r.assignee_id.clone().unwrap_or_default())).or_insert_with(|| {
+            Group { id: r.assignee_id.clone(), name, colour: None, totals: Totals::default(), tasks: Vec::new() }
+        });
+        g.totals.add(r);
+        g.tasks.push(r.clone());
+    }
+    let (overdue, due_soon) = open_work(c, today)?;
+    Ok(DoneReport {
+        from: f.format("%Y-%m-%d").to_string(),
+        to: t.format("%Y-%m-%d").to_string(),
+        today: today.format("%Y-%m-%d").to_string(),
+        totals,
+        by_project: projects.into_values().collect(),
+        by_person: people.into_values().collect(),
+        tasks,
+        overdue,
+        due_soon,
+        soon_days: SOON_DAYS,
+        workspace: crate::service::query::workspace(c)?.map(|w| w.name).unwrap_or_default(),
+    })
+}
+
+/// Every task finished (in a done status) from `f` to `t`, both included,
+/// in finish order.
+pub(crate) fn finished(c: &Connection, f: NaiveDate, t: NaiveDate) -> Result<Vec<DoneRow>> {
     let mut stmt = c.prepare(
         "SELECT t.id, p.key || '-' || t.number, t.title, p.id, p.key, p.name, p.colour, t.assignee_id, u.name,
-                t.planned_end, t.deadline, t.completed_at, t.status, p.statuses
+                t.planned_end, t.deadline, t.completed_at, t.status, p.statuses, t.milestone
            FROM task t JOIN project p ON p.id = t.project_id LEFT JOIN user u ON u.id = t.assignee_id
           WHERE t.deleted_at IS NULL AND p.deleted_at IS NULL
             AND substr(t.completed_at, 1, 10) BETWEEN ?1 AND ?2
@@ -159,46 +213,10 @@ pub fn done_report(c: &Connection, from: &str, to: &str, today: NaiveDate) -> Re
                 (Some(a), Some(b)) => Some(days(a, b)),
                 _ => None,
             },
+            milestone: r.get::<_, i64>(14)? != 0,
         });
     }
-    let mut totals = Totals::default();
-    let mut projects: BTreeMap<(String, String), Group> = BTreeMap::new();
-    let mut people: BTreeMap<(u8, String, String), Group> = BTreeMap::new();
-    for r in &tasks {
-        totals.add(r);
-        let g = projects.entry((r.project_key.clone(), r.project_id.clone())).or_insert_with(|| Group {
-            id: Some(r.project_id.clone()),
-            name: format!("{} {}", r.project_key, r.project_name),
-            colour: Some(r.project_colour.clone()),
-            totals: Totals::default(),
-            tasks: Vec::new(),
-        });
-        g.totals.add(r);
-        g.tasks.push(r.clone());
-        let (rank, name) = match &r.assignee_name {
-            Some(n) => (0, n.clone()),
-            None => (1, "Nobody assigned".to_string()),
-        };
-        let g = people.entry((rank, name.clone(), r.assignee_id.clone().unwrap_or_default())).or_insert_with(|| {
-            Group { id: r.assignee_id.clone(), name, colour: None, totals: Totals::default(), tasks: Vec::new() }
-        });
-        g.totals.add(r);
-        g.tasks.push(r.clone());
-    }
-    let (overdue, due_soon) = open_work(c, today)?;
-    Ok(DoneReport {
-        from: f.format("%Y-%m-%d").to_string(),
-        to: t.format("%Y-%m-%d").to_string(),
-        today: today.format("%Y-%m-%d").to_string(),
-        totals,
-        by_project: projects.into_values().collect(),
-        by_person: people.into_values().collect(),
-        tasks,
-        overdue,
-        due_soon,
-        soon_days: SOON_DAYS,
-        workspace: crate::service::query::workspace(c)?.map(|w| w.name).unwrap_or_default(),
-    })
+    Ok(tasks)
 }
 
 /// Open tasks past their planned end or deadline, and those due within
