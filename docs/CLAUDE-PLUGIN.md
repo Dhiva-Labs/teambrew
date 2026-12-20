@@ -73,8 +73,9 @@ After Crewline updates, restart Claude Code.
 The plugin's own server runs `crewline mcp` on your computer. For a team
 server, keep the plugin for its skills and point Claude Code at the server:
 
-1. Install the plugin as above. When it asks for the token and data folder,
-   any values do, since you turn its server off next.
+1. Install the plugin as above. Its server is turned off next, so the token
+   it asks for is never used: enter any text there. The data folder must be a
+   folder that exists, such as your home folder.
 2. In Claude Code run `/mcp`, pick `crewline` and choose Disable.
 3. Add the server, then sign in:
 
