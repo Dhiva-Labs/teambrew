@@ -109,6 +109,11 @@ test('the audit timeline, chips, Undone, grouped rows with Revert, and saved fil
     await expect(log.locator('.batch-row').first()).toBeVisible();
     await log.locator('.batch-row[data-action="updated"]', { hasText: 'Title' }).first().getByRole('button', { name: 'Details and revert' }).click();
     await page.mouse.move(2, 890);
+    await page.evaluate(() => {
+      let s: HTMLElement | null = document.querySelector('.view');
+      while (s && !/(auto|scroll)/.test(getComputedStyle(s).overflowY)) s = s.parentElement;
+      (s ?? (document.scrollingElement as HTMLElement)).scrollTop = 0;
+    });
     for (const theme of ['light', 'dark'] as const) {
       await page.evaluate((th) => {
         document.documentElement.dataset.theme = th;

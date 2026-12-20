@@ -300,7 +300,7 @@ test('What we delivered: a custom period, Present, print and CSV', async ({ page
       el.scrollIntoView({ block: 'start' });
       let s: HTMLElement | null = el.parentElement;
       while (s && !/(auto|scroll)/.test(getComputedStyle(s).overflowY)) s = s.parentElement;
-      (s ?? document.scrollingElement)?.scrollBy(0, -20);
+      (s ?? document.scrollingElement)?.scrollBy(0, -80);
     });
     await shoot(page, 'delivered');
   }
