@@ -678,7 +678,11 @@ pub async fn google_check_now(State(app): State<Arc<App>>, CurrentActor(actor): 
     let svc = service(&app)?;
     let app2 = app.clone();
     let id = l.id.clone();
+    let svc2 = svc.clone();
     let report = blocking(move || push::push_link(&svc, &app2.slices.calendar.google, app2.kind, &id, true)).await?;
+    if report.pulled > 0 {
+        google::pull::tell_live(&app, &svc2);
+    }
     let l = read(&app, move |c| push::link(c, &l.id)).await?;
     Ok(Json(json!({ "report": report, "link": l.as_ref().map(link_json) })))
 }

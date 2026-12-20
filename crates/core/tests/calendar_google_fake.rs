@@ -1562,6 +1562,12 @@ fn a_forgotten_sync_token_events_from_before_and_the_switch() {
     assert_eq!(dates(&e, "WEB-1").0.as_deref(), Some("2026-12-14"));
     e.push_full(&link);
     assert_eq!(google_dates(&e, &link, "WEB-1"), ("2026-12-14".into(), "2026-12-19".into()));
+    // The full check kept the dates it sent: from then on, moves are taken.
+    move_in_google(&e, &link, "WEB-1", "2026-12-16", "2026-12-19");
+    assert_eq!(pulled(&e.push_due()), (1, 0));
+    assert_eq!(dates(&e, "WEB-1").0.as_deref(), Some("2026-12-16"));
+    move_in_google(&e, &link, "WEB-1", "2026-12-14", "2026-12-19");
+    assert_eq!(pulled(&e.push_due()), (1, 0));
 
     // Turned off: logged, and date changes in Google stay out until Check
     // now puts them back.

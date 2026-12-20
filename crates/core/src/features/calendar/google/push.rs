@@ -11,9 +11,13 @@
 //!   or deleted project) map to the tasks they show on. Each task's
 //!   content_hash is recomputed and only what differs is sent.
 //! - Event ids come from task ids, so a retry never makes a duplicate.
+//! - Before pushing, a link with "Bring date changes back from Google" on
+//!   pulls (`pull`): date changes made in Google become task edits, which
+//!   this push then sends on as Crewline's own. Links with nothing to push
+//!   still pull at each pass of the worker.
 //! - A full check (daily, after a reconnect, on "Check now") touches only
-//!   Crewline's tagged events: edits and deletions made in Google are put
-//!   back, and events the person added stay.
+//!   Crewline's tagged events: other edits and deletions made in Google are
+//!   put back, and events the person added stay.
 //!
 //! Pushes are not logged (section 5); link status changes are, as
 //! google_link events.

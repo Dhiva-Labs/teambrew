@@ -57,6 +57,15 @@ pub fn wanted(l: &Link) -> bool {
     l.status == "active" && l.calendar_on && l.two_way && l.calendar_id.is_some()
 }
 
+/// Tells live listeners (open windows) about task dates a pull changed.
+pub fn tell_live(app: &crate::api::App, svc: &Service) {
+    let head: Option<i64> =
+        svc.store().read(|c| Ok(c.query_row("SELECT max(seq) FROM activity_event", [], |r| r.get(0))?)).ok().flatten();
+    if let Some(seq) = head {
+        let _ = app.live.send(seq);
+    }
+}
+
 /// The next pull starts again by only taking a token.
 pub fn forget_token(svc: &Service, link_id: &str) -> Result<()> {
     svc.store().write(|tx| {

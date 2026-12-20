@@ -13,3 +13,8 @@ ALTER TABLE google_link ADD COLUMN last_pull_at TEXT;
 -- events pushed before this step, until they are pushed again.
 ALTER TABLE google_event ADD COLUMN pushed_start TEXT;
 ALTER TABLE google_event ADD COLUMN pushed_end TEXT;
+
+-- Every link made before this step runs a full check at its next push, which
+-- keeps the dates it sends, so date changes made in Google come back from
+-- then on instead of after the next daily check.
+UPDATE google_link SET check_requested = 1;

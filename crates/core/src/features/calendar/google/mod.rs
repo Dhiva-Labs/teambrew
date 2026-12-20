@@ -1,5 +1,7 @@
-//! Google Calendar (plan D23 and section 8): a one-way push of a person's
-//! tasks into a calendar Crewline makes in their Google account.
+//! Google Calendar (plan D23 and section 8): a push of a person's tasks into
+//! a calendar Crewline makes in their Google account, and (unless turned
+//! off) date changes made to those events in Google brought back to the
+//! tasks.
 //!
 //! - `mod.rs`: the install's Google client, the secrets file (the client
 //!   secret and the key that encrypts refresh tokens), Google's addresses
