@@ -90,6 +90,10 @@ pub const ENTITY_TYPES: &[&str] = &[
     // the workspace's backups to Drive, and the files saved there.
     "google_drive",
     "drive_file",
+    // Team roles (team slice): "Ask the lead" requests and a lead's nudges.
+    // Not content: never synced, exported or reverted.
+    "access_request",
+    "follow_up",
 ];
 pub const ACTIONS: &[&str] = &[
     "created",

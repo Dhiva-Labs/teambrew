@@ -1,7 +1,7 @@
 // The task page's team blocks: assignee and watchers under the fields, and
 // comments above History.
 import { useId, useLayoutEffect, useRef, useState } from 'react';
-import { api, type Task } from '../../api';
+import { api, ApiError, type Task } from '../../api';
 import { Avatar } from '../../components/bits';
 import { clock, dayHeading, localDay } from '../../format';
 import { linkProps } from '../../router';
@@ -9,6 +9,7 @@ import { useAct, useFetch, useStore } from '../../store';
 import type { TaskSlotProps } from '../slots';
 import { Markdown } from './markdown';
 import { mentionsToNames, namesToMentions, usePeople } from './people';
+import { AskLead, TaskResponsibility } from './responsibility';
 import type { Comment, PersonRow } from './types';
 
 /** The assignee picker, shared by the task page and the List (which
@@ -21,17 +22,38 @@ export function AssigneeSelect({ task, label, compact, people }: {
 }) {
   const { live, byId } = people;
   const act = useAct();
+  const { refresh, setError } = useStore();
+  // A refused reassignment offers "Ask the lead" instead.
+  const [refused, setRefused] = useState<{ to: string | null; why: string } | null>(null);
   const current = task.assignee_id ? byId.get(task.assignee_id) : undefined;
+  const assign = async (to: string | null) => {
+    try {
+      await api.patch<Task>(`/api/tasks/${task.id}`, { assignee_id: to });
+      setRefused(null);
+      setError(null);
+      refresh();
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 403) setRefused({ to, why: e.message });
+      else await act(() => Promise.reject(e));
+    }
+  };
   return (
-    <select aria-label={label} className={compact ? 'assignee-inline' : undefined} value={task.assignee_id ?? ''}
-      disabled={!!task.deleted_at}
-      onChange={(e) => act(() => api.patch<Task>(`/api/tasks/${task.id}`, { assignee_id: e.target.value || null }))}>
-      <option value="">Unassigned</option>
-      {current && !live.some((p) => p.id === current.id) && (
-        <option value={current.id}>{current.name} ({current.disabled && !current.deleted_at ? 'disabled' : 'removed'})</option>
+    <>
+      <select aria-label={label} className={compact ? 'assignee-inline' : undefined} value={task.assignee_id ?? ''}
+        disabled={!!task.deleted_at}
+        onChange={(e) => assign(e.target.value || null)}>
+        <option value="">Unassigned</option>
+        {current && !live.some((p) => p.id === current.id) && (
+          <option value={current.id}>{current.name} ({current.disabled && !current.deleted_at ? 'disabled' : 'removed'})</option>
+        )}
+        {live.map((p) => <option key={p.id} value={p.id}>{p.name}{!compact && p.job_title ? ` · ${p.job_title}` : ''}</option>)}
+      </select>
+      {refused && (
+        <AskLead taskId={task.id} kind="assign" payload={{ assignee_id: refused.to }} why={refused.why}
+          summary={refused.to ? `Assign to ${byId.get(refused.to)?.name ?? 'them'}` : 'Unassign'}
+          onDone={() => setRefused(null)} />
       )}
-      {live.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-    </select>
+    </>
   );
 }
 
@@ -122,6 +144,7 @@ export function TaskPeople({ task }: TaskSlotProps) {
           )}
         </div>
       </div>
+      <TaskResponsibility task={task} people={people} />
       {live.length <= 1 && (
         <p className="muted small">
           Only you so far. Add teammates on the <a {...linkProps('/people')}>People</a> page to assign them tasks.

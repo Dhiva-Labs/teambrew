@@ -424,6 +424,14 @@ pub fn authorize(
                 Ok(())
             }
         }
+        // Deleting or restoring a whole project is a sensitive action.
+        (Some("projects"), Some(p), sub)
+            if (*method == Method::DELETE && sub.is_none()) || (write && sub == Some("restore")) =>
+        {
+            let pid = project_of(c, p)?;
+            require_project(c, who, &pid, ProjectRole::Viewer)?;
+            require_action(c, who, Action::DeleteProject, Some(&pid))
+        }
         (Some("projects"), Some(p), sub) => {
             let pid = project_of(c, p)?;
             let need = if !write {
@@ -465,6 +473,14 @@ pub fn authorize(
         // row of one. Owners and admins lead every project (and a row that
         // does not exist is then the handler's 404).
         (Some("schedule" | "team" | "events" | "calendar"), _, _) if who.role >= WsRole::Admin => Ok(()),
+        // Shifting the whole project and its baselines: the lead's, by default.
+        (Some("schedule"), Some("projects"), Some(p))
+            if write && matches!((seg.get(5).copied(), seg.get(6)), (Some("shift"), None) | (Some("baselines"), _)) =>
+        {
+            let pid = project_of(c, p)?;
+            require_project(c, who, &pid, ProjectRole::Editor)?;
+            require_action(c, who, Action::ShiftBaselines, Some(&pid))
+        }
         (Some("schedule"), Some("projects"), Some(p)) => {
             let pid = project_of(c, p)?;
             require_project(c, who, &pid, if write { ProjectRole::Editor } else { ProjectRole::Viewer })
@@ -479,12 +495,24 @@ pub fn authorize(
         }
         (Some("schedule"), Some("baselines"), Some(b)) => {
             let pid = project_of_row(c, "baseline", "baseline", b)?;
-            require_in(c, who, &pid, ProjectRole::Editor, "baseline")
+            require_in(c, who, &pid, ProjectRole::Editor, "baseline")?;
+            if write { require_action(c, who, Action::ShiftBaselines, Some(&pid)) } else { Ok(()) }
         }
         // Holidays and the working week are the workspace's settings.
         (Some("schedule"), Some("holidays" | "working-days"), _) if write => require_workspace(who, WsRole::Admin),
         // Views of the whole workspace: not for guests.
         (Some("schedule"), Some("portfolio" | "workload"), _) => require_workspace(who, WsRole::Member),
+        // Team roles (team slice): a task's nudges and the like; a project's
+        // members, which its lead sets; the workspace's permissions.
+        (Some("team"), Some("tasks"), Some(t)) => {
+            let pid = project_of_task(c, t)?;
+            require_in(c, who, &pid, if write { ProjectRole::Editor } else { ProjectRole::Viewer }, "task")
+        }
+        (Some("team"), Some("projects"), Some(p)) => {
+            let pid = project_of(c, p)?;
+            require_project(c, who, &pid, if write { ProjectRole::Lead } else { ProjectRole::Viewer })
+        }
+        (Some("team"), Some("permissions"), _) if write => require_workspace(who, WsRole::Admin),
         (Some("team"), Some("board"), Some(t)) => {
             let pid = project_of_task(c, t)?;
             require_in(c, who, &pid, ProjectRole::Editor, "task")
@@ -503,14 +531,20 @@ pub fn authorize(
         // The Google client and the workspace's Google policy, and the whole
         // workspace as JSON: the admins'.
         (Some("calendar"), Some("google"), Some("policy" | "client")) => require_workspace(who, WsRole::Admin),
-        (Some("calendar"), Some("export"), Some("workspace.json")) => require_workspace(who, WsRole::Admin),
+        (Some("calendar"), Some("export"), Some("workspace.json")) => {
+            require_workspace(who, WsRole::Member)?;
+            require_action(c, who, Action::ExportImport, None)
+        }
         // Reports and exports across every project: not for guests.
         (Some("calendar"), Some("report" | "report.csv" | "people" | "export.ics" | "export"), _) => {
             require_workspace(who, WsRole::Member)
         }
         // Project export and merge import: owners and admins only.
         // (Personal email-match confirmation under /api/imports/people is in is_personal.)
-        (Some("imports"), _, _) => require_workspace(who, WsRole::Admin),
+        (Some("imports"), _, _) => {
+            require_workspace(who, WsRole::Member)?;
+            require_action(c, who, Action::ExportImport, None)
+        }
         // Offline copies policy and one-time move import links: admins only.
         // Local desktop sync routes (`/api/sync/local/...`) fall through to
         // Member-only on writes and return 404 from `require_desktop`.
@@ -521,4 +555,227 @@ pub fn authorize(
         _ if write => require_workspace(who, WsRole::Member),
         _ => Ok(()),
     }
+}
+
+// --- Sensitive actions (docs/dev/PLAN-reports-roles.md, part A.4) ---
+//
+// A few actions are narrower than "editor in the project". Each has a
+// default list of who may do it, which owners and admins can change per
+// workspace (`workspace.permissions`, JSON {action: [who, ...]}). The owner
+// may always do everything. On the desktop the actor is the owner, so these
+// are recorded and shown there, and bite once the workspace is on a server.
+
+/// One sensitive action.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Action {
+    /// Assign or reassign a task to someone else (anyone who may edit the
+    /// task may take it themselves).
+    Assign,
+    /// Move a task to another project (checked on both projects).
+    MoveTask,
+    /// Invite people, share links and calendar feeds of a project.
+    Share,
+    /// Export or import projects, and the full JSON export.
+    ExportImport,
+    /// Shift a whole project, or take, rename or delete baselines.
+    ShiftBaselines,
+    /// Delete (or restore) a project.
+    DeleteProject,
+    /// See Workload and Reports for everyone.
+    SeeEveryone,
+}
+
+/// Who an action may be given to, in the order the settings show them.
+pub const WHO: &[(&str, &str)] = &[
+    ("editor", "Editors"),
+    ("lead", "Project leads"),
+    ("manager", "Managers (for their reports)"),
+    ("admin", "Admins"),
+];
+
+impl Action {
+    pub const ALL: &'static [Action] = &[
+        Action::Assign,
+        Action::MoveTask,
+        Action::Share,
+        Action::ExportImport,
+        Action::ShiftBaselines,
+        Action::DeleteProject,
+        Action::SeeEveryone,
+    ];
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Action::Assign => "assign",
+            Action::MoveTask => "move_task",
+            Action::Share => "share",
+            Action::ExportImport => "export_import",
+            Action::ShiftBaselines => "shift_baselines",
+            Action::DeleteProject => "delete_project",
+            Action::SeeEveryone => "see_everyone",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Action> {
+        Action::ALL.iter().copied().find(|a| a.key() == s)
+    }
+
+    /// What the settings call it.
+    pub fn label(self) -> &'static str {
+        match self {
+            Action::Assign => "Assign or reassign someone else's task",
+            Action::MoveTask => "Move a task to another project",
+            Action::Share => "Invite people, share links and calendar feeds of a project",
+            Action::ExportImport => "Export or import projects, and the full JSON export",
+            Action::ShiftBaselines => "Shift a whole project, or take or delete baselines",
+            Action::DeleteProject => "Delete a project",
+            Action::SeeEveryone => "See Workload and Reports for everyone",
+        }
+    }
+
+    /// Who may, out of the box (the owner always may).
+    pub fn default_who(self) -> &'static [&'static str] {
+        match self {
+            Action::Assign | Action::MoveTask | Action::Share | Action::ShiftBaselines => &["lead", "admin"],
+            Action::ExportImport | Action::DeleteProject => &["admin"],
+            Action::SeeEveryone => &["lead", "manager", "admin"],
+        }
+    }
+
+    /// The plain refusal.
+    pub fn refusal(self) -> &'static str {
+        match self {
+            Action::Assign => "Only the project lead can assign or reassign other people's tasks.",
+            Action::MoveTask => "Only the lead of both projects can move a task between them.",
+            Action::Share => "Only the project lead can share this project.",
+            Action::ExportImport => "Only owners and admins can export or import projects.",
+            Action::ShiftBaselines => "Only the project lead can shift the whole project or change its baselines.",
+            Action::DeleteProject => "Only owners and admins can delete a project.",
+            Action::SeeEveryone => "Only leads, managers and admins can see everyone's workload and reports.",
+        }
+    }
+}
+
+/// The workspace's lists, with the defaults filled in for any action it
+/// leaves out.
+pub fn permissions(c: &Connection) -> Result<Vec<(Action, Vec<String>)>> {
+    let raw: Option<String> =
+        c.query_row("SELECT permissions FROM workspace LIMIT 1", [], |r| r.get(0)).optional()?.flatten();
+    let set: serde_json::Map<String, serde_json::Value> =
+        raw.and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
+    Ok(Action::ALL
+        .iter()
+        .map(|a| {
+            let who = match set.get(a.key()).and_then(|v| v.as_array()) {
+                Some(list) => list.iter().filter_map(|x| x.as_str().map(str::to_string)).collect(),
+                None => a.default_who().iter().map(|s| s.to_string()).collect(),
+            };
+            (*a, who)
+        })
+        .collect())
+}
+
+fn who_for(c: &Connection, action: Action) -> Result<Vec<String>> {
+    Ok(permissions(c)?.into_iter().find(|(a, _)| *a == action).map(|(_, w)| w).unwrap_or_default())
+}
+
+/// Whether `user_id` manages anyone (is someone's manager).
+pub fn manages_anyone(c: &Connection, user_id: &str) -> Result<bool> {
+    Ok(c.query_row(
+        "SELECT 1 FROM user WHERE manager_id = ?1 AND deleted_at IS NULL AND disabled = 0 LIMIT 1",
+        [user_id],
+        |_| Ok(()),
+    )
+    .optional()?
+    .is_some())
+}
+
+/// Whether `user_id` leads any project (by a lead row, or being named its
+/// lead as a member with no row).
+pub fn leads_any(c: &Connection, user_id: &str) -> Result<bool> {
+    Ok(c.query_row(
+        "SELECT 1 FROM membership WHERE user_id = ?1 AND role = 'lead' AND deleted_at IS NULL
+         UNION ALL SELECT 1 FROM project p WHERE p.lead_id = ?1 AND p.deleted_at IS NULL
+           AND NOT EXISTS (SELECT 1 FROM membership m WHERE m.project_id = p.id AND m.user_id = ?1 AND m.deleted_at IS NULL)
+         LIMIT 1",
+        [user_id],
+        |_| Ok(()),
+    )
+    .optional()?
+    .is_some())
+}
+
+/// Whether `who` may do `action`, in `project_id` when it is about one
+/// project (None: anywhere, as for Workload).
+pub fn may(c: &Connection, who: &Principal, action: Action, project_id: Option<&str>) -> Result<bool> {
+    if who.role == WsRole::Owner {
+        return Ok(true);
+    }
+    let list = who_for(c, action)?;
+    let has = |k: &str| list.iter().any(|x| x == k);
+    if who.role >= WsRole::Admin && (has("admin") || has("lead")) {
+        return Ok(true);
+    }
+    // Admins taken off an action keep only what an editor or manager has.
+    match project_id {
+        Some(pid) => {
+            let role = project_role(c, who, pid)?;
+            if has("lead") && role == Some(ProjectRole::Lead) && who.role < WsRole::Admin {
+                return Ok(true);
+            }
+            if has("editor") && role.is_some_and(|r| r >= ProjectRole::Editor) {
+                return Ok(true);
+            }
+        }
+        None => {
+            if has("lead") && leads_any(c, &who.user_id)? {
+                return Ok(true);
+            }
+            if has("editor") && who.role >= WsRole::Member {
+                return Ok(true);
+            }
+        }
+    }
+    if has("manager") && manages_anyone(c, &who.user_id)? {
+        // A manager's reach is their reports; for a project-scoped action
+        // that is a project one of their reports works in.
+        return match project_id {
+            None => Ok(true),
+            Some(pid) => Ok(c
+                .query_row(
+                    "SELECT 1 FROM user u WHERE u.manager_id = ?1 AND u.deleted_at IS NULL AND (
+                       EXISTS (SELECT 1 FROM membership m WHERE m.user_id = u.id AND m.project_id = ?2 AND m.deleted_at IS NULL)
+                       OR EXISTS (SELECT 1 FROM task t WHERE t.assignee_id = u.id AND t.project_id = ?2 AND t.deleted_at IS NULL))
+                     LIMIT 1",
+                    [&who.user_id, pid],
+                    |_| Ok(()),
+                )
+                .optional()?
+                .is_some()),
+        };
+    }
+    Ok(false)
+}
+
+/// Refuses `who` the action with its plain message.
+pub fn require_action(c: &Connection, who: &Principal, action: Action, project_id: Option<&str>) -> Result<(), Denied> {
+    if may(c, who, action, project_id)? { Ok(()) } else { Err(Denied(action.refusal().into())) }
+}
+
+/// [`require_action`] for an actor, as `Error::Forbidden`: the check the
+/// service and other slices' handlers call. The system and the desktop
+/// before setup are not limited.
+pub fn check_action(c: &Connection, actor_id: Option<&str>, action: Action, project_id: Option<&str>) -> Result<()> {
+    let Some(id) = actor_id else { return Ok(()) };
+    let actor = crate::service::Actor { user_id: Some(id.to_string()), via: crate::service::Via::System, agent: None };
+    match principal_for(c, &actor)? {
+        Some(p) => require_action(c, &p, action, project_id).map_err(denied),
+        None if id == crate::service::SERVER_ADMIN => Ok(()),
+        None => Err(Error::Forbidden("Sign in first.".into())),
+    }
+}
+
+/// [`may`] for an actor id, without refusing.
+pub fn actor_may(c: &Connection, actor_id: Option<&str>, action: Action, project_id: Option<&str>) -> Result<bool> {
+    Ok(check_action(c, actor_id, action, project_id).is_ok())
 }

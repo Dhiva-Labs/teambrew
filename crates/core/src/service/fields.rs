@@ -45,12 +45,21 @@ pub const WORKSPACE: &[Col] = &[
     c("google_domain", Text),
     c("offline_copies", Text),
     c("offline_max_days", Int),
+    c("permissions", Json),
 ];
 
 /// The public fields of a person. Role and sign-in are access fields and are
 /// written only through `user_access` events (plan, section 5).
-pub const USER: &[Col] =
-    &[c("name", Text), c("colour", Text), c("timezone", Text), c("email", Text), c("deleted_at", Text)];
+pub const USER: &[Col] = &[
+    c("name", Text),
+    c("colour", Text),
+    c("timezone", Text),
+    c("email", Text),
+    c("deleted_at", Text),
+    c("job_title", Text),
+    c("team", Text),
+    c("manager_id", Text),
+];
 pub const USER_ACCESS: &[Col] = &[c("role", Text), c("can_sign_in", Bool), c("disabled", Bool)];
 
 /// Fields that may never appear in a task or user "updated" event.
@@ -79,6 +88,7 @@ pub const PROJECT: &[Col] = &[
     c("sort_key", Text),
     c("deleted_at", Text),
     c("auto_schedule", Bool),
+    c("require_review", Bool),
 ];
 
 pub const TASK: &[Col] = &[
@@ -102,6 +112,9 @@ pub const TASK: &[Col] = &[
     c("labels", Json),
     c("assignee_id", Text),
     c("watchers", Json),
+    c("reviewer_id", Text),
+    c("review_state", Text),
+    c("blocked_reason", Text),
 ];
 
 pub const LABEL: &[Col] = &[c("project_id", Text), c("name", Text), c("colour", Text), c("deleted_at", Text)];

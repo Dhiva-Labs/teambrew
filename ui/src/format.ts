@@ -84,6 +84,14 @@ const FIELD_NAMES: Record<string, string> = {
   email: 'Email',
   role: 'Role',
   can_sign_in: 'Can sign in',
+  reviewer_id: 'Reviewer',
+  review_state: 'Review',
+  blocked_reason: 'Blocked',
+  job_title: 'Job title',
+  team: 'Team',
+  manager_id: 'Reports to',
+  require_review: 'Require review',
+  permissions: 'Permissions',
 };
 
 export const DATE_FIELDS = new Set(['planned_start', 'planned_end', 'deadline', 'actual_start', 'completed_at']);
@@ -132,7 +140,13 @@ export function showValue(field: string, v: unknown, names: Names, projectId: st
       return t ? `${t.key} ${t.title}` : 'another task';
     }
     case 'lead_id':
+    case 'reviewer_id':
+    case 'manager_id':
       return names.people.get(String(v)) ?? 'someone';
+    case 'review_state':
+      return ({ ready: 'Ready for review', approved: 'Approved', changes: 'Changes asked for' } as Record<string, string>)[String(v)] ?? String(v);
+    case 'require_review':
+      return v ? 'On' : 'Off';
     case 'deleted_at':
       return 'Deleted';
     case 'status_project':

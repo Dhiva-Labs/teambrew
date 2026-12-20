@@ -15,7 +15,7 @@ import { useEffect, useState } from 'react';
 //                      (Connections, the Sharing card open), /settings/projects
 //                      (Backups & data).
 //   /deleted           deleted projects
-//   /my-work, /people, /audit                    (team)
+//   /my-work, /people, /audit, /my-team          (team)
 //   /portfolio, /workload                        (schedule)
 //   /reports           Done, slippage and export (calendar, schedule)
 //   /admin, /signin, /setup-server               (server)
@@ -35,7 +35,8 @@ export type PageName =
   | 'signin'
   | 'setup-server'
   | 'welcome'
-  | 'review';
+  | 'review'
+  | 'my-team';
 
 export type Route =
   | { name: 'home' }
@@ -83,6 +84,7 @@ const PAGES: Record<string, PageName> = {
   'setup-server': 'setup-server',
   welcome: 'welcome',
   review: 'review',
+  'my-team': 'my-team',
 };
 
 export function parse(path: string): Route {

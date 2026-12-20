@@ -5,7 +5,11 @@ import { Avatar, StatusChip, Swatch } from '../../components/bits';
 import { shortDate } from '../../format';
 import { linkProps } from '../../router';
 import { useAct, useFetch, useStore } from '../../store';
+import { PermissionsPanel } from './permissions';
 import type { PersonRow } from './types';
+
+/** Suggestions for a job title; any text is fine. */
+export const JOB_TITLES = ['Developer', 'Designer', 'QA', 'Product manager', 'Engineering manager', 'Lead', 'Analyst', 'Support'];
 
 const COLOURS = ['#E8D9C4', '#CFE0D8', '#DCD3EC', '#F1D4C2', '#CBDDF0', '#FBE3CF', '#D7EBDD', '#E4E1F7'];
 
@@ -24,31 +28,66 @@ function ColourPicker({ value, onChange, name }: { value: string; onChange: (c: 
   );
 }
 
-function PersonForm({ person, onDone }: { person?: PersonRow; onDone: () => void }) {
+function PersonForm({ person, people, onDone }: { person?: PersonRow; people: PersonRow[]; onDone: () => void }) {
   const act = useAct();
   const [name, setName] = useState(person?.name ?? '');
   const [email, setEmail] = useState(person?.email ?? '');
   const [colour, setColour] = useState(person?.colour ?? COLOURS[1]);
+  const [jobTitle, setJobTitle] = useState(person?.job_title ?? '');
+  const [team, setTeam] = useState(person?.team ?? '');
+  const [manager, setManager] = useState(person?.manager_id ?? '');
   const idp = person ? `p-${person.id}` : 'new-person';
+  // Someone who signs in edits their own name, email and colour; an owner
+  // or admin still places them in the team.
+  const placementOnly = !!person && (person.can_sign_in || person.role === 'owner');
+  const teams = [...new Set(people.map((p) => p.team).filter((t): t is string => !!t))].sort();
+  const managers = people.filter((p) => !p.deleted_at && !p.disabled && p.id !== person?.id);
   return (
     <form className="panel form person-form" aria-label={person ? `Edit ${person.name}` : 'Add a person'}
       onSubmit={async (e) => {
         e.preventDefault();
-        const body = { name, email, colour };
+        const placement = { job_title: jobTitle || null, team: team || null, manager_id: manager || null };
+        const body = placementOnly ? placement : { name, email, colour, ...placement };
         const ok = await act(() => (person ? api.patch(`/api/people/${person.id}`, body) : api.post('/api/people', body)));
         if (ok) onDone();
       }}>
-      <div className="grid">
+      {!placementOnly && (
+        <div className="grid">
+          <label className="field">
+            <span>Name</span>
+            <input id={`${idp}-name`} value={name} onChange={(e) => setName(e.target.value)} maxLength={80} required autoFocus />
+          </label>
+          <label className="field">
+            <span>Email (optional)</span>
+            <input id={`${idp}-email`} type="email" value={email} onChange={(e) => setEmail(e.target.value)} maxLength={254} />
+          </label>
+        </div>
+      )}
+      {placementOnly && (
+        <p className="muted small">{person?.name} signs in, so they change their own name and email. You can still say where they sit in the team.</p>
+      )}
+      <div className="grid three">
         <label className="field">
-          <span>Name</span>
-          <input id={`${idp}-name`} value={name} onChange={(e) => setName(e.target.value)} maxLength={80} required autoFocus />
+          <span>Job title</span>
+          <input id={`${idp}-title`} list="job-titles" value={jobTitle} onChange={(e) => setJobTitle(e.target.value)} maxLength={80}
+            placeholder="For example Developer" />
         </label>
         <label className="field">
-          <span>Email (optional)</span>
-          <input id={`${idp}-email`} type="email" value={email} onChange={(e) => setEmail(e.target.value)} maxLength={254} />
+          <span>Team or department</span>
+          <input id={`${idp}-team`} list="team-names" value={team} onChange={(e) => setTeam(e.target.value)} maxLength={80}
+            placeholder="For example Web" />
+        </label>
+        <label className="field">
+          <span>Reports to</span>
+          <select id={`${idp}-manager`} value={manager} onChange={(e) => setManager(e.target.value)}>
+            <option value="">Nobody</option>
+            {managers.map((p) => <option key={p.id} value={p.id}>{p.name}{p.job_title ? ` (${p.job_title})` : ''}</option>)}
+          </select>
         </label>
       </div>
-      <ColourPicker value={colour} onChange={setColour} name={`${idp}-colour`} />
+      <datalist id="job-titles">{JOB_TITLES.map((t) => <option key={t} value={t} />)}</datalist>
+      <datalist id="team-names">{teams.map((t) => <option key={t} value={t} />)}</datalist>
+      {!placementOnly && <ColourPicker value={colour} onChange={setColour} name={`${idp}-colour`} />}
       <div className="row end">
         <button type="button" className="btn" onClick={onDone}>Cancel</button>
         <button type="submit" className="btn primary">{person ? 'Save' : 'Add person'}</button>
@@ -65,8 +104,12 @@ export function PeoplePage() {
   const { data } = useFetch<PersonRow[]>(`/api/people${showRemoved ? '?deleted=1' : ''}`);
   const [adding, setAdding] = useState(false);
   const [editing, setEditing] = useState<string | null>(null);
+  const [teamFilter, setTeamFilter] = useState('');
   const act = useAct();
-  const people = data ?? [];
+  const everyone = data ?? [];
+  const people = teamFilter ? everyone.filter((p) => (p.team ?? '') === (teamFilter === '-' ? '' : teamFilter)) : everyone;
+  const byId = new Map(everyone.map((p) => [p.id, p]));
+  const teams = [...new Set(everyone.map((p) => p.team).filter((t): t is string => !!t))].sort();
   return (
     <div className="view people-view">
       <header className="page-header row">
@@ -79,18 +122,28 @@ export function PeoplePage() {
         </div>
         <button type="button" className="btn primary push" onClick={() => setAdding(true)} disabled={adding}>Add person</button>
       </header>
-      {adding && <PersonForm onDone={() => setAdding(false)} />}
+      {adding && <PersonForm people={everyone} onDone={() => setAdding(false)} />}
       <div className="toolbar">
         <label className="check">
           <input type="checkbox" checked={showRemoved} onChange={(e) => setShowRemoved(e.target.checked)} />
           Show removed people
         </label>
+        {teams.length > 0 && (
+          <label className="inline small">
+            <span>Team</span>
+            <select value={teamFilter} onChange={(e) => setTeamFilter(e.target.value)} aria-label="Show one team">
+              <option value="">Every team</option>
+              {teams.map((t) => <option key={t} value={t}>{t}</option>)}
+              <option value="-">No team</option>
+            </select>
+          </label>
+        )}
         <span className="push muted small">{people.filter((p) => !p.deleted_at).length} people</span>
       </div>
       <ul className="panel plain-list people-list" aria-label="People">
         {people.map((p) =>
           editing === p.id ? (
-            <li key={p.id}><PersonForm person={p} onDone={() => setEditing(null)} /></li>
+            <li key={p.id}><PersonForm person={p} people={everyone} onDone={() => setEditing(null)} /></li>
           ) : (
             <li key={p.id} className={p.deleted_at ? 'removed' : undefined}>
               <Avatar name={p.name} colour={p.colour} size={32} />
@@ -100,6 +153,14 @@ export function PeoplePage() {
                   {p.id === app?.me?.id && <span className="muted small"> (you)</span>}
                   {p.deleted_at && <span className="pill deleted-pill">Removed</span>}
                 </div>
+                {(p.job_title || p.team || p.manager_id) && (
+                  <div className="person-place small">
+                    {p.job_title && <span className="pill role-pill">{p.job_title}</span>}
+                    {p.team && <span className="muted">{p.team}</span>}
+                    {p.manager_id && <span className="muted">Reports to {byId.get(p.manager_id)?.name ?? 'someone removed'}</span>}
+                    {!!p.reports && <span className="muted">{p.reports} report{p.reports === 1 ? '' : 's'}</span>}
+                  </div>
+                )}
                 <div className="muted small">
                   {p.email ?? 'No email'} · {ROLE[p.role] ?? p.role} ·{' '}
                   {p.can_sign_in ? 'Can sign in' : p.role === 'owner' ? 'Opens this workspace on this computer' : 'No sign-in'}
@@ -129,8 +190,11 @@ export function PeoplePage() {
       </ul>
       <p className="note">
         Removing someone keeps their tasks assigned to them and every change they made in the log; bring them back at
-        any time. Sign-in, invites and roles come with a team server.
+        any time. Give people a job title, a team and a manager to see who handles what; a manager follows their
+        reports on <a {...linkProps('/my-team')}>My team</a>. Who leads, edits or only views a project is set in that
+        project's Settings, under Members.
       </p>
+      <PermissionsPanel />
     </div>
   );
 }

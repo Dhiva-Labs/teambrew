@@ -80,6 +80,15 @@ async fn every_copy_write_ends_applied_held_or_rejected() {
     let ravi = auth.add_person("Ravi");
     let web = auth.project("WEB", false);
     let ops = auth.project("OPS", false);
+    // Moving a task between projects is for the lead of both (team roles).
+    for p in [&web, &ops] {
+        let (p, r) = (p.clone(), ravi.clone());
+        auth.svc
+            .command(&auth.ws.owner, None, move |w| {
+                crewline_core::features::team::service::lead::set_member(w, &p, &r, Some("lead"))
+            })
+            .unwrap();
+    }
     let t_patch = auth.task(&web, "Edit me", json!({}));
     let t_delete = auth.task(&web, "Delete me", json!({}));
     let t_restore = auth.task(&web, "Restore me", json!({}));

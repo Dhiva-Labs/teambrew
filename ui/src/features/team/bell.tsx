@@ -26,6 +26,20 @@ export function notificationText(n: Notification): string {
       return `${task} is due tomorrow${n.due ? ` (${shortDate(n.due)})` : ''}`;
     case 'overdue':
       return `${task} is overdue${n.due ? `: it was due ${shortDate(n.due)}` : ''}`;
+    case 'nudged':
+      return `${who} nudged you about ${task}`;
+    case 'review_requested':
+      return `${who} asks you to review ${task}`;
+    case 'reviewed':
+      return `${who} reviewed ${task}`;
+    case 'request':
+      return `${who} asks you to approve a change to ${task}`;
+    case 'request_decided':
+      return `${who} decided your request about ${task}`;
+    case 'blocked':
+      return `${who} flagged ${task} as blocked`;
+    case 'team_overdue':
+      return `${task} in a project you lead is overdue${n.due ? ` (due ${shortDate(n.due)})` : ''}`;
     default:
       return task;
   }
@@ -94,7 +108,8 @@ export function NotificationsBell() {
   const go = async (n: Notification) => {
     if (!n.read_at) await act(() => api.post('/api/notifications/read', { ids: [n.id] }));
     setOpen(false);
-    if (n.task_key) navigate(`/t/${n.task_key}`);
+    if (n.kind === 'request') navigate('/my-team');
+    else if (n.task_key) navigate(`/t/${n.task_key}`);
   };
 
   return (

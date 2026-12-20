@@ -95,6 +95,11 @@ fn described(c: &Connection, seqs: &[i64]) -> Diff {
                 Ok((r.get(0)?, r.get(1)?, r.get(2)?))
             })
             .unwrap();
+        // Requests and nudges are the slice's own tables, not content: their
+        // events are checked in team_roles.rs, not against the snapshot.
+        if crewline_core::features::not_content_tables().contains(&table_of(&et)) {
+            continue;
+        }
         let changes: Vec<Value> = serde_json::from_str(&changes).unwrap();
         for ch in changes {
             d.insert((
@@ -180,11 +185,11 @@ fn team_commands_are_logged_and_described_exactly() {
     let mei = ck.run("add a person", |w| {
         people::create(
             w,
-            &people::NewPerson { name: "Mei Chen".into(), email: Some("mei@example.com".into()), colour: None },
+            &people::NewPerson { name: "Mei Chen".into(), email: Some("mei@example.com".into()), colour: None, ..Default::default() },
         )
     });
     let tom = ck.run("add a person without email", |w| {
-        people::create(w, &people::NewPerson { name: "Tom Okafor".into(), email: None, colour: Some("#CFE0D8".into()) })
+        people::create(w, &people::NewPerson { name: "Tom Okafor".into(), email: None, colour: Some("#CFE0D8".into()), ..Default::default() })
     });
     ck.run("edit a person", |w| {
         people::update(
@@ -295,6 +300,44 @@ fn team_commands_are_logged_and_described_exactly() {
     };
     let out = ck.run("revert a restore", |w| crewline_core::features::team::revert(w, &back, false, false));
     assert!(out.reverted, "revert a restore: {:?}", out.message);
+
+    // Team roles (schema step 17): placement, members, permissions, review,
+    // blocked, requests and nudges.
+    use crewline_core::features::team::service::lead;
+    ck.run("place a person", |w| {
+        people::update(w, &mei, json!({"job_title": "Designer", "team": "Web", "manager_id": me}).as_object().unwrap())
+    });
+    ck.run("clear a job title", |w| people::update(w, &mei, json!({"job_title": ""}).as_object().unwrap()));
+    ck.run("add a member", |w| lead::set_member(w, &ops, &mei, Some("editor")));
+    ck.run("make them lead", |w| lead::set_member(w, &ops, &mei, Some("lead")));
+    ck.run("take them off", |w| lead::set_member(w, &ops, &mei, None));
+    ck.run("permissions", |w| {
+        lead::set_permissions(w, json!({"assign": ["editor", "lead", "admin"]}).as_object().unwrap())
+    });
+    ck.run("permissions back to default", |w| lead::set_permissions(w, json!({"assign": null}).as_object().unwrap()));
+    ck.run("require review", |w| project::update(w, &web, json!({"require_review": true}).as_object().unwrap()));
+    let t4 = ck.run("a task to review", |w| task::create(w, &web, &NewTask { title: "Hero copy".into(), rest: Map::new() }));
+    ck.run("a reviewer", |w| task::update(w, &t4, json!({"reviewer_id": mei}).as_object().unwrap()));
+    ck.run("ready for review", |w| task::update(w, &t4, json!({"review_state": "ready"}).as_object().unwrap()));
+    ck.run("approve and finish", |w| {
+        task::update(w, &t4, json!({"review_state": "approved", "status": "done"}).as_object().unwrap())
+    });
+    ck.run("blocked", |w| task::update(w, &t4, json!({"blocked_reason": "Waiting on copy"}).as_object().unwrap()));
+    ck.run("unblocked", |w| task::update(w, &t4, json!({"blocked_reason": null}).as_object().unwrap()));
+    ck.run("no reviewer", |w| task::update(w, &t4, json!({"reviewer_id": null}).as_object().unwrap()));
+    let req = ck.run("ask the lead", |w| {
+        lead::ask(
+            w,
+            &lead::NewRequest {
+                kind: "assign".into(),
+                task: t4.clone(),
+                payload: json!({"assignee_id": mei}).as_object().unwrap().clone(),
+                note: None,
+            },
+        )
+    });
+    ck.run("approve the request", |w| lead::decide(w, &req, true));
+    ck.run("nudge", |w| lead::nudge(w, &t4, Some("How is it going?")));
     assert!(ck.commands >= 30);
     let _ = (Actor { user_id: None, via: Via::App, agent: None }, Value::Null);
 }

@@ -13,6 +13,12 @@ export type PersonRow = {
   /** Their own timezone; null follows the workspace's. */
   timezone: string | null;
   open_tasks: number;
+  /** Job title, team or department, and who they report to. */
+  job_title?: string | null;
+  team?: string | null;
+  manager_id?: string | null;
+  /** How many people report to them. */
+  reports?: number;
 };
 
 export type Comment = {
@@ -71,3 +77,101 @@ export type Conflict = {
 };
 
 export type RevertOutcome = { reverted: boolean; conflicts: Conflict[]; batch_id: string | null; message: string | null };
+
+// ---- Team roles (lead_query.rs)
+
+export type ProjectRoleName = 'lead' | 'editor' | 'commenter' | 'viewer';
+
+export type Member = {
+  user_id: string;
+  name: string;
+  colour: string;
+  job_title: string | null;
+  role: ProjectRoleName;
+  workspace_role: string;
+  source: 'row' | 'named' | 'workspace';
+};
+
+export type Members = { project_id: string; lead_id: string | null; members: Member[]; can_edit: boolean };
+
+export type PermissionRow = { key: string; label: string; who: string[]; default: string[]; you: boolean };
+export type Permissions = { actions: PermissionRow[]; choices: [string, string][]; can_edit: boolean };
+
+export type AccessRequest = {
+  id: string;
+  kind: 'assign' | 'move';
+  status: 'open' | 'approved' | 'declined' | 'withdrawn';
+  project_id: string;
+  project_key: string;
+  task_id: string | null;
+  task_key: string | null;
+  task_title: string | null;
+  payload: Record<string, unknown>;
+  summary: string;
+  note: string | null;
+  requested_by: string;
+  requested_by_name: string | null;
+  decided_by_name: string | null;
+  created_at: string;
+  decided_at: string | null;
+};
+export type Requests = { to_decide: AccessRequest[]; mine: AccessRequest[] };
+
+export type TeamPerson = {
+  id: string;
+  name: string;
+  colour: string;
+  job_title: string | null;
+  team: string | null;
+  manager_id: string | null;
+  direct: boolean;
+  open: number;
+  overdue: number;
+  due_soon: number;
+  blocked: number;
+  week_hours: number;
+  capacity_hours: number;
+};
+export type MyTeam = { people: TeamPerson[]; lead_projects: string[]; reports: number; everyone: boolean; week_start: string };
+
+export type FollowUp = {
+  task_id: string;
+  key: string;
+  title: string;
+  project_id: string;
+  project_key: string;
+  assignee_id: string | null;
+  assignee_name: string | null;
+  due: string | null;
+  days_late: number;
+  blocked_reason: string | null;
+  review_state: string | null;
+  last_nudged_at: string | null;
+  last_nudged_by: string | null;
+  group: 'blocked' | 'overdue' | 'due_soon';
+};
+
+export type CalTask = {
+  id: string;
+  key: string;
+  project_id: string;
+  parent_id: string | null;
+  title: string;
+  status: string;
+  planned_start: string | null;
+  planned_end: string | null;
+  deadline: string | null;
+  completed_at: string | null;
+  milestone: boolean;
+  assignee_id: string | null;
+};
+export type TeamCalendarData = {
+  tasks: CalTask[];
+  projects: { id: string; key: string; name: string; colour: string }[];
+  people: { id: string; name: string; colour: string; role: string }[];
+  holidays: { id: string; date: string; name: string }[];
+  working_days: string;
+  team: string[];
+  lead_projects: string[];
+  unassigned: CalTask[];
+};

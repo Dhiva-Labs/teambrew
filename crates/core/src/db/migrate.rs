@@ -38,6 +38,7 @@ pub const STEPS: &[Step] = &[
     Step { version: 14, name: "sync_s2", sql: include_str!("../../migrations/0014_sync_s2.sql") },
     Step { version: 15, name: "release_ops", sql: include_str!("../../migrations/0015_release_ops.sql") },
     Step { version: 16, name: "google_drive", sql: include_str!("../../migrations/0016_google_drive.sql") },
+    Step { version: 17, name: "roles", sql: include_str!("../../migrations/0017_roles.sql") },
 ];
 
 pub const LATEST: i64 = STEPS.len() as i64;

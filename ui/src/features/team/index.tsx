@@ -7,3 +7,5 @@ export { EventNotificationSwitches, NotificationsBell } from './bell';
 export { BoardView } from './board';
 export { MyWorkPage, PeoplePage } from './pages';
 export { TaskComments, TaskPeople } from './taskblocks';
+export { ProjectLead, ProjectMembers } from './members';
+export { MyTeamPage } from './myteam';

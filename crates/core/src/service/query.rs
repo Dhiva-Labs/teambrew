@@ -36,6 +36,8 @@ pub struct Project {
     pub auto_schedule: bool,
     pub open_tasks: i64,
     pub tasks: i64,
+    /// Tasks enter a done status only once their reviewer approves.
+    pub require_review: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -73,6 +75,12 @@ pub struct Task {
     /// S2: "WEB-•3f2a" for a task made offline and not yet synced (the last
     /// four hex digits of its id); null once the authority gave it a key.
     pub provisional_key: Option<String>,
+    /// Who reviews the task, and where its review is (ready, approved,
+    /// changes; null when none was asked for).
+    pub reviewer_id: Option<String>,
+    pub review_state: Option<String>,
+    /// Why the task is blocked; null when it is not.
+    pub blocked_reason: Option<String>,
 }
 
 /// The mark in a provisional key (S2; docs/dev/SYNC.md, 12.8).
@@ -137,7 +145,8 @@ pub fn people(c: &Connection) -> Result<Vec<Person>> {
 const PROJECT_SQL: &str =
     "SELECT p.id, p.key, p.name, p.colour, p.status, p.lead_id, p.description, p.statuses, p.deleted_at, p.auto_schedule,
     (SELECT count(*) FROM task t WHERE t.project_id = p.id AND t.deleted_at IS NULL AND t.completed_at IS NULL),
-    (SELECT count(*) FROM task t WHERE t.project_id = p.id AND t.deleted_at IS NULL)
+    (SELECT count(*) FROM task t WHERE t.project_id = p.id AND t.deleted_at IS NULL),
+    coalesce(p.require_review, 0)
   FROM project p";
 
 fn project_row(r: &Row<'_>) -> rusqlite::Result<Project> {
@@ -155,6 +164,7 @@ fn project_row(r: &Row<'_>) -> rusqlite::Result<Project> {
         auto_schedule: r.get::<_, i64>(9)? != 0,
         open_tasks: r.get(10)?,
         tasks: r.get(11)?,
+        require_review: r.get::<_, i64>(12)? != 0,
     })
 }
 
@@ -180,7 +190,7 @@ fn task_sql() -> String {
         t.project_id, p.key, t.number, t.parent_id, t.title, t.description,
         t.status, t.priority, t.planned_start, t.planned_end, t.deadline, t.actual_start, t.completed_at,
         t.estimate_hours, t.progress, t.milestone, t.labels, t.sort_key, t.created_at, t.updated_at, t.deleted_at,
-        t.assignee_id, t.watchers
+        t.assignee_id, t.watchers, t.reviewer_id, t.review_state, t.blocked_reason
      FROM task t JOIN project p ON p.id = t.project_id"
         .to_string()
 }
@@ -217,6 +227,9 @@ fn task_row(r: &Row<'_>) -> rusqlite::Result<Task> {
         created_at: r.get(20)?,
         updated_at: r.get(21)?,
         deleted_at: r.get(22)?,
+        reviewer_id: r.get(25)?,
+        review_state: r.get(26)?,
+        blocked_reason: r.get(27)?,
     })
 }
 

@@ -30,7 +30,14 @@ pub const EDITABLE: &[&str] = &[
     "labels",
     "assignee_id",
     "watchers",
+    "reviewer_id",
+    "review_state",
+    "blocked_reason",
 ];
+
+/// Where a task's review is (schema step 17): asked for, approved, or sent
+/// back with changes. None means no review was asked for.
+pub const REVIEW_STATES: &[&str] = &["ready", "approved", "changes"];
 
 /// The most people who can watch one task.
 const MAX_WATCHERS: usize = 100;
@@ -166,9 +173,52 @@ fn set_field(w: &W<'_>, row: &mut Map<String, Value>, statuses: &[(String, Strin
                 if row.get("assignee_id").and_then(Value::as_str) != Some(uid.as_str()) {
                     check_person(w, uid, row["project_id"].as_str().unwrap_or_default())?;
                 }
+                check_assign(w, row, v)?;
                 v.clone()
             }
             _ => return Err(invalid("assignee_id must be text or null")),
+        },
+        "reviewer_id" => match v {
+            Value::Null => {
+                if !row.get("reviewer_id").is_none_or(Value::is_null) {
+                    row.insert("review_state".into(), Value::Null);
+                }
+                Value::Null
+            }
+            Value::String(uid) => {
+                if row.get("reviewer_id").and_then(Value::as_str) != Some(uid.as_str()) {
+                    check_person(w, uid, row["project_id"].as_str().unwrap_or_default())?;
+                    // A new reviewer starts a fresh review.
+                    if row.get("review_state").and_then(Value::as_str) != Some("ready") {
+                        row.insert("review_state".into(), Value::Null);
+                    }
+                }
+                v.clone()
+            }
+            _ => return Err(invalid("reviewer_id must be text or null")),
+        },
+        "review_state" => match v {
+            Value::Null => Value::Null,
+            Value::String(s) if s.is_empty() => Value::Null,
+            Value::String(s) if REVIEW_STATES.contains(&s.as_str()) => {
+                if row.get("review_state") != Some(v) {
+                    check_review(w, row, s)?;
+                }
+                v.clone()
+            }
+            _ => return Err(invalid("review_state is ready, approved, changes or null")),
+        },
+        "blocked_reason" => match v {
+            Value::Null => Value::Null,
+            Value::String(s) if s.trim().is_empty() => Value::Null,
+            Value::String(s) => {
+                let t = s.trim();
+                if t.chars().count() > 500 {
+                    return Err(invalid("A reason for being blocked is at most 500 characters"));
+                }
+                Value::String(t.to_string())
+            }
+            _ => return Err(invalid("blocked_reason must be text or null")),
         },
         "watchers" => {
             let list = v.as_array().ok_or_else(|| invalid("watchers must be a list of person ids"))?;
@@ -192,6 +242,102 @@ fn set_field(w: &W<'_>, row: &mut Map<String, Value>, statuses: &[(String, Strin
     };
     row.insert(k.to_string(), value);
     Ok(())
+}
+
+/// Assigning or reassigning someone else's task is a sensitive action
+/// (`features::server::roles::Action::Assign`); taking an unassigned task,
+/// letting go of one's own, or saying who does a task one is making, is not.
+fn check_assign(w: &W<'_>, row: &Map<String, Value>, new: &Value) -> Result<()> {
+    // A task being made has no number yet: whoever makes it says who does it.
+    if row.get("number").is_none_or(Value::is_null) {
+        return Ok(());
+    }
+    let old = row.get("assignee_id").and_then(Value::as_str);
+    let new = new.as_str();
+    if old == new {
+        return Ok(());
+    }
+    let me = w.actor_id.as_deref();
+    let other = |x: Option<&str>| x.is_some() && x != me;
+    if other(old) || other(new) {
+        let pid = row["project_id"].as_str().unwrap_or_default();
+        crate::features::server::roles::check_action(
+            w.tx,
+            me,
+            crate::features::server::roles::Action::Assign,
+            Some(pid),
+        )?;
+    }
+    Ok(())
+}
+
+/// Anyone who edits the task asks for a review; only its reviewer, or the
+/// project's lead, approves it or sends it back.
+fn check_review(w: &W<'_>, row: &Map<String, Value>, state: &str) -> Result<()> {
+    let reviewer = row.get("reviewer_id").and_then(Value::as_str);
+    if reviewer.is_none() {
+        return Err(invalid("Pick a reviewer first"));
+    }
+    if state == "ready" {
+        return Ok(());
+    }
+    let me = w.actor_id.as_deref();
+    if me.is_none() || me == reviewer {
+        return Ok(());
+    }
+    let pid = row["project_id"].as_str().unwrap_or_default();
+    if is_lead(w, me, pid)? {
+        return Ok(());
+    }
+    Err(Error::Forbidden("Only the reviewer or the project lead can approve this task or ask for changes.".into()))
+}
+
+/// Whether the actor leads the project (the owner and admins lead every
+/// project; the system is not limited).
+fn is_lead(w: &W<'_>, me: Option<&str>, project_id: &str) -> Result<bool> {
+    use crate::features::server::roles;
+    let Some(id) = me else { return Ok(true) };
+    let actor = super::Actor { user_id: Some(id.to_string()), via: super::Via::System, agent: None };
+    Ok(match roles::principal_for(w.tx, &actor)? {
+        Some(p) => roles::project_role(w.tx, &p, project_id)? == Some(roles::ProjectRole::Lead),
+        None => id == super::SERVER_ADMIN,
+    })
+}
+
+/// A project with "Require review" on takes a task into a done status only
+/// once its reviewer has approved it. A task with no reviewer there is the
+/// lead's to finish.
+fn check_review_gate(
+    w: &W<'_>,
+    proj: &Map<String, Value>,
+    old_cat: Option<&str>,
+    new_cat: Option<&str>,
+    new: &Map<String, Value>,
+) -> Result<()> {
+    if new_cat != Some("done") || old_cat == Some("done") || proj.get("require_review") != Some(&Value::Bool(true)) {
+        return Ok(());
+    }
+    if new.get("review_state").and_then(Value::as_str) == Some("approved") {
+        return Ok(());
+    }
+    let pid = new["project_id"].as_str().unwrap_or_default();
+    if new.get("reviewer_id").is_none_or(Value::is_null) {
+        if is_lead(w, w.actor_id.as_deref(), pid)? {
+            return Ok(());
+        }
+        return Err(Error::Refused(
+            "This project needs a review before a task is done. Pick a reviewer and mark it ready for review.".into(),
+        ));
+    }
+    Err(Error::Refused("This task needs its reviewer's approval before it is done. Mark it ready for review.".into()))
+}
+
+/// A patch's fields with the reviewer first, so a reviewer and a review
+/// asked of them in one edit are checked in that order.
+fn reviewer_first(patch: &Map<String, Value>) -> Vec<(&String, &Value)> {
+    let mut out: Vec<(&String, &Value)> = patch.iter().collect();
+    out.sort_by_key(|(k, _)| k.as_str() != "reviewer_id");
+    out
 }
 
 /// No task may be its own ancestor.
@@ -310,11 +456,12 @@ pub fn create_with_id(w: &mut W<'_>, project_id: &str, input: &NewTask, id: Opti
         row.entry(col.name.to_string()).or_insert(Value::Null);
     }
     set_field(w, &mut row, &statuses, "title", &Value::String(input.title.clone()))?;
-    for (k, v) in &input.rest {
+    for (k, v) in reviewer_first(&input.rest) {
         set_field(w, &mut row, &statuses, k, v)?;
     }
     check_dates(&row)?;
     let cat = category(&statuses, row["status"].as_str().unwrap_or_default());
+    check_review_gate(w, &proj, None, cat.as_deref(), &row)?;
     follow_status(None, cat.as_deref(), &mut row, input.rest.contains_key("completed_at"));
     row.insert("number".into(), Value::from(next_number(w, project_id)?));
     let last = last_sibling_key(w, project_id, &row["parent_id"])?;
@@ -348,7 +495,7 @@ pub fn update(w: &mut W<'_>, id: &str, patch: &Map<String, Value>) -> Result<()>
     let proj = project::load(w, &project_id)?;
     let statuses = project::statuses(&proj);
     let mut new = old.clone();
-    for (k, v) in patch {
+    for (k, v) in reviewer_first(patch) {
         if !EDITABLE.contains(&k.as_str()) {
             return Err(invalid(format!("{k} cannot be changed here")));
         }
@@ -364,6 +511,7 @@ pub fn update(w: &mut W<'_>, id: &str, patch: &Map<String, Value>) -> Result<()>
     check_dates(&new)?;
     let old_cat = category(&statuses, old["status"].as_str().unwrap_or_default());
     let new_cat = category(&statuses, new["status"].as_str().unwrap_or_default());
+    check_review_gate(w, &proj, old_cat.as_deref(), new_cat.as_deref(), &new)?;
     follow_status(old_cat.as_deref(), new_cat.as_deref(), &mut new, patch.contains_key("completed_at"));
 
     let changes = fields::diff(fields::TASK, &old, &new);
@@ -441,6 +589,14 @@ pub fn move_to_project(w: &mut W<'_>, id: &str, to_project: &str) -> Result<()> 
     let from_project = root["project_id"].as_str().unwrap_or_default().to_string();
     if from_project == to_project {
         return Err(invalid("The task is already in that project"));
+    }
+    for pid in [from_project.as_str(), to_project] {
+        crate::features::server::roles::check_action(
+            w.tx,
+            w.actor_id.as_deref(),
+            crate::features::server::roles::Action::MoveTask,
+            Some(pid),
+        )?;
     }
     let target = project::load(w, to_project)?;
     if !target["deleted_at"].is_null() {
