@@ -200,15 +200,18 @@ pub fn doctor(dir: &Path) -> Vec<Check> {
         None => Check { name: "nightly backup", level: Level::Warn, detail: "none yet".into() },
     });
     out.push(match std::fs::metadata(super::secrets::path(dir)) {
-        Ok(m) => {
-            use std::os::unix::fs::PermissionsExt;
-            let mode = m.permissions().mode() & 0o777;
-            Check {
+        Ok(m) => match crate::platform::mode_of(&m) {
+            Some(mode) => Check {
                 name: "secrets file",
                 level: if mode & 0o077 == 0 { Level::Ok } else { Level::Fail },
                 detail: format!("{} ({mode:o})", super::secrets::path(dir).display()),
-            }
-        }
+            },
+            None => Check {
+                name: "secrets file",
+                level: Level::Ok,
+                detail: format!("{} (permissions not checked on this system)", super::secrets::path(dir).display()),
+            },
+        },
         Err(_) => {
             Check { name: "secrets file", level: Level::Warn, detail: "none yet; the server makes it at start".into() }
         }

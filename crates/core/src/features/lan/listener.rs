@@ -138,9 +138,7 @@ impl Default for LanLimits {
 /// serves the owner's window and holds the database, so the LAN must never
 /// be able to run it out of descriptors.
 pub fn connection_cap() -> usize {
-    let mut r = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
-    // SAFETY: getrlimit only writes the struct it is given.
-    let soft = if unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut r) } == 0 { r.rlim_cur } else { 1024 };
+    let soft = crate::platform::open_files_soft_limit();
     usize::try_from(soft / 4).unwrap_or(usize::MAX).clamp(16, MAX_CONNECTIONS)
 }
 

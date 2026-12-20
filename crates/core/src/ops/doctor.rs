@@ -1,7 +1,6 @@
 //! `crewline doctor`: checks an install, running or not, and says what to
 //! do about each problem.
 
-use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::Path;
 
 use serde::Serialize;
@@ -31,20 +30,28 @@ fn check(name: &'static str, level: Level, detail: impl Into<String>) -> Check {
 
 pub fn run(dir: &Path) -> Vec<Check> {
     let mut out = Vec::new();
-    let me = unsafe { libc::geteuid() };
     match std::fs::metadata(dir) {
         Err(e) => {
             out.push(check("data folder", Level::Fail, format!("{}: {e}", dir.display())));
             return out;
         }
         Ok(m) => {
-            let mode = m.permissions().mode() & 0o777;
-            if m.uid() != me {
-                out.push(check("data folder", Level::Fail, format!("{} belongs to uid {}", dir.display(), m.uid())));
-            } else if mode & 0o077 != 0 {
-                out.push(check("data folder", Level::Fail, format!("{} is {mode:o}; it should be 700", dir.display())));
+            if let Some(owner) = crate::platform::foreign_owner(&m) {
+                out.push(check("data folder", Level::Fail, format!("{} belongs to uid {owner}", dir.display())));
             } else {
-                out.push(check("data folder", Level::Ok, format!("{} (700, yours)", dir.display())));
+                match crate::platform::mode_of(&m) {
+                    Some(mode) if mode & 0o077 != 0 => out.push(check(
+                        "data folder",
+                        Level::Fail,
+                        format!("{} is {mode:o}; it should be 700", dir.display()),
+                    )),
+                    Some(_) => out.push(check("data folder", Level::Ok, format!("{} (700, yours)", dir.display()))),
+                    None => out.push(check(
+                        "data folder",
+                        Level::Ok,
+                        format!("{} (permissions not checked on this system)", dir.display()),
+                    )),
+                }
             }
         }
     }
@@ -70,12 +77,15 @@ pub fn run(dir: &Path) -> Vec<Check> {
         return out;
     }
     match std::fs::metadata(&path) {
-        Ok(m) if m.permissions().mode() & 0o077 != 0 => out.push(check(
-            "file permissions",
-            Level::Fail,
-            format!("{} is {:o}; it should be 600", path.display(), m.permissions().mode() & 0o777),
-        )),
-        Ok(_) => out.push(check("file permissions", Level::Ok, "600")),
+        Ok(m) => match crate::platform::mode_of(&m) {
+            Some(mode) if mode & 0o077 != 0 => out.push(check(
+                "file permissions",
+                Level::Fail,
+                format!("{} is {mode:o}; it should be 600", path.display()),
+            )),
+            Some(_) => out.push(check("file permissions", Level::Ok, "600")),
+            None => out.push(check("file permissions", Level::Ok, "not checked on this system")),
+        },
         Err(e) => out.push(check("file permissions", Level::Fail, e.to_string())),
     }
     match db::connect_untrusted(&path) {

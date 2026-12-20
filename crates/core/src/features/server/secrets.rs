@@ -102,9 +102,10 @@ fn save_unlocked(dir: &Path, s: &Secrets) -> Result<()> {
     let p = path(dir);
     let tmp = dir.join(format!("{FILE}.{}.tmp", std::process::id()));
     {
+        use crate::platform::OpenModeExt;
         use std::io::Write;
-        use std::os::unix::fs::OpenOptionsExt;
-        let mut f = std::fs::OpenOptions::new().create(true).write(true).truncate(true).mode(0o600).open(&tmp)?;
+        let mut f =
+            std::fs::OpenOptions::new().create(true).write(true).truncate(true).private_mode(0o600).open(&tmp)?;
         f.write_all(&serde_json::to_vec_pretty(s)?)?;
         f.sync_all()?;
     }

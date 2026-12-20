@@ -7,7 +7,6 @@ pub mod restore;
 pub mod upgrade;
 
 use std::fs::{self, File, OpenOptions};
-use std::os::fd::AsRawFd;
 use std::path::{Path, PathBuf};
 
 use rusqlite::OptionalExtension;
@@ -27,8 +26,7 @@ impl DataLock {
     pub fn try_acquire(dir: &Path) -> Result<DataLock> {
         let path = dir.join("crewline.lock");
         let file = OpenOptions::new().create(true).truncate(false).read(true).write(true).open(&path)?;
-        let rc = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
-        if rc != 0 {
+        if !crate::platform::try_lock_exclusive(&file) {
             return Err(Error::Refused("Crewline is already running with this data folder. Close it first.".into()));
         }
         Ok(DataLock { _file: file, dir: dir.to_path_buf() })
@@ -156,13 +154,7 @@ pub fn prune(folder: &Path, prefix: &str, keep: usize) -> Result<()> {
 
 /// Free bytes on the filesystem holding `dir`.
 pub fn free_bytes(dir: &Path) -> Option<u64> {
-    use std::ffi::CString;
-    let c = CString::new(dir.as_os_str().as_encoded_bytes()).ok()?;
-    let mut st: libc::statvfs = unsafe { std::mem::zeroed() };
-    if unsafe { libc::statvfs(c.as_ptr(), &mut st) } != 0 {
-        return None;
-    }
-    Some(st.f_bavail as u64 * st.f_frsize as u64)
+    crate::platform::free_bytes(dir)
 }
 
 /// Writes a consistent copy of the open database with VACUUM INTO, and

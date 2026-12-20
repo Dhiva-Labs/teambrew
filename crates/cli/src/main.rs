@@ -132,7 +132,7 @@ enum Cmd {
 
 fn main() -> ExitCode {
     // Everything Crewline writes is readable only by this user.
-    unsafe { libc::umask(0o077) };
+    crewline_core::platform::private_umask();
     let cli = Cli::parse();
     match run(cli) {
         Ok(code) => code,

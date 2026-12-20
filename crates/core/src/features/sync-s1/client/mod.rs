@@ -36,7 +36,6 @@ pub mod validate;
 pub mod view;
 
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 use crate::error::{Error, Result};
@@ -92,7 +91,7 @@ impl Paths {
     pub fn ensure_dirs(&self) -> Result<()> {
         for d in [self.sync_dir(), self.replicas_dir(), self.archive_dir()] {
             fs::create_dir_all(&d)?;
-            fs::set_permissions(&d, fs::Permissions::from_mode(0o700))?;
+            crate::platform::set_mode(&d, 0o700)?;
         }
         Ok(())
     }
@@ -117,7 +116,7 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
     let tmp = PathBuf::from(format!("{}.tmp", path.display()));
     {
         let mut f = fs::OpenOptions::new().create(true).truncate(true).write(true).open(&tmp)?;
-        fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600))?;
+        crate::platform::set_mode(&tmp, 0o600)?;
         f.write_all(bytes)?;
         f.sync_all()?;
     }

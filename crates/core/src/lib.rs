@@ -10,6 +10,7 @@ pub mod error;
 pub mod features;
 pub mod health;
 pub mod ops;
+pub mod platform;
 pub mod service;
 
 pub use error::{Error, Result};

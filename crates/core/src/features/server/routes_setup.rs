@@ -2,6 +2,7 @@
 //! 9.3). Step 1 takes the one-time setup token; Steps 2 to 4 take the
 //! owner's session, so a closed browser resumes at the step reached.
 
+use crate::platform::OpenModeExt;
 use std::sync::Arc;
 
 use axum::body::Body;
@@ -164,7 +165,8 @@ async fn stage(body: Body, path: &std::path::Path) -> Result<usize, axum::respon
     use futures_util::StreamExt;
     use tokio::io::AsyncWriteExt;
     let io = |e: std::io::Error| api_err(e.into());
-    let mut f = tokio::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(path).await.map_err(io)?;
+    let mut f =
+        tokio::fs::OpenOptions::new().write(true).create_new(true).private_mode(0o600).open(path).await.map_err(io)?;
     let mut stream = body.into_data_stream();
     let mut size = 0usize;
     while let Some(chunk) = stream.next().await {

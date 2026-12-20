@@ -1,0 +1,216 @@
+# Crewline on Windows (desktop app)
+
+Windows gets the **desktop app only**, for admins and team members. The team
+server stays on Linux (docs/INSTALL-server.md). Mac users open the server's
+address in a browser.
+
+The app bundles its own `crewline.exe`, which keeps the "on this computer"
+workspace and runs the "Join a team" windows. Nothing else is installed.
+
+**Status: pre-release, not yet run on Windows.** Everything here was
+cross-built on Linux. The checklist in "Test on Windows" is the first real
+run. Report what fails, with the text of any error box.
+
+## 1. What is shipped
+
+| File | What it is |
+| --- | --- |
+| `crewline-desktop-<version>-win-x64-setup.exe` | NSIS installer. Per user, no administrator rights; Start menu and desktop shortcuts. |
+| `crewline-desktop-<version>-win-x64.zip` | Portable copy: unzip anywhere, run `Crewline.exe`. |
+| `crewline-desktop-<version>-win-x64.appx` | Microsoft Store package, built on Windows (section 5). |
+
+Nothing is code-signed. Windows SmartScreen therefore shows "Windows
+protected your PC" for the installer and the zip's `Crewline.exe`. Choose
+**More info → Run anyway**. The Store package has no warning, because the
+Store signs it.
+
+## 2. Install
+
+**Installer:** run `crewline-desktop-<version>-win-x64-setup.exe`. It goes to
+`%LOCALAPPDATA%\Programs\Crewline` by default.
+
+**Portable:** unzip into a folder you own, such as `C:\Users\<you>\Apps\Crewline`.
+Then run `Crewline.exe`. Don't unzip into a OneDrive-synced folder.
+
+**Store:** search for **Crewline** in the Microsoft Store, once it is
+published there (section 5).
+
+Where things live:
+
+- Workspace (the database, `backups\`, `snapshots\`, LAN and offline-copy
+  folders): `%LOCALAPPDATA%\Crewline`. That folder inherits your user
+  profile's permissions, so only you, SYSTEM and Administrators can read it.
+  The Store package redirects it into the package's own folder, under
+  `%LOCALAPPDATA%\Packages\<package>\LocalCache\Local\Crewline` (this
+  redirection is not verified yet).
+- The window's own settings and sign-ins for team windows:
+  `%APPDATA%\Crewline`.
+- Uninstalling (Settings → Apps → Crewline) leaves `%LOCALAPPDATA%\Crewline`
+  in place. Delete that folder yourself to remove the workspace.
+
+## 3. Use it with the office server
+
+1. **Trust the server's certificate (once per computer).** This step is
+   needed when the server runs on a bare IP with Caddy's internal CA
+   (docs/INSTALL-server.md, "HTTPS with no domain"). Get `root.crt` from
+   whoever runs the server. Double-click it, choose **Install Certificate →
+   Current User → Place all certificates in the following store →
+   Trusted Root Certification Authorities**, then confirm. Skip this step
+   when the server has a real domain with a public certificate.
+2. Open Crewline. On "How will you use Crewline?", choose **My team, through
+   a server → Join a team server**. You can also use **Join a team** in
+   Settings later.
+3. Enter the address the server admin gave you, such as
+   `https://192.168.1.20`. It must start with `https://`.
+4. A team window opens with the server's own sign-in. Sign in with the
+   account or invite the admin made for you. Admins sign in with their admin
+   account and two-factor code, and the admin pages open in the same window.
+
+Sharing a workspace **from** a Windows computer ("My team, on our network →
+Share from this computer") is not available on Windows yet. Network
+detection there is not built (plan, L1 spike 17), so the app refuses with a
+message and fails closed. Joining a team that is shared from a Linux
+desktop works, with its pinned certificate.
+
+## 4. Limits on Windows (known)
+
+- **File permissions.** On Linux every file is chmod 600 or 700. Windows has
+  no modes. The default folder is private through the profile's ACL. A
+  custom `--data-dir` gets whatever permissions its parent folder has, so
+  keep it inside your profile. `crewline doctor` reports permissions as
+  "not checked on this system".
+- **Free-space check** is skipped. **Network-drive detection** is not done
+  either: don't put the workspace on a mapped drive or a `\\server\share`
+  path, because SQLite's WAL mode breaks there.
+- **System keyring** for device tokens (offline copies) has no Windows store
+  yet. The app offers the two "no keyring" choices instead.
+- **Server mode** (`crewline serve` without `--desktop`) is not supported on
+  Windows. Run the server on Linux.
+
+## 5. Build on Windows (Store package, and a native check)
+
+The Linux cross-build (section 6) makes the zip and the installer. The Store
+`.appx` needs the Windows SDK's `makeappx.exe`, so it is built on a Windows
+machine. Run these steps in **PowerShell**, as your normal user.
+
+Install the tools once. Each of them shows its own license; accept it
+yourself:
+
+```powershell
+winget install --id Git.Git -e
+winget install --id OpenJS.NodeJS.LTS -e
+winget install --id Rustlang.Rustup -e
+# Windows SDK (makeappx, signtool): the "Windows 11 SDK" from
+#   https://developer.microsoft.com/windows/downloads/windows-sdk/
+# or: winget install --id Microsoft.WindowsSDK.10.0.26100 -e
+# Rust's MSVC target also needs "Visual Studio Build Tools" with the
+# "Desktop development with C++" workload:
+winget install --id Microsoft.VisualStudio.2022.BuildTools -e --override "--quiet --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"
+```
+
+Open a new PowerShell window, then build:
+
+```powershell
+git clone https://github.com/Dhiva-Labs/crewline.git
+cd crewline
+git checkout feat/windows-build        # or main, once merged
+rustup default stable
+# The UI
+npm --prefix ui ci --no-audit --no-fund
+npm --prefix ui run build
+# crewline.exe, natively with MSVC
+cargo build --release --locked -p crewline
+New-Item -ItemType Directory -Force desktop\resources | Out-Null
+Copy-Item target\release\crewline.exe desktop\resources\crewline.exe
+.\desktop\resources\crewline.exe --version
+.\desktop\resources\crewline.exe doctor
+# Tests that run on Windows (some are Unix-only and won't compile yet;
+# note which ones fail)
+cargo test -p crewline-core --lib
+# The desktop packages
+cd desktop
+npm ci --no-audit --no-fund
+npm test
+npm run dist:win     # zip + NSIS installer in desktop\dist
+```
+
+**Store package.** Do these steps once, in
+[Partner Center](https://partner.microsoft.com/dashboard):
+
+1. Register as an app developer, as an individual or a company. Microsoft
+   shows the terms and any fee, and you accept them yourself.
+2. **Apps and games → New product → MSIX or PWA app**, and reserve the name
+   **Crewline**.
+3. Open **Product management → Product identity**. Copy
+   `Package/Identity/Name`, `Package/Identity/Publisher` (`CN=…`) and
+   `Package/Properties/PublisherDisplayName` into the `appx:` section of
+   `packaging/electron-builder.yml`. They replace the three `REPLACE_WITH_…`
+   values.
+
+Then build, still in `desktop\`:
+
+```powershell
+npm run dist:appx    # desktop\dist\crewline-desktop-<version>-win-x64.appx
+```
+
+The package is unsigned on purpose: the Store signs it after upload. To try
+it locally before uploading, make a self-signed certificate whose subject
+equals the `publisher` value, sign with `signtool`, and install it. Or turn
+on Developer Mode and run `Add-AppxPackage -Register` on the unpacked
+folder. For local tests only:
+
+```powershell
+$pub = "CN=REPLACE_WITH_PUBLISHER_ID"   # the same value as in the yml
+$cert = New-SelfSignedCertificate -Type Custom -Subject $pub -KeyUsage DigitalSignature `
+  -FriendlyName "Crewline test" -CertStoreLocation Cert:\CurrentUser\My `
+  -TextExtension @("2.5.29.37={text}1.3.6.1.5.5.7.3.3", "2.5.29.19={text}")
+# Trust it (Local Machine > Trusted People needs an admin PowerShell), then:
+& "C:\Program Files (x86)\Windows Kits\10\bin\10.0.26100.0\x64\signtool.exe" sign /fd SHA256 /sha1 $cert.Thumbprint dist\crewline-desktop-*-win-x64.appx
+Add-AppxPackage dist\crewline-desktop-*-win-x64.appx
+```
+
+Submit: in Partner Center, **Submissions → Start submission**. Fill in
+Pricing (free), Properties (category **Productivity**), Age ratings and
+Store listing, using the description from the Linux listing. Under
+**Packages**, upload the `.appx`. The package declares
+`runFullTrust` (all Electron apps do), so explain it under **Submission
+options → Restricted capabilities**: "Crewline is an Electron desktop app.
+It runs its bundled crewline.exe for the local workspace." Then submit for
+certification.
+
+## 6. Cross-build on Linux (what CI and the owner's laptop use)
+
+```bash
+# once: llvm-mingw under ~/.local/opt (top of scripts/build-windows.sh)
+scripts/build-windows.sh --package
+```
+
+It builds `target/x86_64-pc-windows-gnullvm/release/crewline.exe` with the
+C runtime linked statically, checks that it imports only Windows' own DLLs,
+copies it to `desktop/resources/crewline.exe`, then runs
+`npm --prefix desktop run dist:win`. That makes the zip and the NSIS
+installer in `desktop/dist/` without wine. Building the `.appx` needs
+Windows (section 5).
+
+## 7. Test on Windows (first run checklist)
+
+1. Run the installer: SmartScreen → More info → Run anyway; it installs
+   without an admin prompt.
+2. Start Crewline from the Start menu. Expected: no console window, the
+   "How will you use Crewline?" screen.
+3. Choose **Just me, on this computer**, make a workspace, add a project and
+   two tasks. Close and reopen the app: the work is still there. Check that
+   `%LOCALAPPDATA%\Crewline\crewline.db` exists.
+4. Start a second copy from the Start menu: the first window comes to the
+   front instead (single-instance lock).
+5. In PowerShell, run
+   `& "$env:LOCALAPPDATA\Programs\Crewline\resources\crewline.exe" doctor`.
+   Close the app first, because the workspace lock is exclusive. Expected:
+   every line OK or "not checked on this system".
+6. Join the office server as in section 3: certificate, address
+   `https://<server IP>`, sign in with the admin account. Check that the
+   admin pages open, and that you can invite a teammate and change a
+   member's role.
+7. Close the app while a team window is open. Reopen it: the team is still
+   listed, and its window signs you back in.
+8. Uninstall from Settings → Apps. `%LOCALAPPDATA%\Crewline` stays.

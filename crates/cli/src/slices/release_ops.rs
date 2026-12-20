@@ -1,7 +1,6 @@
 //! The `crewline` subcommands of release and operations: `migrate --check`,
 //! `update-check` and `reminders`. main.rs flattens them into the list.
 
-use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -78,13 +77,11 @@ pub enum Cmd {
 /// that does not exist is left to the command to report.
 pub fn refuse_foreign(dir: &Path) -> anyhow::Result<()> {
     let Ok(meta) = std::fs::metadata(dir) else { return Ok(()) };
-    let me = unsafe { libc::geteuid() };
-    if meta.uid() != me {
+    if let Some(owner) = crewline_core::platform::foreign_owner(&meta) {
         anyhow::bail!(
-            "{} belongs to another user (uid {}); run this as that user, for example \
+            "{} belongs to another user (uid {owner}); run this as that user, for example \
              `sudo -u crewline crewline ... --data-dir {}`",
             dir.display(),
-            meta.uid(),
             dir.display()
         );
     }

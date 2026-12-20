@@ -11,10 +11,10 @@
 //! own `.local` name and the private ranges, so a leaked CA key cannot sign
 //! a public site for a device that installed it.
 
+use crate::platform::OpenModeExt;
 use std::fs;
 use std::io::Write;
 use std::net::IpAddr;
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
 
@@ -83,7 +83,7 @@ impl Default for CaOptions {
 /// `<hostname>.local` for this machine, lower-cased; None when the host
 /// name is not a single DNS label.
 pub fn local_hostname() -> Option<String> {
-    let raw = fs::read_to_string("/proc/sys/kernel/hostname").ok()?;
+    let raw = crate::platform::hostname()?;
     let h = raw.trim().trim_end_matches(".local").to_ascii_lowercase();
     let ok = !h.is_empty()
         && h.len() <= 63
@@ -199,12 +199,12 @@ fn rcgen_err(e: rcgen::Error) -> Error {
 pub(crate) fn write_private(path: &Path, bytes: &[u8]) -> Result<()> {
     let tmp = path.with_extension("tmp");
     let _ = fs::remove_file(&tmp);
-    let mut f = fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&tmp)?;
+    let mut f = fs::OpenOptions::new().write(true).create_new(true).private_mode(0o600).open(&tmp)?;
     f.write_all(bytes)?;
     f.sync_all()?;
     drop(f);
     fs::rename(&tmp, path)?;
-    fs::set_permissions(path, fs::Permissions::from_mode(0o600))?;
+    crate::platform::set_mode(path, 0o600)?;
     Ok(())
 }
 
@@ -212,7 +212,7 @@ pub(crate) fn write_private(path: &Path, bytes: &[u8]) -> Result<()> {
 pub(crate) fn lan_dir(data_dir: &Path) -> Result<PathBuf> {
     let d = data_dir.join(LAN_DIR);
     fs::create_dir_all(&d)?;
-    fs::set_permissions(&d, fs::Permissions::from_mode(0o700))?;
+    crate::platform::set_mode(&d, 0o700)?;
     Ok(d)
 }
 
