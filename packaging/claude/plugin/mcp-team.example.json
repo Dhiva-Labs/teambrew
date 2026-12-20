@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "crewline": {
+      "type": "http",
+      "url": "https://crewline.example.com/mcp"
+    }
+  }
+}

@@ -32,6 +32,7 @@ async fn the_handshake_lists_the_tools_with_their_hints() {
         "get_timeline",
         "get_workload",
         "get_activity",
+        "done_report",
         "create_task",
         "create_project",
         "add_comment",
@@ -41,6 +42,7 @@ async fn the_handshake_lists_the_tools_with_their_hints() {
         "move_task",
         "move_tasks",
         "shift_project",
+        "link_tasks",
         "delete_task",
         "revert_batch",
     ] {

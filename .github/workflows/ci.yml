@@ -2,6 +2,7 @@
 # upgrades), static binaries and the desktop .deb on native x86_64 and arm64
 # runners, and the UI in Chromium, Firefox and WebKit.
 # Not run yet: nothing has been pushed (docs/spikes/3-static-sqlite.md).
+# The claude-plugin job checks the Claude Code plugin and marketplace.
 name: ci
 on:
   push:
@@ -87,3 +88,25 @@ jobs:
       - run: cargo build --locked -p crewline
       - run: npx --prefix ui playwright install --with-deps chromium firefox webkit
       - run: npm --prefix ui run test:e2e
+
+  # The Claude Code plugin and its marketplace (docs/CLAUDE-PLUGIN.md). No
+  # Rust: the offline schema check is the gate; the claude CLI's own
+  # validator runs too, but may need a login in CI, so it cannot fail the job.
+  claude-plugin:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Offline plugin and marketplace check
+        run: |
+          rm -rf packaging/claude/marketplace/plugins
+          mkdir -p packaging/claude/marketplace/plugins
+          cp -R packaging/claude/plugin packaging/claude/marketplace/plugins/crewline
+          python3 scripts/check-claude-plugin.py
+      - name: claude plugin validate --strict
+        continue-on-error: true
+        run: |
+          npx -y @anthropic-ai/claude-code plugin validate --strict packaging/claude/plugin
+          npx -y @anthropic-ai/claude-code plugin validate --strict packaging/claude/marketplace

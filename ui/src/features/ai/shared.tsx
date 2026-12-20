@@ -67,7 +67,7 @@ export function shq(s: string): string {
   return /^[A-Za-z0-9_@%+=:,./-]+$/.test(s) ? s : `'${s.replace(/'/g, `'\\''`)}'`;
 }
 
-function dataDir(info: ConnectInfo): string {
+export function dataDir(info: ConnectInfo): string {
   return info.data_dir ?? '<data folder>';
 }
 
@@ -77,6 +77,20 @@ export function stdioCommand(info: ConnectInfo, token: string): string {
   const program = info.program ?? 'crewline';
   return `claude mcp add --transport stdio crewline --env CREWLINE_TOKEN=${token} -- ${shq(program)} mcp --data-dir ${shq(dataDir(info))}`;
 }
+
+/** The Dhiva Labs plugin marketplace for Claude Code, and the plugin in it. */
+export const PLUGIN_MARKETPLACE = 'Dhiva-Labs/claude-plugins';
+export const PLUGIN_ADD_MARKETPLACE = `claude plugin marketplace add ${PLUGIN_MARKETPLACE}`;
+export const PLUGIN_INSTALL = 'claude plugin install crewline@dhiva-labs';
+
+/** The skills the crewline plugin adds, with what to type for each. */
+export const PLUGIN_SKILLS: { name: string; what: string; example: string }[] = [
+  { name: 'plan-a-project', what: 'Turns a brief or checklist into a project with tasks, dates, assignees and dependencies, after you approve the plan.', example: 'Plan the office move in Crewline from this list: …' },
+  { name: 'weekly-status-report', what: 'Writes a status report from the Done report: what was delivered, what is late and what is next.', example: 'Write this week’s status for WEB' },
+  { name: 'reschedule', what: 'Moves tasks or a whole project, pushing what depends on them, after showing the preview.', example: 'Slip everything in WEB after 2027-03-01 by a week' },
+  { name: 'whats-slipping', what: 'Finds overdue and at-risk tasks and says why each one is slipping.', example: 'What is slipping in OPS?' },
+  { name: 'triage-my-work', what: 'Sorts your own tasks into overdue, this week, coming up and unscheduled.', example: 'Triage my work for this week' },
+];
 
 export function httpCommand(url: string): string {
   return `claude mcp add --transport http crewline ${url} --header "Authorization: Bearer $CREWLINE_TOKEN"`;

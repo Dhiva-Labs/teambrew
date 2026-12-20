@@ -1,0 +1,41 @@
+{
+  "name": "crewline",
+  "displayName": "Crewline",
+  "version": "0.2.0-pre.1",
+  "description": "Plan projects, report status and reschedule work in Crewline from Claude Code.",
+  "author": {
+    "name": "Dhiva Labs",
+    "url": "https://github.com/Dhiva-Labs"
+  },
+  "homepage": "https://github.com/Dhiva-Labs/crewline",
+  "repository": "https://github.com/Dhiva-Labs/crewline",
+  "keywords": [
+    "project-management",
+    "tasks",
+    "timeline",
+    "planning"
+  ],
+  "icon": "./.claude-plugin/icon.png",
+  "userConfig": {
+    "crewline_token": {
+      "type": "string",
+      "title": "Crewline token",
+      "description": "A stdio token from Crewline: Settings, Connect Claude, Personal tokens. Kept in Claude Code's credential store.",
+      "sensitive": true,
+      "required": true
+    },
+    "crewline_program": {
+      "type": "string",
+      "title": "crewline program",
+      "description": "The crewline executable. The .deb installs /usr/bin/crewline; Connect Claude in the app shows the exact path.",
+      "default": "crewline",
+      "required": true
+    },
+    "data_dir": {
+      "type": "directory",
+      "title": "Crewline data folder",
+      "description": "Where your Crewline workspace is kept, usually ~/.local/share/crewline written out in full. Connect Claude in the app shows it.",
+      "required": true
+    }
+  }
+}
