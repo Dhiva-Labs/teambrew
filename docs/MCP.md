@@ -11,6 +11,9 @@ Crewline serves its workspace to Claude through the Model Context Protocol
 The Connect Claude screen (Settings, Connect Claude) prints the exact
 commands for the install you have, with absolute paths.
 
+The Claude Code plugin (the server plus five skills) and the Claude Desktop
+extension (`.mcpb`) are described in [CLAUDE-PLUGIN.md](CLAUDE-PLUGIN.md).
+
 ## Library: rmcp 3.15.0
 
 Plan 11.1 says to use rmcp, the official Rust SDK, if it fits. It does, so
@@ -204,12 +207,14 @@ accepted wherever a task or project is named; people by name, `me`, or
 | `get_timeline` | read | A project's tasks with planned dates in a range, in start order, with what each waits on. Paged. |
 | `get_workload` | read | Per person: unfinished tasks planned in a range, estimated hours, overdue count. |
 | `get_activity` | read | Changes newest first, with old and new values and the AI agent, for a task, a project or everything visible. Paged by seq. |
+| `done_report` | read | The Done report (the calendar slice's) for a period, default the last 7 days: finished tasks against their planned end or deadline, totals and the on-time rate, totals per project and per person, and overdue and due-in-7-days work. Every count is made from what the token can see. Task list paged. |
 | `create_task`, `create_project`, `add_comment` | add | |
 | `update_task`, `assign_task`, `set_status` | change | |
 | `watch_task` | change | Start or stop watching a task, for the token's person or someone named. |
 | `move_task` | change | Shift planned dates by days, set new ones, or move to another project. |
 | `move_tasks` | change | Shift many tasks (by keys, or a filter) in one batch with one undo. |
 | `shift_project` | change | Shift every unfinished task of a project (optionally from a date). |
+| `link_tasks` | add | Finish-to-start dependencies (`before`, `after`, `lag_days`), up to 50 in one batch, through the schedule slice's service. The waiting task needs an editor, the one it waits for a viewer. Loops and repeats are refused. Pushes of more than 5 tasks need confirming; `revert_batch` removes the links. |
 | `delete_task` | destructive | Soft delete with its subtasks; always needs confirming. |
 | `revert_batch` | destructive | Undo the batch of an event, through the team slice's revert. Needs confirming when it deletes anything or touches more than 5 tasks; refused for batches that changed people or workspace settings. |
 
@@ -280,6 +285,8 @@ for verified cells (`ui/src/features/ai/reach.ts`).
 | `crewline mcp` over stdio, with a scripted MCP client | Verified: `crates/core/tests/ai_stdio.rs` (both revisions), and the real binary from Playwright (`ui/e2e/ai.spec.ts`). |
 | `/mcp` over HTTP, with a scripted client over real TCP | Verified: `crates/core/tests/ai_http.rs` (both revisions, sessions for the older one). |
 | Claude Code over stdio | **Not verified.** On 2026-12-18 `claude -p --strict-mcp-config --mcp-config ...` could not run here: the Claude Code login on this machine had expired, and later that day `claude auth status` still said it was not signed in. To check: make a stdio token, run the Claude Code command from the screen, ask Claude to list projects, then set the cell to `yes`. |
+| The `crewline` Claude Code plugin | **Not verified with Claude Code.** `claude plugin validate --strict` passes for the plugin and the marketplace, and its `.mcp.json`, with the values filled in by hand, was driven by a scripted JSON-RPC client on 2026-12-21. Installing it needs the public marketplace and would change Claude config on this machine. |
+| Claude Desktop extension (`.mcpb`) | **Not verified in Claude Desktop.** `mcpb validate` and `mcpb pack` pass, and the bundle's `mcp_config` was driven by a scripted JSON-RPC client on 2026-12-21. |
 | Claude Code over HTTPS to a server | Not verified: needs a running team server (server slice). |
 | Claude Desktop (Linux beta, snap, Windows Store) | Not verified: no Claude Desktop here. |
 | claude.ai custom connectors | Not verified: needs a server on public HTTPS. |
