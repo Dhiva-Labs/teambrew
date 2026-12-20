@@ -143,6 +143,20 @@ test('the owner claims the office box with the admin key and lands in Admin', as
     await team.getByRole('button', { name: 'Finish setup' }).click();
     await expect(team.locator('.ws-name')).toHaveText('Office team');
     await expect(team.getByRole('link', { name: 'Admin' })).toBeVisible();
+
+    // Keys and ownership, in the same window.
+    await team.goto(new URL('/admin#keys', teamUrl).toString());
+    const keys = team.getByRole('region', { name: 'Keys' }).or(team.locator('section[aria-labelledby="h-keys"]'));
+    await expect(keys).toContainText(fingerprint);
+    await expect(keys).toContainText('X25519MLKEM768');
+    await keys.getByRole('button', { name: 'Make a new admin key…' }).click();
+    await keys.getByLabel('Your password').fill('not my password at all');
+    await keys.getByRole('button', { name: 'Make the new admin key' }).click();
+    await expect(keys.getByRole('alert')).toContainText('current password');
+    await keys.getByLabel('Your password').fill(PASSWORD);
+    await keys.getByRole('button', { name: 'Make the new admin key' }).click();
+    await expect(keys.getByRole('status')).toContainText('Your new admin key');
+    await expect(keys).toContainText('One is waiting');
   } finally {
     await pinned.close();
   }
