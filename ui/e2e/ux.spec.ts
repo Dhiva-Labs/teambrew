@@ -33,16 +33,15 @@ test('profile menu, profile editing, top back navigation, and command palette', 
   await expect(page.getByRole('status').filter({ hasText: 'Profile updated' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Profile menu for Asha R. Patel' })).toBeVisible();
 
-  // Top "Back to Settings" pill works and leads to Settings with Profile banner & Connection cards.
-  await page.getByRole('link', { name: 'Back to Settings' }).click();
-  await expect(page.getByRole('heading', { level: 1, name: 'Settings' })).toBeVisible();
-  await expect(page.getByRole('link', { name: 'Edit profile' })).toBeVisible();
+  // Profile is a section of Settings, with the same sub-navigation as the rest.
+  await expect(page).toHaveURL(/\/settings\/profile$/);
+  const nav = page.getByRole('navigation', { name: 'Settings' });
+  await expect(nav.getByRole('link', { name: 'Profile' })).toHaveAttribute('aria-current', 'page');
 
-  // Settings -> Calendar has top Back to Settings pill.
-  await page.getByRole('link', { name: /Calendar feeds and Google Calendar/ }).click();
-  await expect(page.getByRole('heading', { level: 1, name: 'Calendar' })).toBeVisible();
-  await page.getByRole('link', { name: 'Back to Settings' }).click();
-  await expect(page.getByRole('heading', { level: 1, name: 'Settings' })).toBeVisible();
+  // Connections: Google Calendar is a card here, not a page of its own.
+  await nav.getByRole('link', { name: 'Connections' }).click();
+  await expect(page.getByRole('heading', { level: 1, name: 'Connections' })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Google Calendar' })).toBeVisible();
 
   // Command palette opens and navigates to Where this workspace lives.
   await page.getByRole('button', { name: 'Quick jump' }).click();
@@ -52,12 +51,12 @@ test('profile menu, profile editing, top back navigation, and command palette', 
   await cmdDialog.getByRole('option', { name: /Where this workspace lives/ }).click();
   await expect(page.getByRole('heading', { level: 1, name: 'Where this workspace lives' })).toBeVisible();
 
-  // Topbar Go back button returns to Settings.
+  // Topbar Go back button returns to Connections.
   await page.getByRole('button', { name: 'Go back' }).click();
-  await expect(page.getByRole('heading', { level: 1, name: 'Settings' })).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1, name: 'Connections' })).toBeVisible();
 
   // Restore original name so later tests see a clean state.
-  await page.getByRole('link', { name: 'Edit profile' }).click();
+  await nav.getByRole('link', { name: 'Profile' }).click();
   await page.getByLabel('Display name').fill(origName);
   await page.getByRole('button', { name: 'Save changes' }).click();
   await expect(page.getByRole('button', { name: `Profile menu for ${origName}` })).toBeVisible();

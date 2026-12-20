@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Builds the Claude Desktop extension (.mcpb) binary bundle around the static
 # crewline binary (desktop/resources/crewline, built by scripts/build-static.sh).
+# The manifest is the binary's own (`crewline mcpb-manifest`), checked with
+# `npx -y @anthropic-ai/mcpb validate`; the build fails if that can't run.
 #
 # Supported platform: Linux x86_64 now. macOS and Windows builds are not built
 # yet; when those binaries exist, pack each with its matching platform entry.
@@ -64,110 +66,23 @@ cp "$BINARY" "$WORK/server/crewline"
 chmod 0755 "$WORK/server/crewline"
 cp "$ICON" "$WORK/icon.png"
 
-python3 - "$VERSION" "$WORK/manifest.json" <<'PY'
-import json
-import re
-import sys
+# The manifest comes from the binary itself (features/ai/mcpb.rs), the same
+# one the app's download builds, so there is one copy to keep right.
+"$BINARY" mcpb-manifest > "$WORK/manifest.json"
+GOT=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["version"])' "$WORK/manifest.json")
+if [ "$GOT" != "$VERSION" ]; then
+  echo "The binary is version $GOT but Cargo.toml says $VERSION; rebuild it first." >&2
+  exit 1
+fi
 
-version = sys.argv[1]
-out_path = sys.argv[2]
-
-src = open("crates/core/src/features/ai/tools.rs", encoding="utf-8").read()
-# Extract every ToolDef literal from definitions() so the bundle stays in sync
-# with features/ai/tools.rs.
-pattern = re.compile(
-    r'ToolDef\s*\{\s*'
-    r'name:\s*"([^"]+)",\s*'
-    r'title:\s*"([^"]+)",\s*'
-    r'description:\s*"((?:[^"\\]|\\.)*)",\s*'
-    r'read_only:\s*(true|false),\s*'
-    r'destructive:\s*(true|false),\s*'
-    r'idempotent:\s*(true|false),',
-    re.S,
-)
-tools = []
-for m in pattern.finditer(src):
-    name, title, desc, ro, dest, idem = m.groups()
-    desc = json.loads(f'"{desc}"')
-    tools.append({
-        "name": name,
-        "description": desc,
-        "annotations": {
-            "title": title,
-            "readOnlyHint": ro == "true",
-            "destructiveHint": dest == "true",
-            "idempotentHint": idem == "true",
-            "openWorldHint": False,
-        },
-    })
-
-assert len(tools) >= 15, f"expected Crewline MCP tools from tools.rs, found {len(tools)}"
-
-manifest = {
-    "manifest_version": "0.3",
-    "name": "crewline",
-    "display_name": "Crewline",
-    "version": version,
-    "description": "Connect Claude Desktop to your local Crewline project plan over stdio.",
-    "long_description": (
-        "Read and update projects, tasks, timelines, workload, comments, and history "
-        "in your local Crewline workspace. Every change is logged with an AI badge "
-        "and can be undone from History."
-    ),
-    "author": {
-        "name": "Dhiva Labs",
-        "url": "https://github.com/Dhiva-Labs/crewline",
-    },
-    "repository": {
-        "type": "git",
-        "url": "https://github.com/Dhiva-Labs/crewline",
-    },
-    "icon": "icon.png",
-    "server": {
-        "type": "binary",
-        "entry_point": "server/crewline",
-        "mcp_config": {
-            "command": "${__dirname}/server/crewline",
-            "args": ["mcp", "--data-dir", "${user_config.data_dir}"],
-            "env": {
-                "CREWLINE_TOKEN": "${user_config.crewline_token}",
-            },
-        },
-    },
-    "tools": tools,
-    "tools_generated": False,
-    "user_config": {
-        "crewline_token": {
-            "type": "string",
-            "title": "Crewline API token",
-            "description": (
-                "A stdio token from Crewline (Settings -> Connect Claude). "
-                "Stored in your OS keychain and passed to crewline mcp as CREWLINE_TOKEN."
-            ),
-            "sensitive": True,
-            "required": True,
-        },
-        "data_dir": {
-            "type": "directory",
-            "title": "Crewline data folder",
-            "description": "Folder where Crewline stores your local workspace.",
-            "default": "${HOME}/.local/share/crewline",
-            "required": True,
-        },
-    },
-    "compatibility": {
-        "platforms": ["linux"],
-    },
-    "keywords": ["project-management", "tasks", "planning", "timeline", "crewline"],
-}
-
-with open(out_path, "w", encoding="utf-8") as f:
-    json.dump(manifest, f, indent=2)
-    f.write("\n")
-PY
+# The manifest must pass the official MCPB validator; no validator, no bundle.
+if ! command -v npx >/dev/null 2>&1; then
+  echo "npx is required to validate the manifest (npx -y @anthropic-ai/mcpb validate)." >&2
+  exit 1
+fi
+npx -y @anthropic-ai/mcpb validate "$WORK/manifest.json"
 
 if command -v mcpb >/dev/null 2>&1; then
-  mcpb validate "$WORK/manifest.json"
   mcpb pack "$WORK" "$OUT"
 else
   # Pack as a standard ZIP preserving executable mode on server/crewline.
@@ -214,6 +129,8 @@ with zipfile.ZipFile(out, "r") as zf:
     assert m["user_config"]["crewline_token"]["sensitive"] is True
     assert m["user_config"]["data_dir"]["type"] == "directory"
     assert len(m["tools"]) >= 15
+    for t in m["tools"]:
+        assert set(t) == {"name", "description"}, f"tool entries hold only name and description: {t}"
     info = zf.getinfo("server/crewline")
     mode = (info.external_attr >> 16) & 0o777
     assert mode & 0o111, f"server/crewline is not executable: {oct(mode)}"

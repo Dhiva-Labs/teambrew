@@ -227,67 +227,97 @@ export function Holidays() {
   }, [data]);
   const saved = data ? data.working_days : '';
   const current = [...days].sort().join(',');
+  const today = new Date().toISOString().slice(0, 10);
+  const all = [...(data?.holidays ?? [])].sort((x, y) => x.date.localeCompare(y.date));
+  const upcoming = all.filter((h) => h.date >= today);
+  const past = all.filter((h) => h.date < today);
   return (
     <div className="sched-holidays">
       {error && <p className="error-text">{error}</p>}
-      <form onSubmit={async (e) => {
+      <form className="panel form" aria-labelledby="h-working-days" onSubmit={async (e) => {
         e.preventDefault();
         await act(() => api.post('/api/schedule/working-days', { days: [...days] }));
       }}>
+        <div className="section-head">
+          <h2 id="h-working-days">Working days</h2>
+          <p className="muted small">The days of the week the team works.</p>
+        </div>
         <fieldset className="field">
-          <legend>Working days</legend>
-          <div className="sched-weekdays">
+          <legend className="sr">Working days</legend>
+          <div className="sched-weekdays day-toggles">
             {WEEKDAYS.map((d, i) => (
-              <label key={d} className="check">
+              <label key={d} className="day-toggle" title={d}>
                 <input type="checkbox" checked={days.has(i + 1)} onChange={(e) => {
                   const next = new Set(days);
                   if (e.target.checked) next.add(i + 1);
                   else next.delete(i + 1);
                   setDays(next);
-                }} />{d}
+                }} />
+                <span aria-hidden="true">{d.slice(0, 3)}</span>
+                <span className="sr">{d}</span>
               </label>
             ))}
           </div>
         </fieldset>
         <div className="row">
-          <button type="submit" className="btn small" disabled={!data || current === saved || days.size === 0}>Save working days</button>
+          <button type="submit" className="btn small primary" disabled={!data || current === saved || days.size === 0}>Save working days</button>
           {days.size === 0 && <span className="small sched-bad-text">Choose at least one day.</span>}
+          {data && current !== saved && days.size > 0 && <span className="small muted">Unsaved change</span>}
         </div>
       </form>
-      <p className="muted small">Shifts and dependency pushes count working days, skipping the other days of the week and these holidays. The Timeline and Calendar shade them, and Workload leaves them out of each week's capacity.</p>
-      <ul className="plain-list sched-holiday-list" aria-label="Holidays">
-        {(data?.holidays ?? []).map((h) => <HolidayRow key={h.id} h={h} />)}
-        {data && data.holidays.length === 0 && <li className="muted small">No holidays yet.</li>}
-      </ul>
-      <form className="add-task sched-addholiday" onSubmit={async (e) => {
-        e.preventDefault();
-        const h = await act(() => api.post('/api/schedule/holidays', { date, name }));
-        if (h) {
-          setDate('');
-          setName('');
-        }
-      }}>
-        <label className="sr" htmlFor="holiday-date">Holiday date</label>
-        <input id="holiday-date" type="date" required value={date} onChange={(e) => setDate(e.target.value)} style={{ flex: '0 0 170px' }} />
-        <label className="sr" htmlFor="holiday-name">Holiday name</label>
-        <input id="holiday-name" required maxLength={80} value={name} onChange={(e) => setName(e.target.value)} placeholder="Holiday name, e.g. Christmas Day" />
-        <button type="submit" className="btn">Add holiday</button>
-      </form>
+      <div className="panel form" aria-labelledby="h-holiday-list" role="group">
+        <div className="section-head">
+          <h2 id="h-holiday-list">Holidays</h2>
+          <p className="muted small">{upcoming.length ? `${upcoming.length} coming up${upcoming[0] ? `, next: ${upcoming[0].name} on ${label(upcoming[0].date, true)}` : ''}.` : 'None coming up.'}</p>
+        </div>
+        <form className="sched-addholiday" onSubmit={async (e) => {
+          e.preventDefault();
+          const h = await act(() => api.post('/api/schedule/holidays', { date, name }));
+          if (h) {
+            setDate('');
+            setName('');
+          }
+        }}>
+          <label className="sr" htmlFor="holiday-date">Holiday date</label>
+          <input id="holiday-date" type="date" required value={date} onChange={(e) => setDate(e.target.value)} />
+          <label className="sr" htmlFor="holiday-name">Holiday name</label>
+          <input id="holiday-name" required maxLength={80} value={name} onChange={(e) => setName(e.target.value)} placeholder="Holiday name, e.g. Christmas Day" />
+          <button type="submit" className="btn">Add holiday</button>
+        </form>
+        <ul className="plain-list sched-holiday-list" aria-label="Holidays">
+          {upcoming.map((h) => <HolidayRow key={h.id} h={h} today={today} />)}
+          {past.length > 0 && <li className="sched-holiday-sep" aria-hidden="true">Past</li>}
+          {past.map((h) => <HolidayRow key={h.id} h={h} today={today} />)}
+          {data && data.holidays.length === 0 && <li className="muted small sched-holiday-empty">No holidays yet. Add the days your team is off, and the schedule skips them.</li>}
+        </ul>
+      </div>
     </div>
   );
 }
 
+function untilText(date: string, today: string) {
+  const d = Math.round((Date.parse(date) - Date.parse(today)) / 86_400_000);
+  if (d === 0) return 'Today';
+  if (d === 1) return 'Tomorrow';
+  if (d > 0) return d < 60 ? `In ${d} days` : `In ${Math.round(d / 30)} months`;
+  return 'Past';
+}
+
 /** One holiday: its date and name, edited in place, or removed. */
-function HolidayRow({ h }: { h: Holiday }) {
+function HolidayRow({ h, today }: { h: Holiday; today: string }) {
   const act = useAct();
   const [editing, setEditing] = useState(false);
   const [date, setDate] = useState(h.date);
   const [name, setName] = useState(h.name);
   if (!editing) {
     return (
-      <li>
-        <span className="mono date">{label(h.date, true)}</span>
-        <span className="grow">{h.name}</span>
+      <li className={h.date < today ? 'past' : undefined}>
+        <span className="hol-date">
+          <span className="hol-day">{new Date(`${h.date}T12:00:00`).toLocaleDateString(undefined, { weekday: 'short' })}</span>
+          <span className="mono date">{label(h.date, true)}</span>
+        </span>
+        <span className="grow hol-name">{h.name}</span>
+        <span className="hol-until small muted">{untilText(h.date, today)}</span>
         <button type="button" className="btn small" aria-label={`Edit ${h.name}`}
           onClick={() => { setDate(h.date); setName(h.name); setEditing(true); }}>Edit</button>
         <button type="button" className="btn small" aria-label={`Remove ${h.name}`} onClick={() => act(() => api.del(`/api/schedule/holidays/${h.id}`))}>Remove</button>

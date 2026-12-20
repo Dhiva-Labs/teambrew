@@ -26,6 +26,9 @@ export type GoogleLink = {
   last_push_at: string | null;
   last_full_check_at: string | null;
   last_error: string | null;
+  // Google Calendar and Google Drive share the link; each is on or off.
+  calendar_on: boolean;
+  drive_on: boolean;
 };
 
 export type GoogleStatus = {
@@ -36,11 +39,60 @@ export type GoogleStatus = {
     public_url: string | null;
     redirect_uri: string | null;
     has_secret: boolean;
+    // Came with Crewline: a bundled Desktop app client, or Dhiva Labs' relay.
+    bundled: boolean;
+    // On a team server: the relay's address, when it connects through it.
+    relay: string | null;
   } | null;
   policy: { google_calendar: 'off' | 'my_tasks' | 'members_choose'; google_domain: string | null };
   calendar_name: string;
   link: GoogleLink | null;
+  // Owners and admins may use their own Google client (Advanced).
+  can_admin: boolean;
 };
+
+export type SavedFile = {
+  id: string;
+  kind: 'backup' | 'report' | 'export';
+  name: string;
+  drive_file_id: string;
+  web_view_link: string | null;
+  size: number | null;
+  google_email: string;
+  created_by: string | null;
+  // Deleted or trashed in Drive, or removed by the backups' retention.
+  deleted: boolean;
+  created_at: string;
+};
+
+export type DriveStatus = {
+  mode: 'desktop' | 'server';
+  client: boolean;
+  connected: boolean;
+  link: { google_email: string; status: GoogleLink['status']; calendar_on: boolean; drive_on: boolean } | null;
+  folder_url: string | null;
+  weekly_report: boolean;
+  last_weekly: string | null;
+  last_error: string | null;
+  can_back_up: boolean;
+  // Why Drive saves nothing here (an offline copy, a moved or read-only workspace).
+  writable: string | null;
+  backup: {
+    on: boolean;
+    mine: boolean;
+    by: string | null;
+    google_email: string | null;
+    keep: number;
+    last_uploaded: string | null;
+    last_success_at: string | null;
+    last_error: string | null;
+    last_error_at: string | null;
+    key_exported_at: string | null;
+  } | null;
+  files: SavedFile[];
+};
+
+export type DriveBackup = { id: string; name: string; size: number | null; created_time: string | null; web_view_link: string | null };
 
 export type Disconnected = {
   events_removed: number;

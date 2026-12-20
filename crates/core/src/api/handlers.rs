@@ -200,6 +200,43 @@ pub async fn setup(State(app): State<Arc<App>>, headers: HeaderMap, Json(b): Jso
     Ok(Json(serde_json::to_value(res).map_err(Error::from)?))
 }
 
+/// PATCH /api/workspace {name?, timezone?}: Settings → Workspace. Owners
+/// and admins on a server (the server's guard checks it too); the desktop's
+/// window acts as the owner.
+pub async fn update_workspace(
+    State(app): State<Arc<App>>,
+    CurrentActor(actor): CurrentActor,
+    headers: HeaderMap,
+    Json(b): Json<crate::service::workspace::WorkspacePatch>,
+) -> ApiResult {
+    let a2 = actor.clone();
+    read(&app, move |c| {
+        crate::features::server::roles::check_workspace(c, &a2, crate::features::server::roles::WsRole::Admin)
+    })
+    .await?;
+    command(&app, &actor, &headers, move |w| crate::service::workspace::update(w, &b)).await?;
+    to_json(read(&app, query::workspace).await?)
+}
+
+#[derive(Deserialize)]
+pub struct MyTimezone {
+    #[serde(default)]
+    timezone: Option<String>,
+}
+
+/// PUT /api/me/timezone {timezone | null}: the caller's own timezone
+/// (Profile); null follows the workspace's.
+pub async fn set_my_timezone(
+    State(app): State<Arc<App>>,
+    CurrentActor(actor): CurrentActor,
+    headers: HeaderMap,
+    Json(b): Json<MyTimezone>,
+) -> ApiResult {
+    command(&app, &actor, &headers, move |w| crate::service::workspace::set_my_timezone(w, b.timezone.as_deref()))
+        .await?;
+    Ok(Json(json!({ "ok": true })))
+}
+
 #[derive(Deserialize)]
 pub struct Deleted {
     #[serde(default)]

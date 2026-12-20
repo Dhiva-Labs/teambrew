@@ -9,6 +9,7 @@ import { useStore } from '../store';
 import { linkProps, type Route } from '../router';
 import { Icon, Swatch, icons } from './bits';
 import { ProfileMenu } from './ProfileMenu';
+import { SECTION_INFO } from './SettingsPage';
 
 /** Workspace-wide pages, above the projects. */
 const WORKSPACE_LINKS: [Route['name'], string, string, React.ReactNode][] = [
@@ -22,13 +23,7 @@ const WORKSPACE_LINKS: [Route['name'], string, string, React.ReactNode][] = [
 type Crumb = { label: string; to?: string };
 
 function routeCrumbs(route: Route, projects: { key: string; name: string }[]): Crumb[] {
-  if (route.name === 'profile') return [{ label: 'Settings', to: '/settings' }, { label: 'My Profile' }];
-  if (route.name === 'settings') return [{ label: 'Settings' }];
-  if (route.name === 'settings-calendar') return [{ label: 'Settings', to: '/settings' }, { label: 'Calendar' }];
-  if (route.name === 'settings-claude') return [{ label: 'Settings', to: '/settings' }, { label: 'Connect Claude' }];
-  if (route.name === 'settings-projects') return [{ label: 'Settings', to: '/settings' }, { label: 'Export & import projects' }];
-  if (route.name === 'settings-sharing') return [{ label: 'Settings', to: '/settings' }, { label: 'Sharing on my network' }];
-  if (route.name === 'where') return [{ label: 'Settings', to: '/settings' }, { label: 'Where this workspace lives' }];
+  if (route.name === 'settings') return [{ label: 'Settings', to: '/settings' }, { label: SECTION_INFO[route.section].title ?? SECTION_INFO[route.section].label }];
   if (route.name === 'my-work') return [{ label: 'My Work' }];
   if (route.name === 'portfolio') return [{ label: 'Portfolio' }];
   if (route.name === 'workload') return [{ label: 'Workload' }];
@@ -36,7 +31,6 @@ function routeCrumbs(route: Route, projects: { key: string; name: string }[]): C
   if (route.name === 'people') return [{ label: 'People' }];
   if (route.name === 'audit') return [{ label: 'Audit' }];
   if (route.name === 'deleted') return [{ label: 'Deleted projects' }];
-  if (route.name === 'admin') return [{ label: 'Admin' }];
   if (route.name === 'review') return [{ label: 'Changes to review' }];
   if (route.name === 'task') {
     const pKey = route.key.replace(/-\d+$/, '');
@@ -69,14 +63,7 @@ export function Shell({ route, children, onNewProject, onNewTask, onShortcuts, o
   const { app, projects, error, setError, toast } = useStore();
   const currentKey = route.name === 'task' ? route.key.replace(/-\d+$/, '') : 'key' in route ? route.key : null;
   const crumbs = routeCrumbs(route, projects);
-  const settingsActive =
-    route.name === 'settings' ||
-    route.name === 'settings-calendar' ||
-    route.name === 'settings-claude' ||
-    route.name === 'settings-projects' ||
-    route.name === 'settings-sharing' ||
-    route.name === 'where' ||
-    route.name === 'profile';
+  const settingsActive = route.name === 'settings';
   return (
     <div className="shell">
       <nav aria-label="Workspace" className="sidebar">
@@ -97,7 +84,7 @@ export function Shell({ route, children, onNewProject, onNewTask, onShortcuts, o
         <div className="group">
           <div className="group-title">Projects</div>
           {projects.map((p) => (
-            <a key={p.id} {...linkProps(`/p/${p.key}`)} className="nav-item" aria-current={currentKey === p.key ? 'page' : undefined}>
+            <a key={p.id} {...linkProps(`/p/${p.key}`)} className="nav-item" title={p.name} aria-current={currentKey === p.key ? 'page' : undefined}>
               <Swatch colour={p.colour} />
               <span className="mono key">{p.key}</span>
               <span className="grow">{p.name}</span>

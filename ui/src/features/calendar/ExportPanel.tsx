@@ -6,6 +6,7 @@ import { api, ApiError, type Person } from '../../api';
 import { linkProps } from '../../router';
 import { useFetch, useStore } from '../../store';
 import { DownloadButton } from './DownloadButton';
+import { ReportsSavedFiles, SaveToDrive } from './Drive';
 import { IMPORT_FIELD_NAMES, type ImportPreview, type ImportResult, qs } from './types';
 
 /** The server takes request bodies up to 1 MB. */
@@ -57,6 +58,7 @@ function TasksCsv() {
       </div>
       <div className="row">
         <DownloadButton className="btn primary" path={`/api/calendar/export/tasks.csv${qs(f)}`}>Download tasks CSV</DownloadButton>
+        <SaveToDrive body={{ what: 'tasks_csv', filter: Object.fromEntries(Object.entries(f).filter(([, v]) => v)) }} />
       </div>
     </div>
   );
@@ -72,6 +74,7 @@ function WorkspaceJson() {
       </p>
       <div className="row">
         <DownloadButton path="/api/calendar/export/workspace.json">Download JSON</DownloadButton>
+        <SaveToDrive body={{ what: 'workspace_json' }} />
       </div>
     </div>
   );
@@ -257,6 +260,7 @@ export function ExportPanelBody() {
       <TasksCsv />
       <WorkspaceJson />
       <CsvImport />
+      <ReportsSavedFiles />
     </section>
   );
 }

@@ -8,10 +8,12 @@ import { useEffect, useState } from 'react';
 //   /p/:key/activity   its Activity feed
 //   /p/:key/settings   its settings and labels
 //   /t/:key            a task (WEB-12)
-//   /settings          workspace settings
-//   /settings/calendar calendar feeds and Google (calendar)
-//   /settings/claude   Connect Claude (ai)
-//   /settings/projects Export & import projects (merge-import)
+//   /settings/:section one Settings area with its own sub-navigation
+//                      (SETTINGS_SECTIONS); /settings opens Profile.
+//                      Old paths still work: /profile, /where,
+//                      /settings/calendar (now Connections), /settings/sharing
+//                      (Connections, the Sharing card open), /settings/projects
+//                      (Backups & data).
 //   /deleted           deleted projects
 //   /my-work, /people, /audit                    (team)
 //   /portfolio, /workload                        (schedule)
@@ -23,12 +25,6 @@ export type ProjectTab = 'list' | 'board' | 'timeline' | 'calendar' | 'activity'
 
 /** Pages that are not about one project or task. */
 export type PageName =
-  | 'profile'
-  | 'settings'
-  | 'settings-calendar'
-  | 'settings-claude'
-  | 'settings-projects'
-  | 'settings-sharing'
   | 'deleted'
   | 'my-work'
   | 'people'
@@ -36,10 +32,8 @@ export type PageName =
   | 'portfolio'
   | 'workload'
   | 'reports'
-  | 'admin'
   | 'signin'
   | 'setup-server'
-  | 'where'
   | 'welcome'
   | 'review';
 
@@ -47,7 +41,27 @@ export type Route =
   | { name: 'home' }
   | { name: ProjectTab; key: string }
   | { name: 'task'; key: string }
+  | { name: 'settings'; section: SettingsSection; open?: string }
   | { name: PageName };
+
+/** The sections of Settings, in sub-navigation order. */
+export const SETTINGS_SECTIONS = [
+  'profile', 'appearance', 'notifications', 'shortcuts',
+  'workspace', 'holidays', 'connections', 'where', 'access', 'backups', 'claude', 'advanced',
+] as const;
+export type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
+
+/** Old Settings paths, and where each lives now. */
+const SETTINGS_ALIASES: Record<string, { section: SettingsSection; open?: string }> = {
+  calendar: { section: 'connections' },
+  sharing: { section: 'connections', open: 'sharing' },
+  projects: { section: 'backups' },
+};
+
+/** The canonical path of a settings route. */
+export function settingsPath(section: SettingsSection) {
+  return `/settings/${section}`;
+}
 
 const PROJECT_VIEWS: Record<string, ProjectTab> = {
   board: 'board',
@@ -58,7 +72,6 @@ const PROJECT_VIEWS: Record<string, ProjectTab> = {
 };
 
 const PAGES: Record<string, PageName> = {
-  profile: 'profile',
   deleted: 'deleted',
   'my-work': 'my-work',
   people: 'people',
@@ -66,10 +79,8 @@ const PAGES: Record<string, PageName> = {
   portfolio: 'portfolio',
   workload: 'workload',
   reports: 'reports',
-  admin: 'admin',
   signin: 'signin',
   'setup-server': 'setup-server',
-  where: 'where',
   welcome: 'welcome',
   review: 'review',
 };
@@ -82,12 +93,14 @@ export function parse(path: string): Route {
   }
   if (parts[0] === 't' && parts[1]) return { name: 'task', key: parts[1] };
   if (parts[0] === 'settings') {
-    if (parts[1] === 'calendar') return { name: 'settings-calendar' };
-    if (parts[1] === 'claude') return { name: 'settings-claude' };
-    if (parts[1] === 'projects') return { name: 'settings-projects' };
-    if (parts[1] === 'sharing') return { name: 'settings-sharing' };
-    return { name: 'settings' };
+    const sub = parts[1] ?? 'profile';
+    if (Object.hasOwn(SETTINGS_ALIASES, sub)) return { name: 'settings', ...SETTINGS_ALIASES[sub] };
+    const section = (SETTINGS_SECTIONS as readonly string[]).includes(sub) ? (sub as SettingsSection) : 'profile';
+    return { name: 'settings', section };
   }
+  if (parts[0] === 'profile') return { name: 'settings', section: 'profile' };
+  if (parts[0] === 'where') return { name: 'settings', section: 'where' };
+  if (parts[0] === 'admin') return { name: 'settings', section: 'access' };
   if (parts[0] && Object.hasOwn(PAGES, parts[0])) return { name: PAGES[parts[0]] };
   return { name: 'home' };
 }

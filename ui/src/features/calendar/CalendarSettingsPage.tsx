@@ -1,11 +1,12 @@
-// Settings -> Calendar: subscribe links (servers), Export .ics, and Google
-// Calendar (plan, section 8 and D23).
-import { useEffect, useRef, useState } from 'react';
+// Settings -> Connections: the Google Calendar card, and the Calendar feeds
+// card with subscribe links (servers) and Export .ics (plan, section 8 and D23).
+import { useState } from 'react';
 import { api, type Project } from '../../api';
-import { PageBack } from '../../components/bits';
+import { ConnectionCard, type ConnectionState, type MenuItem } from '../../components/ConnectionCard';
 import { useAct, useFetch, useStore } from '../../store';
 import { DownloadButton } from './DownloadButton';
-import { type Disconnected, type Feeds, type FlowStatus, type GoogleStatus, qs, when } from './types';
+import { ConsentSteps, useConsent } from './Drive';
+import { type Disconnected, type Feeds, type GoogleStatus, qs, when } from './types';
 
 function Copy({ text, label }: { text: string; label: string }) {
   const [done, setDone] = useState(false);
@@ -42,9 +43,9 @@ function FeedsPanel() {
   const mine = data?.feeds.find((f) => !f.project_id);
   const projectFeeds = data?.feeds.filter((f) => f.project_id) ?? [];
   return (
-    <section className="panel form cal-panel" aria-labelledby="h-feeds">
+    <section className="cal-subsection" aria-labelledby="h-feeds">
       <div className="cal-head">
-        <h2 id="h-feeds">Subscribe links</h2>
+        <h3 id="h-feeds">Subscribe links</h3>
         {data && !data.server && <span className="pill">Server only</span>}
       </div>
       {data && !data.server ? (
@@ -122,8 +123,8 @@ function IcsPanel() {
   const [project, setProject] = useState('');
   const live = projects.filter((p) => !p.deleted_at);
   return (
-    <section className="panel form cal-panel" aria-labelledby="h-ics">
-      <h2 id="h-ics">Export .ics</h2>
+    <section className="cal-subsection" aria-labelledby="h-ics">
+      <h3 id="h-ics">Export .ics</h3>
       <p className="muted cal-text">
         A one-time file of the same events, for any calendar app. Imported events never update, so import the file
         into a calendar of its own named "Crewline": then you can delete that calendar and import again later. Google
@@ -145,19 +146,46 @@ function IcsPanel() {
   );
 }
 
+const SETUP_PAGE = 'https://console.cloud.google.com/auth/overview/personal';
+
 const ONLY_ME_STEPS = [
-  <>Open Google's personal setup page, <a href="https://console.cloud.google.com/auth/overview/personal" target="_blank" rel="noreferrer">console.cloud.google.com/auth/overview/personal</a>. It makes the project and a <strong>Desktop app</strong> client in one step. Only the Google account that made it can connect, with no review and no warning screen.</>,
+  <>Choose <strong>Open Google's setup page</strong>. It makes a project and a <strong>Desktop app</strong> client in one step. Only the Google account that made it can connect, with no review and no warning screen.</>,
   <>Download the client's JSON file at once: Google shows the secret only once.</>,
-  <>Turn on the <strong>Google Calendar API</strong> for that project, if it is not on already.</>,
-  <>Choose the JSON file below.</>,
+  <>Turn on the <strong>Google Calendar API</strong> for that project (and the <strong>Google Drive API</strong>, for Google Drive), if they are not on already.</>,
+  <>Drop the JSON file here, or choose it.</>,
 ];
 
 const TEAM_STEPS = [
-  <>In Google Cloud console, create a project, turn on the <strong>Google Calendar API</strong>, and fill in Branding (app name and support email).</>,
+  <>In Google Cloud console, create a project, turn on the <strong>Google Calendar API</strong> (and the <strong>Google Drive API</strong>, for Google Drive), and fill in Branding (app name and support email).</>,
   <>Under Audience, choose <strong>Internal</strong> if everyone uses one Google Workspace. Otherwise choose <strong>External</strong>, then <strong>Publish app</strong>. Never leave it in Testing: Google ends test connections after 7 days.</>,
-  <>Under Data Access, add the scopes <code>calendar.app.created</code>, <code>openid</code> and <code>email</code>.</>,
+  <>Under Data Access, add the scopes <code>calendar.app.created</code>, <code>drive.file</code>, <code>openid</code> and <code>email</code>.</>,
   <>Create a <strong>Web application</strong> client with the redirect address shown below. Paste its ID and secret, or choose its JSON file.</>,
 ];
+
+/** A drop zone for Google's client JSON file, with a keyboard-reachable file input. */
+function JsonDrop({ fileName, onFile }: { fileName: string; onFile: (name: string, text: string) => void }) {
+  const [over, setOver] = useState(false);
+  const take = async (f: File | undefined) => {
+    if (f) onFile(f.name, await f.text());
+  };
+  return (
+    <label
+      className={`cal-drop${over ? ' over' : ''}`}
+      onDragOver={(e) => { e.preventDefault(); setOver(true); }}
+      onDragLeave={() => setOver(false)}
+      onDrop={(e) => { e.preventDefault(); setOver(false); void take(e.dataTransfer.files?.[0]); }}
+    >
+      <span className="cal-drop-title">{fileName ? `Chosen: ${fileName}` : 'Drop the client JSON file here'}</span>
+      <span className="small muted">or choose it</span>
+      <input
+        type="file"
+        aria-label="The client's JSON file"
+        accept=".json,application/json"
+        onChange={(e) => void take(e.target.files?.[0])}
+      />
+    </label>
+  );
+}
 
 function ClientSetup({ status, onDone }: { status: GoogleStatus; onDone: () => void }) {
   const act = useAct();
@@ -169,42 +197,46 @@ function ClientSetup({ status, onDone }: { status: GoogleStatus; onDone: () => v
   const [secret, setSecret] = useState('');
   const [publicUrl, setPublicUrl] = useState(status.client?.public_url ?? '');
   const redirect = publicUrl ? `${publicUrl.replace(/\/+$/, '')}/api/calendar/google/callback` : '';
-  const save = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const send = async (body: { json: string | null; client_id: string | null; client_secret: string | null }) => {
     const ok = await act(() =>
-      api.post('/api/calendar/google/client', {
-        kind,
-        json: json || null,
-        client_id: clientId || null,
-        client_secret: secret || null,
-        public_url: kind === 'web' ? publicUrl : null,
-      }),
+      api.post('/api/calendar/google/client', { kind, ...body, public_url: kind === 'web' ? publicUrl : null }),
     );
     if (ok) onDone();
   };
+  const save = (e: React.FormEvent) => {
+    e.preventDefault();
+    void send({ json: json || null, client_id: clientId || null, client_secret: secret || null });
+  };
+  const onFile = (name: string, text: string) => {
+    setFileName(name);
+    setJson(text);
+    // On just this computer the file is all Google needs: save it at once.
+    if (kind === 'desktop') void send({ json: text, client_id: null, client_secret: null });
+  };
   return (
     <form className="cal-setup" onSubmit={save} aria-labelledby="h-client">
-      <h3 id="h-client">Set up the Google client</h3>
+      <h3 id="h-client">Use your own Google client</h3>
       <p className="muted cal-text">
-        Crewline has no Google client of its own: each install makes one, once. It asks Google only for its own
-        calendars, never your other calendars or events. Who will connect?
+        {kind === 'desktop'
+          ? "Make a Desktop app client in your company's Google Cloud project, then drop its JSON file here. It replaces the connection that comes with Crewline on this computer."
+          : "Make a Web application client in your company's Google Cloud project. It replaces Dhiva Labs' relay on this server."}{' '}
+        Crewline asks Google only for its own calendars and the files it makes, never your other calendars, events or files.
       </p>
-      <div role="radiogroup" aria-label="Who will connect" className="seg">
-        <button type="button" role="radio" aria-checked={kind === 'desktop'} className={kind === 'desktop' ? 'on' : ''} onClick={() => setKind('desktop')}>
-          Only me
-        </button>
-        <button type="button" role="radio" aria-checked={kind === 'web'} className={kind === 'web' ? 'on' : ''} disabled={desktop} onClick={() => setKind('web')}>
-          My team
-        </button>
-      </div>
-      {desktop && (
-        <p className="muted small cal-text">
-          On just this computer, choose Only me. My team is for a workspace on a server with a public https address.
-        </p>
+      {!desktop && (
+        <div role="radiogroup" aria-label="Who will connect" className="seg">
+          <button type="button" role="radio" aria-checked={kind === 'desktop'} className={kind === 'desktop' ? 'on' : ''} onClick={() => setKind('desktop')}>
+            Only me
+          </button>
+          <button type="button" role="radio" aria-checked={kind === 'web'} className={kind === 'web' ? 'on' : ''} onClick={() => setKind('web')}>
+            My team
+          </button>
+        </div>
       )}
-      <ol className="cal-steps">
-        {(kind === 'desktop' ? ONLY_ME_STEPS : TEAM_STEPS).map((s, i) => <li key={i}>{s}</li>)}
-      </ol>
+      {kind === 'desktop' && (
+        <div className="row cal-wrap">
+          <a className="btn" href={SETUP_PAGE} target="_blank" rel="noreferrer">Open Google's setup page</a>
+        </div>
+      )}
       {kind === 'web' && (
         <>
           <label className="field">
@@ -220,23 +252,17 @@ function ClientSetup({ status, onDone }: { status: GoogleStatus; onDone: () => v
           )}
           <p className="muted small cal-text">
             Google sends people back only to https addresses with a public name. A server on plain http, an IP address or a
-            local name such as .local can't connect Google Calendar.
+            local name such as .local can't connect Google.
           </p>
         </>
       )}
-      <label className="field">
-        <span>The client's JSON file</span>
-        <input
-          type="file"
-          accept=".json,application/json"
-          onChange={async (e) => {
-            const f = e.target.files?.[0];
-            setFileName(f?.name ?? '');
-            setJson(f ? await f.text() : '');
-          }}
-        />
-      </label>
-      {fileName && <p className="small muted cal-text">Chosen: {fileName}</p>}
+      <JsonDrop fileName={fileName} onFile={onFile} />
+      <details className="cal-details">
+        <summary>Show me how</summary>
+        <ol className="cal-steps">
+          {(kind === 'desktop' ? ONLY_ME_STEPS : TEAM_STEPS).map((s, i) => <li key={i}>{s}</li>)}
+        </ol>
+      </details>
       <details className="cal-details">
         <summary>Or paste the client ID and secret</summary>
         <div className="grid">
@@ -252,7 +278,7 @@ function ClientSetup({ status, onDone }: { status: GoogleStatus; onDone: () => v
       </details>
       <div className="row">
         <button type="submit" className="btn primary" disabled={!json && !clientId}>Save Google client</button>
-        {status.client && <button type="button" className="btn" onClick={onDone}>Cancel</button>}
+        <button type="button" className="btn" onClick={onDone}>Cancel</button>
       </div>
     </form>
   );
@@ -300,129 +326,19 @@ function WhatGoes({
   );
 }
 
-function ConnectFlow({ status, reconnect, onDone }: { status: GoogleStatus; reconnect?: boolean; onDone: () => void }) {
-  const { projects, setError, refresh } = useStore();
-  const live = projects.filter((p) => !p.deleted_at);
-  const [selection, setSelection] = useState<'mine' | 'projects'>(status.link?.selection ?? 'mine');
-  const [chosen, setChosen] = useState<string[]>(status.link?.projects ?? []);
-  const [flow, setFlow] = useState<{ id: string; url: string } | null>(null);
-  const [fs, setFs] = useState<FlowStatus | null>(null);
-  const timer = useRef<number | null>(null);
-  useEffect(() => () => { if (timer.current) window.clearInterval(timer.current); }, []);
-  const stopPolling = () => {
-    if (timer.current) window.clearInterval(timer.current);
-    timer.current = null;
-  };
-  const start = async () => {
-    try {
-      const r = await api.post<{ flow_id: string; auth_url: string }>('/api/calendar/google/connect', {
-        selection,
-        projects: selection === 'projects' ? chosen : [],
-      });
-      setError(null);
-      setFlow({ id: r.flow_id, url: r.auth_url });
-      setFs({ state: 'waiting' });
-      // The system browser: Google refuses embedded browsers.
-      window.open(r.auth_url, '_blank', 'noopener,noreferrer');
-      stopPolling();
-      timer.current = window.setInterval(async () => {
-        try {
-          const s = await api.get<FlowStatus>(`/api/calendar/google/connect/${r.flow_id}`);
-          setFs(s);
-          if (s.state !== 'waiting') stopPolling();
-        } catch (e) {
-          stopPolling();
-          setFs({ state: 'failed', message: e instanceof Error ? e.message : String(e) });
-        }
-      }, 1200);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    }
-  };
-  const cancel = async () => {
-    stopPolling();
-    if (flow) await api.del(`/api/calendar/google/connect/${flow.id}`).catch(() => undefined);
-    setFlow(null);
-    setFs(null);
-  };
-  const confirm = async () => {
-    if (!flow) return;
-    try {
-      await api.post(`/api/calendar/google/connect/${flow.id}/confirm`);
-      setError(null);
-      setFlow(null);
-      setFs(null);
-      refresh();
-      onDone();
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    }
-  };
-  if (flow && fs?.state === 'confirm')
-    return (
-      <div className="cal-confirm" role="alertdialog" aria-labelledby="h-confirm">
-        <h3 id="h-confirm">Connect {fs.email}?</h3>
-        <p className="muted cal-text">
-          Google answered for <strong>{fs.email}</strong>. If that is the wrong Google account, choose Cancel and sign
-          in to the right one in your browser first.
-        </p>
-        <div className="row">
-          <button type="button" className="btn primary" onClick={confirm}>Connect {fs.email}</button>
-          <button type="button" className="btn" onClick={cancel}>Cancel</button>
-        </div>
-      </div>
-    );
-  if (flow)
-    return (
-      <div className="cal-waiting" role="status">
-        {fs?.state === 'failed' ? (
-          <>
-            <p className="error-text">{fs.message}</p>
-            <div className="row">
-              <button type="button" className="btn primary" onClick={start}>Try again</button>
-              <button type="button" className="btn" onClick={cancel}>Cancel</button>
-            </div>
-          </>
-        ) : (
-          <>
-            <p>Waiting for Google. Finish on Google's page in your browser, then come back here.</p>
-            <div className="row">
-              <a className="btn" href={flow.url} target="_blank" rel="noreferrer">Open Google's page again</a>
-              <button type="button" className="btn" onClick={cancel}>Cancel</button>
-            </div>
-          </>
-        )}
-      </div>
-    );
-  const off = status.mode === 'server' && status.policy.google_calendar === 'off';
-  if (off) return <p className="muted">Your workspace's admin has turned Google Calendar off.</p>;
-  return (
-    <div className="cal-connect">
-      {!reconnect && (
-        <WhatGoes selection={selection} setSelection={setSelection} chosen={chosen} setChosen={setChosen}
-          projects={live} policy={status.policy} mode={status.mode} />
-      )}
-      <div className="row">
-        <button type="button" className="btn primary" disabled={selection === 'projects' && chosen.length === 0} onClick={start}>
-          {reconnect ? 'Reconnect Google' : 'Connect Google Calendar'}
-        </button>
-      </div>
-      <p className="muted small cal-text">
-        Google's page opens in your browser. Your tasks then appear in a calendar named "{status.calendar_name}" in
-        your Google account, usually within a minute of each change, one way: changes made in Google never come back.
-      </p>
-    </div>
-  );
-}
-
-function Connected({ status, onDisconnected }: { status: GoogleStatus; onDisconnected: (d: Disconnected) => void }) {
+function Connected({ status, onDisconnected, changing, setChanging, asking, setAsking }: {
+  status: GoogleStatus;
+  onDisconnected: (d: Disconnected) => void;
+  changing: boolean;
+  setChanging: (v: boolean) => void;
+  asking: boolean;
+  setAsking: (v: boolean) => void;
+}) {
   const link = status.link!;
   const act = useAct();
-  const { projects, refresh } = useStore();
-  const [changing, setChanging] = useState(false);
+  const { projects } = useStore();
   const [selection, setSelection] = useState<'mine' | 'projects'>(link.selection);
   const [chosen, setChosen] = useState<string[]>(link.projects);
-  const [asking, setAsking] = useState(false);
   const [busy, setBusy] = useState(false);
   const names = link.projects.map((id) => projects.find((p) => p.id === id)?.key ?? 'a removed project');
   const run = async (f: () => Promise<unknown>) => {
@@ -495,7 +411,6 @@ function Connected({ status, onDisconnected }: { status: GoogleStatus; onDisconn
         <dt>Last full check</dt><dd>{when(link.last_full_check_at)}</dd>
         {link.last_error && (<><dt>Problem</dt><dd className="error-text">{link.last_error}</dd></>)}
       </dl>
-      {link.status === 'reconnect' && <ConnectFlow status={status} reconnect onDone={refresh} />}
       {changing ? (
         <div className="cal-connect">
           <WhatGoes selection={selection} setSelection={setSelection} chosen={chosen} setChosen={setChosen}
@@ -525,16 +440,7 @@ function Connected({ status, onDisconnected }: { status: GoogleStatus; onDisconn
             <button type="button" className="btn" onClick={() => setAsking(false)}>Keep it connected</button>
           </div>
         </div>
-      ) : (
-        <div className="row cal-wrap">
-          <button type="button" className="btn" disabled={busy || link.status !== 'active'}
-            onClick={() => run(() => api.post('/api/calendar/google/check'))}>
-            {busy ? 'Checking…' : 'Check now'}
-          </button>
-          <button type="button" className="btn" onClick={() => setChanging(true)}>Change what goes</button>
-          <button type="button" className="btn danger" onClick={() => setAsking(true)}>Disconnect</button>
-        </div>
-      )}
+      ) : null}
     </div>
   );
 }
@@ -575,59 +481,180 @@ function Policy({ status }: { status: GoogleStatus }) {
   );
 }
 
-function GooglePanel() {
+/** "Use your own Google client": optional, for a company whose policy needs its own. */
+function Advanced({ status, onDone }: { status: GoogleStatus; onDone: () => void }) {
   const act = useAct();
-  const { data: status, error } = useFetch<GoogleStatus>('/api/calendar/google');
   const [editing, setEditing] = useState(false);
-  const [done, setDone] = useState<Disconnected | null>(null);
-  const { refresh } = useStore();
+  const own = status.client && !status.client.bundled ? status.client : null;
+  const connected = !!status.link;
+  if (status.mode === 'server' && !status.can_admin) return null;
   return (
-    <section className="panel form cal-panel" aria-labelledby="h-google">
-      <h2 id="h-google">Google Calendar</h2>
-      {error && <p className="error-text">{error}</p>}
-      {done ? (
-        <div role="status" className="cal-done">
-          <p>{done.pending ? done.message : `Google Calendar is disconnected. ${done.message}`}</p>
-          <button type="button" className="btn small" onClick={() => { setDone(null); refresh(); }}>OK</button>
-        </div>
-      ) : !status ? (
-        <p className="muted">Loading…</p>
-      ) : !status.client || editing ? (
-        <ClientSetup status={status} onDone={() => { setEditing(false); refresh(); }} />
-      ) : status.link ? (
-        <Connected status={status} onDisconnected={setDone} />
-      ) : (
-        <ConnectFlow status={status} onDone={refresh} />
-      )}
-      {status?.client && !editing && (
-        <div className="cal-client small muted">
-          <span>
-            Google client: <span className="mono">{status.client.client_id}</span> ({status.client.kind === 'desktop' ? 'Desktop app, Only me' : 'Web application, My team'})
-          </span>
-          {!status.link && (
-            <>
-              <button type="button" className="btn small" onClick={() => setEditing(true)}>Change</button>
-              <button type="button" className="btn small" onClick={() => act(() => api.del('/api/calendar/google/client'))}>Remove</button>
-            </>
-          )}
-        </div>
-      )}
-      {status?.mode === 'server' && <Policy status={status} />}
-    </section>
+    <details className="cal-details cal-advanced">
+      <summary>Advanced</summary>
+      <div className="cal-block">
+        {editing ? (
+          <ClientSetup status={status} onDone={() => { setEditing(false); onDone(); }} />
+        ) : (
+          <>
+            <p className="muted small cal-text">
+              {own
+                ? `This ${status.mode === 'server' ? 'server' : 'install'} uses its own Google client: ${own.client_id} (${own.kind === 'desktop' ? 'Desktop app' : 'Web application'}).`
+                : 'Optional. A company whose policy needs its own Google Cloud client can use it here instead of the one that comes with Crewline. Most people never need this.'}
+            </p>
+            <div className="row cal-wrap">
+              <button type="button" className="btn small" disabled={connected} onClick={() => setEditing(true)}>
+                {own ? 'Change the Google client' : 'Use your own Google client'}
+              </button>
+              {own && (
+                <button type="button" className="btn small" disabled={connected} onClick={() => act(() => api.del('/api/calendar/google/client'))}>
+                  Stop using it
+                </button>
+              )}
+              {connected && <span className="small muted">Disconnect Google first to change the client.</span>}
+            </div>
+          </>
+        )}
+      </div>
+    </details>
   );
 }
 
-export function CalendarSettingsPageBody() {
+function clientLine(c: NonNullable<GoogleStatus['client']>) {
+  if (c.relay) return `Connects through Dhiva Labs (${c.relay.replace(/^https?:\/\//, '')}).`;
+  if (c.bundled) return 'Uses the Google connection that comes with Crewline.';
+  return null;
+}
+
+const CALENDAR_ICON = (
+  <>
+    <rect x="3" y="5" width="18" height="16" rx="2" />
+    <path d="M3 10h18M8 3v4M16 3v4" />
+    <path d="M8 14h3v3H8z" />
+  </>
+);
+
+/** Google Calendar, in Settings -> Connections. */
+export function GoogleCalendarCard() {
+  const { data: status, error } = useFetch<GoogleStatus>('/api/calendar/google');
+  const { projects, refresh } = useStore();
+  const act = useAct();
+  const [done, setDone] = useState<Disconnected | null>(null);
+  const [open, setOpen] = useState(false);
+  const [changing, setChanging] = useState(false);
+  const [asking, setAsking] = useState(false);
+  const [checking, setChecking] = useState(false);
+  const [selection, setSelection] = useState<'mine' | 'projects'>('mine');
+  const [chosen, setChosen] = useState<string[]>([]);
+  const c = useConsent('/api/calendar/google/connect', refresh);
+  const live = projects.filter((p) => !p.deleted_at);
+  const link = status?.link?.calendar_on ? status.link : null;
+  const policyOff = status?.mode === 'server' && status.policy.google_calendar === 'off';
+  const busyFlow = !!c.flow;
+  // Something to read or answer opens the details on its own.
+  const mustOpen = busyFlow || !!done || asking || changing || link?.status === 'disconnecting' || link?.status === 'paused';
+  const shown = open || mustOpen;
+
+  let state: ConnectionState = 'loading';
+  let note: React.ReactNode = null;
+  let primary: React.ReactNode = null;
+  const menu: MenuItem[] = [];
+  if (error) {
+    state = 'attention';
+    note = <span className="error-text">{error}</span>;
+  } else if (status && !status.client) {
+    state = 'unavailable';
+    note = status.mode === 'server'
+      ? "Google connection isn't available on this server. Its admin can turn on Dhiva Labs' relay, or use the company's own Google client under Advanced."
+      : "Google connection isn't available in this build of Crewline.";
+  } else if (status && link) {
+    state = link.status === 'active' ? 'on' : 'attention';
+    if (link.status === 'reconnect') {
+      primary = (
+        <button type="button" className="btn primary" disabled={busyFlow}
+          onClick={() => c.start({ selection: link.selection, projects: link.projects })}>Reconnect Google</button>
+      );
+    } else if (link.status === 'active') {
+      primary = (
+        <button type="button" className="btn" disabled={checking}
+          onClick={async () => { setChecking(true); await act(() => api.post('/api/calendar/google/check')); setChecking(false); }}>
+          {checking ? 'Checking…' : 'Check now'}
+        </button>
+      );
+    }
+    if (link.status !== 'disconnecting') {
+      menu.push({ label: 'Change what goes', onSelect: () => { setAsking(false); setChanging(true); } });
+      menu.push({ label: 'Disconnect', danger: true, onSelect: () => { setChanging(false); setAsking(true); } });
+    }
+  } else if (status) {
+    state = 'off';
+    if (policyOff) note = "Your workspace's admin has turned Google Calendar off.";
+    else
+      primary = (
+        <button type="button" className="btn primary" disabled={busyFlow || (selection === 'projects' && chosen.length === 0)}
+          onClick={() => c.start({ selection, projects: selection === 'projects' ? chosen : [] })}>
+          Connect Google Calendar
+        </button>
+      );
+  }
+  const what = selection === 'mine' ? 'My tasks' : `All tasks in ${chosen.length} project${chosen.length === 1 ? '' : 's'}`;
+
   return (
-    <div className="view settings-view cal-settings">
-      <PageBack to="/settings" label="Back to Settings" />
-      <header className="page-header">
-        <h1>Calendar</h1>
-        <p className="muted cal-text">Put your tasks in your calendar app.</p>
-      </header>
-      <GooglePanel />
+    <ConnectionCard id="google-calendar" title="Google Calendar" icon={CALENDAR_ICON}
+      purpose="Your tasks in a calendar of their own in Google, updated within a minute of each change."
+      state={state} account={link ? <>Connected as <strong>{link.google_email}</strong></> : undefined}
+      note={note} primary={primary} menu={menu} open={shown} onToggle={() => setOpen(!shown)}>
+      {done ? (
+        <div role="status" className="cal-done">
+          <p>{done.pending ? done.message : `Google Calendar is disconnected. ${done.message}`}</p>
+          <button type="button" className="btn small" onClick={() => { setDone(null); setAsking(false); refresh(); }}>OK</button>
+        </div>
+      ) : c.flow ? (
+        <ConsentSteps c={c} what="Google Calendar" />
+      ) : status && link ? (
+        <Connected status={{ ...status, link }} onDisconnected={(d) => { setAsking(false); setDone(d); }}
+          changing={changing} setChanging={setChanging} asking={asking} setAsking={setAsking} />
+      ) : status?.client && !policyOff ? (
+        <div className="cal-connect">
+          <p className="muted small cal-text">
+            Google's page opens in your browser. {selection === 'mine' ? 'Tasks assigned to you' : 'Those tasks'} then appear
+            in a calendar named "{status.calendar_name}" in your Google account, one way: changes made in Google never come back.
+          </p>
+          <details className="cal-details">
+            <summary>Options: {what}</summary>
+            <WhatGoes selection={selection} setSelection={setSelection} chosen={chosen} setChosen={setChosen}
+              projects={live} policy={status.policy} mode={status.mode} />
+          </details>
+        </div>
+      ) : null}
+      {status?.client && clientLine(status.client) && <p className="cal-client small muted">{clientLine(status.client)}</p>}
+      {status && <Advanced status={status} onDone={refresh} />}
+      {status?.mode === 'server' && status.can_admin && <Policy status={status} />}
+    </ConnectionCard>
+  );
+}
+
+const FEED_ICON = (
+  <>
+    <path d="M5 4a15 15 0 0 1 15 15" />
+    <path d="M5 10a9 9 0 0 1 9 9" />
+    <circle cx="6" cy="18" r="1.6" />
+  </>
+);
+
+/** Calendar feeds (.ics): a one-time export anywhere, subscribe links on servers. */
+export function CalendarFeedsCard() {
+  const { data } = useFetch<Feeds>('/api/calendar/feeds');
+  const [open, setOpen] = useState(false);
+  const count = data?.feeds.length ?? 0;
+  const state: ConnectionState = !data ? 'loading' : count > 0 ? 'on' : 'off';
+  return (
+    <ConnectionCard id="calendar-feeds" title="Calendar feeds (.ics)" icon={FEED_ICON}
+      purpose="Export tasks to any calendar app, or (on a team server) subscribe to a private link that stays up to date."
+      state={state} stateLabel={!data ? undefined : count > 0 ? `${count} link${count === 1 ? '' : 's'}` : data.server ? 'No links' : 'Export only'}
+      primary={<button type="button" className="btn" onClick={() => setOpen(true)}>Export .ics…</button>}
+      open={open} onToggle={() => setOpen(!open)}>
       <IcsPanel />
       <FeedsPanel />
-    </div>
+    </ConnectionCard>
   );
 }

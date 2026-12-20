@@ -12,6 +12,11 @@ extraResources:
   # The static crewline binary, copied here by scripts/build-static.sh.
   - from: resources/crewline
     to: crewline
+  # The bundled Google client, when scripts/build-static.sh was given one
+  # (docs/GOOGLE.md). Nothing is copied when it is absent.
+  - from: resources
+    to: .
+    filter: [google-client.json]
 electronFuses:
   runAsNode: false
   enableNodeOptionsEnvironmentVariable: false

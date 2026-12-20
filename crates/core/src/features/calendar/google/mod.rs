@@ -8,10 +8,15 @@
 //!   forced consent, the granted-scope check, the one-time listener)
 //! - `push`: the pusher (fence, seq cursor, full check, Disconnect)
 //! - `worker`: runs the pusher while the app runs
+//! - `drive`: Google Drive on the same link: the folders, backups (`crypt`
+//!   encrypts them), reports and exports saved there, and their records
 
+pub mod crypt;
+pub mod drive;
 pub mod http;
 pub mod oauth;
 pub mod push;
+pub mod relay;
 pub mod worker;
 
 use std::collections::HashMap;
@@ -32,6 +37,9 @@ use crate::error::{Error, Result, invalid};
 /// The only scopes Crewline asks for (D23).
 pub const SCOPE_CALENDAR: &str = "https://www.googleapis.com/auth/calendar.app.created";
 pub const SCOPES: &str = "https://www.googleapis.com/auth/calendar.app.created openid email";
+/// Google Drive: only the files Crewline makes itself. Never a broader
+/// Drive scope.
+pub const SCOPE_DRIVE: &str = "https://www.googleapis.com/auth/drive.file";
 
 /// Where Google's endpoints are. Tests and the Playwright run point these
 /// at a fake with `CREWLINE_GOOGLE_BASE` (the fake's address, which serves
@@ -42,6 +50,9 @@ pub struct Endpoints {
     pub token: String,
     pub revoke: String,
     pub api: String,
+    /// The Drive API, and its upload address.
+    pub drive: String,
+    pub upload: String,
 }
 
 impl Endpoints {
@@ -51,6 +62,8 @@ impl Endpoints {
             token: "https://oauth2.googleapis.com/token".into(),
             revoke: "https://oauth2.googleapis.com/revoke".into(),
             api: "https://www.googleapis.com/calendar/v3".into(),
+            drive: "https://www.googleapis.com/drive/v3".into(),
+            upload: "https://www.googleapis.com/upload/drive/v3".into(),
         }
     }
 
@@ -61,6 +74,8 @@ impl Endpoints {
             token: format!("{b}/token"),
             revoke: format!("{b}/revoke"),
             api: format!("{b}/calendar/v3"),
+            drive: format!("{b}/drive/v3"),
+            upload: format!("{b}/upload/drive/v3"),
         }
     }
 
@@ -120,18 +135,25 @@ pub struct GoogleState {
     /// Wakes the worker (a change, "Check now", a new link).
     pub kick: tokio::sync::Notify,
     pub worker_started: std::sync::atomic::AtomicBool,
+    /// The Dhiva Labs relay a team server without its own client uses
+    /// (`CREWLINE_GOOGLE_RELAY`; "off" turns it off).
+    pub relay: RwLock<Option<String>>,
     /// The next push first reads the fence of links another copy paused
     /// again: set at start, and whenever this copy's epoch changes
     /// (`features::calendar::after_restore`).
     pub fences_due: std::sync::atomic::AtomicBool,
     /// One push at a time.
     pub pushing: Mutex<()>,
+    /// One Google Drive upload at a time (backups and reports).
+    pub drive_busy: Mutex<()>,
+    pub drive_worker_started: std::sync::atomic::AtomicBool,
 }
 
 impl Default for GoogleState {
     fn default() -> GoogleState {
         GoogleState {
             endpoints: RwLock::new(Endpoints::from_env()),
+            relay: RwLock::new(relay_from_env()),
             timing: RwLock::new(Timing::default()),
             flows: Mutex::new(HashMap::new()),
             access: Mutex::new(HashMap::new()),
@@ -139,6 +161,8 @@ impl Default for GoogleState {
             worker_started: std::sync::atomic::AtomicBool::new(false),
             fences_due: std::sync::atomic::AtomicBool::new(true),
             pushing: Mutex::new(()),
+            drive_busy: Mutex::new(()),
+            drive_worker_started: std::sync::atomic::AtomicBool::new(false),
         }
     }
 }
@@ -151,6 +175,47 @@ impl GoogleState {
     pub fn timing(&self) -> Timing {
         self.timing.read().unwrap_or_else(|e| e.into_inner()).clone()
     }
+
+    pub fn relay(&self) -> Option<String> {
+        self.relay.read().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+}
+
+/// The relay's address: `CREWLINE_GOOGLE_RELAY`, else the build's default.
+/// Only https is taken (or a test relay on http://127.0.0.1); "off" or
+/// "none" turns the relay off.
+fn relay_from_env() -> Option<String> {
+    let v = std::env::var("CREWLINE_GOOGLE_RELAY").ok().map(|v| v.trim().trim_end_matches('/').to_string());
+    match v.as_deref() {
+        Some("off" | "none") => None,
+        Some(u) if u.starts_with("https://") || (u.starts_with("http://127.0.0.1:") && !u[17..].contains('/')) => {
+            Some(u.to_string())
+        }
+        Some(u) if !u.is_empty() => {
+            eprintln!("crewline: ignoring CREWLINE_GOOGLE_RELAY: it must be an https address");
+            Some(relay::DEFAULT_RELAY.to_string())
+        }
+        _ => Some(relay::DEFAULT_RELAY.to_string()),
+    }
+}
+
+/// The client this app uses: the install's own; on just this computer a
+/// bundled Desktop app client; on a team server without its own, the
+/// Dhiva Labs relay (with the server's public address).
+pub fn client_for(c: &Connection, dir: &Path, kind: crate::api::AppKind, st: &GoogleState) -> Result<Option<Client>> {
+    use crate::api::AppKind;
+    let own = client(c, dir, if kind == AppKind::Desktop { "desktop" } else { "web" })?;
+    if own.is_some() || kind != AppKind::Server {
+        return Ok(own);
+    }
+    Ok(st.relay().map(|r| Client {
+        client_id: String::new(),
+        kind: "web".into(),
+        public_url: workspace_url(c, kind).ok().flatten(),
+        bundled: true,
+        relay: Some(r),
+        secret: None,
+    }))
 }
 
 // ---- The secrets file ----
@@ -282,6 +347,13 @@ pub struct Client {
     pub kind: String,
     /// The server's public address, for a web client's redirect.
     pub public_url: Option<String>,
+    /// True for a client that came with Crewline: a bundled Desktop app
+    /// client, or Dhiva Labs' relay on a team server.
+    pub bundled: bool,
+    /// On a team server without a client of its own: the Dhiva Labs relay's
+    /// address, which does the exchange and refreshes with Dhiva Labs' Web
+    /// application client (`relay`).
+    pub relay: Option<String>,
     #[serde(skip)]
     pub secret: Option<String>,
 }
@@ -293,7 +365,89 @@ impl Client {
     }
 }
 
-pub fn client(c: &Connection, dir: &Path) -> Result<Option<Client>> {
+/// A client id as Google makes them: letters, digits, '-', '.' and '_'.
+fn valid_client_id(id: &str) -> bool {
+    !id.is_empty() && id.len() <= 300 && id.chars().all(|c| c.is_ascii_alphanumeric() || "-._".contains(c))
+}
+
+fn trimmed(s: Option<&str>) -> Option<String> {
+    s.map(str::trim).filter(|s| !s.is_empty()).map(str::to_string)
+}
+
+/// Reads Google's downloaded client file (`{"installed": {...}}` for a
+/// Desktop app client): its id and secret.
+pub fn bundled_client_from_json(raw: &str) -> Option<(String, Option<String>)> {
+    let v: Value = serde_json::from_str(raw).ok()?;
+    let section = v.get("installed")?;
+    let id = section["client_id"].as_str()?.trim();
+    if !valid_client_id(id) {
+        return None;
+    }
+    Some((id.to_string(), trimmed(section["client_secret"].as_str())))
+}
+
+/// Where a bundled client may come from, in order (docs/GOOGLE.md): the
+/// runtime environment, `google-client.json` beside the program or in the
+/// data folder, then the values compiled into this build.
+pub struct BundledSources<'a> {
+    pub env_id: Option<String>,
+    pub env_secret: Option<String>,
+    pub files: Vec<PathBuf>,
+    pub built_id: Option<&'a str>,
+    pub built_secret: Option<&'a str>,
+}
+
+impl BundledSources<'static> {
+    pub fn of(dir: &Path) -> BundledSources<'static> {
+        let mut files = Vec::new();
+        if let Ok(exe) = std::env::current_exe()
+            && let Some(parent) = exe.parent()
+        {
+            files.push(parent.join(BUNDLED_FILE));
+        }
+        files.push(dir.join(BUNDLED_FILE));
+        BundledSources {
+            env_id: std::env::var("CREWLINE_GOOGLE_CLIENT_ID").ok(),
+            env_secret: std::env::var("CREWLINE_GOOGLE_CLIENT_SECRET").ok(),
+            files,
+            built_id: option_env!("CREWLINE_GOOGLE_CLIENT_ID"),
+            built_secret: option_env!("CREWLINE_GOOGLE_CLIENT_SECRET"),
+        }
+    }
+}
+
+/// The file name of a bundled client.
+pub const BUNDLED_FILE: &str = "google-client.json";
+
+/// The bundled Desktop app client, from the first source that has one.
+pub fn bundled_client(src: &BundledSources<'_>) -> Option<Client> {
+    let make = |id: String, secret: Option<String>| Client {
+        client_id: id,
+        kind: "desktop".into(),
+        public_url: None,
+        bundled: true,
+        relay: None,
+        secret,
+    };
+    if let Some(id) = trimmed(src.env_id.as_deref()).filter(|id| valid_client_id(id)) {
+        return Some(make(id, trimmed(src.env_secret.as_deref())));
+    }
+    for file in &src.files {
+        if let Ok(raw) = fs::read_to_string(file)
+            && let Some((id, secret)) = bundled_client_from_json(&raw)
+        {
+            return Some(make(id, secret));
+        }
+    }
+    if let Some(id) = trimmed(src.built_id).filter(|id| valid_client_id(id)) {
+        return Some(make(id, trimmed(src.built_secret)));
+    }
+    None
+}
+
+/// The client this install uses: its own saved one, else (for a Desktop
+/// app client only, on just this computer) the bundled one.
+pub fn client(c: &Connection, dir: &Path, kind: &str) -> Result<Option<Client>> {
     let row: Option<(String, String, Option<String>)> = c
         .query_row("SELECT client_id, kind, public_url FROM google_client LIMIT 1", [], |r| {
             Ok((r.get(0)?, r.get(1)?, r.get(2)?))
@@ -301,8 +455,9 @@ pub fn client(c: &Connection, dir: &Path) -> Result<Option<Client>> {
         .optional()?;
     Ok(match row {
         Some((client_id, kind, public_url)) => {
-            Some(Client { client_id, kind, public_url, secret: client_secret(dir)? })
+            Some(Client { client_id, kind, public_url, bundled: false, relay: None, secret: client_secret(dir)? })
         }
+        None if kind == "desktop" => bundled_client(&BundledSources::of(dir)),
         None => None,
     })
 }
@@ -403,7 +558,7 @@ pub fn parse_client(input: &ClientInput) -> Result<(String, Option<String>, Opti
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
         .ok_or_else(|| invalid("The client ID is missing"))?;
-    if id.len() > 300 || !id.chars().all(|c| c.is_ascii_alphanumeric() || "-._".contains(c)) {
+    if !valid_client_id(&id) {
         return Err(invalid("That client ID doesn't look like one from Google"));
     }
     let secret = secret.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
@@ -437,6 +592,9 @@ pub fn set_client(
     let (id, secret, public_url) = parse_client(input)?;
     let old_secret = client_secret(dir)?;
     let kind = input.kind.clone();
+    // People connected through the bundled client keep working only while
+    // this install goes on using a client with the same id.
+    let bundled_id = bundled_client(&BundledSources::of(dir)).map(|c| c.client_id);
     svc.command(actor, None, move |w| {
         let old: Option<(String, String, String, Option<String>)> = w
             .tx
@@ -478,6 +636,12 @@ pub fn set_client(
                 (row_id, changes)
             }
             None => {
+                let links: i64 = w.tx.query_row("SELECT count(*) FROM google_link", [], |r| r.get(0))?;
+                if links > 0 && (bundled_id.as_deref() != Some(id.as_str()) || kind != "desktop") {
+                    return Err(Error::Refused(
+                        "People are connected through the Google client that came with Crewline, and their access works only with it. Everyone must disconnect Google first.".into(),
+                    ));
+                }
                 let row_id = crate::clock::new_id();
                 w.tx.execute(
                     "INSERT INTO google_client (id, client_id, kind, public_url, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?5)",
@@ -598,6 +762,45 @@ mod tests {
         assert_eq!(open(&key, &s, "user-a").unwrap(), "1//refresh-token");
         assert!(open(&key, &s, "user-b").is_err());
         assert!(open(&[8u8; 32], &s, "user-a").is_err());
+    }
+
+    #[test]
+    fn the_bundled_client_comes_from_env_then_file_then_build() {
+        let d = tempfile::tempdir().unwrap();
+        let file = d.path().join(BUNDLED_FILE);
+        let none = BundledSources {
+            env_id: None,
+            env_secret: None,
+            files: vec![file.clone()],
+            built_id: None,
+            built_secret: None,
+        };
+        assert!(bundled_client(&none).is_none());
+        let built =
+            BundledSources { built_id: Some("built.apps.googleusercontent.com"), built_secret: Some("s3"), ..none };
+        let c = bundled_client(&built).unwrap();
+        assert_eq!(
+            (c.client_id.as_str(), c.secret.as_deref(), c.bundled),
+            ("built.apps.googleusercontent.com", Some("s3"), true)
+        );
+        std::fs::write(&file, r#"{"installed":{"client_id":"file.apps.googleusercontent.com","client_secret":"s2"}}"#)
+            .unwrap();
+        assert_eq!(bundled_client(&built).unwrap().client_id, "file.apps.googleusercontent.com");
+        // A Web application client's file is not a Desktop app client.
+        let web = BundledSources { files: vec![d.path().join("web.json")], ..built };
+        std::fs::write(d.path().join("web.json"), r#"{"web":{"client_id":"web.apps.googleusercontent.com"}}"#).unwrap();
+        assert_eq!(bundled_client(&web).unwrap().client_id, "built.apps.googleusercontent.com");
+        let env = BundledSources {
+            env_id: Some(" env.apps.googleusercontent.com ".into()),
+            env_secret: Some("s1".into()),
+            files: vec![file],
+            ..web
+        };
+        let c = bundled_client(&env).unwrap();
+        assert_eq!((c.client_id.as_str(), c.secret.as_deref()), ("env.apps.googleusercontent.com", Some("s1")));
+        // A bad id is skipped, never used.
+        let bad = BundledSources { env_id: Some("bad id;".into()), ..env };
+        assert_eq!(bundled_client(&bad).unwrap().client_id, "file.apps.googleusercontent.com");
     }
 
     #[test]

@@ -87,7 +87,8 @@ test('Connect Claude: commands, reach table and tokens', async ({ page, browserN
   test.skip(browserName !== 'chromium', 'the MCP process is shared; one browser drives it');
   await ensureSetup(page);
   await page.getByRole('link', { name: 'Settings' }).first().click();
-  await page.getByRole('link', { name: 'Connect Claude' }).click();
+  await page.getByRole('navigation', { name: 'Settings' }).getByRole('link', { name: 'Connections' }).click();
+  await page.getByRole('region', { name: 'Connect Claude' }).getByRole('link', { name: 'Set up…' }).click();
   await expect(page.getByRole('heading', { level: 1, name: 'Connect Claude' })).toBeVisible();
   await expect(page.locator('.ai-view .page-header p')).toContainText('Northwind Studio · Kept on: this computer');
 

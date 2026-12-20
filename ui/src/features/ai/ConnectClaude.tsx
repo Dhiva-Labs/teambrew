@@ -4,7 +4,6 @@
 // OAuth connections with Disconnect, the .mcp.json rule, and personal tokens.
 import { useState } from 'react';
 import { api } from '../../api';
-import { PageBack } from '../../components/bits';
 import { useAct, useFetch } from '../../store';
 import { ApiTokensPanel } from './Tokens';
 import { REACH, REACH_COLUMNS, type Cell } from './reach';
@@ -486,7 +485,6 @@ export function ConnectClaudePage() {
   const here = info?.kind === 'server' ? 2 : 0;
   return (
     <div className="view ai-view">
-      <PageBack to="/settings" label="Back to Settings" />
       <header className="page-header">
         <h1>Connect Claude</h1>
         {info && (

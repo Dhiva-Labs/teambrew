@@ -12,3 +12,4 @@ node_modules/
 /ui/playwright-report/
 /desktop/resources/
 *.tsbuildinfo
+google-client.json

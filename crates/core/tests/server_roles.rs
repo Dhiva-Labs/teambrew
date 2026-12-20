@@ -240,6 +240,14 @@ fn the_walk_finds_the_write_routes() {
         (Method::PUT, "/api/ops/update-check"),
         (Method::POST, "/api/ops/reminders"),
         (Method::PUT, "/api/ops/reminders"),
+        (Method::POST, "/api/calendar/drive/connect"),
+        (Method::POST, "/api/calendar/drive/save"),
+        (Method::POST, "/api/calendar/drive/backup"),
+        (Method::POST, "/api/calendar/drive/backup/now"),
+        (Method::POST, "/api/calendar/drive/backups/restore"),
+        (Method::POST, "/api/calendar/drive/backup-key"),
+        (Method::PATCH, "/api/workspace"),
+        (Method::PUT, "/api/me/timezone"),
     ] {
         assert!(routes.iter().any(|(m, p)| *m == want.0 && p == want.1), "{want:?} not found in {routes:?}");
     }
@@ -823,4 +831,108 @@ async fn release_ops_routes_enforce_roles() {
     assert_eq!(r.body["kinds"][2]["enabled"], json!(true));
     let g = s.get("/api/ops/reminders", Some(&guest)).await;
     assert_eq!(g.body["kinds"][2]["enabled"], json!(false));
+}
+
+/// Google Drive (docs/GOOGLE.md): each member saves reports to their own
+/// Drive, but the workspace's backups to Drive, restoring one and its key
+/// are the owners' and admins' only; a viewer is refused every Drive write
+/// (the walk above).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn only_owners_and_admins_handle_backups_in_drive() {
+    let s = server();
+    let (owner, ids) = world(&s).await;
+    let member =
+        s.join(&owner, "mia@example.com", "member", json!([{ "project_id": ids.project, "role": "editor" }])).await;
+    for (m, p, body) in [
+        (Method::POST, "/api/calendar/drive/backup", Some(json!({ "on": true, "keep": 3 }))),
+        (Method::POST, "/api/calendar/drive/backup/now", Some(json!({}))),
+        (Method::POST, "/api/calendar/drive/backup-key", Some(json!({ "passphrase": null }))),
+        (Method::GET, "/api/calendar/drive/backups", None),
+        (Method::POST, "/api/calendar/drive/backups/restore", Some(json!({ "file_id": "x" }))),
+        (Method::POST, "/api/calendar/drive/save", Some(json!({ "what": "workspace_json" }))),
+    ] {
+        let r = s.call(m.clone(), p, Some(&member), body).await;
+        assert_eq!(r.status, StatusCode::FORBIDDEN, "{m} {p} -> {:?}", r.body);
+    }
+    // The member reads their own Drive status, and nobody's backups.
+    let r = s.get("/api/calendar/drive", Some(&member)).await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
+    assert_eq!(r.body["can_back_up"], false);
+    assert!(r.body["backup"].is_null());
+    // The owner passes the role check (and is then told what is missing).
+    let r = s.post("/api/calendar/drive/backup", Some(&owner), json!({ "on": true })).await;
+    assert_ne!(r.status, StatusCode::FORBIDDEN, "{:?}", r.body);
+    let r = s.get("/api/calendar/drive", Some(&owner)).await;
+    assert_eq!(r.body["can_back_up"], true);
+    // No key was exported, and nothing was logged for the refusals.
+    let n: i64 = s
+        .db()
+        .query_row("SELECT count(*) FROM activity_event WHERE entity_type = 'google_drive'", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(n, 0);
+}
+
+/// Settings → Workspace: owners and admins rename the workspace and set its
+/// timezone; members and guests are refused. Everyone sets their own
+/// timezone, and only their own.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn workspace_settings_are_for_owners_and_admins() {
+    let s = server();
+    let (owner, ids) = world(&s).await;
+    let admin = s.join(&owner, "ada@example.com", "admin", json!([])).await;
+    let member = s.join(&owner, "mo@example.com", "member", json!([])).await;
+    let guest =
+        s.join(&owner, "client@example.com", "guest", json!([{ "project_id": ids.project, "role": "viewer" }])).await;
+
+    for who in [&member, &guest] {
+        let r = s.call(Method::PATCH, "/api/workspace", Some(who), Some(json!({ "name": "Taken over" }))).await;
+        assert_eq!(r.status, StatusCode::FORBIDDEN, "{:?}", r.body);
+    }
+    let r = s.call(Method::PATCH, "/api/workspace", Some(&admin), Some(json!({ "name": "Northwind studio" }))).await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
+    assert_eq!(r.body["name"], "Northwind studio");
+    let r = s.call(Method::PATCH, "/api/workspace", Some(&owner), Some(json!({ "timezone": "Mars/Olympus" }))).await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST, "{:?}", r.body);
+    let r = s.call(Method::PATCH, "/api/workspace", Some(&owner), Some(json!({ "timezone": "Asia/Kolkata" }))).await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
+    assert_eq!(r.body["timezone"], "Asia/Kolkata");
+
+    // The log has both changes, with the old and new values.
+    let c = s.db();
+    let changes: Vec<String> = c
+        .prepare(
+            "SELECT changes FROM activity_event WHERE entity_type = 'workspace' AND action = 'updated' ORDER BY seq",
+        )
+        .unwrap()
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect();
+    let last: Vec<Value> =
+        changes.iter().rev().take(2).flat_map(|c| serde_json::from_str::<Vec<Value>>(c).unwrap()).collect();
+    assert!(last.iter().any(|c| c["field"] == "timezone" && c["new"] == "Asia/Kolkata"), "{last:?}");
+    assert!(
+        last.iter().any(|c| c["field"] == "name" && c["new"] == "Northwind studio" && c["old"].is_string()),
+        "{last:?}"
+    );
+
+    // Each person sets their own timezone; a guest too.
+    for (who, email) in [(&member, "mo@example.com"), (&guest, "client@example.com")] {
+        let r = s.call(Method::PUT, "/api/me/timezone", Some(who), Some(json!({ "timezone": "Europe/Berlin" }))).await;
+        assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
+        let tz: Option<String> =
+            c.query_row("SELECT timezone FROM user WHERE email = ?1", [email], |r| r.get(0)).unwrap();
+        assert_eq!(tz.as_deref(), Some("Europe/Berlin"));
+    }
+    let r = s.call(Method::PUT, "/api/me/timezone", Some(&member), Some(json!({ "timezone": "Nowhere/Here" }))).await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST, "{:?}", r.body);
+    let r = s.call(Method::PUT, "/api/me/timezone", Some(&member), Some(json!({ "timezone": null }))).await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
+    let tz: Option<String> =
+        c.query_row("SELECT timezone FROM user WHERE email = 'mo@example.com'", [], |r| r.get(0)).unwrap();
+    assert_eq!(tz, None);
+    // Nobody else's changed.
+    let tz: Option<String> =
+        c.query_row("SELECT timezone FROM user WHERE email = 'ada@example.com'", [], |r| r.get(0)).unwrap();
+    assert_ne!(tz.as_deref(), Some("Europe/Berlin"));
 }

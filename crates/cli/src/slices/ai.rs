@@ -30,6 +30,10 @@ pub enum Cmd {
         #[arg(long)]
         team: Option<String>,
     },
+    /// Print the Claude Desktop extension's manifest.json (the same one the
+    /// app's download uses); scripts/build-mcpb.sh packs it.
+    #[command(hide = true)]
+    McpbManifest,
 }
 
 pub fn run(cmd: Cmd) -> anyhow::Result<ExitCode> {
@@ -55,6 +59,11 @@ pub fn run(cmd: Cmd) -> anyhow::Result<ExitCode> {
             }
             let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build()?;
             rt.block_on(mcp::serve_stdio(handler, tokio::io::stdin(), tokio::io::stdout()))?;
+            Ok(ExitCode::SUCCESS)
+        }
+        Cmd::McpbManifest => {
+            let m = crewline_core::features::ai::mcpb::manifest_json(None);
+            println!("{}", serde_json::to_string_pretty(&m)?);
             Ok(ExitCode::SUCCESS)
         }
     }

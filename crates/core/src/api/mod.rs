@@ -110,6 +110,8 @@ pub fn routes() -> Router<Arc<App>> {
         .route("/api/instance", get(h::instance))
         .route("/api/state", get(h::state))
         .route("/api/setup", post(h::setup))
+        .route("/api/workspace", axum::routing::patch(h::update_workspace))
+        .route("/api/me/timezone", axum::routing::put(h::set_my_timezone))
         .route("/api/projects", get(h::list_projects).post(h::create_project))
         .route("/api/projects/{id}", get(h::get_project).patch(h::update_project).delete(h::delete_project))
         .route("/api/projects/{id}/restore", post(h::restore_project))

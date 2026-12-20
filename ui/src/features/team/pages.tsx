@@ -228,7 +228,7 @@ export function MyWorkPage() {
       {reconnectGoogle && (
         <div className="banner warn" role="status">
           <span className="grow">{googleErr}</span>
-          <a {...linkProps('/settings/calendar')} className="btn small">
+          <a {...linkProps('/settings/connections')} className="btn small">
             Reconnect Google
           </a>
         </div>

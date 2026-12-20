@@ -1,37 +1,356 @@
-# Google Calendar: setting it up, and the live run
+# Google Calendar and Google Drive
 
-Crewline can keep your tasks in a calendar it makes in your Google account
-(plan, D23 and section 8). It is one way: Crewline is the truth, and changes
-made in Google never come back. This page has the exact steps for a real
-Google account. Everything here was built and tested against a fake Google
-(`crates/core/tests/calendar_google_fake.rs`, and the Google test in
-`ui/e2e/calendar.spec.ts`). **It has not been run against real Google yet.**
-That needs your Google account, so it is in "Your steps" below.
+Crewline keeps your tasks in a calendar it makes in your Google account, and
+keeps backups and reports in a folder it makes in your Google Drive (plan,
+D23 and section 8). People never see Google Cloud: they press **Connect
+Google Calendar** or **Connect Google Drive**, see Google's consent screen for
+"Crewline", press **Allow**, and are done. Calendar is one way: Crewline is
+the truth, and changes made in Google never come back.
+
+Everything here is built and tested against a fake Google
+(`crates/core/tests/calendar_google_fake.rs`, `crates/core/tests/calendar_drive.rs`
+and the Google tests in `ui/e2e/calendar.spec.ts`). **It has not been run
+against real Google yet**: that needs the Dhiva Labs Google Cloud project
+below, and a real account ("Your steps").
 
 ## What Crewline asks Google for, and what leaves
 
-- Scopes: `https://www.googleapis.com/auth/calendar.app.created`, `openid`
-  and `email`. The first lets Crewline see and change only calendars it made
-  itself, never your other calendars or events. The email is only shown as
-  "Connected as <address>" and used for the admin's domain check.
+- Scopes, and nothing broader, ever:
+  - `https://www.googleapis.com/auth/calendar.app.created`: only calendars
+    Crewline made itself, never your other calendars or events.
+  - `https://www.googleapis.com/auth/drive.file`: only files Crewline made
+    itself, never your other files. Asked only when someone turns Drive on
+    (incremental consent, below).
+  - `openid` and `email`: Google's basic sign-in scopes, so the card can say
+    "Connected as <address>" and an admin's domain check can run.
 - What goes into the calendar is section 8's event rule: for each task, its
-  key and title, its dates, and in the event's description the project, status,
-  assignee and deadline. Never descriptions, comments, emails or history.
-- Events are all-day, end on the planned end, are marked free (they never block
-  meeting slots) and have no alarms. Each one carries a private tag
-  (`crewline_task`, `crewline_instance`), so Crewline touches only its own
-  events. Events you add to that calendar yourself stay.
-- Refresh tokens are encrypted (XChaCha20-Poly1305) with a key in
-  `calendar-secrets.json` in the data folder (mode 600), next to the client
-  secret. They are never in the activity log, a JSON export or a URL. The key
-  sits beside the database, so a copy of the whole data folder holds usable
-  tokens, limited to Crewline's own calendars (section 10). `crewline backup`
-  archives don't carry `calendar-secrets.json` yet, so a backup restored on
-  another computer shows **Reconnect Google** until each person reconnects.
+  key and title, its dates, and in the event's description the project,
+  status, assignee and deadline. Never descriptions, comments, emails or
+  history. Events are all-day, end on the planned end, are marked free and
+  have no alarms. Each carries a private tag (`crewline_task`,
+  `crewline_instance`), so Crewline touches only its own events.
+- What goes into Drive: what a person saves (the Done report as CSV or as a
+  page that prints well, the tasks CSV, the workspace JSON for admins), and,
+  when an owner or admin turns it on, the workspace's backups, **encrypted**.
+- Refresh tokens are encrypted (XChaCha20-Poly1305) with a key in the data
+  folder's `secrets.json` (mode 600). They are never in the activity log, an
+  export, a Drive backup, a URL or a process argument.
 
-## On just this computer ("Only me")
+## The design, and why (what Google's documentation allows)
 
-You make one Google client, once, and only your own Google account can use it.
+- **Desktop (Microsoft Store, snap, .deb, the unpacked app): Dhiva Labs'
+  Desktop app client, bundled in the build.** Google's guide for installed
+  apps (<https://developers.google.com/identity/protocols/oauth2/native-app>)
+  has the app open the system browser, use PKCE, and receive the reply on a
+  loopback address (`http://127.0.0.1:<port>`); it says installed apps "cannot
+  keep secrets", so the client secret of a Desktop app client is not treated
+  as confidential. Crewline does exactly that: a one-time listener on
+  127.0.0.1, a fresh PKCE verifier and single-use state per attempt. Shipping
+  that client inside every release is how Google expects installed apps to work.
+- **Self-hosted team servers: Dhiva Labs' relay.** A server is reached at its
+  own domain, so the browser can't come back to a loopback address, and
+  Google retired the out-of-band copy-the-code flow
+  (<https://developers.google.com/identity/protocols/oauth2/resources/oob-migration>).
+  That leaves a Web application client, whose redirect address "must exactly
+  match one of the authorized redirect URIs"
+  (<https://developers.google.com/identity/protocols/oauth2/web-server>, Step 1
+  and "Redirect URI validation rules"): thousands of servers on their own
+  domains can't all be registered. Google's page lists `client_secret` as
+  optional in the code exchange and the refresh; whether a Web application
+  client accepts PKCE without its secret is to be confirmed in the live run.
+  Until then the relay holds the secret and does both, which works either way;
+  if Google accepts PKCE alone, the exchange can move to each server and the
+  relay shrinks to the redirect step. So one stateless relay at one
+  fixed address (`https://auth.dhivalabs.com/google/callback`, the only
+  redirect address registered) holds the Web client's secret and does three
+  things; the server does everything else. See "Team servers: the relay".
+- **A company whose policy needs its own Google Cloud client** can still use
+  one: Settings, Calendar and Google Drive, **Advanced** (owners and admins on
+  a server). It replaces the bundled client or the relay for that install.
+  People never see this unless they open it.
+- **Calendar and Drive share one Google link per person.** Google says a
+  revoke "removes all OAuth 2.0 scopes previously granted to a project", and
+  that for a combined (incremental) authorization "access to all of that
+  authorization's scopes ... are revoked simultaneously"
+  (<https://developers.google.com/identity/protocols/oauth2/web-server>,
+  "Revoke a token" and "Incremental authorization").
+  Adding Drive asks Google for exactly the scopes the link will use (Calendar's
+  and `drive.file`) with `include_granted_scopes=true`
+  (<https://developers.google.com/identity/protocols/oauth2/web-server#incrementalAuth>),
+  and the new token replaces the old one without revoking it. Turning one off
+  leaves the grant for the other; Crewline revokes only when both are off.
+  The quotes above were read from Google's pages on 2026-12-20 (the
+  installed-app guide says "Desktop apps are public clients and cannot keep
+  secrets confidential" and "Always use PKCE"); re-check them when Google
+  changes the pages.
+
+## The owner's one-time setup (Dhiva Labs)
+
+**Status (2026-12-20): done.** Project `dhivalabs-crewline`; consent screen
+"Crewline", External, In production; scopes `calendar.app.created` and
+`drive.file` (both listed by Google as non-sensitive for this project);
+authorised domain `dhivalabs.com`; the Calendar and Drive APIs on. The two
+client files live outside every repository, mode 600:
+
+- `~/.config/crewline-release/google-desktop-client.json`: the **Desktop app**
+  client (`{"installed": ...}`), bundled in desktop builds.
+- `~/.config/crewline-release/google-web-relay-client.json`: the **Web
+  application** client (`{"web": ...}`, redirect
+  `https://auth.dhivalabs.com/google/callback`), for the relay only. The relay
+  is not deployed yet (`auth.dhivalabs.com` does not resolve), so team servers
+  without their own client can't connect until it is.
+
+Never copy their contents into a repository, a test, a log or a screenshot;
+use them only through the environment or the file lookup below. The steps
+below are what was done, kept for a rebuild or a second project.
+
+Done once, by whoever owns the Dhiva Labs Google Cloud organisation. Until it
+is done, a build without a bundled client says "Google connection isn't
+available in this build of Crewline", and a server without the relay says the
+same with a pointer to Advanced.
+
+1. **Project.** Create "Crewline" in the Dhiva Labs organisation:
+   <https://console.cloud.google.com/projectcreate>.
+2. **APIs.** Turn on the Google Calendar API
+   (<https://console.cloud.google.com/apis/library/calendar-json.googleapis.com>)
+   and the Google Drive API
+   (<https://console.cloud.google.com/apis/library/drive.googleapis.com>).
+3. **Branding** (<https://console.cloud.google.com/auth/branding>): app name
+   **Crewline**; the user support email; the logo (square, 120 x 120 px); the
+   home page, privacy policy and terms pages, all on a Dhiva Labs domain (for
+   example <https://dhivalabs.com/crewline>, `/privacy`, `/terms`); the
+   authorised domain `dhivalabs.com`, verified for the same Google account in
+   Search Console (<https://search.google.com/search-console>). The privacy
+   policy must say what Crewline does with Google data: calendar events of its
+   own, files of its own, nothing else, and that tokens stay on the person's
+   computer or server.
+4. **Audience** (<https://console.cloud.google.com/auth/audience>): user type
+   **External**, then **Publish app**, so the status is **In production**.
+   Never leave it in **Testing**: Google lets only listed test users in, and
+   ends their connections after 7 days.
+5. **Data Access** (<https://console.cloud.google.com/auth/scopes>): add only
+   `.../auth/calendar.app.created`, `.../auth/drive.file`, `openid` and
+   `.../auth/userinfo.email`.
+6. **Brand verification.** Both scopes are non-sensitive here (Data Access
+   shows the category; this also answers the plan's spike 29), so no scope
+   review and no security assessment are needed. Brand verification (domain,
+   logo, links) is still needed for the consent screen to show the Crewline
+   name and logo instead of the project's domain; submit it in the
+   Verification centre (<https://console.cloud.google.com/auth/verification>),
+   usually a few business days. If a sensitive scope is ever added, the
+   unverified-app screen and the cap of 100 users
+   (<https://support.google.com/cloud/answer/7454865>) apply until it is
+   verified.
+7. **The Desktop app client** (<https://console.cloud.google.com/auth/clients>):
+   **Create client**, type **Desktop app**, name "Crewline desktop". Download
+   the JSON at once. It needs no redirect address. This is the client every
+   desktop release embeds (below).
+8. **The Web application client for the relay**: **Create client**, type
+   **Web application**, name "Crewline relay", **Authorised redirect URIs**:
+   exactly `https://auth.dhivalabs.com/google/callback`. No JavaScript origins.
+   Its secret goes only to the relay's environment (below).
+9. **Android, later** (no code yet): an **Android** client per app id, with the
+   package name (for example `com.dhivalabs.crewline`) and the SHA-1 of the
+   signing certificate, one for the Play app signing key (Play Console, Test
+   and release, App integrity) and one for the upload or debug key
+   (`keytool -list -v -keystore <keystore> -alias <alias>`). Android clients
+   have no secret and no redirect address; the app gets consent through
+   Google's Authorization API on Android
+   (<https://developers.google.com/identity/authorization/android>) with the
+   same two scopes.
+
+### Embedding the Desktop client in a release (CI)
+
+The client comes with Crewline in one of three ways; Crewline takes the first
+it finds, and an install's own client (Advanced) always wins:
+
+1. The running program's environment: `CREWLINE_GOOGLE_CLIENT_ID` and
+   `CREWLINE_GOOGLE_CLIENT_SECRET` (the desktop app passes its environment on
+   to `crewline`; empty values are dropped).
+2. `google-client.json`, exactly as Google lets you download it
+   (`{"installed": {...}}`), beside the `crewline` binary (the desktop package
+   puts it there) or in the data folder.
+3. Compiled in: the same two variables set while `cargo build` runs.
+
+In CI keep the two values (or the whole JSON) as encrypted secrets, never in
+git (`google-client.json` is in `.gitignore`), and never echo them. For
+GitHub Actions, add them once from the owner's machine (the values go
+straight from the file to GitHub, not through the shell history):
+
+```bash
+f=~/.config/crewline-release/google-desktop-client.json
+jq -r .installed.client_id "$f"     | gh secret set GOOGLE_DESKTOP_CLIENT_ID     --repo Dhiva-Labs/crewline
+jq -r .installed.client_secret "$f" | gh secret set GOOGLE_DESKTOP_CLIENT_SECRET --repo Dhiva-Labs/crewline
+gh secret set GOOGLE_DESKTOP_CLIENT_JSON --repo Dhiva-Labs/crewline < "$f"
+```
+
+and use them in the release job (`env: GOOGLE_DESKTOP_CLIENT_ID: ${{ secrets.GOOGLE_DESKTOP_CLIENT_ID }}`
+and so on); GitHub masks them in logs. A local release build reads the file
+directly:
+
+```bash
+f=~/.config/crewline-release/google-desktop-client.json
+CREWLINE_GOOGLE_CLIENT_JSON="$f" ./scripts/build-static.sh   # copied beside the binary in the package
+```
+
+The release job:
+
+```bash
+# GitHub Actions, for example: secrets.GOOGLE_DESKTOP_CLIENT_ID / _SECRET
+CREWLINE_GOOGLE_CLIENT_ID="$GOOGLE_DESKTOP_CLIENT_ID" \
+CREWLINE_GOOGLE_CLIENT_SECRET="$GOOGLE_DESKTOP_CLIENT_SECRET" \
+  ./scripts/build-static.sh
+# or the file, written from a secret to a temp path:
+printf '%s' "$GOOGLE_DESKTOP_CLIENT_JSON" > "$RUNNER_TEMP/google-client.json"
+CREWLINE_GOOGLE_CLIENT_JSON="$RUNNER_TEMP/google-client.json" ./scripts/build-static.sh
+(cd desktop && npm run dist)
+```
+
+The snap and Microsoft Store builds take the compiled-in way (no file next to
+the binary needed). The status API answers `"bundled": true` for this client
+and never its secret; the card says "Uses the Google connection that comes
+with Crewline".
+
+## Team servers: the relay
+
+Server side: a team server with no client of its own uses the relay at
+`CREWLINE_GOOGLE_RELAY` (default `https://auth.dhivalabs.com`, or what the
+build set in `CREWLINE_GOOGLE_RELAY_URL`; `off` turns it off). It needs its
+public https address (set at server setup); a server on plain http, an IP
+address or a local name can't connect Google, and says so.
+
+The flow:
+
+1. The server makes a single-use state and a PKCE verifier, keeps both (the
+   state only as a hash, bound to the browser session by a short-lived
+   cookie), and asks the relay, server to relay over https,
+   `POST /google/start` with its public address and its state.
+2. The relay checks the address (https, a public DNS name, no path, no user
+   part, no IP or local name) and answers the client id, its redirect address
+   and a **signed state**: base64url of `{server address, server state,
+   expiry in 10 minutes}` with an HMAC-SHA256 under the relay's key.
+3. The browser goes to Google with the relay's client id and redirect
+   address, the signed state and the server's PKCE challenge.
+4. Google sends the browser to `https://auth.dhivalabs.com/google/callback`.
+   The relay checks the HMAC and the expiry, and answers a 303 to
+   `https://<that server>/api/calendar/google/callback?code=...&state=<server state>`.
+   Nothing else: no state, a forged one or an expired one gets a plain error page.
+5. The server's callback checks its own state (single-use, same browser
+   session), then calls the relay `POST /google/token` with the code and its
+   verifier. The relay adds the client id and secret, passes the exchange to
+   Google, and answers Google's reply. Refreshes go the same way
+   (`POST /google/refresh`). Revokes go to Google directly: they need no secret.
+
+The relay keeps nothing: no database, no log of codes, states or tokens.
+
+### Threat model
+
+| Threat | What stops it |
+|---|---|
+| A forged redirect: the relay sending a browser somewhere no server asked for | The relay forwards only to the address inside a state it signed itself within 10 minutes, only to https with a public name, and only to the fixed callback path. |
+| **Phishing through the relay (open by design): anyone with a public https host can ask `/google/start` for a signed state naming their host** | Not stopped by the relay as built. An attacker can send someone a link to Google's real "Crewline" consent screen; after Allow, the code goes to the attacker's host, which exchanges it through `/google/token` (it has its own verifier) and gets that person's Crewline calendar and Crewline-made Drive files, including saved reports and workspace JSON. **Owner's decision before deploying `auth.dhivalabs.com`**: (a) an interstitial on the relay's callback, "Continue to plan.example.com?", one extra click for team-server users; (b) an allowlist of registered servers (`CREWLINE_RELAY_ALLOW_HOSTS`, not built yet); or (c) accept it, as any public OAuth client does. Desktop builds don't use the relay and are not affected. |
+| Code injection: an attacker's code pushed into someone's flow (linking the attacker's Google account) | The server's state is single-use and bound to the browser session that started; and the code was issued for the attacker's PKCE challenge, so the exchange with the victim server's verifier fails. |
+| A code stolen on the way (history, logs, a proxy) | Useless without the PKCE verifier, which never leaves the server except in its own back-channel call to the relay; codes are single-use. |
+| A forged or altered state | HMAC-SHA256 with the relay's key, compared in constant time; any change to the address or state breaks it. |
+| The relay's secret or key leaking | They live only in the relay's environment. Rotate: a new key invalidates only connect attempts in flight; a new client secret needs a relay restart and nothing on any server. |
+| The relay seeing tokens | It sees access and refresh tokens in transit (it must, to add the secret), over https, and keeps none. A server that would rather no third party ever sees them uses its own client (Advanced). |
+| Abuse: the relay as a token-refresh oracle | It refreshes only tokens the caller already holds, for Crewline's client and scopes. Put it behind a rate limit (the proxy below). |
+
+### Deploying the relay
+
+The relay is `crewline google-relay`, part of the normal `crewline` binary.
+Run it behind an https proxy; it speaks plain http on loopback only.
+
+Deploying `auth.dhivalabs.com`, step by step:
+
+1. DNS: an `A`/`AAAA` record for `auth.dhivalabs.com` to the relay host (any
+   small VPS; it holds no data).
+2. Copy the static `crewline` binary to `/usr/local/bin/crewline` and the Web
+   client file to `/etc/crewline-relay/google-web-relay-client.json`
+   (`install -m 600 -o crewline-relay`), from
+   `~/.config/crewline-release/google-web-relay-client.json`.
+3. Make the key once: `openssl rand -hex 32`, into the env file below.
+4. The service and the proxy below; `systemctl enable --now crewline-relay`.
+5. Check: `curl https://auth.dhivalabs.com/healthz` answers `ok`, and
+   `curl -i 'https://auth.dhivalabs.com/google/callback?state=x'` answers 400.
+
+```bash
+# /etc/crewline-relay.env (mode 600, owned by the service user)
+CREWLINE_RELAY_PUBLIC_URL=https://auth.dhivalabs.com
+CREWLINE_RELAY_CLIENT_JSON=/etc/crewline-relay/google-web-relay-client.json
+# or CREWLINE_RELAY_CLIENT_ID=... and CREWLINE_RELAY_CLIENT_SECRET=...
+CREWLINE_RELAY_KEY=<the 64 hex characters from openssl rand -hex 32>
+
+# systemd: ExecStart=/usr/local/bin/crewline google-relay --listen 127.0.0.1:8095
+#          EnvironmentFile=/etc/crewline-relay.env
+# Caddy:
+#   auth.dhivalabs.com {
+#     rate_limit {remote.ip} 60r/m     # with the rate-limit plugin, or the CDN's
+#     reverse_proxy 127.0.0.1:8095
+#   }
+```
+
+`GET /healthz` answers `ok`. Logs carry only the listen line. Check it with a
+real server: Settings, Calendar and Google Drive shows "Connects through Dhiva
+Labs (auth.dhivalabs.com)", and Connect Google Calendar comes back to the
+server after Allow.
+
+## Google Drive
+
+- **Connect Google Drive** adds `drive.file` to the person's Google link (the
+  same account as Google Calendar; another account is refused, never switched
+  silently). Unticking the box on Google's page keeps nothing new and leaves
+  Calendar working.
+- Crewline makes a folder **Crewline – <workspace>** with **Backups** and
+  **Reports** in it, once. It finds the folders again by their ids, or by a
+  private tag on them, before it makes new ones; a folder trashed in Drive is
+  made again.
+- **Backups** (owners and admins; on a server from the Drive of the one who
+  turned them on): **Also keep backups in Google Drive** uploads the newest
+  daily (desktop) or nightly (server) backup once it exists, with **Back up to
+  Drive now** for a fresh one at once, and keeps the last 14 (or the number
+  chosen) in Drive; older ones go to Drive's trash (30 days to recover). A
+  file over 5 MB goes up as a resumable upload. Each upload holds only the
+  manifest and the database copy, with every Google refresh token taken out
+  and the copy rewritten: never `secrets.json`, never the LAN keys.
+- **Encryption.** The upload is encrypted (XChaCha20-Poly1305, in 1 MiB
+  chunks that can't be moved, dropped or cut off) with the backup key,
+  `drive_backup_key` in `secrets.json`. That key never leaves the computer.
+  **Restoring on another computer needs it**: **Export backup key** downloads
+  it as a file, plainly or wrapped with a passphrase (Argon2id). Keep that file
+  apart from the Google account. Without it, a backup in Drive can't be read
+  by anyone, Dhiva Labs included.
+- **Restore from Drive** lists this workspace's backups in Drive. On just this
+  computer it downloads one, decrypts it (with the key file, for a backup
+  from another computer), and hands it to the same restore flow as a backup
+  chosen on disk, with the same checks of hostile files. On a team server it
+  checks it the same way and keeps it in `backups/`, with the
+  `crewline restore` command to run with the server stopped. Google
+  connections in a restored workspace show Reconnect: backups never carry
+  Google's tokens.
+- **Reports**: on the Reports page, **Save CSV to Google Drive** and **Save page
+  to Google Drive** (a self-contained page, every value escaped, no scripts)
+  for the Done report, and **Save to Google Drive** for the tasks CSV and, for
+  admins, the workspace JSON. **Save the weekly Done report to Drive every
+  Monday** saves last week's report (page and CSV) on the first run on or
+  after each Monday.
+- **Saved in Google Drive** (on the Drive card and the Reports page) lists each
+  file with **Open in Drive** and **Copy link**. **Refresh** marks files
+  deleted or trashed in Drive. Every saved file is a `drive_file` row, written
+  through the one write path with a logged event (never a token).
+- **Disconnect Google Drive** stops Drive and keeps the files in Drive. With
+  Calendar on, nothing is revoked (the grant is shared); with Calendar off too,
+  Crewline's access is revoked at Google. Disconnect Google Calendar likewise
+  keeps the link for Drive.
+- An offline copy, or a workspace that moved away or is read-only here, saves
+  nothing to Drive, and the card says why.
+
+## Advanced: your own client on just this computer
+
+Optional, for a company whose policy needs its own Google Cloud client. Under
+**Advanced**, **Use your own Google client** shows a compact drop zone for the
+client JSON, **Open Google's setup page** (step 1) and **Show me how** with
+these steps.
 
 1. Sign in to Google Cloud console with the Google account whose calendar you
    want, and open the personal setup page:
@@ -46,10 +365,10 @@ You make one Google client, once, and only your own Google account can use it.
    <https://console.cloud.google.com/apis/library/calendar-json.googleapis.com>,
    then **Enable**.
 4. In Crewline: **Settings → Calendar feeds and Google Calendar**. Under Google
-   Calendar, keep **Only me**, choose the JSON file and press
-   **Save Google client**.
-5. Choose what goes (**My tasks**, or **All tasks in these projects**) and
-   press **Connect Google Calendar**. Your normal browser opens Google's page
+   Calendar, drop the JSON file on the zone (or choose it): it is saved at
+   once.
+5. Press **Connect Google Calendar**. It sends **My tasks**; to send all tasks
+   of some projects instead, open **Options** first. Your normal browser opens Google's page
    (never a Crewline window: Google refuses embedded browsers).
 6. On Google's page, pick your account and leave the box for Crewline's own
    calendars ticked. Google then sends the browser to a one-time address on
@@ -62,7 +381,7 @@ You make one Google client, once, and only your own Google account can use it.
 Within a few seconds a calendar named **Crewline: <workspace>** appears in
 Google Calendar with your tasks. It may need a reload of Google Calendar.
 
-## On a team server ("My team")
+## Advanced: your own client on a team server
 
 Google sends people back only to an **https** address with a public DNS name.
 A server on plain http (`CREWLINE_ALLOW_INSECURE_HTTP`), an IP address or a
@@ -159,8 +478,13 @@ npm --prefix desktop start -- --data-dir="$trial/data" --profile-dir="$trial/pro
 
 (The installed app takes the same `--data-dir=` and `--profile-dir=`.)
 
-1. **Only me:** follow "On just this computer" above with your own account.
-   Time the steps (the plan wants the setup page to quote that time).
+1. **One click:** start a build with the Dhiva Labs Desktop client bundled
+   (the preview build, or `CREWLINE_GOOGLE_CLIENT_JSON` as above), press
+   **Connect Google Calendar**, check Google's consent screen names Crewline
+   and asks only for Crewline's own calendars (and your email), press
+   **Allow**, then confirm in Crewline. Then **Connect Google Drive**: the
+   consent screen asks only for the Drive files Crewline uses. Note the exact
+   wording here.
 2. Check in Google Calendar: a calendar **Crewline: <workspace>** with your
    tasks as all-day events ending on their planned end, marked free.
 3. Rename a project's key in Crewline: its events are retitled within a minute.
@@ -190,16 +514,32 @@ npm --prefix desktop start -- --data-dir="$trial/data" --profile-dir="$trial/pro
    check that real Google does. If it doesn't, the fallback is a generation
    number in the event id, kept in `google_event`.
 
+10. **Drive:** check the folder **Crewline – <workspace>** with Backups and
+    Reports; turn on backups and press **Back up to Drive now** (the file is
+    `crewline-backup-....tar.crwl`, unreadable without the key); **Export backup
+    key** with a passphrase; **Restore from Drive** in a second trial data
+    folder with that key file; save the Done report as a page and open it in
+    Drive; trash it in Drive and press **Refresh**; **Disconnect Google Drive**
+    and check Calendar still works and the files stay; connect Drive again,
+    then **Disconnect** Google Calendar and check Drive still saves (nothing
+    was revoked: myaccount.google.com/connections still lists Crewline).
+11. **Relay** (after deploying `auth.dhivalabs.com`): on a team server with a
+    public https name and no own client, connect Calendar and Drive; the browser
+    passes `auth.dhivalabs.com` on its way back.
+
 Write the results (times, the spike answers, any surprise) into the plan's M6
 notes.
 
 ## For developers: the fake Google
 
 `CREWLINE_GOOGLE_BASE=http://127.0.0.1:<port>` points a `crewline serve`
-process at a fake that serves `/o/oauth2/v2/auth`, `/token`, `/revoke` and
-`/calendar/v3/...`. The Rust fake is in
-`crates/core/tests/calendar_google_fake.rs`; a smaller Node one is in
-`ui/e2e/calendar.spec.ts`. Never set it on a real install.
+process at a fake that serves `/o/oauth2/v2/auth`, `/token`, `/revoke`,
+`/calendar/v3/...`, `/drive/v3/...` and `/upload/drive/v3/...`. The Rust fakes
+are in `crates/core/tests/calendar_google_fake.rs` (Calendar) and
+`crates/core/tests/calendar_drive.rs` (one grant per account, as at Google;
+Drive with multipart and resumable uploads; the relay end to end); a smaller
+Node one is in `ui/e2e/calendar.spec.ts`. `CREWLINE_GOOGLE_RELAY` takes
+`http://127.0.0.1:<port>` for a test relay. Never set these on a real install.
 
 ## When something goes wrong
 

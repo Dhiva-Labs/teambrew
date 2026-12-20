@@ -1,13 +1,11 @@
-// The calendar slice: iCal feeds and Google Calendar settings, the Done
-// report, and export and import.
+// The calendar slice: iCal feeds and the Google Calendar and Google Drive
+// cards in Settings -> Connections, the Done report, and export and import.
 import './styles.css';
-import { CalendarSettingsPageBody } from './CalendarSettingsPage';
 import { DoneReportBody } from './DoneReport';
 import { ExportPanelBody } from './ExportPanel';
 
-export function CalendarSettingsPage() {
-  return <CalendarSettingsPageBody />;
-}
+export { CalendarFeedsCard, GoogleCalendarCard } from './CalendarSettingsPage';
+export { DriveBackupsBlock, DriveCard } from './Drive';
 
 /** On the Reports page. */
 export function DoneReport() {

@@ -4,7 +4,6 @@ import { CommandPalette } from './components/CommandPalette';
 import { DeletedProjects } from './components/DeletedProjects';
 import { ListView } from './components/ListView';
 import { NewProjectDialog } from './components/NewProject';
-import { ProfilePage } from './components/ProfilePage';
 import { ProjectHeader } from './components/ProjectHeader';
 import { ProjectSettings } from './components/ProjectSettings';
 import { Recovery } from './components/Recovery';
@@ -13,13 +12,9 @@ import { SettingsPage } from './components/SettingsPage';
 import { Shell } from './components/Shell';
 import { ShortcutsDialog } from './components/Shortcuts';
 import { TaskPage } from './components/TaskPage';
-import { ConnectClaudePage } from './features/ai';
-import { CalendarSettingsPage } from './features/calendar';
-import { SharingPage } from './features/lan';
-import { ProjectsTransferPage } from './features/merge-import';
-import { FirstLaunch, WhereItLives } from './features/moves';
+import { FirstLaunch } from './features/moves';
 import { CalendarView, PortfolioPage, TimelineView, WorkloadPage } from './features/schedule';
-import { AdminPage, ServerSetupPage, SignInPage } from './features/server';
+import { ServerSetupPage, SignInPage } from './features/server';
 import { ChangesToReview } from './features/sync_s2';
 import { AuditPage, BoardView, MyWorkPage, PeoplePage } from './features/team';
 import { navigate, useRoute, type PageName } from './router';
@@ -28,12 +23,6 @@ import { toggleTheme } from './theme';
 
 /** Pages outside any project, inside the shell. */
 const PAGES: Partial<Record<PageName, () => React.ReactNode>> = {
-  profile: () => <ProfilePage />,
-  settings: () => <SettingsPage />,
-  'settings-calendar': () => <CalendarSettingsPage />,
-  'settings-claude': () => <ConnectClaudePage />,
-  'settings-projects': () => <ProjectsTransferPage />,
-  'settings-sharing': () => <SharingPage />,
   deleted: () => <DeletedProjects />,
   'my-work': () => <MyWorkPage />,
   people: () => <PeoplePage />,
@@ -41,8 +30,6 @@ const PAGES: Partial<Record<PageName, () => React.ReactNode>> = {
   portfolio: () => <PortfolioPage />,
   workload: () => <WorkloadPage />,
   reports: () => <ReportsPage />,
-  admin: () => <AdminPage />,
-  where: () => <WhereItLives />,
   review: () => <ChangesToReview />,
 };
 
@@ -57,6 +44,14 @@ export function App() {
 
   const project =
     'key' in route && route.name !== 'task' ? projects.find((p) => p.key === route.key) ?? null : null;
+
+  // Old Settings paths open their new home (the address bar follows).
+  useEffect(() => {
+    if (route.name !== 'settings') return;
+    const p = location.pathname.replace(/\/+$/, '');
+    if (p === '/settings' || p === '/settings/calendar' || p === '/settings/projects' || p === '/profile' || p === '/where')
+      navigate(`/settings/${route.section}${location.hash}`, true);
+  }, [route]);
 
   // The first project opens by default.
   useEffect(() => {
@@ -110,6 +105,7 @@ export function App() {
   let body: React.ReactNode;
   const page = route.name in PAGES ? PAGES[route.name as PageName] : undefined;
   if (route.name === 'task') body = <TaskPage taskKey={route.key} />;
+  else if (route.name === 'settings') body = <SettingsPage section={route.section} open={route.open} />;
   else if (page) body = page();
   else if (project && 'key' in route) {
     const tab = route.name;

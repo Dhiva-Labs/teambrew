@@ -75,10 +75,12 @@ async fn auth(State(f): State<FakeState>, Query(q): Query<HashMap<String, String
         ("response_type", "code"),
         ("code_challenge_method", "S256"),
         ("access_type", "offline"),
-        ("prompt", "consent"),
     ] {
         assert_eq!(q.get(k).map(String::as_str), Some(v), "{k}");
     }
+    // Consent is forced (a refresh token every time) and Google shows its account picker.
+    let prompt: Vec<&str> = q.get("prompt").map(|p| p.split(' ').collect()).unwrap_or_default();
+    assert!(prompt.contains(&"consent") && prompt.contains(&"select_account"), "prompt");
     assert_eq!(q["client_id"], CLIENT_ID);
     assert!(q["scope"].split(' ').any(|s| s == "https://www.googleapis.com/auth/calendar.app.created"));
     assert!(q["scope"].split(' ').any(|s| s == "openid") && q["scope"].split(' ').any(|s| s == "email"));
@@ -437,7 +439,7 @@ impl Env {
 
     fn connect(&self) -> String {
         let (flow, page) = self.connect_flow("mine", vec![]);
-        assert!(page.contains("Go back to Crewline"), "{page}");
+        assert!(page.contains("Crewline is connected to"), "{page}");
         self.confirm(&flow)
     }
 
@@ -834,12 +836,16 @@ fn refusals_reconnect_and_backoff() {
     assert!(summaries(&e.live_events(&link)).contains(&"WEB-1 After revoke".to_string()));
     let calendars = e.fake.lock().unwrap().calendars.len();
     assert_eq!(calendars, 1, "no second calendar");
-    // Reconnecting while connected revokes the token it replaces.
+    // Reconnecting while connected keeps the token it replaces unrevoked:
+    // at Google one grant covers the account and client, and a revoke of the
+    // old token would end the new one too (calendar_drive.rs models that).
     let before: Vec<String> =
         e.fake.lock().unwrap().refresh.iter().filter(|(_, r)| !**r).map(|(t, _)| t.clone()).collect();
     assert_eq!(before.len(), 1);
     e.connect();
-    assert!(e.fake.lock().unwrap().refresh[&before[0]], "the previous token was revoked");
+    assert!(!e.fake.lock().unwrap().refresh[&before[0]], "the previous token was not revoked");
+    let live = e.link(&link);
+    assert_eq!(live.status, "active");
 
     // Access removed in Google, then reconnected as another Google account:
     // the old account's link ends as Disconnect ends it, and the new one gets
@@ -1053,7 +1059,7 @@ fn a_server_callback_the_policy_and_the_domain() {
         f.next_hd = Some("example.com".into());
     }
     let (flow, page) = e.connect_flow("projects", vec![e.web.clone()]);
-    assert!(page.contains("Go back to Crewline"), "{page}");
+    assert!(page.contains("Crewline is connected to"), "{page}");
     let link = e.confirm(&flow);
     e.push_full(&link);
     assert_eq!(e.live_events(&link).len(), 3, "all tasks in the project");
@@ -1196,4 +1202,51 @@ fn a_kept_calendar_offboarding_and_moves() {
         .unwrap();
     assert_eq!(reasons, ["disconnected", "disconnected", "person_disabled", "person_disabled", "moved"]);
     let _ = link;
+}
+
+/// One-click connect: a Desktop app client that came with Crewline (here a
+/// `google-client.json` in the data folder) is used when the install has
+/// none of its own; the status says so but never shows the secret; an own
+/// client overrides it, but not while someone is connected through it.
+#[test]
+fn a_bundled_client_connects_in_one_click() {
+    let e = env(AppKind::Desktop, 0, 0);
+    let file = e.dir.join(google::BUNDLED_FILE);
+    std::fs::write(&file, json!({"installed": {"client_id": CLIENT_ID, "client_secret": CLIENT_SECRET}}).to_string())
+        .unwrap();
+    let c = e.svc.store().read(|c| google::client(c, &e.dir, "desktop")).unwrap().unwrap();
+    assert!(c.bundled);
+    assert_eq!(c.client_id, CLIENT_ID);
+    // A server never takes a bundled Desktop app client.
+    assert!(e.svc.store().read(|c| google::client(c, &e.dir, "web")).unwrap().is_none());
+    let status = serde_json::to_string(&c).unwrap();
+    assert!(!status.contains(CLIENT_SECRET), "the secret is never serialised: {status}");
+    let link = e.connect();
+    assert_eq!(e.link(&link).status, "active");
+    // Nothing was written to the database or the secrets file for the client.
+    assert_eq!(count(&e, "SELECT count(*) FROM google_client"), 0);
+    let secrets = std::fs::read_to_string(google::secrets_path(&e.dir)).unwrap_or_default();
+    assert!(!secrets.contains(CLIENT_SECRET));
+    // An own client with another id would strand the connected person.
+    let other =
+        json!({"installed": {"client_id": "other.apps.googleusercontent.com", "client_secret": "x"}}).to_string();
+    let err = google::set_client(
+        &e.svc,
+        &e.owner,
+        &e.dir,
+        &google::ClientInput { kind: "desktop".into(), json: Some(other.clone()), ..Default::default() },
+    )
+    .unwrap_err();
+    assert!(err.to_string().contains("came with Crewline"), "{err}");
+    push::disconnect(&e.svc, e.st(), e.kind(), &e.owner, &link, "disconnected").unwrap();
+    google::set_client(
+        &e.svc,
+        &e.owner,
+        &e.dir,
+        &google::ClientInput { kind: "desktop".into(), json: Some(other), ..Default::default() },
+    )
+    .unwrap();
+    let c = e.svc.store().read(|c| google::client(c, &e.dir, "desktop")).unwrap().unwrap();
+    assert!(!c.bundled, "the install's own client wins");
+    assert_eq!(c.client_id, "other.apps.googleusercontent.com");
 }

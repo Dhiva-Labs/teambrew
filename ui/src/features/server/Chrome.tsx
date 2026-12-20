@@ -11,7 +11,7 @@ export function ServerNav({ route }: { route: Route }) {
   const me = useMe();
   if (!me) return null;
   return (
-    <a {...linkProps('/admin')} className="nav-item" aria-current={route.name === 'admin' ? 'page' : undefined}>
+    <a {...linkProps('/admin')} className="nav-item" aria-current={route.name === 'settings' && route.section === 'access' ? 'page' : undefined}>
       <Icon d={icons.people} />
       {me.is_admin ? 'Admin' : 'My account'}
     </a>
