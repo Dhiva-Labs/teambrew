@@ -625,6 +625,13 @@ test('One-click Google Calendar and Google Drive with the client that comes with
     const html = [...fake.files.values()].find((f) => f.name.endsWith('.html'))!;
     expect(html.mimeType).toBe('text/html');
     expect(html.data.toString()).not.toContain('<script');
+    // What we delivered, saved as a page with its charts.
+    await page.getByRole('button', { name: 'Save report to Google Drive' }).click();
+    await expect(page.getByRole('status').filter({ hasText: 'Saved crewline-delivered-' })).toBeVisible();
+    const delivered = [...fake.files.values()].find((f) => f.name.startsWith('crewline-delivered-'))!;
+    expect(delivered.mimeType).toBe('text/html');
+    expect(delivered.data.toString()).toContain('<svg ');
+    expect(delivered.data.toString()).not.toContain('<script');
     await page.getByRole('button', { name: 'Save to Google Drive' }).first().click();
     await expect(page.getByRole('list', { name: 'Saved in Google Drive' })).toContainText(html.name);
 

@@ -346,6 +346,34 @@ pub async fn batches(
 }
 
 #[derive(Deserialize)]
+pub struct DaysQuery {
+    /// The viewer's timezone (IANA name); the days are theirs.
+    #[serde(default)]
+    tz: Option<String>,
+    #[serde(flatten)]
+    filter: AuditFilter,
+}
+
+/// GET /api/events/days: events per day for the audit timeline, with the
+/// same filters and limits as the log. With no From: the last 90 days.
+pub async fn days(
+    State(app): State<Arc<App>>,
+    CurrentActor(actor): CurrentActor,
+    Query(mut q): Query<DaysQuery>,
+) -> ApiResult {
+    log_limits(&app, &actor, &mut q.filter).await?;
+    let tz: chrono_tz::Tz = match q.tz.as_deref().filter(|s| !s.is_empty()) {
+        Some(s) => s.parse().map_err(|_| ApiError(invalid("tz must be a timezone name, such as Europe/London")))?,
+        None => chrono_tz::UTC,
+    };
+    if q.filter.from.as_deref().is_none_or(str::is_empty) {
+        let start = chrono::Utc::now() - chrono::Duration::days(90);
+        q.filter.from = Some(start.to_rfc3339_opts(chrono::SecondsFormat::Millis, true));
+    }
+    to_json(read(&app, move |c| query::days(c, &q.filter, tz)).await?)
+}
+
+#[derive(Deserialize)]
 pub struct ExportQuery {
     #[serde(default)]
     format: Option<String>,

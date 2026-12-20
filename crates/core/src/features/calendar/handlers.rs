@@ -11,7 +11,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::google::{self, oauth, push};
-use super::{events, export, report, service as cal, util};
+use super::{delivered as dl, events, export, report, service as cal, util};
 use crate::api::handlers::{ApiError, ApiResult, blocking, command, read, service, to_json};
 use crate::api::{App, AppKind, CurrentActor};
 use crate::error::{Error, invalid};
@@ -269,6 +269,30 @@ pub async fn done_report_csv(State(app): State<Arc<App>>, Query(p): Query<Period
     let (from, to) = (p.from.clone(), p.to.clone());
     let body = read(&app, move |c| report::done_csv(&report::done_report(c, &p.from, &p.to, today)?)).await?;
     Ok(download("text/csv; charset=utf-8", format!("crewline-done-{from}-to-{to}.csv"), body))
+}
+
+/// "What we delivered": the charts on Reports and the year-end report.
+pub async fn delivered(State(app): State<Arc<App>>, Query(f): Query<dl::Filter>) -> ApiResult {
+    to_json(read(&app, move |c| dl::delivered(c, &f)).await?)
+}
+
+pub async fn delivered_csv(State(app): State<Arc<App>>, Query(f): Query<dl::Filter>) -> Result<Response, ApiError> {
+    let (name, body) = read(&app, move |c| {
+        let r = dl::delivered(c, &f)?;
+        Ok((format!("crewline-delivered-{}-to-{}.csv", r.from, r.to), dl::delivered_csv(&r)?))
+    })
+    .await?;
+    Ok(download("text/csv; charset=utf-8", name, body))
+}
+
+/// The same report as one HTML page with its charts, to keep or share.
+pub async fn delivered_html(State(app): State<Arc<App>>, Query(f): Query<dl::Filter>) -> Result<Response, ApiError> {
+    let (name, body) = read(&app, move |c| {
+        let r = dl::delivered(c, &f)?;
+        Ok((format!("crewline-delivered-{}-to-{}.html", r.from, r.to), dl::delivered_html(&r)))
+    })
+    .await?;
+    Ok(download("text/html; charset=utf-8", name, body))
 }
 
 // ---- Exports ----
@@ -804,7 +828,7 @@ pub async fn drive_weekly(
 
 #[derive(Deserialize)]
 pub struct SaveBody {
-    /// done_csv | done_html | tasks_csv | workspace_json
+    /// done_csv | done_html | delivered_csv | delivered_html | tasks_csv | workspace_json
     what: String,
     #[serde(default)]
     from: Option<String>,
@@ -814,6 +838,13 @@ pub struct SaveBody {
     today: Option<String>,
     #[serde(default)]
     filter: Option<export::TaskFilter>,
+    /// For the delivered report: a project and a person, and week or month.
+    #[serde(default)]
+    project: Option<String>,
+    #[serde(default)]
+    person: Option<String>,
+    #[serde(default)]
+    bucket: Option<String>,
 }
 
 /// "Save to Google Drive" on the Reports page: the Done report (CSV, or a
@@ -842,6 +873,23 @@ pub async fn drive_save(
                     ("report", format!("crewline-done-{from}-to-{to}.html"), "text/html", report::done_html(&r))
                 }
             }
+            "delivered_csv" | "delivered_html" => {
+                let f = dl::Filter {
+                    from: b.from.clone(),
+                    to: b.to.clone(),
+                    today: b.today.clone(),
+                    project: b.project.clone(),
+                    person: b.person.clone(),
+                    bucket: b.bucket.clone(),
+                };
+                let r = dl::delivered(c, &f)?;
+                let stem = format!("crewline-delivered-{}-to-{}", r.from, r.to);
+                if b.what == "delivered_csv" {
+                    ("report", format!("{stem}.csv"), "text/csv", dl::delivered_csv(&r)?)
+                } else {
+                    ("report", format!("{stem}.html"), "text/html", dl::delivered_html(&r))
+                }
+            }
             "tasks_csv" => {
                 let f = b.filter.unwrap_or_default();
                 let name = match f.project.as_deref().filter(|p| !p.is_empty()) {
@@ -859,7 +907,7 @@ pub async fn drive_save(
                 let day = util::today().format("%Y-%m-%d");
                 ("export", format!("crewline-{}-{day}.json", slug(&ws)), "application/json", body)
             }
-            _ => return Err(invalid("Save a Done report, a tasks CSV or the workspace JSON")),
+            _ => return Err(invalid("Save a Done or delivered report, a tasks CSV or the workspace JSON")),
         })
     })
     .await?;

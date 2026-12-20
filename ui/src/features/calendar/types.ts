@@ -126,9 +126,18 @@ export type DoneRow = {
   completed_at: string;
   against: 'planned_end' | 'deadline' | null;
   days_late: number | null;
+  milestone: boolean;
 };
 
-export type Totals = { done: number; on_time: number; late: number; no_date: number; on_time_rate: number | null };
+export type Totals = {
+  done: number;
+  on_time: number;
+  late: number;
+  no_date: number;
+  on_time_rate: number | null;
+  late_days: number;
+  avg_days_late: number | null;
+};
 
 export type Group = { id: string | null; name: string; colour: string | null; totals: Totals; tasks: DoneRow[] };
 
@@ -158,6 +167,62 @@ export type DoneReportData = {
   due_soon: OpenRow[];
   soon_days: number;
   workspace: string;
+};
+
+/** GET /api/calendar/report/delivered (calendar/delivered.rs). */
+export type Bucket = { start: string; end: string; label: string; done: number; on_time: number; late: number; no_date: number };
+
+export type BurnPoint = {
+  date: string;
+  label: string;
+  scope: number | null;
+  done: number | null;
+  baseline: number | null;
+  scope_hours: number | null;
+  done_hours: number | null;
+  baseline_hours: number | null;
+};
+
+export type Burn = { project_id: string; key: string; name: string; colour: string; baseline_name: string | null; points: BurnPoint[] };
+
+export type SlipBar = {
+  project_id: string;
+  key: string;
+  name: string;
+  colour: string;
+  baseline_name: string | null;
+  baseline_end: string | null;
+  planned_end: string | null;
+  actual_end: string | null;
+  open: number;
+  drift_days: number | null;
+};
+
+export type Slip = DoneRow & { note: string | null };
+
+export type LoadWeek = { start: string; end: string; working_days: number; capacity_hours: number };
+export type LoadCell = { hours: number; over: boolean };
+export type PersonLoad = { id: string | null; name: string; colour: string; inactive: boolean; weeks: LoadCell[]; total_hours: number; over_weeks: number };
+export type Workload = { weeks: LoadWeek[]; people: PersonLoad[]; unassigned: PersonLoad; undated: number; hours_per_day: number };
+
+export type Delivered = {
+  from: string;
+  to: string;
+  today: string;
+  bucket: 'week' | 'month';
+  workspace: string;
+  project: string | null;
+  person: string | null;
+  totals: Totals;
+  throughput: Bucket[];
+  by_project: Group[];
+  by_person: Group[];
+  milestones: { planned: number; hit: number; finished: DoneRow[] };
+  slips: Slip[];
+  burn: Burn[];
+  slippage: SlipBar[];
+  workload: Workload;
+  tasks: DoneRow[];
 };
 
 export type ImportPreview = {

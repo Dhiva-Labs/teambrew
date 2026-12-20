@@ -9,6 +9,8 @@ import { EventList } from '../../components/EventList';
 import { useNames } from '../../names';
 import { linkProps } from '../../router';
 import { useStore } from '../../store';
+import { DetailPanel, GroupedList } from './audit_rows';
+import { AuditTimeline } from './audit_timeline';
 import { usePeople } from './people';
 import type { AuditEvent } from './types';
 
@@ -51,7 +53,7 @@ const FIELDS: [string, string][] = [
   ['project_id', 'Project'],
 ];
 
-const KEYS = ['person', 'project', 'type', 'via', 'field', 'ai', 'from', 'to'] as const;
+const KEYS = ['person', 'project', 'type', 'via', 'field', 'ai', 'undone', 'from', 'to'] as const;
 type Filter = Record<(typeof KEYS)[number], string>;
 const NONE = Object.fromEntries(KEYS.map((k) => [k, ''])) as Filter;
 
@@ -109,6 +111,75 @@ async function loadDown(q: string, keep: number | null): Promise<AuditEvent[]> {
   return keep === null ? out : out.filter((e) => e.seq >= keep);
 }
 
+/** Saved filters: kept in this window's own storage, so they are this
+ *  computer's, like the theme. */
+const SAVED = 'crewline.audit.saved';
+type Saved = { name: string; q: string };
+
+function loadSaved(): Saved[] {
+  try {
+    const v = JSON.parse(localStorage.getItem(SAVED) ?? '[]');
+    return Array.isArray(v) ? v.filter((x) => typeof x?.name === 'string' && typeof x?.q === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+function fromQuery(q: string): Filter {
+  const p = new URLSearchParams(q);
+  return Object.fromEntries(KEYS.map((k) => [k, p.get(k) ?? ''])) as Filter;
+}
+
+function SavedFilters({ qs, onApply }: { qs: string; onApply: (f: Filter) => void }) {
+  const [saved, setSaved] = useState<Saved[]>(loadSaved);
+  const [naming, setNaming] = useState(false);
+  const [name, setName] = useState('');
+  const keep = (list: Saved[]) => {
+    setSaved(list);
+    localStorage.setItem(SAVED, JSON.stringify(list));
+  };
+  const current = saved.find((s) => s.q === qs);
+  return (
+    <span className="audit-saved">
+      {saved.length > 0 && (
+        <label className="select">
+          <span>Saved</span>
+          <select aria-label="Saved filters" value={current?.name ?? ''} onChange={(e) => {
+            const s = saved.find((x) => x.name === e.target.value);
+            if (s) onApply(fromQuery(s.q));
+          }}>
+            <option value="">Choose a saved filter</option>
+            {saved.map((s) => <option key={s.name} value={s.name}>{s.name}</option>)}
+          </select>
+        </label>
+      )}
+      {current && (
+        <button type="button" className="link-btn small" onClick={() => keep(saved.filter((s) => s !== current))}>
+          Forget "{current.name}"
+        </button>
+      )}
+      {qs && !current && !naming && (
+        <button type="button" className="link-btn small" onClick={() => setNaming(true)}>Save this filter</button>
+      )}
+      {naming && (
+        <form className="audit-saved" onSubmit={(e) => {
+          e.preventDefault();
+          const n = name.trim();
+          if (!n) return;
+          keep([...saved.filter((s) => s.name !== n), { name: n, q: qs }]);
+          setNaming(false);
+          setName('');
+        }}>
+          <input aria-label="Name for this filter" placeholder="Name it" value={name} autoFocus onChange={(e) => setName(e.target.value)}
+            onKeyDown={(e) => e.key === 'Escape' && setNaming(false)} />
+          <button type="submit" className="btn small" disabled={!name.trim()}>Save</button>
+          <button type="button" className="link-btn small" onClick={() => setNaming(false)}>Cancel</button>
+        </form>
+      )}
+    </span>
+  );
+}
+
 function Select({ label, value, onChange, all, options }: {
   label: string;
   value: string;
@@ -135,6 +206,9 @@ export function EventLog({ project }: { project?: Project }) {
   const [f, setF] = useState<Filter>(readFilter);
   const [events, setEvents] = useState<AuditEvent[] | null>(null);
   const [more, setMore] = useState(false);
+  const [view, setView] = useState<'batches' | 'events'>(() => (localStorage.getItem('crewline.audit.view') === 'events' ? 'events' : 'batches'));
+  const grouped = !project && view === 'batches';
+  const [chosen, setChosen] = useState<number | null>(null);
   // What the list shows: for which query, and down to which event.
   const shown = useRef<{ q: string; oldest: number | null }>({ q: '', oldest: null });
   const qs = query(f, project);
@@ -214,64 +288,23 @@ export function EventLog({ project }: { project?: Project }) {
 
   const set = (k: keyof Filter, v: string) => setF((x) => ({ ...x, [k]: v }));
   const list = events ?? [];
-  const ai = list.filter((e) => e.agent || e.via === 'mcp').length;
-
-  return (
-    <>
-      <div role="group" aria-label="Filter the log" className="toolbar audit-filters">
-        <Select label="Person" value={f.person} onChange={(v) => set('person', v)} all="Everyone"
-          options={people.map((p) => [p.id, p.name])} />
-        {!project && (
-          <Select label="Project" value={f.project} onChange={(v) => set('project', v)} all="Every project"
-            options={projects.map((p) => [p.id, `${p.key} ${p.name}`])} />
-        )}
-        <Select label="Type" value={f.type} onChange={(v) => set('type', v)} all="Anything" options={TYPES} />
-        <Select label="Via" value={f.via} onChange={(v) => set('via', v)} all="Any" options={VIAS} />
-        <Select label="Field" value={f.field} onChange={(v) => set('field', v)} all="Any field" options={FIELDS} />
-        <label className="check boxed">
-          <input type="checkbox" checked={f.ai === '1'} onChange={(e) => set('ai', e.target.checked ? '1' : '')} />
-          Made by AI
-        </label>
-        <label className="select">
-          <span>From</span>
-          <input type="date" aria-label="From date" value={f.from} onChange={(e) => set('from', e.target.value)} />
-        </label>
-        <label className="select">
-          <span>To</span>
-          <input type="date" aria-label="To date" value={f.to} onChange={(e) => set('to', e.target.value)} />
-        </label>
-        {qs && (
-          <button type="button" className="link-btn" onClick={() => setF(NONE)}>
-            Clear filters
-          </button>
-        )}
-        <span className="push inline">
-          <button type="button" className="btn small" onClick={() => download('csv')}><Icon d={DOWN} size={15} />Export CSV</button>
-          <button type="button" className="btn small" onClick={() => download('jsonl')}><Icon d={DOWN} size={15} />Export JSON lines</button>
-        </span>
-      </div>
-      <div className="audit-columns">
-        <div className="grow log-col">
-          <div className="panel">
-            <div className="log-head">
-              <h2>Every change, newest first</h2>
-              {events && (
-                <span className="muted small">
-                  {list.length}{more ? '+' : ''} event{list.length === 1 ? '' : 's'}
-                  {ai ? ` · ${ai} made by AI` : ''}
-                </span>
-              )}
-            </div>
-            {events && list.length === 0 ? (
-              <p className="muted pad">{qs ? 'No events match these filters.' : 'Nothing in the log yet.'}</p>
-            ) : (
-              <EventList events={list} names={names} showSubject label={project ? `${project.name} activity` : 'Audit log'} />
-            )}
-          </div>
-          {more && (
-            <button type="button" className="btn older" onClick={older}>Show older events</button>
-          )}
-        </div>
+  const { byId } = usePeople();
+  const chips: [keyof Filter, string][] = [];
+  const nameOf = (opts: [string, string][], v: string) => opts.find((o) => o[0] === v)?.[1] ?? v;
+  if (f.person) chips.push(['person', `Person: ${byId.get(f.person)?.name ?? 'someone'}`]);
+  if (f.project && !project) chips.push(['project', `Project: ${projects.find((p) => p.id === f.project)?.key ?? f.project}`]);
+  if (f.type) chips.push(['type', `Type: ${nameOf(TYPES, f.type)}`]);
+  if (f.via) chips.push(['via', `Via: ${nameOf(VIAS, f.via)}`]);
+  if (f.field) chips.push(['field', `Field: ${nameOf(FIELDS, f.field)}`]);
+  if (f.ai) chips.push(['ai', 'Made by AI']);
+  if (f.undone) chips.push(['undone', 'Undone']);
+  if (f.from && f.from === f.to) chips.push(['from', `Day: ${f.from}`]);
+  else {
+    if (f.from) chips.push(['from', `From: ${f.from}`]);
+    if (f.to) chips.push(['to', `To: ${f.to}`]);
+  }
+  const base = apiQuery({ ...f, from: '', to: '' }, project);
+  const aside = (
         <aside className="log-aside" aria-label="About the activity log">
           <section className="panel about-undo" aria-labelledby="h-undo">
             <h2 id="h-undo">How undo works</h2>
@@ -295,6 +328,100 @@ export function EventLog({ project }: { project?: Project }) {
             {project && <a {...linkProps('/audit')} className="btn small">Workspace audit page</a>}
           </section>
         </aside>
+  );
+  const ai = list.filter((e) => e.agent || e.via === 'mcp').length;
+
+  const setView2 = (v: 'batches' | 'events') => {
+    setView(v);
+    setChosen(null);
+    localStorage.setItem('crewline.audit.view', v);
+  };
+  const shownChosen = grouped && chosen !== null && list.some((e) => e.seq === chosen) ? chosen : null;
+
+  return (
+    <>
+      <div role="group" aria-label="Filter the log" className="toolbar audit-filters">
+        <Select label="Person" value={f.person} onChange={(v) => set('person', v)} all="Everyone"
+          options={people.map((p) => [p.id, p.name])} />
+        {!project && (
+          <Select label="Project" value={f.project} onChange={(v) => set('project', v)} all="Every project"
+            options={projects.map((p) => [p.id, `${p.key} ${p.name}`])} />
+        )}
+        <Select label="Type" value={f.type} onChange={(v) => set('type', v)} all="Anything" options={TYPES} />
+        <Select label="Via" value={f.via} onChange={(v) => set('via', v)} all="Any" options={VIAS} />
+        <Select label="Field" value={f.field} onChange={(v) => set('field', v)} all="Any field" options={FIELDS} />
+        <label className="check boxed">
+          <input type="checkbox" checked={f.ai === '1'} onChange={(e) => set('ai', e.target.checked ? '1' : '')} />
+          Made by AI
+        </label>
+        <label className="check boxed" title="Changes that were reverted, and the reverts">
+          <input type="checkbox" checked={f.undone === '1'} onChange={(e) => set('undone', e.target.checked ? '1' : '')} />
+          Undone
+        </label>
+        <label className="select">
+          <span>From</span>
+          <input type="date" aria-label="From date" value={f.from} onChange={(e) => set('from', e.target.value)} />
+        </label>
+        <label className="select">
+          <span>To</span>
+          <input type="date" aria-label="To date" value={f.to} onChange={(e) => set('to', e.target.value)} />
+        </label>
+        {qs && (
+          <button type="button" className="link-btn" onClick={() => setF(NONE)}>
+            Clear filters
+          </button>
+        )}
+        <span className="push inline">
+          <button type="button" className="btn small" onClick={() => download('csv')}><Icon d={DOWN} size={15} />Export CSV</button>
+          <button type="button" className="btn small" onClick={() => download('jsonl')}><Icon d={DOWN} size={15} />Export JSON lines</button>
+        </span>
+      </div>
+      {(chips.length > 0 || !project) && (
+        <div className="audit-chips" role="group" aria-label="Active filters">
+          {chips.map(([k, text]) => (
+            <span key={k} className="filter-chip">
+              {text}
+              <button type="button" aria-label={`Remove filter ${text}`} onClick={() => setF((x) => ({ ...x, [k]: '', ...(k === 'from' && x.from === x.to ? { to: '' } : {}) }))}>×</button>
+            </span>
+          ))}
+          {!project && <SavedFilters qs={qs} onApply={setF} />}
+        </div>
+      )}
+      {!project && (
+        <AuditTimeline base={base} from={f.from} to={f.to} onDay={(d) => setF((x) => ({ ...x, from: d ?? '', to: d ?? '' }))} />
+      )}
+      <div className="audit-columns">
+        <div className="grow log-col">
+          <div className="panel">
+            <div className="log-head">
+              <h2>Every change, newest first</h2>
+              {events && (
+                <span className="muted small">
+                  {list.length}{more ? '+' : ''} event{list.length === 1 ? '' : 's'}
+                  {ai ? ` · ${ai} made by AI` : ''}
+                </span>
+              )}
+              {!project && (
+                <div role="radiogroup" aria-label="Show the log" className="seg push">
+                  {([['batches', 'By batch'], ['events', 'Every event']] as const).map(([v, l]) => (
+                    <button key={v} type="button" role="radio" aria-checked={view === v} className={view === v ? 'on' : ''} onClick={() => setView2(v)}>{l}</button>
+                  ))}
+                </div>
+              )}
+            </div>
+            {events && list.length === 0 ? (
+              <p className="muted pad">{qs ? 'No events match these filters.' : 'Nothing in the log yet.'}</p>
+            ) : grouped ? (
+              <GroupedList events={list} names={names} people={byId} label="Audit log" chosen={shownChosen} onChoose={setChosen} />
+            ) : (
+              <EventList events={list} names={names} showSubject label={project ? `${project.name} activity` : 'Audit log'} />
+            )}
+          </div>
+          {more && (
+            <button type="button" className="btn older" onClick={older}>Show older events</button>
+          )}
+        </div>
+        {shownChosen !== null ? <DetailPanel events={list} seq={shownChosen} names={names} onClose={() => setChosen(null)} /> : aside}
       </div>
     </>
   );

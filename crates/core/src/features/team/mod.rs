@@ -36,6 +36,7 @@ pub fn routes() -> Router<Arc<App>> {
         .route("/api/events", get(h::audit))
         .route("/api/events/export", get(h::export))
         .route("/api/events/batches", get(h::batches))
+        .route("/api/events/days", get(h::days))
         .route("/api/events/live", get(live::stream))
         .route("/api/events/{event_id}/revert", post(h::revert_event))
         // Team roles and the lead's view (docs/dev/PLAN-reports-roles.md).

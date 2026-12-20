@@ -273,3 +273,28 @@ table.tasks.follow-table { min-width: 640px; }
 .tc-chip .mono { white-space: nowrap; flex: none; color: var(--ink-3); font-size: 11px; }
 .tc-day .tc-chip .mono { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .tc-day .tc-chip { padding: 3px 6px; }
+/* Audit: the timeline, filter chips, saved filters, grouped rows and the
+   side panel. */
+.audit-timeline { padding: 12px 16px; }
+.audit-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
+.filter-chip { display: inline-flex; align-items: center; gap: 4px; padding: 2px 4px 2px 10px; border-radius: 999px; background: var(--chip); color: var(--ink); font-size: 12.5px; border: 1px solid var(--border-soft); }
+.filter-chip button { border: 0; background: transparent; color: var(--ink-2); cursor: pointer; width: 22px; height: 22px; min-height: 0; border-radius: 50%; padding: 0; font-size: 14px; line-height: 1; }
+.filter-chip button:hover, .filter-chip button:focus-visible { background: var(--chip-active); color: var(--ink); }
+.audit-saved { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.audit-saved input { width: 160px; }
+ul.events { list-style: none; margin: 0; padding: 0; }
+.batch-row { cursor: default; }
+.batch-row.chosen { background: var(--selected); }
+.batch-row .chips { display: flex; flex-wrap: wrap; gap: 4px 6px; }
+.chip-change { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: 2px; padding: 1px 8px; border-radius: 6px; background: var(--chip); font-size: 12.5px; color: var(--ink-2); max-width: 100%; }
+.chip-change .chip-field { color: var(--ink-3); }
+.chip-change .val.new { color: var(--ink); font-weight: 500; }
+.batch-rest { margin: 4px 0 0; padding: 0 0 0 14px; border-left: 2px solid var(--border-soft); list-style: none; display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
+.batch-rest li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; }
+.batch-actions { gap: 8px; margin-top: 2px; }
+.tag { display: inline-block; padding: 0 6px; border-radius: 4px; font-size: 11.5px; background: var(--chip); color: var(--ink-2); }
+.tag-undone { background: var(--risk-bg); color: var(--risk-ink); }
+.audit-detail { position: sticky; top: 12px; max-width: 460px; flex-basis: 380px; padding: 14px 0 0; gap: 8px; outline: none; max-height: calc(100vh - 120px); overflow: auto; }
+.audit-detail > .log-head, .audit-detail > p { padding: 0 16px; margin: 0; }
+.audit-detail .event { padding: 10px 16px; }
+.audit-detail .who { flex-basis: 100%; flex-direction: row; flex-wrap: wrap; gap: 6px; }
