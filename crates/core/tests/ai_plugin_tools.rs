@@ -58,10 +58,7 @@ async fn link_tasks_adds_logged_dependencies_and_one_undo_removes_them() {
     assert_eq!(out["links"].as_array().unwrap().len(), 2, "{out}");
     assert_eq!(out["links"][1]["lag_days"], 1);
     let undo = out["undo"]["event_id"].as_str().unwrap_or_else(|| panic!("no undo: {out}")).to_string();
-    assert_eq!(
-        deps(&ws),
-        vec![("WEB-1".into(), "WEB-2".into(), 0, false), ("WEB-2".into(), "WEB-3".into(), 1, false)]
-    );
+    assert_eq!(deps(&ws), vec![("WEB-1".into(), "WEB-2".into(), 0, false), ("WEB-2".into(), "WEB-3".into(), 1, false)]);
 
     // Logged as an MCP change, under the token's name, with the new values.
     let logged: Vec<(String, Option<String>, String)> = ws
@@ -150,7 +147,9 @@ async fn link_tasks_previews_big_pushes_and_keeps_to_the_persons_rights() {
     let ro = token(&ws, "Reader", "read_only", Channel::Stdio, None);
     let mut r = StdioClient::start(&ws, Some(&ro)).await;
     r.initialize("2025-06-18").await;
-    assert!(r.err("link_tasks", json!({ "links": [{ "before": "WEB-2", "after": "WEB-3" }] })).await.contains("read-only"));
+    assert!(
+        r.err("link_tasks", json!({ "links": [{ "before": "WEB-2", "after": "WEB-3" }] })).await.contains("read-only")
+    );
     assert_eq!(deps(&ws).len(), 6);
 }
 
@@ -161,7 +160,12 @@ async fn done_report_lists_what_was_delivered_within_reach() {
     let ops = project(&ws, "OPS", "Office move");
     let today = chrono::Local::now().date_naive();
     let day = |n: i64| (today + chrono::Duration::days(n)).format("%Y-%m-%d").to_string();
-    task(&ws, &web, "Ship the homepage", json!({ "planned_start": day(-5), "planned_end": day(1), "assignee_id": ws.owner.user_id }));
+    task(
+        &ws,
+        &web,
+        "Ship the homepage",
+        json!({ "planned_start": day(-5), "planned_end": day(1), "assignee_id": ws.owner.user_id }),
+    );
     task(&ws, &web, "Fix the footer", json!({ "planned_start": day(-9), "planned_end": day(-3) }));
     task(&ws, &web, "Write the FAQ", json!({ "planned_end": day(-2) }));
     task(&ws, &web, "Plan the launch", json!({ "planned_end": day(3) }));

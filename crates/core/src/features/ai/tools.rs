@@ -2281,7 +2281,11 @@ fn write_tool(ctx: &Ctx<'_>, name: &str, a: &Map<String, Value>) -> Result<Value
                 }));
             }
             let message = match made.as_slice() {
-                [one] => format!("Linked {}: {} now waits for it", one["before"].as_str().unwrap_or_default(), one["after"].as_str().unwrap_or_default()),
+                [one] => format!(
+                    "Linked {}: {} now waits for it",
+                    one["before"].as_str().unwrap_or_default(),
+                    one["after"].as_str().unwrap_or_default()
+                ),
                 many => format!("Added {} dependencies in one batch", many.len()),
             };
             let mut extra = Map::new();
