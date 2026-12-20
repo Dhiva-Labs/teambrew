@@ -48,6 +48,7 @@ pub fn routes() -> Router<Arc<App>> {
         .route("/api/calendar/google/callback", get(h::google_callback))
         .route("/api/calendar/google/selection", post(h::google_selection))
         .route("/api/calendar/google/check", post(h::google_check_now))
+        .route("/api/calendar/google/two-way", post(h::google_two_way))
         .route("/api/calendar/google/recreate", post(h::google_recreate))
         .route("/api/calendar/google/disconnect", post(h::google_disconnect))
         .route("/api/calendar/drive", get(h::drive_status))

@@ -62,12 +62,17 @@ pub struct Link {
     pub drive_on: bool,
     /// The scopes Google granted, space separated.
     pub scopes: Option<String>,
+    /// "Bring date changes back from Google" (schema 18; on by default).
+    pub two_way: bool,
+    /// Google's token for the next incremental list of the calendar.
+    pub sync_token: Option<String>,
+    pub last_pull_at: Option<String>,
 }
 
 const LINK_COLS: &str =
     "id, user_id, google_email, calendar_id, selection, projects, refresh_token, status, paused_reason,
     last_seq, last_event_id, last_full_check_at, last_push_at, last_error, check_requested, google_hd,
-    calendar_on, drive_on, scopes";
+    calendar_on, drive_on, scopes, two_way, sync_token, last_pull_at";
 
 fn link_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Link> {
     let projects: String = r.get(5)?;
@@ -91,6 +96,9 @@ fn link_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Link> {
         calendar_on: r.get(16)?,
         drive_on: r.get(17)?,
         scopes: r.get(18)?,
+        two_way: r.get(19)?,
+        sync_token: r.get(20)?,
+        last_pull_at: r.get(21)?,
     })
 }
 
@@ -163,7 +171,7 @@ pub fn calendar_name(workspace: &str) -> String {
 
 pub fn calendar_description(workspace: &str, fence: &str) -> String {
     format!(
-        "Tasks from the Crewline workspace \"{workspace}\". Crewline keeps this calendar up to date: changes made to its events here are put back, and events you add yourself stay.\n\n{fence}"
+        "Tasks from the Crewline workspace \"{workspace}\". Crewline keeps this calendar up to date. Moving one of its events to other days changes the task's dates in Crewline (unless that is turned off in Crewline's settings); other changes made to its events here are put back, and events you add yourself stay.\n\n{fence}"
     )
 }
 
@@ -177,6 +185,12 @@ pub struct PushReport {
     pub unchanged: usize,
     /// What stopped it, if anything.
     pub stopped: Option<String>,
+    /// Tasks whose dates came back from Google (two-way).
+    pub pulled: usize,
+    /// Date changes made in Google that Crewline did not take (the person
+    /// may not edit the task, or it changed in Crewline too): their events
+    /// are put back.
+    pub pull_refused: usize,
 }
 
 struct Ctx<'a> {
@@ -286,7 +300,7 @@ pub fn gerr(svc: &Service, st: &GoogleState, link_id: &str, e: GErr) -> Error {
 }
 
 /// The set of tasks a link sends, after the admin's policy and guest access.
-fn link_set(c: &Connection, l: &Link, kind: AppKind) -> Result<Option<Set>> {
+pub(super) fn link_set(c: &Connection, l: &Link, kind: AppKind) -> Result<Option<Set>> {
     let (policy, _) = super::policy(c)?;
     if kind == AppKind::Server && policy == "off" {
         return Ok(None);
@@ -420,18 +434,25 @@ pub fn push_due(svc: &Service, st: &GoogleState, kind: AppKind) -> Result<Vec<Pu
         recheck_fences(svc, st, kind)?;
     }
     let full_every = st.timing().full_check;
-    let due_links: Vec<Link> = svc.store().read(|c| {
+    // Links with something to push, and (false) links that only pull.
+    let due_links: Vec<(Link, bool)> = svc.store().read(|c| {
         let mut out = Vec::new();
         for l in links(c)? {
             if l.status == DISCONNECTING || person_gone(c, &l.user_id)? || due(c, &l, full_every)? {
-                out.push(l);
+                out.push((l, true));
+            } else if super::pull::wanted(&l) {
+                out.push((l, false));
             }
         }
         Ok(out)
     })?;
     let mut out = Vec::new();
-    for l in due_links {
-        out.push(push_link_locked(svc, st, kind, &l.id, false)?);
+    for (l, pushing) in due_links {
+        let r = push_link_locked(svc, st, kind, &l.id, false)?;
+        // A pull that found nothing is not reported.
+        if pushing || r.pulled > 0 || r.pull_refused > 0 || r.stopped.is_some() {
+            out.push(r);
+        }
     }
     Ok(out)
 }
@@ -511,6 +532,7 @@ fn run(cx: &Ctx<'_>, l: &Link, force_full: bool, report: &mut PushReport) -> std
     let description = calendar_description(&cx.workspace, &fence);
     // The calendar, and the fence.
     let mut full = force_full || l.check_requested;
+    let mut ours = false;
     let cal_id = match &l.calendar_id {
         Some(id) => {
             let cal = cx.g.get_calendar(&token, id)?;
@@ -519,9 +541,13 @@ fn run(cx: &Ctx<'_>, l: &Link, force_full: bool, report: &mut PushReport) -> std
                     if cal["summary"].as_str() != Some(name.as_str()) {
                         cx.g.patch_calendar(&token, id, &name, &description)?;
                     }
+                    ours = true;
                 }
                 Fence::Missing | Fence::Older => {
+                    // What this copy pushed may not be what the calendar
+                    // holds (a restore): pulling starts again from scratch.
                     cx.g.patch_calendar(&token, id, &name, &description)?;
+                    super::pull::forget_token(cx.svc, &l.id).map_err(db)?;
                     full = true;
                 }
                 Fence::Other => {
@@ -536,7 +562,10 @@ fn run(cx: &Ctx<'_>, l: &Link, force_full: bool, report: &mut PushReport) -> std
             let id = cx.g.create_calendar(&token, &name, &description, &cx.timezone)?;
             let id2 = id.clone();
             record(cx.svc, |tx| {
-                tx.execute("UPDATE google_link SET calendar_id = ?1 WHERE id = ?2", params![id2, l.id])?;
+                tx.execute(
+                    "UPDATE google_link SET calendar_id = ?1, sync_token = NULL WHERE id = ?2",
+                    params![id2, l.id],
+                )?;
                 Ok(())
             })
             .map_err(db)?;
@@ -544,6 +573,24 @@ fn run(cx: &Ctx<'_>, l: &Link, force_full: bool, report: &mut PushReport) -> std
             id
         }
     };
+    // Date changes made in Google come back first, through the service, so
+    // the push below sends them on as Crewline's own.
+    let mut force: BTreeSet<String> = BTreeSet::new();
+    if ours && l.two_way {
+        let p = super::pull::pull(
+            &super::pull::PullCx { svc: cx.svc, g: &cx.g, kind: cx.kind, instance_id: &cx.instance_id },
+            &token,
+            l,
+            &cal_id,
+        )?;
+        report.pulled = p.applied;
+        report.pull_refused = p.refused.len();
+        force = p.refused;
+    }
+    if !full && force.is_empty() && !cx.svc.store().read(|c| due(c, l, cx.st.timing().full_check)).map_err(db)? {
+        // Only a pull, and nothing came back: nothing to push.
+        return Ok(());
+    }
     let today = util::today();
     let (set, (head_seq, head_id), cursor_good, stale) = cx
         .svc
@@ -555,8 +602,14 @@ fn run(cx: &Ctx<'_>, l: &Link, force_full: bool, report: &mut PushReport) -> std
     if !cursor_good || stale {
         full = true;
     }
-    let affected =
-        if full { None } else { cx.svc.store().read(|c| affected_tasks(c, l.last_seq.unwrap_or(0))).map_err(db)? };
+    let affected = if full {
+        None
+    } else {
+        cx.svc.store().read(|c| affected_tasks(c, l.last_seq.unwrap_or(0))).map_err(db)?.map(|mut a| {
+            a.extend(force.iter().cloned());
+            a
+        })
+    };
     let full = full || affected.is_none();
     report.full = full;
     let pushed: HashMap<String, (String, String)> = cx
@@ -626,7 +679,7 @@ fn run(cx: &Ctx<'_>, l: &Link, force_full: bool, report: &mut PushReport) -> std
                 (Some(e), prev) => {
                     let body = events::google_body(&e, &cx.instance_id);
                     let hash = events::content_hash(&body);
-                    if prev.is_some_and(|(_, h)| *h == hash) {
+                    if prev.is_some_and(|(_, h)| *h == hash) && !force.contains(&task_id) {
                         report.unchanged += 1;
                         continue;
                     }
@@ -683,9 +736,20 @@ fn save_event(svc: &Service, link_id: &str, task_id: &str, body: &Value, hash: &
     let eid = body["id"].as_str().unwrap_or_default().to_string();
     svc.store().write(|tx| {
         tx.execute(
-            "INSERT INTO google_event (link_id, task_id, event_id, content_hash, etag, pushed_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
-             ON CONFLICT (link_id, task_id) DO UPDATE SET event_id = ?3, content_hash = ?4, etag = ?5, pushed_at = ?6",
-            params![link_id, task_id, eid, hash, etag, crate::clock::now()],
+            "INSERT INTO google_event (link_id, task_id, event_id, content_hash, etag, pushed_at, pushed_start, pushed_end)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+             ON CONFLICT (link_id, task_id) DO UPDATE SET event_id = ?3, content_hash = ?4, etag = ?5, pushed_at = ?6,
+               pushed_start = ?7, pushed_end = ?8",
+            params![
+                link_id,
+                task_id,
+                eid,
+                hash,
+                etag,
+                crate::clock::now(),
+                body["start"]["date"].as_str(),
+                body["end"]["date"].as_str()
+            ],
         )?;
         Ok(())
     })
@@ -1147,7 +1211,7 @@ fn adopt_kept(svc: &Service, st: &GoogleState, link_id: &str, user_id: &str, ema
     record(svc, |tx| {
         if usable {
             tx.execute(
-                "UPDATE google_link SET calendar_id = ?1 WHERE id = ?2 AND calendar_id IS NULL",
+                "UPDATE google_link SET calendar_id = ?1, sync_token = NULL WHERE id = ?2 AND calendar_id IS NULL",
                 params![cal_id, link_id],
             )?;
         }

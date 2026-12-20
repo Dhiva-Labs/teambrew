@@ -54,6 +54,11 @@ struct Fake {
     token_requests: Vec<String>,
     /// The port the fake listens on.
     port: u16,
+    /// Sync tokens from before this counter are gone (410), as Google
+    /// forgets old ones.
+    sync_floor: u64,
+    /// Event writes Crewline made (insert, update, delete).
+    event_writes: u64,
 }
 
 #[derive(Default, Clone)]
@@ -61,6 +66,8 @@ struct Cal {
     summary: String,
     description: String,
     events: BTreeMap<String, Value>,
+    /// When each event last changed, by the fake's counter, for sync tokens.
+    changed: BTreeMap<String, u64>,
 }
 
 type FakeState = Arc<Mutex<Fake>>;
@@ -71,11 +78,7 @@ fn b64(v: &Value) -> String {
 
 async fn auth(State(f): State<FakeState>, Query(q): Query<HashMap<String, String>>) -> Response {
     let mut f = f.lock().unwrap();
-    for (k, v) in [
-        ("response_type", "code"),
-        ("code_challenge_method", "S256"),
-        ("access_type", "offline"),
-    ] {
+    for (k, v) in [("response_type", "code"), ("code_challenge_method", "S256"), ("access_type", "offline")] {
         assert_eq!(q.get(k).map(String::as_str), Some(v), "{k}");
     }
     // Consent is forced (a refresh token every time) and Google shows its account picker.
@@ -196,6 +199,7 @@ async fn create_cal(State(f): State<FakeState>, h: HeaderMap, Json(b): Json<Valu
         summary: b["summary"].as_str().unwrap_or_default().into(),
         description: b["description"].as_str().unwrap_or_default().into(),
         events: BTreeMap::new(),
+        changed: BTreeMap::new(),
     };
     f.calendars.insert(id.clone(), cal);
     Json(json!({ "id": id, "summary": b["summary"], "description": b["description"] })).into_response()
@@ -239,16 +243,43 @@ async fn events_of(
     }
     f.n += 1;
     let n = f.n;
+    let floor = f.sync_floor;
+    if method != axum::http::Method::GET {
+        f.event_writes += 1;
+    }
     let Some(cal) = f.calendars.get_mut(&id) else { return bad(StatusCode::NOT_FOUND, "notFound") };
     if method == axum::http::Method::GET {
-        let (k, v) = q["privateExtendedProperty"].split_once('=').unwrap();
-        let items: Vec<Value> = cal
-            .events
-            .values()
-            .filter(|e| e["status"] != "cancelled" && e["extendedProperties"]["private"][k] == v)
-            .cloned()
-            .collect();
-        return Json(json!({ "items": items })).into_response();
+        if let Some(p) = q.get("privateExtendedProperty") {
+            // Google refuses a sync token with a property filter.
+            if q.contains_key("syncToken") {
+                return bad(StatusCode::BAD_REQUEST, "invalid");
+            }
+            let (k, v) = p.split_once('=').unwrap();
+            let items: Vec<Value> = cal
+                .events
+                .values()
+                .filter(|e| e["status"] != "cancelled" && e["extendedProperties"]["private"][k] == v)
+                .cloned()
+                .collect();
+            return Json(json!({ "items": items })).into_response();
+        }
+        // Incremental lists: what changed since the token, cancelled events
+        // included; without one, every live event.
+        let items: Vec<Value> = match q.get("syncToken") {
+            Some(t) => {
+                let since: u64 = t.strip_prefix("sync-").and_then(|n| n.parse().ok()).unwrap_or(0);
+                if since < floor {
+                    return bad(StatusCode::GONE, "fullSyncRequired");
+                }
+                cal.events
+                    .iter()
+                    .filter(|(id, _)| cal.changed.get(*id).is_some_and(|c| *c > since))
+                    .map(|(_, e)| e.clone())
+                    .collect()
+            }
+            None => cal.events.values().filter(|e| e["status"] != "cancelled").cloned().collect(),
+        };
+        return Json(json!({ "items": items, "nextSyncToken": format!("sync-{n}") })).into_response();
     }
     let mut b = body.map(|Json(b)| b).unwrap_or_default();
     let eid = b["id"].as_str().unwrap_or_default().to_string();
@@ -257,6 +288,7 @@ async fn events_of(
         return bad(StatusCode::CONFLICT, "duplicate");
     }
     b["etag"] = json!(format!("\"{n}\""));
+    cal.changed.insert(eid.clone(), n);
     cal.events.insert(eid, b.clone());
     Json(b).into_response()
 }
@@ -274,6 +306,9 @@ async fn one_event(
     }
     f.n += 1;
     let n = f.n;
+    if method != axum::http::Method::GET {
+        f.event_writes += 1;
+    }
     let Some(cal) = f.calendars.get_mut(&id) else { return bad(StatusCode::NOT_FOUND, "notFound") };
     match method {
         axum::http::Method::PUT => {
@@ -282,12 +317,14 @@ async fn one_event(
             }
             let mut b = body.map(|Json(b)| b).unwrap_or_default();
             b["etag"] = json!(format!("\"{n}\""));
+            cal.changed.insert(eid.clone(), n);
             cal.events.insert(eid, b.clone());
             Json(b).into_response()
         }
         axum::http::Method::DELETE => match cal.events.get_mut(&eid) {
             Some(e) if e["status"] != "cancelled" => {
                 e["status"] = json!("cancelled");
+                cal.changed.insert(eid.clone(), n);
                 StatusCode::NO_CONTENT.into_response()
             }
             _ => bad(StatusCode::GONE, "deleted"),
@@ -649,10 +686,11 @@ fn connect_push_check_now_and_disconnect() {
     assert_eq!(audit["extendedProperties"]["private"]["crewline_instance"], instance.as_str());
     assert!(!audit["description"].as_str().unwrap().contains("Every page"));
 
-    // Nothing changed: nothing is sent.
-    let before = e.fake.lock().unwrap().requests;
+    // Nothing changed: nothing is sent (the pull only reads).
+    let before = e.fake.lock().unwrap().event_writes;
     assert!(e.push_due().is_empty(), "nothing is due");
-    assert_eq!(e.fake.lock().unwrap().requests, before);
+    assert!(e.push_due().is_empty(), "nothing is due");
+    assert_eq!(e.fake.lock().unwrap().event_writes, before);
 
     // A task edit, then a project key rename, reach Google as changed rows.
     e.edit("WEB-1", json!({"title": "Content audit, all pages", "planned_end": "2026-12-12"}));
@@ -673,7 +711,10 @@ fn connect_push_check_now_and_disconnect() {
     e.push_due();
 
     // "Check now" puts back what was changed or deleted in Google, and
-    // leaves an event the person added.
+    // leaves an event the person added. (With "Bring date changes back from
+    // Google" on, moved dates would come back instead: see the two-way tests.
+    // Turned off here without the switch, so the log below stays as it was.)
+    e.svc.store().write(|tx| Ok(tx.execute("UPDATE google_link SET two_way = 0 WHERE id = ?1", [&link])?)).unwrap();
     let cal_id = e.link(&link).calendar_id.unwrap();
     let eid = util::event_id_for_task(&e.task_id("WWW-1"));
     {
@@ -1249,4 +1290,300 @@ fn a_bundled_client_connects_in_one_click() {
     let c = e.svc.store().read(|c| google::client(c, &e.dir, "desktop")).unwrap().unwrap();
     assert!(!c.bundled, "the install's own client wins");
     assert_eq!(c.client_id, "other.apps.googleusercontent.com");
+}
+
+// ---- Two-way dates: changes made in Google come back ----
+
+/// Someone edits one of Crewline's events in Google: `f` changes it, and
+/// the change shows in the next incremental list, as Google's does.
+fn in_google(e: &Env, link: &str, task_key: &str, f: impl FnOnce(&mut Value)) {
+    let cal_id = e.link(link).calendar_id.unwrap();
+    let eid = util::event_id_for_task(&e.task_id(task_key));
+    let mut fake = e.fake.lock().unwrap();
+    fake.n += 1;
+    let n = fake.n;
+    let c = fake.calendars.get_mut(&cal_id).unwrap();
+    f(c.events.get_mut(&eid).unwrap());
+    c.changed.insert(eid, n);
+}
+
+/// Moves an event to `start` .. `end` (Google's all-day end: the day after).
+fn move_in_google(e: &Env, link: &str, task_key: &str, start: &str, end: &str) {
+    in_google(e, link, task_key, |ev| {
+        ev["start"] = json!({ "date": start });
+        ev["end"] = json!({ "date": end });
+    });
+}
+
+fn task_of(e: &Env, key: &str) -> crewline_core::service::query::Task {
+    e.svc.store().read(|c| crewline_core::service::query::task(c, key)).unwrap()
+}
+
+fn dates(e: &Env, key: &str) -> (Option<String>, Option<String>, Option<String>) {
+    let t = task_of(e, key);
+    (t.planned_start, t.planned_end, t.deadline)
+}
+
+/// A task's logged events: (actor_id, via, changes).
+fn task_events(e: &Env, key: &str) -> Vec<(Option<String>, String, Value)> {
+    let id = e.task_id(key);
+    e.svc
+        .store()
+        .read(|c| {
+            let mut s = c.prepare(
+                "SELECT actor_id, via, changes FROM activity_event WHERE entity_type = 'task' AND entity_id = ?1 ORDER BY seq",
+            )?;
+            Ok(s.query_map([&id], |r| {
+                Ok((r.get(0)?, r.get(1)?, serde_json::from_str(&r.get::<_, String>(2)?).unwrap()))
+            })?
+            .collect::<rusqlite::Result<_>>()?)
+        })
+        .unwrap()
+}
+
+fn google_dates(e: &Env, link: &str, key: &str) -> (String, String) {
+    let ev = e.cal(link).events[&util::event_id_for_task(&e.task_id(key))].clone();
+    (ev["start"]["date"].as_str().unwrap().into(), ev["end"]["date"].as_str().unwrap().into())
+}
+
+fn writes(e: &Env) -> u64 {
+    e.fake.lock().unwrap().event_writes
+}
+
+fn pulled(r: &[push::PushReport]) -> (usize, usize) {
+    r.iter().fold((0, 0), |(a, b), r| (a + r.pulled, b + r.pull_refused))
+}
+
+/// Connects, pushes, and takes the first sync token.
+fn connected_two_way(e: &Env) -> String {
+    e.set_desktop_client();
+    let link = e.connect();
+    e.push_full(&link);
+    assert!(e.link(&link).two_way, "on by default");
+    assert!(e.link(&link).sync_token.is_none());
+    assert!(e.push_due().is_empty(), "the first pull only takes a token");
+    assert!(e.link(&link).sync_token.is_some());
+    link
+}
+
+#[test]
+fn dates_moved_in_google_come_back_logged_without_an_echo() {
+    let e = env(AppKind::Desktop, 0, 0);
+    let link = connected_two_way(&e);
+    let pushed: (String, String) = e
+        .svc
+        .store()
+        .read(|c| {
+            Ok(c.query_row(
+                "SELECT pushed_start, pushed_end FROM google_event WHERE link_id = ?1 AND task_id = ?2",
+                [&link, &e.task_id("WEB-1")],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )?)
+        })
+        .unwrap();
+    assert_eq!(pushed, ("2026-12-07".into(), "2026-12-12".into()));
+
+    // Moved a week later in Google: the task follows, as an edit by the
+    // person whose calendar it is, with the old and new dates.
+    let before = task_events(&e, "WEB-1").len();
+    move_in_google(&e, &link, "WEB-1", "2026-12-14", "2026-12-19");
+    let r = e.push_due();
+    assert_eq!(pulled(&r), (1, 0), "{r:?}");
+    assert_eq!(dates(&e, "WEB-1"), (Some("2026-12-14".into()), Some("2026-12-18".into()), None));
+    let evs = task_events(&e, "WEB-1");
+    assert_eq!(evs.len(), before + 1);
+    let (actor, via, changes) = evs.last().unwrap();
+    assert_eq!((actor.as_deref(), via.as_str()), (Some(e.me.as_str()), "system"));
+    let by_field = |f: &str| changes.as_array().unwrap().iter().find(|c| c["field"] == f).cloned().unwrap();
+    assert_eq!(
+        (by_field("planned_start")["old"].clone(), by_field("planned_start")["new"].clone()),
+        (json!("2026-12-07"), json!("2026-12-14"))
+    );
+    assert_eq!(
+        (by_field("planned_end")["old"].clone(), by_field("planned_end")["new"].clone()),
+        (json!("2026-12-11"), json!("2026-12-18"))
+    );
+    assert_eq!(google_dates(&e, &link, "WEB-1"), ("2026-12-14".into(), "2026-12-19".into()));
+
+    // No echo: Crewline's own push comes back in the next list, and nothing
+    // is written on either side, however often it runs.
+    let (n, w) = (task_events(&e, "WEB-1").len(), writes(&e));
+    for _ in 0..3 {
+        assert!(e.push_due().is_empty());
+    }
+    assert_eq!((task_events(&e, "WEB-1").len(), writes(&e)), (n, w));
+
+    // A one-day deadline moved: the deadline moves.
+    move_in_google(&e, &link, "WEB-2", "2027-02-01", "2027-02-02");
+    assert_eq!(pulled(&e.push_due()), (1, 0));
+    assert_eq!(dates(&e, "WEB-2"), (None, None, Some("2027-02-01".into())));
+
+    // A title or description changed in Google is not taken; Check now puts
+    // it back.
+    in_google(&e, &link, "WEB-1", |ev| {
+        ev["summary"] = json!("Renamed in Google");
+        ev["description"] = json!("Notes");
+    });
+    let n = task_events(&e, "WEB-1").len();
+    assert!(e.push_due().is_empty());
+    assert_eq!(task_of(&e, "WEB-1").title, "Content audit");
+    assert_eq!(task_events(&e, "WEB-1").len(), n);
+    e.push_full(&link);
+    let id = util::event_id_for_task(&e.task_id("WEB-1"));
+    assert_eq!(e.cal(&link).events[&id]["summary"], "WEB-1 Content audit");
+
+    // A timed event: its days count.
+    in_google(&e, &link, "WEB-1", |ev| {
+        ev["start"] = json!({ "dateTime": "2026-12-15T09:00:00+05:30" });
+        ev["end"] = json!({ "dateTime": "2026-12-16T17:00:00+05:30" });
+    });
+    assert_eq!(pulled(&e.push_due()), (1, 0));
+    assert_eq!(dates(&e, "WEB-1"), (Some("2026-12-15".into()), Some("2026-12-16".into()), None));
+    assert_eq!(google_dates(&e, &link, "WEB-1"), ("2026-12-15".into(), "2026-12-17".into()), "sent back all-day");
+
+    // Deleting the event in Google never deletes the task.
+    in_google(&e, &link, "WEB-1", |ev| ev["status"] = json!("cancelled"));
+    e.push_due();
+    assert!(task_of(&e, "WEB-1").deleted_at.is_none());
+    e.push_full(&link);
+    assert_eq!(e.cal(&link).events[&id]["status"], "confirmed");
+
+    // A copy of the event made in Google carries the same properties under
+    // another id: it is not the task's event, and changes nothing.
+    {
+        let cal_id = e.link(&link).calendar_id.unwrap();
+        let mut f = e.fake.lock().unwrap();
+        f.n += 1;
+        let n = f.n;
+        let c = f.calendars.get_mut(&cal_id).unwrap();
+        let mut copy = c.events[&id].clone();
+        copy["id"] = json!("copyofevent1");
+        copy["start"] = json!({"date": "2027-03-01"});
+        copy["end"] = json!({"date": "2027-03-02"});
+        c.events.insert("copyofevent1".into(), copy);
+        c.changed.insert("copyofevent1".into(), n);
+    }
+    assert!(e.push_due().is_empty());
+    assert_eq!(dates(&e, "WEB-1").0.as_deref(), Some("2026-12-15"));
+}
+
+#[test]
+fn refused_and_conflicting_date_changes_go_back() {
+    let e = env(AppKind::Desktop, 0, 0);
+    let link = connected_two_way(&e);
+    let web = e.web.clone();
+    let me = e.me.clone();
+
+    // Someone who may only view the project: nothing changes, nothing is
+    // logged, and the event goes back to Crewline's dates at once.
+    e.svc
+        .store()
+        .write(|tx| {
+            tx.execute("UPDATE user SET role = 'member' WHERE id = ?1", [&me])?;
+            tx.execute(
+                "INSERT INTO membership (id, workspace_id, project_id, user_id, role, created_at, updated_at)
+                 SELECT 'm-viewer', workspace_id, id, ?1, 'viewer', created_at, updated_at FROM project WHERE id = ?2",
+                [&me, &web],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    let n = task_events(&e, "WEB-1").len();
+    move_in_google(&e, &link, "WEB-1", "2026-12-21", "2026-12-24");
+    let r = e.push_due();
+    assert_eq!(pulled(&r), (0, 1), "{r:?}");
+    assert_eq!(dates(&e, "WEB-1"), (Some("2026-12-07".into()), Some("2026-12-11".into()), None));
+    assert_eq!(task_events(&e, "WEB-1").len(), n);
+    assert_eq!(google_dates(&e, &link, "WEB-1"), ("2026-12-07".into(), "2026-12-12".into()));
+    // Crewline's put-back is its own push: no loop.
+    assert!(e.push_due().is_empty());
+    e.svc
+        .store()
+        .write(|tx| {
+            tx.execute("DELETE FROM membership WHERE id = 'm-viewer'", [])?;
+            tx.execute("UPDATE user SET role = 'owner' WHERE id = ?1", [&me])?;
+            Ok(())
+        })
+        .unwrap();
+
+    // Changed on both sides before a push: Crewline's dates win.
+    move_in_google(&e, &link, "WEB-1", "2026-12-21", "2026-12-24");
+    e.edit("WEB-1", json!({"planned_end": "2026-12-15"}));
+    let r = e.push_due();
+    assert_eq!(pulled(&r), (0, 1), "{r:?}");
+    assert_eq!(dates(&e, "WEB-1"), (Some("2026-12-07".into()), Some("2026-12-15".into()), None));
+    assert_eq!(google_dates(&e, &link, "WEB-1"), ("2026-12-07".into(), "2026-12-16".into()));
+
+    // A local edit not pushed yet is never undone by the event's old dates.
+    e.edit("WEB-1", json!({"planned_start": "2026-12-08"}));
+    in_google(&e, &link, "WEB-1", |ev| ev["summary"] = json!("Touched"));
+    e.push_due();
+    assert_eq!(dates(&e, "WEB-1").0.as_deref(), Some("2026-12-08"));
+    assert_eq!(google_dates(&e, &link, "WEB-1"), ("2026-12-08".into(), "2026-12-16".into()));
+
+    // A workspace that moved away (read-only here) takes nothing, and keeps
+    // the change for when it can.
+    e.svc.store().write(|tx| Ok(tx.execute("UPDATE instance SET lock = 'moved'", [])?)).unwrap();
+    let token = e.link(&link).sync_token;
+    move_in_google(&e, &link, "WEB-1", "2026-12-28", "2026-12-31");
+    assert_eq!(pulled(&e.push_due()), (0, 0));
+    assert_eq!(dates(&e, "WEB-1").0.as_deref(), Some("2026-12-08"));
+    assert_eq!(e.link(&link).sync_token, token);
+    e.svc.store().write(|tx| Ok(tx.execute("UPDATE instance SET lock = NULL", [])?)).unwrap();
+    assert_eq!(pulled(&e.push_due()), (1, 0));
+    assert_eq!(dates(&e, "WEB-1"), (Some("2026-12-28".into()), Some("2026-12-30".into()), None));
+}
+
+#[test]
+fn a_forgotten_sync_token_events_from_before_and_the_switch() {
+    let e = env(AppKind::Desktop, 0, 0);
+    let link = connected_two_way(&e);
+
+    // Google forgot the token (410): everything is listed again, applied,
+    // and a new token kept.
+    let old = e.link(&link).sync_token;
+    {
+        let mut f = e.fake.lock().unwrap();
+        f.sync_floor = f.n + 1;
+    }
+    move_in_google(&e, &link, "WEB-1", "2026-12-14", "2026-12-19");
+    assert_eq!(pulled(&e.push_due()), (1, 0));
+    assert_eq!(dates(&e, "WEB-1").0.as_deref(), Some("2026-12-14"));
+    assert!(e.link(&link).sync_token.is_some() && e.link(&link).sync_token != old);
+    assert!(e.push_due().is_empty());
+
+    // An event pushed before Crewline kept its dates is never taken.
+    e.svc
+        .store()
+        .write(|tx| Ok(tx.execute("UPDATE google_event SET pushed_start = NULL, pushed_end = NULL", [])?))
+        .unwrap();
+    move_in_google(&e, &link, "WEB-1", "2026-12-21", "2026-12-22");
+    assert_eq!(pulled(&e.push_due()), (0, 0));
+    assert_eq!(dates(&e, "WEB-1").0.as_deref(), Some("2026-12-14"));
+    e.push_full(&link);
+    assert_eq!(google_dates(&e, &link, "WEB-1"), ("2026-12-14".into(), "2026-12-19".into()));
+
+    // Turned off: logged, and date changes in Google stay out until Check
+    // now puts them back.
+    e.svc.command(&e.owner, None, |w| cal::link_two_way(w, &link, false)).unwrap();
+    let ev = link_events(&e, &link).pop().unwrap();
+    assert_eq!(ev.0, "updated");
+    assert!(ev.2.contains("\"two_way\""), "{}", ev.2);
+    assert!(!e.link(&link).two_way);
+    move_in_google(&e, &link, "WEB-1", "2026-12-21", "2026-12-22");
+    assert_eq!(pulled(&e.push_due()), (0, 0));
+    assert_eq!(dates(&e, "WEB-1").0.as_deref(), Some("2026-12-14"));
+
+    // Turned on again: it starts from now; what was moved while it was off
+    // is not taken, and Check now puts it back.
+    e.svc.command(&e.owner, None, |w| cal::link_two_way(w, &link, true)).unwrap();
+    assert!(e.link(&link).sync_token.is_none());
+    assert_eq!(pulled(&e.push_due()), (0, 0));
+    assert_eq!(dates(&e, "WEB-1").0.as_deref(), Some("2026-12-14"));
+    e.push_full(&link);
+    assert_eq!(google_dates(&e, &link, "WEB-1"), ("2026-12-14".into(), "2026-12-19".into()));
+    // And then it works again.
+    move_in_google(&e, &link, "WEB-1", "2026-12-15", "2026-12-20");
+    assert_eq!(pulled(&e.push_due()), (1, 0));
+    assert_eq!(dates(&e, "WEB-1"), (Some("2026-12-15".into()), Some("2026-12-19".into()), None));
 }

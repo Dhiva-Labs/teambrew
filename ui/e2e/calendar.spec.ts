@@ -226,7 +226,8 @@ test('CSV and JSON export, and CSV import with a preview', async ({ page, reques
 // ---- Google Calendar against a fake Google, on a second Crewline ----
 
 type Ev = Record<string, unknown> & { id: string; status?: string; summary?: string };
-type FakeCal = { summary: string; description: string; events: Map<string, Ev> };
+// changed: when each event last changed, by the fake's counter, for sync tokens.
+type FakeCal = { summary: string; description: string; events: Map<string, Ev>; changed: Map<string, number> };
 type FakeFile = { id: string; name: string; mimeType: string; parents: string[]; appProperties: Record<string, string>; trashed: boolean; data: Buffer };
 
 function fakeGoogle(port: number) {
@@ -339,7 +340,7 @@ function fakeGoogle(port: number) {
     const body = raw ? JSON.parse(raw) : {};
     if (parts.length === 0 && req.method === 'POST') {
       const id = `c${++n}@group.calendar.google.com`;
-      calendars.set(id, { summary: body.summary, description: body.description, events: new Map() });
+      calendars.set(id, { summary: body.summary, description: body.description, events: new Map(), changed: new Map() });
       return send(200, { id, ...body });
     }
     const cal = calendars.get(parts[0]);
@@ -349,32 +350,48 @@ function fakeGoogle(port: number) {
       return send(200, { id: parts[0], summary: cal.summary, description: cal.description });
     }
     if (parts.length === 2 && req.method === 'GET') {
-      const [k, v] = url.searchParams.get('privateExtendedProperty')!.split('=');
-      const items = [...cal.events.values()].filter(
-        (e) => e.status !== 'cancelled' && (e.extendedProperties as { private: Record<string, string> })?.private?.[k] === v,
-      );
-      return send(200, { items });
+      const filter = url.searchParams.get('privateExtendedProperty');
+      const sync = url.searchParams.get('syncToken');
+      if (filter && sync) return send(400, { error: { message: 'invalid' } });
+      if (filter) {
+        const [k, v] = filter.split('=');
+        const items = [...cal.events.values()].filter(
+          (e) => e.status !== 'cancelled' && (e.extendedProperties as { private: Record<string, string> })?.private?.[k] === v,
+        );
+        return send(200, { items });
+      }
+      // Incremental lists: what changed since the token, cancelled events included.
+      const since = sync ? Number(sync.replace('sync-', '')) : -1;
+      const items = sync
+        ? [...cal.events.values()].filter((e) => (cal.changed.get(e.id) ?? 0) > since)
+        : [...cal.events.values()].filter((e) => e.status !== 'cancelled');
+      return send(200, { items, nextSyncToken: `sync-${++n}` });
     }
     if (parts.length === 2 && req.method === 'POST') {
       if (cal.events.has(body.id)) return send(409, { error: { message: 'duplicate' } });
       cal.events.set(body.id, { ...body, etag: `"${++n}"` });
+      cal.changed.set(body.id, n);
       return send(200, body);
     }
     const ev = cal.events.get(parts[2]);
     if (req.method === 'PUT') {
       if (!ev) return send(404, {});
       cal.events.set(parts[2], { ...body, etag: `"${++n}"` });
+      cal.changed.set(parts[2], n);
       return send(200, body);
     }
     if (req.method === 'DELETE') {
       if (!ev || ev.status === 'cancelled') return send(410, {});
       ev.status = 'cancelled';
+      cal.changed.set(parts[2], ++n);
       return send(204);
     }
     return ev ? send(200, ev) : send(404, {});
   });
   server.listen(port, '127.0.0.1');
-  return { server, calendars, refresh, state, files, authScopes };
+  // Someone edits an event in Google: it shows in the next incremental list.
+  const touch = (cal: FakeCal, id: string) => cal.changed.set(id, ++n);
+  return { server, calendars, refresh, state, files, authScopes, touch };
 }
 
 /** The environment for a test Crewline: the fake Google, and a bundled client only when asked for. */
@@ -474,11 +491,33 @@ test('Google Calendar: set up, connect, check now and disconnect', async ({ brow
     await api.patch(`/api/tasks/${audit.id}`, { title: 'Content audit, every page' });
     await expect.poll(() => live()[0].summary, { timeout: 15_000 }).toBe('WEB-1 Content audit, every page');
 
-    // Moved in Google, put back by Check now.
-    (live()[0].start as { date: string }).date = '2026-12-01';
+    // Moved a week later in Google: the task's dates follow.
+    const twoWay = google.getByRole('checkbox', { name: 'Bring date changes back from Google' });
+    await expect(twoWay).toBeChecked();
+    Object.assign(live()[0], { start: { date: '2026-12-14' }, end: { date: '2026-12-19' } });
+    fake.touch(cal, live()[0].id);
     await google.getByRole('button', { name: 'Check now' }).click();
     await expect(google.getByRole('button', { name: 'Check now' })).toBeEnabled();
-    await expect.poll(() => (live()[0].start as { date: string }).date).toBe('2026-12-07');
+    await expect
+      .poll(async () => {
+        const t = await api.get(`/api/tasks/${audit.id}`);
+        return [t.planned_start, t.planned_end];
+      })
+      .toEqual(['2026-12-14', '2026-12-18']);
+    await expect(google).toContainText('Last looked in Google');
+
+    // Turned off: moved in Google, put back by Check now.
+    await twoWay.uncheck();
+    await expect(twoWay).not.toBeChecked();
+    await expect(google).toContainText('Off: Crewline only sends tasks to Google.');
+    (live()[0].start as { date: string }).date = '2026-12-01';
+    fake.touch(cal, live()[0].id);
+    await google.getByRole('button', { name: 'Check now' }).click();
+    await expect(google.getByRole('button', { name: 'Check now' })).toBeEnabled();
+    await expect.poll(() => (live()[0].start as { date: string }).date).toBe('2026-12-14');
+    expect((await api.get(`/api/tasks/${audit.id}`)).planned_start).toBe('2026-12-14');
+    await twoWay.check();
+    await expect(twoWay).toBeChecked();
 
     // Change what goes: all of WEB.
     await google.getByRole('button', { name: 'More actions for Google Calendar' }).click();

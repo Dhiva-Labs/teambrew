@@ -404,6 +404,8 @@ fn link_json(l: &push::Link) -> Value {
         "last_error": l.last_error,
         "calendar_on": l.calendar_on,
         "drive_on": l.drive_on,
+        "two_way": l.two_way,
+        "last_pull_at": l.last_pull_at,
     })
 }
 
@@ -648,6 +650,24 @@ pub async fn google_selection(
     let policy = read(&app, google::policy).await?.0;
     oauth::check_policy(app.kind, &policy, &b.selection).map_err(ApiError)?;
     command(&app, &actor, &headers, move |w| cal::link_selection(w, &l.id, &b.selection, &projects)).await?;
+    app.slices.calendar.google.kick.notify_one();
+    Ok(Json(json!({ "ok": true })))
+}
+
+#[derive(Deserialize)]
+pub struct TwoWayBody {
+    on: bool,
+}
+
+/// "Bring date changes back from Google", on or off, for the person's link.
+pub async fn google_two_way(
+    State(app): State<Arc<App>>,
+    CurrentActor(actor): CurrentActor,
+    headers: HeaderMap,
+    Json(b): Json<TwoWayBody>,
+) -> ApiResult {
+    let l = my_link(&app, &actor).await?;
+    command(&app, &actor, &headers, move |w| cal::link_two_way(w, &l.id, b.on)).await?;
     app.slices.calendar.google.kick.notify_one();
     Ok(Json(json!({ "ok": true })))
 }
