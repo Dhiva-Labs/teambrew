@@ -24,6 +24,7 @@ pub mod restore;
 pub mod roles;
 mod routes_admin;
 mod routes_auth;
+mod routes_keys;
 mod routes_setup;
 pub mod secrets;
 pub mod serve;
@@ -84,6 +85,11 @@ pub fn routes() -> Router<Arc<App>> {
         .route("/api/admin/backups/run", post(a::backup_now))
         .route("/api/admin/restore-notice/dismiss", post(a::dismiss_restore_notice))
         .route("/api/admin/restore/revoke-tokens", post(a::revoke_tokens))
+        .route("/api/admin/keys", get(routes_keys::keys))
+        .route("/api/admin/keys/admin-key", post(routes_keys::new_admin_key))
+        .route("/api/admin/keys/rotate-ca", post(routes_keys::rotate_ca))
+        .route("/api/admin/keys/rotate-instance-key", post(routes_keys::rotate_instance_key))
+        .route("/api/admin/transfer-owner", post(routes_keys::transfer_owner))
         .route("/api/admin/connections", get(a::connections))
         .route("/api/admin/connections/{id}/disconnect", post(a::disconnect_connection))
         // The server itself and its first-run setup.

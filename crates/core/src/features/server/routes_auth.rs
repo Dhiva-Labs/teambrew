@@ -372,7 +372,12 @@ pub async fn change_password(
     Ok(ok(json!({ "ok": true })))
 }
 
-async fn check_own_password(app: &Arc<App>, rt: &Arc<Runtime>, me: &Principal, pw: String) -> Result<(), Response> {
+pub(super) async fn check_own_password(
+    app: &Arc<App>,
+    rt: &Arc<Runtime>,
+    me: &Principal,
+    pw: String,
+) -> Result<(), Response> {
     let attempt = Attempt::begin(rt, &[(format!("pw:{}", me.user_id), limiter::PER_ACCOUNT)])?;
     let uid = me.user_id.clone();
     let acct = read(app, move |c| store::account(c, &uid)).await?;
