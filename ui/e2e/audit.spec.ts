@@ -34,7 +34,7 @@ test('the audit timeline, chips, Undone, grouped rows with Revert, and saved fil
   const headers = { Origin: origin };
   const projects = await (await page.request.get('/api/projects')).json();
   let project = projects.find((p: { key: string }) => p.key === K);
-  if (!project) project = await (await page.request.post('/api/projects', { data: { key: K, name: 'Audit trail' }, headers })).json();
+  if (!project) project = await (await page.request.post('/api/projects', { data: { key: K, name: 'Poster run' }, headers })).json();
   const t = await (await page.request.post(`/api/projects/${project.id}/tasks`, { data: { title: 'Print the posters' }, headers })).json();
   await page.request.patch(`/api/tasks/${t.id}`, { data: { priority: 'high' }, headers });
   await page.request.patch(`/api/tasks/${t.id}`, { data: { title: 'Print the big posters' }, headers });
