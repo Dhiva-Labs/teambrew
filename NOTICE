@@ -1,0 +1,19 @@
+Crewline
+Copyright (C) 2026 Dhivakar R and Dhiva Labs <https://dhivalabs.com>
+
+Crewline was created by Dhivakar R (Dhiva Labs). It is free software: you can
+redistribute it and/or modify it under the terms of the GNU Affero General
+Public License as published by the Free Software Foundation, version 3 of the
+License (see LICENSE). It is distributed WITHOUT ANY WARRANTY; without even the
+implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+
+If you distribute Crewline, or run a modified version for users over a network,
+you must keep this notice and the copyright lines above, credit the original
+author ("Crewline by Dhivakar R / Dhiva Labs"), and make your source code
+available under the same licence, as section 13 of the AGPL requires.
+
+"Crewline" and "Dhiva Labs" are names of the original author; this licence
+does not grant permission to use them to endorse or promote derived products.
+
+Third-party components keep their own licences; see the dependency manifests
+(Cargo.lock, ui/package-lock.json, desktop/package-lock.json).
