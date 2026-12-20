@@ -47,6 +47,16 @@ impl std::fmt::Display for GErr {
 
 pub type GResult<T> = std::result::Result<T, GErr>;
 
+/// What an incremental list of a calendar's events answered.
+#[derive(Debug)]
+pub enum Changes {
+    /// The events (changed since the token, or all of them) and the token
+    /// for the next list.
+    Listed { items: Vec<Value>, next_sync: Option<String> },
+    /// Google no longer takes the sync token (410 Gone).
+    Expired,
+}
+
 pub struct Google {
     pub ep: Endpoints,
     timing: Timing,
@@ -302,6 +312,48 @@ impl Google {
             match v["nextPageToken"].as_str() {
                 Some(p) if !p.is_empty() => page = Some(p.to_string()),
                 _ => return Ok(out),
+            }
+        }
+    }
+
+    /// The calendar's events changed since `sync` (Google's sync token),
+    /// cancelled ones included; with no token, every event there is now.
+    /// Every page is read, and the token for the next list comes with the
+    /// last one. A token Google no longer takes (410) answers `Expired`: list
+    /// again without one. Google refuses a sync token together with a
+    /// property filter, so nothing is filtered here.
+    pub fn list_changes(&self, token: &str, cal: &str, sync: Option<&str>) -> GResult<Changes> {
+        let mut items = Vec::new();
+        let mut page: Option<String> = None;
+        loop {
+            let mut path = format!("/calendars/{}/events?maxResults=2500", enc(cal));
+            match sync {
+                Some(t) => path.push_str(&format!("&syncToken={}", enc(t))),
+                None => path.push_str("&showDeleted=false"),
+            }
+            if let Some(p) = &page {
+                path.push_str(&format!("&pageToken={}", enc(p)));
+            }
+            let url = format!("{}{}", self.ep.api, path);
+            let (status, v) = self.send("GET", &url, Some(token), None)?;
+            let v = match status {
+                200..=299 => v,
+                410 if sync.is_some() => return Ok(Changes::Expired),
+                401 => return Err(GErr::Auth(v["error"]["message"].as_str().unwrap_or("unauthorised").to_string())),
+                404 | 410 => return Err(GErr::NotFound),
+                s => {
+                    return Err(GErr::Other(format!(
+                        "Google answered {s}: {}",
+                        v["error"]["message"].as_str().unwrap_or("no reason given")
+                    )));
+                }
+            };
+            items.extend(v["items"].as_array().cloned().unwrap_or_default());
+            match v["nextPageToken"].as_str() {
+                Some(p) if !p.is_empty() => page = Some(p.to_string()),
+                _ => {
+                    return Ok(Changes::Listed { items, next_sync: v["nextSyncToken"].as_str().map(str::to_string) });
+                }
             }
         }
     }

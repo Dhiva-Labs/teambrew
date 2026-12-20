@@ -31,8 +31,11 @@ async fn push(app: &Arc<App>) {
     let _ = tokio::task::spawn_blocking(move || {
         let st = &app2.slices.calendar.google;
         super::oauth::sweep_expired(st);
-        if let Err(e) = super::push::push_due(&svc, st, app2.kind) {
-            eprintln!("crewline: google calendar: {e}");
+        match super::push::push_due(&svc, st, app2.kind) {
+            // Dates that came back from Google show in open windows at once.
+            Ok(r) if r.iter().any(|r| r.pulled > 0) => super::pull::tell_live(&app2, &svc),
+            Ok(_) => {}
+            Err(e) => eprintln!("crewline: google calendar: {e}"),
         }
     })
     .await;

@@ -1,5 +1,7 @@
-//! Google Calendar (plan D23 and section 8): a one-way push of a person's
-//! tasks into a calendar Crewline makes in their Google account.
+//! Google Calendar (plan D23 and section 8): a push of a person's tasks into
+//! a calendar Crewline makes in their Google account, and (unless turned
+//! off) date changes made to those events in Google brought back to the
+//! tasks.
 //!
 //! - `mod.rs`: the install's Google client, the secrets file (the client
 //!   secret and the key that encrypts refresh tokens), Google's addresses
@@ -7,6 +9,7 @@
 //! - `oauth`: the connect flow (system browser, PKCE, single-use state,
 //!   forced consent, the granted-scope check, the one-time listener)
 //! - `push`: the pusher (fence, seq cursor, full check, Disconnect)
+//! - `pull`: date changes made in Google coming back to the tasks (two-way)
 //! - `worker`: runs the pusher while the app runs
 //! - `drive`: Google Drive on the same link: the folders, backups (`crypt`
 //!   encrypts them), reports and exports saved there, and their records
@@ -15,6 +18,7 @@ pub mod crypt;
 pub mod drive;
 pub mod http;
 pub mod oauth;
+pub mod pull;
 pub mod push;
 pub mod relay;
 pub mod worker;

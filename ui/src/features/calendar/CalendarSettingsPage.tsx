@@ -1,6 +1,6 @@
 // Settings -> Connections: the Google Calendar card, and the Calendar feeds
 // card with subscribe links (servers) and Export .ics (plan, section 8 and D23).
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { api, type Project } from '../../api';
 import { ConnectionCard, type ConnectionState, type MenuItem } from '../../components/ConnectionCard';
 import { useAct, useFetch, useStore } from '../../store';
@@ -340,6 +340,9 @@ function Connected({ status, onDisconnected, changing, setChanging, asking, setA
   const [selection, setSelection] = useState<'mine' | 'projects'>(link.selection);
   const [chosen, setChosen] = useState<string[]>(link.projects);
   const [busy, setBusy] = useState(false);
+  // Shown at once; put back if the change is refused.
+  const [twoWay, setTwoWay] = useState(link.two_way);
+  useEffect(() => setTwoWay(link.two_way), [link.two_way]);
   const names = link.projects.map((id) => projects.find((p) => p.id === id)?.key ?? 'a removed project');
   const run = async (f: () => Promise<unknown>) => {
     setBusy(true);
@@ -408,9 +411,32 @@ function Connected({ status, onDisconnected, changing, setChanging, asking, setA
         <dt>Status</dt>
         <dd>{link.status === 'active' ? 'Active' : link.status === 'reconnect' ? 'Needs reconnecting' : 'Paused'}</dd>
         <dt>Last push</dt><dd>{when(link.last_push_at)}</dd>
+        {twoWay && (<><dt>Last looked in Google</dt><dd>{when(link.last_pull_at)}</dd></>)}
         <dt>Last full check</dt><dd>{when(link.last_full_check_at)}</dd>
         {link.last_error && (<><dt>Problem</dt><dd className="error-text">{link.last_error}</dd></>)}
       </dl>
+      <label className="check">
+        <input
+          type="checkbox"
+          checked={twoWay}
+          disabled={busy}
+          aria-describedby="cal-two-way-help"
+          onChange={async (e) => {
+            const on = e.target.checked;
+            setTwoWay(on);
+            setBusy(true);
+            const ok = await act(() => api.post('/api/calendar/google/two-way', { on }));
+            setBusy(false);
+            if (!ok) setTwoWay(!on);
+          }}
+        />
+        Bring date changes back from Google
+      </label>
+      <p id="cal-two-way-help" className="muted small cal-text">
+        {twoWay
+          ? "Move a task's event to other days in Google Calendar and the task's dates change here too, as your edit. Only dates come back: a title or description changed in Google is put back, and deleting an event there never deletes the task. If the task's dates changed here as well, or you can't edit it, Crewline's dates stay."
+          : 'Off: Crewline only sends tasks to Google. Dates changed there are put back at the next full check.'}
+      </p>
       {changing ? (
         <div className="cal-connect">
           <WhatGoes selection={selection} setSelection={setSelection} chosen={chosen} setChosen={setChosen}

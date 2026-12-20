@@ -29,6 +29,10 @@ export type GoogleLink = {
   // Google Calendar and Google Drive share the link; each is on or off.
   calendar_on: boolean;
   drive_on: boolean;
+  // "Bring date changes back from Google": moving an event there changes
+  // the task's dates here. On by default.
+  two_way: boolean;
+  last_pull_at: string | null;
 };
 
 export type GoogleStatus = {

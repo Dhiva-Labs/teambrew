@@ -804,6 +804,25 @@ pub fn link_recreate(w: &mut W<'_>, link_id: &str) -> Result<()> {
     link_request_check(w, link_id)
 }
 
+/// "Bring date changes back from Google", on or off. Turning it on starts
+/// from what the calendar holds then: date changes made in Google while it
+/// was off stay out (the next full check puts them back).
+pub fn link_two_way(w: &mut W<'_>, link_id: &str, on: bool) -> Result<()> {
+    let old: bool =
+        w.tx.query_row("SELECT two_way FROM google_link WHERE id = ?1", [link_id], |r| r.get(0))
+            .optional()?
+            .ok_or(Error::NotFound("Google link"))?;
+    if old == on {
+        return Ok(());
+    }
+    w.tx.execute(
+        "UPDATE google_link SET two_way = ?1, sync_token = NULL, updated_at = ?2 WHERE id = ?3",
+        params![on, w.at, link_id],
+    )?;
+    w.event("google_link", link_id, None, "updated", &[ch("two_way", json!(old), json!(on))])?;
+    Ok(())
+}
+
 /// The link's own state for the next push: a full check is wanted.
 pub fn link_request_check(w: &mut W<'_>, link_id: &str) -> Result<()> {
     w.tx.execute("UPDATE google_link SET check_requested = 1 WHERE id = ?1", [link_id])?;

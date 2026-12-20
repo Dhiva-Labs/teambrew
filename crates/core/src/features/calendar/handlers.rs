@@ -404,6 +404,8 @@ fn link_json(l: &push::Link) -> Value {
         "last_error": l.last_error,
         "calendar_on": l.calendar_on,
         "drive_on": l.drive_on,
+        "two_way": l.two_way,
+        "last_pull_at": l.last_pull_at,
     })
 }
 
@@ -652,13 +654,35 @@ pub async fn google_selection(
     Ok(Json(json!({ "ok": true })))
 }
 
+#[derive(Deserialize)]
+pub struct TwoWayBody {
+    on: bool,
+}
+
+/// "Bring date changes back from Google", on or off, for the person's link.
+pub async fn google_two_way(
+    State(app): State<Arc<App>>,
+    CurrentActor(actor): CurrentActor,
+    headers: HeaderMap,
+    Json(b): Json<TwoWayBody>,
+) -> ApiResult {
+    let l = my_link(&app, &actor).await?;
+    command(&app, &actor, &headers, move |w| cal::link_two_way(w, &l.id, b.on)).await?;
+    app.slices.calendar.google.kick.notify_one();
+    Ok(Json(json!({ "ok": true })))
+}
+
 /// "Check now": a full check, done before answering.
 pub async fn google_check_now(State(app): State<Arc<App>>, CurrentActor(actor): CurrentActor) -> ApiResult {
     let l = my_link(&app, &actor).await?;
     let svc = service(&app)?;
     let app2 = app.clone();
     let id = l.id.clone();
+    let svc2 = svc.clone();
     let report = blocking(move || push::push_link(&svc, &app2.slices.calendar.google, app2.kind, &id, true)).await?;
+    if report.pulled > 0 {
+        google::pull::tell_live(&app, &svc2);
+    }
     let l = read(&app, move |c| push::link(c, &l.id)).await?;
     Ok(Json(json!({ "report": report, "link": l.as_ref().map(link_json) })))
 }
