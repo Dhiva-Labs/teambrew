@@ -12,6 +12,7 @@ import { SettingsPage } from './components/SettingsPage';
 import { Shell } from './components/Shell';
 import { ShortcutsDialog } from './components/Shortcuts';
 import { TaskPage } from './components/TaskPage';
+import { HelpPage } from './features/help';
 import { FirstLaunch } from './features/moves';
 import { CalendarView, PortfolioPage, TimelineView, WorkloadPage } from './features/schedule';
 import { ServerSetupPage, SignInPage } from './features/server';
@@ -31,6 +32,7 @@ const PAGES: Partial<Record<PageName, () => React.ReactNode>> = {
   workload: () => <WorkloadPage />,
   reports: () => <ReportsPage />,
   review: () => <ChangesToReview />,
+  help: () => <HelpPage />,
 };
 
 export function App() {

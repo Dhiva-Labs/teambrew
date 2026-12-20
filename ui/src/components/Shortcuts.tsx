@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react';
+import { navigate } from '../router';
 
 /** The shortcuts, grouped for Settings -> Keyboard shortcuts. */
 export const SHORTCUT_GROUPS: { id: string; title: string; rows: [string, string][] }[] = [
@@ -6,6 +7,8 @@ export const SHORTCUT_GROUPS: { id: string; title: string; rows: [string, string
     id: 'general', title: 'Anywhere', rows: [
       ['Ctrl+K', 'Quick jump to any project, page, or action'],
       ['?', 'Show these shortcuts'],
+      ['F1', 'Open the Help centre'],
+      ['Shift+F1', 'Help for the page you are on'],
       ['Shift+T', 'Switch between light and dark'],
     ],
   },
@@ -57,6 +60,7 @@ export function ShortcutsDialog({ open, onClose }: { open: boolean; onClose: () 
       <h2 id="h-shortcuts">Keyboard shortcuts</h2>
       <ShortcutList />
       <div className="row end">
+        <a href="/help" className="btn" onClick={(e) => { e.preventDefault(); onClose(); navigate('/help'); }}>Open the Help centre</a>
         <button type="button" className="btn" onClick={onClose} autoFocus>Close</button>
       </div>
     </dialog>

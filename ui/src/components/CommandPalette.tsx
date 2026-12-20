@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { helpJumpItems } from '../features/help';
 import { navigate } from '../router';
 import { useStore } from '../store';
 import { toggleTheme } from '../theme';
@@ -6,7 +7,7 @@ import { Icon, Swatch, icons } from './bits';
 
 type CmdItem = {
   id: string;
-  group: 'Projects' | 'Navigation' | 'Settings' | 'Actions';
+  group: 'Projects' | 'Navigation' | 'Settings' | 'Actions' | 'Help';
   label: string;
   hint?: string;
   icon?: React.ReactNode;
@@ -112,8 +113,11 @@ export function CommandPalette({
       },
     ];
     const q = query.trim().toLowerCase();
-    if (!q) return list;
-    return list.filter((it) => it.label.toLowerCase().includes(q) || it.group.toLowerCase().includes(q));
+    // Help articles join the list once something is typed; before, only the Help centre.
+    const help: CmdItem[] = helpJumpItems().filter((h) => q || h.id === 'help-home')
+      .map((h) => ({ id: h.id, group: 'Help', label: h.label, icon: icons.search, run: go(h.path) }));
+    if (!q) return [...list, ...help];
+    return [...list, ...help].filter((it) => it.label.toLowerCase().includes(q) || it.group.toLowerCase().includes(q));
   }, [projects, query, onClose, onNewProject, onShortcuts, notify]);
 
   useEffect(() => {

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { linkProps, navigate } from '../router';
 import { useStore } from '../store';
 import { signOut, useMe } from '../features/server';
+import { HELP_ICON } from '../features/help';
 import { getTheme, setTheme, type ThemeChoice } from '../theme';
 import { Avatar, Icon, icons } from './bits';
 
@@ -144,6 +145,11 @@ export function ProfileMenu({ onShortcuts }: { onShortcuts: () => void }) {
             <span>Keyboard shortcuts</span>
             <kbd className="push">?</kbd>
           </button>
+          <a {...linkProps('/help')} role="menuitem" className="profile-menu-item" onClick={(e) => { e.preventDefault(); go('/help'); }}>
+            <Icon d={HELP_ICON} size={15} />
+            <span>Help centre</span>
+            <kbd className="push">F1</kbd>
+          </a>
           {serverMe && (
             <>
               <div className="profile-menu-sep" />

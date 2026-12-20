@@ -1,3 +1,4 @@
+import { HelpButton, HelpNavLink, HelpTip, helpCrumbs } from '../features/help';
 import { PendingMatchesBanner } from '../features/merge-import';
 import { MovedBanner, TeamsGroup, WhereItLives } from '../features/moves';
 import { UpdateNotice } from '../features/release_ops';
@@ -32,6 +33,7 @@ function routeCrumbs(route: Route, projects: { key: string; name: string }[]): C
   if (route.name === 'audit') return [{ label: 'Audit' }];
   if (route.name === 'deleted') return [{ label: 'Deleted projects' }];
   if (route.name === 'review') return [{ label: 'Changes to review' }];
+  if (route.name === 'help') return helpCrumbs();
   if (route.name === 'task') {
     const pKey = route.key.replace(/-\d+$/, '');
     const proj = projects.find((p) => p.key === pKey);
@@ -116,6 +118,7 @@ export function Shell({ route, children, onNewProject, onNewTask, onShortcuts, o
             Keyboard shortcuts
             <kbd className="push">?</kbd>
           </button>
+          <HelpNavLink route={route} />
         </div>
       </nav>
       <main className="main">
@@ -149,6 +152,7 @@ export function Shell({ route, children, onNewProject, onNewTask, onShortcuts, o
             <span>Jump to…</span>
             <kbd>Ctrl K</kbd>
           </button>
+          <HelpButton route={route} />
           <NotificationsBell />
           {onNewTask && (
             <button type="button" className="btn primary" onClick={onNewTask}>
@@ -163,6 +167,7 @@ export function Shell({ route, children, onNewProject, onNewTask, onShortcuts, o
         <PendingMatchesBanner />
         {app?.storage_warning && <div className="banner warn" role="status">{app.storage_warning}</div>}
         <ServerBanners />
+        <HelpTip route={route} />
         {error && (
           <div className="banner error" role="alert">
             <span className="grow">{error}</span>
