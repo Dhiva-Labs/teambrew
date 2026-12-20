@@ -995,6 +995,9 @@ pub fn call(ctx: &Ctx<'_>, name: &str, args: &Map<String, Value>) -> Outcome {
         Ok(_) if !def.read_only && !same_file(ctx) => Outcome::err(FILE_REPLACED_AFTER),
         Ok(v) => Outcome::ok(v),
         Err(Error::Invalid(m)) | Err(Error::Conflict(m)) | Err(Error::Refused(m)) => Outcome::err(m),
+        // A role rule's plain refusal ("Only the project lead can ..."), so
+        // Claude can say why and suggest asking the lead.
+        Err(Error::Forbidden(m)) => Outcome::err(m),
         Err(Error::NotFound(what)) => Outcome::err(format!("That {what} was not found (or this token cannot see it).")),
         Err(e) => {
             eprintln!("crewline: tool {name} failed: {e}");

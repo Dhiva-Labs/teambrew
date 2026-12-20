@@ -220,3 +220,62 @@ async fn done_report_lists_what_was_delivered_within_reach() {
     assert!(c.err("done_report", json!({ "from": "last week" })).await.contains("YYYY-MM-DD"));
     assert!(c.err("done_report", json!({ "from": day(0), "to": day(-3) })).await.contains("ends before"));
 }
+
+/// The workspace's "Who may do what" rules bind tokens: shifting a whole
+/// project is the lead's, and done_report and get_workload count only what
+/// the person's Reports page shows.
+#[tokio::test]
+async fn tools_follow_the_lead_and_report_rules() {
+    let ws = workspace();
+    let web = project(&ws, "WEB", "Website");
+    let ops = project(&ws, "OPS", "Office move");
+    let lee = person_with_role(&ws, "Lee", "member");
+    let eve = person_with_role(&ws, "Eve", "member");
+    member_of(&ws, &web, &lee, "lead");
+    member_of(&ws, &ops, &lee, "viewer");
+    member_of(&ws, &web, &eve, "editor");
+    member_of(&ws, &ops, &eve, "editor");
+    let today = chrono::Local::now().date_naive();
+    let day = |n: i64| (today + chrono::Duration::days(n)).format("%Y-%m-%d").to_string();
+    task(&ws, &web, "Homepage", json!({ "planned_start": day(1), "planned_end": day(3), "estimate_hours": 4 }));
+    task(
+        &ws,
+        &ops,
+        "Archive",
+        json!({ "planned_start": day(1), "planned_end": day(3), "estimate_hours": 4, "assignee_id": ws.owner.user_id }),
+    );
+    task(&ws, &web, "Footer", json!({ "planned_end": day(-1) }));
+    task(&ws, &ops, "Boxes", json!({ "planned_end": day(-1) }));
+    let own = token(&ws, "Owner", "read_write", Channel::Stdio, None);
+    let mut o = StdioClient::start(&ws, Some(&own)).await;
+    o.initialize("2025-06-18").await;
+    for k in ["WEB-2", "OPS-2"] {
+        o.ok("set_status", json!({ "task": k, "status": "Done" })).await;
+    }
+
+    // Lee leads WEB: his report is WEB's; he may shift WEB, not OPS.
+    let lt = token_for(&ws, &lee, "Lee's Claude", "read_write", Channel::Stdio, None);
+    let mut l = StdioClient::start(&ws, Some(&lt)).await;
+    l.initialize("2025-06-18").await;
+    let r = l.ok("done_report", json!({})).await;
+    assert_eq!(r["totals"]["done"], 1, "{r}");
+    assert!(!r.to_string().contains("OPS"), "{r}");
+    l.ok("shift_project", json!({ "project": "WEB", "days": 1 })).await;
+    let e = l.err("shift_project", json!({ "project": "OPS", "days": 1 })).await;
+    assert!(e.contains("does not allow changes"), "{e}");
+
+    // Eve edits both but leads neither and manages nobody: shifting a whole
+    // project is refused, and reports and workload keep to her own tasks.
+    let et = token_for(&ws, &eve, "Eve's Claude", "read_write", Channel::Stdio, None);
+    let mut c = StdioClient::start(&ws, Some(&et)).await;
+    c.initialize("2025-06-18").await;
+    let e = c.err("shift_project", json!({ "project": "WEB", "days": 1 })).await;
+    assert!(e.contains("Only the project lead"), "{e}");
+    let r = c.ok("done_report", json!({})).await;
+    assert_eq!(r["totals"]["done"], 0, "{r}");
+    let w = c.ok("get_workload", json!({})).await;
+    assert!(!w.to_string().contains("OPS-1"), "{w}");
+    // The owner sees everyone's.
+    let w = o.ok("get_workload", json!({})).await;
+    assert!(w.to_string().contains("OPS-1"), "{w}");
+}
