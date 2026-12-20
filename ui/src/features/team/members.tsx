@@ -80,7 +80,7 @@ export function ProjectMembers({ project }: { project: Project }) {
             <option value="">Add a person…</option>
             {others.map((p) => <option key={p.id} value={p.id}>{p.name}{p.job_title ? ` (${p.job_title})` : ''}</option>)}
           </select>
-          <label className="sr" htmlFor="add-member-role">As</label>
+          <label className="sr" htmlFor="add-member-role">Their role</label>
           <select id="add-member-role" value={role} onChange={(e) => setRole(e.target.value as ProjectRoleName)}>
             {PROJECT_ROLES.map(([k, n]) => <option key={k} value={k}>{n}</option>)}
           </select>

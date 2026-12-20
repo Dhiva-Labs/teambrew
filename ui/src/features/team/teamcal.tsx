@@ -77,9 +77,16 @@ export function TeamCalendar() {
   const find = (id: string) => all.find((t) => t.id === id);
   const colourOf = (t: CalTask) => (t.assignee_id ? byId.get(t.assignee_id)?.colour : undefined) ?? 'var(--chip)';
 
+  // Planned dates go through the schedule's own route (which pushes what
+  // follows, with auto-schedule on); a deadline moves with them.
   const move = (t: CalTask, delta: number) => {
     if (!delta) return;
-    act(() => api.post(`/api/schedule/tasks/${t.id}/dates`, shifted(t, delta)));
+    const { deadline, ...planned } = shifted(t, delta);
+    act(async () => {
+      if (Object.keys(planned).length) await api.post(`/api/schedule/tasks/${t.id}/dates`, planned);
+      if (deadline) await api.patch(`/api/tasks/${t.id}`, { deadline });
+      return true;
+    });
   };
   const moveTo = (t: CalTask, day: string) => {
     const anchor = t.planned_start ?? t.deadline ?? t.planned_end;

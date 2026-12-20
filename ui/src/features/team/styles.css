@@ -267,3 +267,9 @@ li.drop-line.end { position: static; height: 3px; }
 .tc-week-cols { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 8px; margin-top: 10px; }
 .tc-week-cols > div { display: flex; flex-direction: column; gap: 4px; min-height: 80px; padding: 6px; border-radius: 8px; background: var(--bar); }
 .tc-week-cols > div.off { background: var(--hover); }
+table.tasks.follow-table { min-width: 640px; }
+.follow-table th[scope='col']:first-child { width: 38%; }
+.tc-chip { overflow: hidden; }
+.tc-chip .mono { white-space: nowrap; flex: none; color: var(--ink-3); font-size: 11px; }
+.tc-day .tc-chip .mono { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.tc-day .tc-chip { padding: 3px 6px; }
