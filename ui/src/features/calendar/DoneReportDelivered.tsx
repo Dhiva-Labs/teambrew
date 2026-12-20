@@ -198,6 +198,7 @@ export function DeliveredReport() {
           <button type="button" className="btn small primary" onClick={() => setPresenting(true)} disabled={!data}>Present</button>
           <button type="button" className="btn small" onClick={print} disabled={!data}>Print or save as PDF</button>
           <DownloadButton className="btn small" path={reportPath('/api/calendar/report/delivered.csv', period, f)} disabled={!valid}>Download CSV</DownloadButton>
+          <DownloadButton className="btn small" path={reportPath('/api/calendar/report/delivered.html', period, f)} disabled={!valid}>Download page</DownloadButton>
           <SaveToDrive label="Save report to Google Drive" disabled={!valid} body={{ what: 'delivered_html', ...save }} />
           <SaveToDrive label="Save report CSV to Google Drive" disabled={!valid} body={{ what: 'delivered_csv', ...save }} />
         </div>

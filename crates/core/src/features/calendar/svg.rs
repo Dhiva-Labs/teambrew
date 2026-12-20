@@ -35,6 +35,11 @@ pub fn nice_max(max: f64) -> f64 {
     10.0 * mag
 }
 
+/// An axis top for counts: whole numbers at each of the four gridlines.
+pub fn count_max(max: f64) -> f64 {
+    ((nice_max(max) / 4.0).ceil() * 4.0).max(4.0)
+}
+
 fn fmt_num(v: f64) -> String {
     if (v - v.round()).abs() < 1e-9 { format!("{}", v.round() as i64) } else { format!("{v:.1}") }
 }
@@ -99,7 +104,7 @@ pub fn throughput(b: &[Bucket]) -> String {
         &format!("{total} tasks finished across {} periods; the most in one was {peak}.", b.len()),
     );
     s.push_str(&legend(&[(ON_TIME, "On time"), (LATE, "Late"), (NO_DATE, "No planned date")], x0, 14.0));
-    let top = nice_max(peak as f64);
+    let top = count_max(peak as f64);
     s.push_str(&y_axis(top, x0, x1, y0, y1));
     let n = b.len().max(1) as f64;
     let step = (x1 - x0) / n;
@@ -207,7 +212,7 @@ pub fn contributions(groups: &[Group]) -> String {
         "Finished per person",
         &rows.iter().map(|g| format!("{}: {}", g.name, g.totals.done)).collect::<Vec<_>>().join("; "),
     );
-    let top = nice_max(rows.iter().map(|g| g.totals.done).max().unwrap_or(0) as f64);
+    let top = count_max(rows.iter().map(|g| g.totals.done).max().unwrap_or(0) as f64);
     let (x0, x1) = (130.0, w as f64 - 40.0);
     if rows.is_empty() {
         let _ = write!(s, "<text x=\"10\" y=\"30\" fill=\"{INK_3}\">Nothing was finished.</text>");
@@ -252,7 +257,7 @@ pub fn burn(b: &Burn) -> String {
     let mut s = open(w, h, &format!("Burn-up: {} {}", b.key, b.name), &desc);
     s.push_str(&legend(&[(INK_3, "Scope"), (ON_TIME, "Done"), ("#8a857b", "Baseline")], x0, 14.0));
     let peak = b.points.iter().flat_map(|p| [p.scope, p.done, p.baseline]).flatten().max().unwrap_or(0);
-    let top = nice_max(peak as f64);
+    let top = count_max(peak as f64);
     s.push_str(&y_axis(top, x0, x1, y0, y1));
     let n = b.points.len();
     let x = |i: usize| if n <= 1 { (x0 + x1) / 2.0 } else { x0 + (x1 - x0) * i as f64 / (n - 1) as f64 };
@@ -388,5 +393,8 @@ mod tests {
         assert_eq!(nice_max(12.0), 20.0);
         assert_eq!(nice_max(23.0), 25.0);
         assert_eq!(nice_max(240.0), 250.0);
+        assert_eq!(count_max(0.0), 4.0);
+        assert_eq!(count_max(23.0), 28.0);
+        assert_eq!(count_max(7.0), 12.0);
     }
 }

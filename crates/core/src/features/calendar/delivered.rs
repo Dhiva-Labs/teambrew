@@ -610,7 +610,7 @@ pub fn delivered_html(r: &Delivered) -> String {
          table{border-collapse:collapse;width:100%;font-size:13px}th,td{text-align:left;padding:5px 8px;border-bottom:1px solid #e2ddd3;vertical-align:top}\n\
          th{font-weight:600;color:#4a463f;border-bottom-color:#c9c3b8}td.num{text-align:right;white-space:nowrap}.late{color:#8a2a12}.ok{color:#1f5233}\n\
          figure{margin:12px 0 20px}figcaption{color:#4a463f;font-size:12px;margin-top:4px}svg{max-width:100%;height:auto}\n\
-         .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:12px 24px}\n\
+         .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(420px,1fr));gap:12px 24px}table.nums th:not(:first-child){text-align:right}\n\
          @media print{body{margin:0;max-width:none;font-size:11px}h2{break-after:avoid}tr,figure{break-inside:avoid}}\n\
          </style></head><body>\n",
     );
@@ -652,7 +652,7 @@ pub fn delivered_html(r: &Delivered) -> String {
 
     let group_table = |title: &str, groups: &[Group]| {
         let mut s = format!(
-            "<h2>{}</h2>\n<table><thead><tr><th>Name</th><th>Finished</th><th>On time</th><th>Late</th><th>No date</th><th>On-time rate</th></tr></thead><tbody>\n",
+            "<h2>{}</h2>\n<table class=\"nums\"><thead><tr><th>Name</th><th>Finished</th><th>On time</th><th>Late</th><th>No date</th><th>On-time rate</th></tr></thead><tbody>\n",
             e(title)
         );
         for g in groups {

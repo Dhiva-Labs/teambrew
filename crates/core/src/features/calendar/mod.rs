@@ -39,6 +39,7 @@ pub fn routes() -> Router<Arc<App>> {
         .route("/api/calendar/report.csv", get(h::done_report_csv))
         .route("/api/calendar/report/delivered", get(h::delivered))
         .route("/api/calendar/report/delivered.csv", get(h::delivered_csv))
+        .route("/api/calendar/report/delivered.html", get(h::delivered_html))
         .route("/api/calendar/export/tasks.csv", get(h::tasks_csv))
         .route("/api/calendar/export/workspace.json", get(h::workspace_json))
         .route("/api/calendar/import/preview", post(h::import_preview))

@@ -285,6 +285,16 @@ pub async fn delivered_csv(State(app): State<Arc<App>>, Query(f): Query<dl::Filt
     Ok(download("text/csv; charset=utf-8", name, body))
 }
 
+/// The same report as one HTML page with its charts, to keep or share.
+pub async fn delivered_html(State(app): State<Arc<App>>, Query(f): Query<dl::Filter>) -> Result<Response, ApiError> {
+    let (name, body) = read(&app, move |c| {
+        let r = dl::delivered(c, &f)?;
+        Ok((format!("crewline-delivered-{}-to-{}.html", r.from, r.to), dl::delivered_html(&r)))
+    })
+    .await?;
+    Ok(download("text/html; charset=utf-8", name, body))
+}
+
 // ---- Exports ----
 
 pub async fn tasks_csv(State(app): State<Arc<App>>, Query(f): Query<export::TaskFilter>) -> Result<Response, ApiError> {

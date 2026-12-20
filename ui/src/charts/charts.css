@@ -100,3 +100,8 @@
   .chart { --cv-grid: #e2ddd3; break-inside: avoid; }
 }
 .chart-col.picked .chart-hit { fill: var(--selected); stroke: var(--action); stroke-width: 1.5; }
+@media print {
+  /* Drawn at the screen's width: scale down to the paper's. */
+  .chart-plot svg { max-width: 100%; height: auto; }
+  .chart-tip { display: none; }
+}

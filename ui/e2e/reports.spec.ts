@@ -284,6 +284,13 @@ test('What we delivered: a custom period, Present, print and CSV', async ({ page
   expect(lines).toHaveLength(12);
   expect(csv).toContain(`Week 4 delivery,Ravi ${K},Yes`);
 
+  // The page with its charts, as a file.
+  const [page2] = await Promise.all([page.waitForEvent('download'), rep.getByRole('button', { name: 'Download page' }).click()]);
+  expect(page2.suggestedFilename()).toBe(`crewline-delivered-${day(-120)}-to-${day(0)}.html`);
+  const html = await (await import('node:fs/promises')).readFile(await page2.path(), 'utf8');
+  expect(html).toContain('<svg ');
+  expect(html).not.toContain('<script');
+
   // The API answers the same numbers, and refuses a backwards period.
   const r = await api.get(`/api/calendar/report/delivered?from=${day(-120)}&to=${day(0)}&project=${project.id}`);
   expect(r.totals.done).toBe(11);
@@ -303,5 +310,20 @@ test('What we delivered: a custom period, Present, print and CSV', async ({ page
       (s ?? document.scrollingElement)?.scrollBy(0, -80);
     });
     await shoot(page, 'delivered');
+    // The saved page (a year by month, and a short range by week) and the
+    // printed report, to look at.
+    const viewer = await page.context().newPage();
+    await viewer.setViewportSize({ width: 1100, height: 900 });
+    for (const [name, q] of [['year', ''], ['weeks', `?from=${day(-60)}&to=${day(0)}`]]) {
+      const body = await (await request.get(`${BASE}/api/calendar/report/delivered.html${q}`)).text();
+      await viewer.setContent(body);
+      await viewer.screenshot({ path: `${SHOTS}/delivered-page-${name}.png`, fullPage: true });
+    }
+    await viewer.close();
+    await page.evaluate(() => document.body.classList.add('print-delivered'));
+    await page.emulateMedia({ media: 'print' });
+    await page.pdf({ path: `${SHOTS}/delivered-print.pdf`, format: 'A4', printBackground: true });
+    await page.emulateMedia({ media: 'screen' });
+    await page.evaluate(() => document.body.classList.remove('print-delivered'));
   }
 });
