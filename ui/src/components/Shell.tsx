@@ -14,6 +14,7 @@ import { SECTION_INFO } from './SettingsPage';
 /** Workspace-wide pages, above the projects. */
 const WORKSPACE_LINKS: [Route['name'], string, string, React.ReactNode][] = [
   ['my-work', 'My Work', '/my-work', icons.check],
+  ['my-team', 'My team', '/my-team', icons.people],
   ['portfolio', 'Portfolio', '/portfolio', icons.grid],
   ['workload', 'Workload', '/workload', icons.bars],
   ['reports', 'Reports', '/reports', icons.report],
@@ -29,6 +30,7 @@ function routeCrumbs(route: Route, projects: { key: string; name: string }[]): C
   if (route.name === 'workload') return [{ label: 'Workload' }];
   if (route.name === 'reports') return [{ label: 'Reports' }];
   if (route.name === 'people') return [{ label: 'People' }];
+  if (route.name === 'my-team') return [{ label: 'My team' }];
   if (route.name === 'audit') return [{ label: 'Audit' }];
   if (route.name === 'deleted') return [{ label: 'Deleted projects' }];
   if (route.name === 'review') return [{ label: 'Changes to review' }];

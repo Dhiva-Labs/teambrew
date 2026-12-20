@@ -20,6 +20,13 @@ pub const KINDS: &[(&str, &str)] = &[
     ("due_tomorrow", "A task of yours is due tomorrow"),
     ("overdue", "A task of yours is overdue"),
     ("overwritten", "An offline change overwrote your edit"),
+    ("nudged", "A lead nudged you about a task"),
+    ("review_requested", "A task is ready for your review"),
+    ("reviewed", "Your task was approved, or sent back with changes"),
+    ("request", "Someone asks you to approve a change (you lead the project)"),
+    ("request_decided", "Your request was approved or declined"),
+    ("blocked", "A task in a project you lead is blocked"),
+    ("team_overdue", "A task in a project you lead is overdue"),
 ];
 
 pub fn is_kind(k: &str) -> bool {
@@ -149,6 +156,29 @@ fn ids(v: &Value) -> Vec<String> {
     v.as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect()).unwrap_or_default()
 }
 
+/// Who leads a project: its lead rows, and the person named its lead when
+/// no row says otherwise. With nobody there, the workspace's owner.
+pub fn project_leads(tx: &rusqlite::Connection, project_id: &str) -> Result<Vec<String>> {
+    let mut stmt = tx.prepare(
+        "SELECT m.user_id FROM membership m JOIN user u ON u.id = m.user_id
+          WHERE m.project_id = ?1 AND m.role = 'lead' AND m.deleted_at IS NULL AND u.deleted_at IS NULL
+         UNION
+         SELECT p.lead_id FROM project p JOIN user u ON u.id = p.lead_id
+          WHERE p.id = ?1 AND u.deleted_at IS NULL AND NOT EXISTS (
+            SELECT 1 FROM membership m WHERE m.project_id = p.id AND m.user_id = p.lead_id AND m.deleted_at IS NULL
+              AND m.role <> 'lead')",
+    )?;
+    let mut out: Vec<String> = stmt.query_map([project_id], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
+    if out.is_empty()
+        && let Some(o) = tx
+            .query_row("SELECT id FROM user WHERE role = 'owner' AND deleted_at IS NULL LIMIT 1", [], |r| r.get(0))
+            .optional()?
+    {
+        out.push(o);
+    }
+    Ok(out)
+}
+
 fn notify_event(tx: &Transaction<'_>, e: &Ev) -> Result<usize> {
     let mut n = 0;
     let note = |uid: &str, kind: &str, task: &str| -> Result<usize> {
@@ -161,6 +191,27 @@ fn notify_event(tx: &Transaction<'_>, e: &Ev) -> Result<usize> {
         "task" if e.action != "left_project" => {
             if let Some((_, Value::String(uid))) = e.change("assignee_id") {
                 n += note(uid, "assigned", &e.entity_id)?;
+            }
+            if let Some((_, Value::String(state))) = e.change("review_state") {
+                let (assignee, _) = task_people(tx, &e.entity_id)?;
+                if state == "ready" {
+                    let reviewer: Option<String> = tx
+                        .query_row("SELECT reviewer_id FROM task WHERE id = ?1", [&e.entity_id], |r| r.get(0))
+                        .optional()?
+                        .flatten();
+                    if let Some(uid) = reviewer {
+                        n += note(&uid, "review_requested", &e.entity_id)?;
+                    }
+                } else if let Some(uid) = assignee {
+                    n += note(&uid, "reviewed", &e.entity_id)?;
+                }
+            }
+            if let Some((Value::Null, Value::String(_))) = e.change("blocked_reason")
+                && let Some(pid) = e.project_id.as_deref()
+            {
+                for uid in project_leads(tx, pid)? {
+                    n += note(&uid, "blocked", &e.entity_id)?;
+                }
             }
             let dates = ["planned_start", "planned_end", "deadline"].iter().any(|f| e.change(f).is_some());
             if dates && matches!(e.action.as_str(), "updated" | "reverted") {
@@ -186,6 +237,39 @@ fn notify_event(tx: &Transaction<'_>, e: &Ev) -> Result<usize> {
                 let (_, watchers) = task_people(tx, &task_id)?;
                 for uid in watchers.iter().filter(|u| !new.contains(u)) {
                     n += note(uid, "comment", &task_id)?;
+                }
+            }
+        }
+        "follow_up" if e.action == "created" => {
+            if let (Some((_, Value::String(task))), Some((_, Value::String(to)))) =
+                (e.change("task_id"), e.change("to_user"))
+            {
+                n += note(to, "nudged", task)?;
+            }
+        }
+        "access_request" => {
+            let task = match e.change("task_id") {
+                Some((_, Value::String(t))) => Some(t.clone()),
+                _ => tx
+                    .query_row("SELECT task_id FROM access_request WHERE id = ?1", [&e.entity_id], |r| r.get(0))
+                    .optional()?
+                    .flatten(),
+            };
+            let Some(task) = task else { return Ok(n) };
+            if e.action == "created"
+                && let Some(pid) = e.project_id.as_deref()
+            {
+                for uid in project_leads(tx, pid)? {
+                    n += note(&uid, "request", &task)?;
+                }
+            } else if let Some((_, Value::String(status))) = e.change("status")
+                && matches!(status.as_str(), "approved" | "declined")
+            {
+                let by: Option<String> = tx
+                    .query_row("SELECT requested_by FROM access_request WHERE id = ?1", [&e.entity_id], |r| r.get(0))
+                    .optional()?;
+                if let Some(uid) = by {
+                    n += note(&uid, "request_decided", &task)?;
                 }
             }
         }
@@ -315,6 +399,9 @@ pub fn reminders(store: &Store, today: chrono::NaiveDate) -> Result<usize> {
                 continue;
             };
             n += add(tx, &uid, kind, None, &task, Some(&project), None, &date, &now)?;
+            if kind == "overdue" {
+                tell_leads(tx, &uid, &task, &project, &date, &now)?;
+            }
         }
         Ok(n)
     })
@@ -355,6 +442,9 @@ pub fn reminders_at(store: &Store, now: chrono::DateTime<chrono::Utc>) -> Result
             };
             let date = due_date.format("%Y-%m-%d").to_string();
             n += add(tx, &uid, kind, None, &task, Some(&project), None, &date, &at)?;
+            if kind == "overdue" {
+                tell_leads(tx, &uid, &task, &project, &date, &at)?;
+            }
         }
         Ok(n)
     })
@@ -376,7 +466,31 @@ pub fn remind(
     if !matches!(kind, "due_tomorrow" | "overdue") {
         return Err(crate::error::invalid(format!("{kind} is not a reminder kind")));
     }
-    add(tx, uid, kind, None, task_id, Some(project_id), None, due, &clock::now())
+    let now = clock::now();
+    let n = add(tx, uid, kind, None, task_id, Some(project_id), None, due, &now)?;
+    if kind == "overdue" {
+        // The lead hears once per task and due date too; not counted, so the
+        // scheduler's "one row per person" stays true.
+        tell_leads(tx, uid, task_id, project_id, due, &now)?;
+    }
+    Ok(n)
+}
+
+/// "Overdue" for the project's leads, once per task and due date, never
+/// to the assignee themselves.
+fn tell_leads(
+    tx: &Transaction<'_>,
+    assignee: &str,
+    task_id: &str,
+    project_id: &str,
+    due: &str,
+    at: &str,
+) -> Result<usize> {
+    let mut n = 0;
+    for lead in project_leads(tx, project_id)?.into_iter().filter(|l| l != assignee) {
+        n += add(tx, &lead, "team_overdue", None, task_id, Some(project_id), None, due, at)?;
+    }
+    Ok(n)
 }
 
 /// Marks some (or, with None, all) of a person's notifications read.

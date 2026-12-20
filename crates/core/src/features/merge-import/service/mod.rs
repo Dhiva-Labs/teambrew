@@ -1702,8 +1702,9 @@ fn reassign(w: &mut W<'_>, from: &str, to: &str) -> Result<()> {
         (
             "task",
             fields::TASK,
-            &["assignee_id", "watchers"][..],
-            "SELECT id FROM task WHERE assignee_id = ?1 OR EXISTS (SELECT 1 FROM json_each(task.watchers) WHERE value = ?1)",
+            &["assignee_id", "watchers", "reviewer_id"][..],
+            "SELECT id FROM task WHERE assignee_id = ?1 OR reviewer_id = ?1
+               OR EXISTS (SELECT 1 FROM json_each(task.watchers) WHERE value = ?1)",
         ),
         (
             "comment",

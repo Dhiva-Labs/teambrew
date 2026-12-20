@@ -16,7 +16,7 @@ import { FirstLaunch } from './features/moves';
 import { CalendarView, PortfolioPage, TimelineView, WorkloadPage } from './features/schedule';
 import { ServerSetupPage, SignInPage } from './features/server';
 import { ChangesToReview } from './features/sync_s2';
-import { AuditPage, BoardView, MyWorkPage, PeoplePage } from './features/team';
+import { AuditPage, BoardView, MyTeamPage, MyWorkPage, PeoplePage } from './features/team';
 import { navigate, useRoute, type PageName } from './router';
 import { useStore } from './store';
 import { toggleTheme } from './theme';
@@ -31,6 +31,7 @@ const PAGES: Partial<Record<PageName, () => React.ReactNode>> = {
   workload: () => <WorkloadPage />,
   reports: () => <ReportsPage />,
   review: () => <ChangesToReview />,
+  'my-team': () => <MyTeamPage />,
 };
 
 export function App() {

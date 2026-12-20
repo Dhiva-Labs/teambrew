@@ -22,6 +22,12 @@ pub struct PersonRow {
     pub timezone: Option<String>,
     /// Open tasks assigned to them.
     pub open_tasks: i64,
+    /// Their job title, team or department, and who they report to.
+    pub job_title: Option<String>,
+    pub team: Option<String>,
+    pub manager_id: Option<String>,
+    /// How many people report to them.
+    pub reports: i64,
 }
 
 /// Everyone in the workspace, removed people too when asked.
@@ -29,7 +35,9 @@ pub fn people(c: &Connection, include_deleted: bool) -> Result<Vec<PersonRow>> {
     let sql = format!(
         "SELECT u.id, u.name, u.colour, u.email, u.role, u.can_sign_in, u.disabled, u.deleted_at, u.timezone,
            (SELECT count(*) FROM task t JOIN project p ON p.id = t.project_id
-             WHERE t.assignee_id = u.id AND t.deleted_at IS NULL AND p.deleted_at IS NULL AND {NOT_DONE})
+             WHERE t.assignee_id = u.id AND t.deleted_at IS NULL AND p.deleted_at IS NULL AND {NOT_DONE}),
+           u.job_title, u.team, u.manager_id,
+           (SELECT count(*) FROM user r WHERE r.manager_id = u.id AND r.deleted_at IS NULL)
          FROM user u {} ORDER BY u.deleted_at IS NOT NULL, lower(u.name)",
         if include_deleted { "" } else { "WHERE u.deleted_at IS NULL" }
     );
@@ -46,6 +54,10 @@ pub fn people(c: &Connection, include_deleted: bool) -> Result<Vec<PersonRow>> {
             deleted_at: r.get(7)?,
             timezone: r.get(8)?,
             open_tasks: r.get(9)?,
+            job_title: r.get(10)?,
+            team: r.get(11)?,
+            manager_id: r.get(12)?,
+            reports: r.get(13)?,
         })
     })?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)

@@ -217,6 +217,8 @@ fn project_scoped(p: &str) -> bool {
         "/api/team/comments/{",
         "/api/events/{",
         "/api/calendar/import",
+        "/api/team/tasks/{",
+        "/api/team/projects/{",
     ]
     .iter()
     .any(|x| p.starts_with(x))
@@ -248,6 +250,12 @@ fn the_walk_finds_the_write_routes() {
         (Method::POST, "/api/calendar/drive/backup-key"),
         (Method::PATCH, "/api/workspace"),
         (Method::PUT, "/api/me/timezone"),
+        (Method::PUT, "/api/team/projects/{id}/members/{user_id}"),
+        (Method::PATCH, "/api/team/permissions"),
+        (Method::POST, "/api/team/requests"),
+        (Method::POST, "/api/team/requests/{id}/decide"),
+        (Method::POST, "/api/team/requests/{id}/withdraw"),
+        (Method::POST, "/api/team/tasks/{id}/nudge"),
     ] {
         assert!(routes.iter().any(|(m, p)| *m == want.0 && p == want.1), "{want:?} not found in {routes:?}");
     }
@@ -324,6 +332,29 @@ async fn a_member_who_views_a_project_is_refused_its_writes() {
     assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
     assert_eq!(r.body["lead_id"], s.me(&viewer).await["user"]["id"]);
     let r = s.call(Method::PATCH, "/api/projects/OPS", Some(&viewer), Some(json!({ "name": "Operations" }))).await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
+    // Deleting a project is the owners' and admins' by default, even for
+    // its lead, until the workspace gives it to leads too.
+    let r = s.call(Method::DELETE, "/api/projects/OPS", Some(&viewer), None).await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN, "{:?}", r.body);
+    assert_eq!(r.body["error"], "Only owners and admins can delete a project.");
+    let r = s
+        .call(
+            Method::PATCH,
+            "/api/team/permissions",
+            Some(&viewer),
+            Some(json!({ "delete_project": ["lead", "admin"] })),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN, "{:?}", r.body);
+    let r = s
+        .call(
+            Method::PATCH,
+            "/api/team/permissions",
+            Some(&owner),
+            Some(json!({ "delete_project": ["lead", "admin"] })),
+        )
+        .await;
     assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
     let r = s.call(Method::DELETE, "/api/projects/OPS", Some(&viewer), None).await;
     assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
@@ -530,6 +561,8 @@ fn queries(path: &str, hidden_key: &str) -> Vec<String> {
             vec![String::new(), format!("?project={hidden_key}")]
         }
         "/api/schedule/workload" => vec!["?from=2026-12-01&weeks=8".into()],
+        "/api/team/calendar" => vec![format!("?{range}"), format!("?{range}&filter=all")],
+        "/api/team/follow-ups" => vec![String::new(), "?days=60".into()],
         _ => vec![String::new()],
     }
 }

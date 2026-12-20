@@ -254,6 +254,7 @@ pub fn export_within(src: &Connection, req: &ExportRequest, out: &Path, max_byte
     for t in &tasks {
         collect_people(&t.fields["assignee_id"], &mut people_ids);
         collect_people(&t.fields["watchers"], &mut people_ids);
+        collect_people(&t.fields["reviewer_id"], &mut people_ids);
     }
     for cm in &comments {
         collect_people(&cm.fields["author_id"], &mut people_ids);

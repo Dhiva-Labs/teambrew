@@ -248,6 +248,8 @@ fn every_releases_database_upgrades_to_the_latest_with_a_snapshot() {
                     "drive_file",
                     "google_drive",
                     "drive_backup",
+                    "access_request",
+                    "follow_up",
                 ] {
                     let n: i64 =
                         c.query_row("SELECT count(*) FROM sqlite_master WHERE name = ?1", [table], |r| r.get(0))?;
@@ -259,6 +261,14 @@ fn every_releases_database_upgrades_to_the_latest_with_a_snapshot() {
                 let tasks = query::tasks(c, &query::project(c, "WEB")?.id, true)?;
                 assert!(!tasks.is_empty());
                 assert!(tasks.iter().all(|t| t.assignee_id.is_none() && t.watchers == serde_json::json!([])));
+                // Step 17's columns read as their defaults: no reviewer, not
+                // blocked, no review required, default permissions.
+                assert!(tasks.iter().all(|t| t.reviewer_id.is_none() && t.blocked_reason.is_none()));
+                assert!(!query::project(c, "WEB")?.require_review);
+                let perms = crewline_core::features::server::roles::permissions(c)?;
+                assert!(
+                    perms.iter().all(|(a, who)| who.iter().map(String::as_str).eq(a.default_who().iter().copied()))
+                );
                 // The search index was filled from the tasks already there.
                 let hits = crewline_core::features::ai::search::search(
                     c,

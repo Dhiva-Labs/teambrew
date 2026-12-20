@@ -13,13 +13,19 @@ use crate::service::{Change, W, fields, require_workspace};
 /// Colours offered for a person (the setup's, then a few more).
 pub const COLOURS: &[&str] = &["#E8D9C4", "#CFE0D8", "#DCD3EC", "#F1D4C2", "#CBDDF0", "#FBE3CF", "#D7EBDD", "#E4E1F7"];
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Default, Deserialize)]
 pub struct NewPerson {
     pub name: String,
     #[serde(default)]
     pub email: Option<String>,
     #[serde(default)]
     pub colour: Option<String>,
+    #[serde(default)]
+    pub job_title: Option<String>,
+    #[serde(default)]
+    pub team: Option<String>,
+    #[serde(default)]
+    pub manager_id: Option<String>,
 }
 
 fn clean_name(s: &str) -> Result<String> {
@@ -110,11 +116,20 @@ pub fn create(w: &mut W<'_>, input: &NewPerson) -> Result<String> {
     if !email.is_null() {
         user.insert("email".into(), email);
     }
+    let id = clock::new_id();
+    for (k, v) in [
+        ("job_title", short_text(&input.job_title.clone().map(Value::String).unwrap_or(Value::Null), "job title", 80)?),
+        ("team", short_text(&input.team.clone().map(Value::String).unwrap_or(Value::Null), "team name", 80)?),
+        ("manager_id", check_manager(w, &id, &input.manager_id.clone().map(Value::String).unwrap_or(Value::Null))?),
+    ] {
+        if !v.is_null() {
+            user.insert(k.into(), v);
+        }
+    }
     let access: Map<String, Value> =
         json!({ "role": "member", "can_sign_in": false, "disabled": false }).as_object().cloned().expect("object");
     let mut row = user.clone();
     row.extend(access.clone());
-    let id = clock::new_id();
     let all = fields::logged_columns("user");
     fields::insert(
         w.tx,
@@ -133,14 +148,80 @@ pub fn create(w: &mut W<'_>, input: &NewPerson) -> Result<String> {
     Ok(id)
 }
 
-/// Edits a person's public fields: name, email and colour.
+/// Job titles offered as suggestions; any text is allowed.
+pub const JOB_TITLES: &[&str] =
+    &["Developer", "Designer", "QA", "Product manager", "Engineering manager", "Lead", "Analyst", "Support"];
+
+/// The fields that place someone in the team. Owners and admins set them
+/// for anyone, people who sign in included.
+const PLACEMENT: &[&str] = &["job_title", "team", "manager_id"];
+
+fn short_text(v: &Value, what: &str, max: usize) -> Result<Value> {
+    match v {
+        Value::Null => Ok(Value::Null),
+        Value::String(s) => {
+            let t = s.trim();
+            if t.is_empty() {
+                return Ok(Value::Null);
+            }
+            if t.chars().count() > max {
+                return Err(invalid(format!("A {what} is at most {max} characters")));
+            }
+            if t.chars().any(char::is_control) {
+                return Err(invalid(format!("A {what} has no control characters")));
+            }
+            Ok(Value::String(t.to_string()))
+        }
+        _ => Err(invalid(format!("{what} must be text"))),
+    }
+}
+
+/// A manager must be a live person, not the person themselves, and not
+/// someone who (through their own managers) reports to them.
+fn check_manager(w: &W<'_>, id: &str, v: &Value) -> Result<Value> {
+    let Some(mid) = v.as_str().filter(|s| !s.is_empty()) else { return Ok(Value::Null) };
+    if mid == id {
+        return Err(invalid("Someone can't be their own manager"));
+    }
+    let live: Option<i64> =
+        w.tx.query_row("SELECT 1 FROM user WHERE id = ?1 AND deleted_at IS NULL", [mid], |r| r.get(0)).optional()?;
+    if live.is_none() {
+        return Err(invalid("The manager must be a person in this workspace"));
+    }
+    let mut cur = Some(mid.to_string());
+    let mut steps = 0;
+    while let Some(m) = cur {
+        if m == id {
+            return Err(invalid("That would make a loop: they already report to this person"));
+        }
+        steps += 1;
+        if steps > 200 {
+            break;
+        }
+        cur = w.tx.query_row("SELECT manager_id FROM user WHERE id = ?1", [&m], |r| r.get(0)).optional()?.flatten();
+    }
+    Ok(Value::String(mid.to_string()))
+}
+
+fn actor_is_admin(w: &W<'_>) -> Result<bool> {
+    let Some(me) = w.actor_id.as_deref() else { return Ok(true) };
+    let role: Option<String> =
+        w.tx.query_row("SELECT role FROM user WHERE id = ?1 AND deleted_at IS NULL", [me], |r| r.get(0)).optional()?;
+    Ok(me == crate::service::SERVER_ADMIN || matches!(role.as_deref(), Some("owner" | "admin")))
+}
+
+/// Edits a person's public fields: name, email and colour, and their job
+/// title, team and manager.
 pub fn update(w: &mut W<'_>, id: &str, patch: &Map<String, Value>) -> Result<()> {
     require_workspace(w)?;
     let old = load(w, id)?;
     if !old["deleted_at"].is_null() {
         return Err(Error::Refused("Restore this person before editing them".into()));
     }
-    check_may_change(w, id)?;
+    let placement_only = patch.keys().all(|k| PLACEMENT.contains(&k.as_str()));
+    if !(placement_only && actor_is_admin(w)?) {
+        check_may_change(w, id)?;
+    }
     let mut new = old.clone();
     for (k, v) in patch {
         let value = match k.as_str() {
@@ -151,6 +232,9 @@ pub fn update(w: &mut W<'_>, id: &str, patch: &Map<String, Value>) -> Result<()>
                 check_colour(c)?;
                 v.clone()
             }
+            "job_title" => short_text(v, "job title", 80)?,
+            "team" => short_text(v, "team name", 80)?,
+            "manager_id" => check_manager(w, id, v)?,
             other => return Err(invalid(format!("{other} cannot be changed here"))),
         };
         new.insert(k.clone(), value);

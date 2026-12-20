@@ -2,6 +2,7 @@ import type { Project } from '../api';
 import { PROJECT_STATUS_NAMES } from '../format';
 import { linkProps, type ProjectTab } from '../router';
 import { Swatch } from './bits';
+import { ProjectLead } from '../features/team';
 
 export type Tab = ProjectTab;
 
@@ -24,6 +25,7 @@ export function ProjectHeader({ project, tab }: { project: Project; tab: Tab }) 
         <span className="muted small">
           {project.tasks} task{project.tasks === 1 ? '' : 's'} · {project.open_tasks} open
         </span>
+        <ProjectLead project={project} />
       </div>
       <div role="navigation" aria-label="Project views" className="tabs">
         {tabs.map(([t, label, href]) => (

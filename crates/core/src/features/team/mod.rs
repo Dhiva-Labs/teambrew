@@ -2,6 +2,8 @@
 //! Owned by the team slice alone (docs/dev/SLICES.md).
 
 mod handlers;
+mod lead_handlers;
+pub mod lead_query;
 pub mod live;
 pub mod query;
 pub mod service;
@@ -10,13 +12,14 @@ use std::sync::Arc;
 
 use axum::Router;
 use axum::http::Method;
-use axum::routing::{get, patch, post};
+use axum::routing::{get, patch, post, put};
 
 use crate::api::App;
 
 /// This slice's routes, with full paths.
 pub fn routes() -> Router<Arc<App>> {
     use handlers as h;
+    use lead_handlers as l;
     Router::new()
         .route("/api/people", get(h::list_people).post(h::create_person))
         .route("/api/people/{id}", patch(h::update_person).delete(h::delete_person))
@@ -35,6 +38,18 @@ pub fn routes() -> Router<Arc<App>> {
         .route("/api/events/batches", get(h::batches))
         .route("/api/events/live", get(live::stream))
         .route("/api/events/{event_id}/revert", post(h::revert_event))
+        // Team roles and the lead's view (docs/dev/PLAN-reports-roles.md).
+        .route("/api/team/projects/{id}/members", get(l::list_members))
+        .route("/api/team/projects/{id}/members/{user_id}", put(l::set_member))
+        .route("/api/team/permissions", get(l::get_permissions).patch(l::set_permissions))
+        .route("/api/team/requests", get(l::list_requests).post(l::ask))
+        .route("/api/team/requests/{id}/decide", post(l::decide))
+        .route("/api/team/requests/{id}/withdraw", post(l::withdraw))
+        .route("/api/team/tasks/{id}/requests", get(l::task_requests))
+        .route("/api/team/tasks/{id}/nudge", post(l::nudge))
+        .route("/api/team/my-team", get(l::my_team))
+        .route("/api/team/follow-ups", get(l::follow_ups))
+        .route("/api/team/calendar", get(l::calendar))
 }
 
 /// Paths this slice serves on the desktop listener without the launch secret.
@@ -43,7 +58,8 @@ pub fn is_open(_method: &Method, _path: &str) -> bool {
 }
 
 /// Tables this slice adds that are not content tables (never logged).
-pub const NOT_CONTENT: &[&str] = &["notification", "notification_setting", "team_cursor", "revert_link"];
+pub const NOT_CONTENT: &[&str] =
+    &["notification", "notification_setting", "team_cursor", "revert_link", "access_request", "follow_up"];
 
 /// This slice's state on `App` (`app.slices.team`), made with Default.
 #[derive(Default)]

@@ -124,7 +124,8 @@ pub(crate) fn load(w: &W<'_>, id: &str) -> Result<Map<String, Value>> {
 }
 
 /// Fields a person may edit directly.
-const EDITABLE: &[&str] = &["key", "name", "colour", "description", "status", "lead_id", "auto_schedule"];
+const EDITABLE: &[&str] =
+    &["key", "name", "colour", "description", "status", "lead_id", "auto_schedule", "require_review"];
 
 pub fn update(w: &mut W<'_>, id: &str, patch: &Map<String, Value>) -> Result<()> {
     require_workspace(w)?;
@@ -183,6 +184,10 @@ pub fn update(w: &mut W<'_>, id: &str, patch: &Map<String, Value>) -> Result<()>
             }
             "auto_schedule" => {
                 let b = v.as_bool().ok_or_else(|| invalid("auto_schedule is true or false"))?;
+                new.insert(k.clone(), Value::Bool(b));
+            }
+            "require_review" => {
+                let b = v.as_bool().ok_or_else(|| invalid("require_review is true or false"))?;
                 new.insert(k.clone(), Value::Bool(b));
             }
             _ => unreachable!(),

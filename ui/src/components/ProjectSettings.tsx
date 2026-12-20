@@ -4,6 +4,7 @@ import { PROJECT_STATUS_NAMES } from '../format';
 import { navigate } from '../router';
 import { useAct, useFetch } from '../store';
 import { LabelChip } from './bits';
+import { ProjectMembers } from '../features/team';
 
 export const COLOURS = ['#3A63C9', '#E59A5B', '#23756B', '#B9A2EA', '#B3261E', '#5E5A52'];
 
@@ -85,6 +86,8 @@ export function ProjectSettings({ project }: { project: Project }) {
           <button type="submit" className="btn primary">Save project</button>
         </div>
       </form>
+
+      <ProjectMembers project={project} />
 
       <section className="panel form" aria-labelledby="h-labels">
         <h2 id="h-labels">Labels</h2>

@@ -28,7 +28,10 @@ fn assignment_mentions_comments_and_dates() {
     let me = owner.user_id.clone().unwrap();
     let mei = svc
         .command(owner, None, |w| {
-            people::create(w, &people::NewPerson { name: "Mei".into(), email: None, colour: None })
+            people::create(
+                w,
+                &people::NewPerson { name: "Mei".into(), email: None, colour: None, ..Default::default() },
+            )
         })
         .unwrap();
     let as_mei = Actor { user_id: Some(mei.clone()), via: Via::Web, agent: None };
@@ -42,6 +45,9 @@ fn assignment_mentions_comments_and_dates() {
         .unwrap();
     let t = svc
         .command(owner, None, |w| task::create(w, &p, &NewTask { title: "Copy".into(), rest: Default::default() }))
+        .unwrap();
+    // Mei leads the project, so she may give its tasks to other people.
+    svc.command(owner, None, |w| crewline_core::features::team::service::lead::set_member(w, &p, &mei, Some("lead")))
         .unwrap();
     // Notifications start from now: nothing for setup's history.
     assert!(kinds(svc, &me).is_empty());
@@ -199,7 +205,10 @@ fn a_guest_is_mentioned_only_on_projects_they_belong_to() {
         .unwrap();
     let g = svc
         .command(owner, None, |w| {
-            people::create(w, &people::NewPerson { name: "Gus".into(), email: None, colour: None })
+            people::create(
+                w,
+                &people::NewPerson { name: "Gus".into(), email: None, colour: None, ..Default::default() },
+            )
         })
         .unwrap();
     svc.store().write(|tx| Ok(tx.execute("UPDATE user SET role = 'guest' WHERE id = ?1", [&g])?)).unwrap();
@@ -258,7 +267,10 @@ fn one_pass_reads_the_whole_log_however_long() {
     let p = web(svc, owner);
     let mei = svc
         .command(owner, None, |w| {
-            people::create(w, &people::NewPerson { name: "Mei".into(), email: None, colour: None })
+            people::create(
+                w,
+                &people::NewPerson { name: "Mei".into(), email: None, colour: None, ..Default::default() },
+            )
         })
         .unwrap();
     assert!(kinds(svc, &mei).is_empty());

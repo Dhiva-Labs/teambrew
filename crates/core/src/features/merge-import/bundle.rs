@@ -73,6 +73,7 @@ pub const PERSON_FIELDS: &[(&str, &str)] = &[
     ("project", "lead_id"),
     ("task", "assignee_id"),
     ("task", "watchers"),
+    ("task", "reviewer_id"),
     ("comment", "author_id"),
     ("comment", "mentions"),
 ];
@@ -700,6 +701,7 @@ impl Bundle {
                 && req_text(f, "sort_key").is_some_and(ok_sort_key)
                 && labels_ok
                 && person_ref(opt(f, "assignee_id"))
+                && person_ref(opt(f, "reviewer_id"))
                 && person_list(f.get("watchers"));
             if !ok {
                 return Err(refuse(format!("task {} has a malformed field", t.id)));

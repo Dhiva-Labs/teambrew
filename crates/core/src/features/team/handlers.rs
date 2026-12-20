@@ -437,6 +437,11 @@ fn may_revert(
         .collect::<rusqlite::Result<Vec<_>>>()?;
     let mut projects = std::collections::BTreeSet::new();
     let mut no_project = false;
+    // Undoing an assignment, a move or a review is the same sensitive
+    // action as making it (features/server/roles.rs, Action).
+    let mut assigns = std::collections::BTreeSet::new();
+    let mut moves = std::collections::BTreeSet::new();
+    let mut reviews = std::collections::BTreeSet::new();
     for (pid, kind, entity, changes) in rows {
         match pid {
             Some(p) => {
@@ -458,7 +463,24 @@ fn may_revert(
             for v in [&ch["old"], &ch["new"]] {
                 if let Some(p) = v.as_str() {
                     projects.insert(p.to_string());
+                    if kind == "task" {
+                        moves.insert(p.to_string());
+                    }
                 }
+            }
+        }
+        if kind == "task"
+            && let Some(now) = rusqlite::OptionalExtension::optional(c.query_row(
+                "SELECT project_id FROM task WHERE id = ?1",
+                [&entity],
+                |r| r.get::<_, String>(0),
+            ))?
+        {
+            if changes.iter().any(|ch| ch["field"] == "assignee_id") {
+                assigns.insert(now.clone());
+            }
+            if changes.iter().any(|ch| ch["field"] == "review_state") {
+                reviews.insert(now);
             }
         }
     }
@@ -467,6 +489,17 @@ fn may_revert(
     }
     for p in projects {
         check_project(c, actor, &p, ProjectRole::Editor)?;
+    }
+    use crate::features::server::roles::{Action, check_action};
+    let me = actor.user_id.as_deref();
+    for p in &assigns {
+        check_action(c, me, Action::Assign, Some(p))?;
+    }
+    for p in &moves {
+        check_action(c, me, Action::MoveTask, Some(p))?;
+    }
+    for p in &reviews {
+        check_project(c, actor, p, ProjectRole::Lead)?;
     }
     Ok(())
 }

@@ -4,6 +4,7 @@
 
 pub mod board;
 pub mod comments;
+pub mod lead;
 pub mod notify;
 pub mod people;
 pub mod revert;

@@ -87,7 +87,10 @@ fn filters_export_and_batches() {
     // A person named like a formula: their cell is defused.
     ws.svc
         .command(&me, None, |w| {
-            people::create(w, &people::NewPerson { name: "=2+2".into(), email: None, colour: None })
+            people::create(
+                w,
+                &people::NewPerson { name: "=2+2".into(), email: None, colour: None, ..Default::default() },
+            )
         })
         .unwrap();
     let people_csv =

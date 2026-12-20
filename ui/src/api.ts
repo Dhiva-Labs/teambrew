@@ -17,6 +17,8 @@ export type Project = {
   auto_schedule: boolean;
   open_tasks: number;
   tasks: number;
+  /** A task enters a done status only once its reviewer approves it. */
+  require_review?: boolean;
 };
 
 export type Task = {
@@ -47,6 +49,11 @@ export type Task = {
   deleted_at: string | null;
   /** S2: "WEB-•3f2a" for a task made offline and not yet synced; its key is then null. */
   provisional_key?: string | null;
+  /** Who reviews it, and where the review is: ready, approved, changes, or null. */
+  reviewer_id?: string | null;
+  review_state?: 'ready' | 'approved' | 'changes' | null;
+  /** Why it is blocked; null when it is not. */
+  blocked_reason?: string | null;
 };
 
 export type Label = { id: string; project_id: string; name: string; colour: string; deleted_at: string | null };
