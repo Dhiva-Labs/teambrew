@@ -2,7 +2,8 @@
 # Builds the Claude Desktop extension (.mcpb) binary bundle around the static
 # crewline binary (desktop/resources/crewline, built by scripts/build-static.sh).
 # The manifest is the binary's own (`crewline mcpb-manifest`), checked with
-# `npx -y @anthropic-ai/mcpb validate`; the build fails if that can't run.
+# `npx -y @anthropic-ai/mcpb validate` and packed with `mcpb pack`; the build
+# fails if that can't run, so an unvalidated bundle is never written.
 #
 # Supported platform: Linux x86_64 now. macOS and Windows builds are not built
 # yet; when those binaries exist, pack each with its matching platform entry.
@@ -31,9 +32,14 @@ while [ "$#" -gt 0 ]; do
 done
 
 if [ ! -f "$BINARY" ]; then
-  echo "Missing binary: $BINARY" >&2
-  echo "Run ./scripts/build-static.sh first, or pass --binary PATH." >&2
-  exit 1
+  if [ "$BINARY" = "desktop/resources/crewline" ]; then
+    echo "No $BINARY yet: building the static binary first." >&2
+    CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-4}" ./scripts/build-static.sh
+  fi
+  if [ ! -f "$BINARY" ]; then
+    echo "Missing binary: $BINARY (pass --binary PATH)." >&2
+    exit 1
+  fi
 fi
 
 ICON="packaging/icons/128x128.png"
@@ -82,30 +88,7 @@ if ! command -v npx >/dev/null 2>&1; then
 fi
 npx -y @anthropic-ai/mcpb validate "$WORK/manifest.json"
 
-if command -v mcpb >/dev/null 2>&1; then
-  mcpb pack "$WORK" "$OUT"
-else
-  # Pack as a standard ZIP preserving executable mode on server/crewline.
-  python3 - "$WORK" "$OUT" <<'PY'
-import os
-import sys
-import zipfile
-
-work, out = sys.argv[1], sys.argv[2]
-with zipfile.ZipFile(out, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-    for rel, mode in [
-        ("manifest.json", 0o100644),
-        ("icon.png", 0o100644),
-        ("server/crewline", 0o100755),
-    ]:
-        full = os.path.join(work, rel)
-        zi = zipfile.ZipInfo(rel)
-        zi.create_system = 3  # Unix
-        zi.external_attr = mode << 16
-        with open(full, "rb") as f:
-            zf.writestr(zi, f.read())
-PY
-fi
+npx -y @anthropic-ai/mcpb pack "$WORK" "$OUT"
 
 # Verify archive integrity, required manifest fields, permissions, and no embedded token.
 python3 - "$OUT" <<'PY'
@@ -137,4 +120,5 @@ with zipfile.ZipFile(out, "r") as zf:
 print(f"Verified {out} ({len(m['tools'])} tools, manifest_version {m['manifest_version']})")
 PY
 
+npx -y @anthropic-ai/mcpb info "$OUT"
 echo "Built $OUT ($(du -h "$OUT" | cut -f1))"
