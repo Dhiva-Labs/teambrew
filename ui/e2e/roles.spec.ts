@@ -155,16 +155,26 @@ test.describe('on this computer', () => {
   });
 
   test('team calendar: colour by person, drop to assign, a person\'s week', async ({ page }) => {
+    // Specs running beside this one add unassigned tasks, which lengthen
+    // the Not assigned list: keep the drag's source and target on screen.
+    await page.setViewportSize({ width: 1440, height: 2400 });
     await page.goto('/my-team');
+    // My team's tip (shown once) pushes the page down; put it away so the
+    // drag's source and target fit on the screen together.
+    const tip = page.getByRole('note', { name: 'Tip' });
+    if (await tip.isVisible()) await tip.getByRole('button', { name: 'Got it' }).click();
     await page.getByRole('tab', { name: 'Team calendar' }).click();
     const cal = page.getByRole('grid', { name: 'Team calendar' });
     await expect(cal.getByRole('link', { name: /Hero copy/ }).first()).toBeVisible();
     const target = page.getByRole('listitem', { name: `Mei Chen ${K}: drop a task here to assign it` });
     const chip = page.getByRole('list').filter({ has: page.getByRole('combobox', { name: `Assign ${loose.key} to` }) })
       .getByRole('link', { name: new RegExp(loose.key) });
-    await chip.dragTo(target);
-    await expect.poll(async () => (await json<{ assignee_id: string }>(page.request.get(`/api/tasks/${loose.id}`))).assignee_id)
-      .toBe(mei.id);
+    // Other specs running beside this one change the workspace, and the live
+    // update can redraw the calendar mid-drag: drag again until it lands.
+    await expect(async () => {
+      await chip.dragTo(target);
+      expect((await json<{ assignee_id: string }>(page.request.get(`/api/tasks/${loose.id}`))).assignee_id).toBe(mei.id);
+    }).toPass({ timeout: 15_000 });
     await page.getByRole('combobox', { name: "One person's tasks and week" }).selectOption({ label: `Mei Chen ${K}` });
     await expect(page.getByRole('heading', { name: new RegExp(`Mei Chen ${K}'s week`) })).toBeVisible();
     await shot(page, 'team-calendar');

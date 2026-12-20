@@ -54,7 +54,7 @@ test('Help centre: opens from the sidebar, the profile menu and F1, and search f
   await expect(page).toHaveURL(/\/help\/history-and-undo$/);
 
   // Unbuilt features are marked.
-  await page.goto('/help/roles-and-permissions');
+  await page.goto('/help/whats-new');
   await expect(page.locator('.help-soon').first()).toHaveText('Coming soon');
 
   // The shortcuts article is the live list.
