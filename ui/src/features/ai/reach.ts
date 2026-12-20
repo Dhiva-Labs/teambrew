@@ -18,7 +18,7 @@ export const REACH: ReachRow[] = [
     cells: [
       {
         status: 'notyet',
-        note: '.deb: through stdio (crewline mcp). Tested with a scripted MCP client, not yet with Claude Code itself. Snap and Store: not verified yet.',
+        note: '.deb: through stdio (crewline mcp), or the crewline plugin with skills (marketplace not public yet; not verified with Claude Code). Tested with a scripted MCP client, not yet with Claude Code itself. Snap and Store: not verified yet.',
       },
       {
         status: 'notyet',

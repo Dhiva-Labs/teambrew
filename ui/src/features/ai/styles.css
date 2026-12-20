@@ -104,3 +104,7 @@ td.ai-actions { text-align: right; }
 }
 .ai-install-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; }
 .ai-steps { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: var(--ink-2); }
+
+/* How to use Crewline from Claude: the plugin's skills */
+table.ai-skills td, table.ai-skills tbody th { vertical-align: top; }
+table.ai-skills tbody th { font-weight: 500; white-space: nowrap; }

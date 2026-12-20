@@ -9,6 +9,10 @@ import { ApiTokensPanel } from './Tokens';
 import { REACH, REACH_COLUMNS, type Cell } from './reach';
 import {
   CopyBlock,
+  PLUGIN_ADD_MARKETPLACE,
+  PLUGIN_INSTALL,
+  PLUGIN_SKILLS,
+  dataDir,
   desktopConfig,
   httpCommand,
   httpOAuthCommand,
@@ -129,8 +133,8 @@ function InstallDesktopExtension() {
       <p className="muted small">
         Downloads a Claude Desktop extension wrapping this computer's <span className="mono">crewline mcp</span> binary
         and creates a fresh <span className="mono">stdio</span> token. The token is never placed in the{' '}
-        <span className="mono">.mcpb</span> file: paste it into Claude Desktop's install dialog, where Claude stores it
-        in your OS keychain.
+        <span className="mono">.mcpb</span> file, and the extension cannot be filled in for you: paste the token into
+        Claude Desktop's install dialog yourself, where Claude stores it in your OS keychain.
       </p>
       <div className="ai-install-row">
         <label className="check">
@@ -167,6 +171,98 @@ function InstallDesktopExtension() {
   );
 }
 
+/** The Claude Code plugin: the MCP server plus five skills, from the Dhiva
+ * Labs marketplace. Claude Code asks for the token itself, so no token is
+ * shown in these commands. */
+function ClaudeCodePlugin({ info, team }: { info: ConnectInfo; team?: boolean }) {
+  return (
+    <div className="ai-install-box" data-testid="claude-plugin">
+      <div className="row-wrap">
+        <strong>Claude Code plugin (skills included)</strong>
+        <span className="ai-channel">Once the Dhiva Labs marketplace is public</span>
+      </div>
+      <p className="muted small">
+        Adds Crewline to Claude Code with five skills, such as <span className="mono">/crewline:plan-a-project</span> and{' '}
+        <span className="mono">/crewline:weekly-status-report</span>. Run these two commands in a terminal:
+      </p>
+      <CopyBlock text={PLUGIN_ADD_MARKETPLACE} what="the add marketplace command" />
+      <CopyBlock text={PLUGIN_INSTALL} what="the plugin install command" />
+      {team ? (
+        <>
+          <p className="muted small">
+            The plugin's own server runs on this computer, so on a team server turn it off in <span className="mono">/mcp</span>{' '}
+            (pick <span className="mono">crewline</span>, then Disable) and add this server instead. The skills keep
+            working with it.
+          </p>
+          {info.mcp_url && <CopyBlock text={`claude mcp add --transport http crewline ${info.mcp_url}`} what="the team server command for the plugin" />}
+        </>
+      ) : (
+        <p className="muted small">
+          Claude Code then asks for your Crewline token (kept in its credential store), the{' '}
+          <span className="mono">crewline</span> program (<span className="mono">{info.program ?? 'crewline'}</span>) and
+          your data folder (<span className="mono">{dataDir(info)}</span>). Make a <span className="mono">stdio</span>{' '}
+          token under Personal tokens, below.
+        </p>
+      )}
+    </div>
+  );
+}
+
+/** Built-in help for using Crewline from Claude: the skills, what to ask,
+ * and how changes stay safe. */
+function ClaudeTips() {
+  return (
+    <section className="panel form" aria-labelledby="h-claude-tips">
+      <div className="ai-head">
+        <h2 id="h-claude-tips">How to use Crewline from Claude</h2>
+        <p className="muted">Once connected, ask in plain words. These are the plugin's skills and what to ask for each.</p>
+      </div>
+      <div className="table-wrap">
+        <table className="ai-table ai-skills">
+          <thead>
+            <tr>
+              <th scope="col">Skill</th>
+              <th scope="col">What it does</th>
+              <th scope="col">Try asking</th>
+            </tr>
+          </thead>
+          <tbody>
+            {PLUGIN_SKILLS.map((s) => (
+              <tr key={s.name}>
+                <th scope="row"><span className="mono">/crewline:{s.name}</span></th>
+                <td>{s.what}</td>
+                <td className="muted">“{s.example}”</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <ul className="ai-points">
+        <li>
+          <strong className="ink">Nothing big happens without you.</strong> Moving more than 5 tasks, and every delete,
+          first shows a preview. Claude applies it only after you say yes.
+        </li>
+        <li>
+          <strong className="ink">Everything can be undone.</strong> Claude's changes appear in History under your name
+          with the AI badge. Undo a whole batch from History, or ask Claude to undo it.
+        </li>
+        <li>
+          <strong className="ink">Read-only is safest for reports.</strong> A read-only token can write status reports
+          and find what is slipping, but cannot change anything.
+        </li>
+        <li>
+          <strong className="ink">Use task keys.</strong> Say WEB-12 rather than a title, and give dates as YYYY-MM-DD,
+          for exact results.
+        </li>
+        <li>
+          <strong className="ink">Without the plugin</strong>, the same tools work through the commands on this page:
+          ask, for example, “What did we deliver in WEB this quarter?”
+        </li>
+      </ul>
+    </section>
+  );
+}
+
 function StdioPanel({ info }: { info: ConnectInfo }) {
   const where =
     info.package === 'deb'
@@ -189,6 +285,7 @@ function StdioPanel({ info }: { info: ConnectInfo }) {
         </p>
       </div>
       <InstallDesktopExtension />
+      <ClaudeCodePlugin info={info} />
       <div className="ai-step">
         <div className="row-wrap">
           <strong>Claude Code</strong>
@@ -246,6 +343,7 @@ function HttpPanel({ info }: { info: ConnectInfo }) {
           </p>
         )}
       </div>
+      <ClaudeCodePlugin info={info} team />
       {info.mcp_url ? (
         info.oauth ? (
           <>
@@ -507,6 +605,7 @@ export function ConnectClaudePage() {
               <SharedConfig info={info} />
             </div>
           </div>
+          <ClaudeTips />
           {info.kind === 'server' && <OAuthConnectionsPanel />}
           <ApiTokensPanel info={info} />
         </>

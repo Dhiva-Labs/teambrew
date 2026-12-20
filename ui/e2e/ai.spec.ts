@@ -107,6 +107,18 @@ test('Connect Claude: commands, reach table and tokens', async ({ page, browserN
   await expect(page.getByRole('region', { name: "A project's shared .mcp.json" })).toContainText('${CREWLINE_TOKEN}');
   await expect(page.getByRole('region', { name: 'claude.ai and Claude Desktop custom connectors' })).toContainText('connectors connect from Anthropic');
 
+  // The Claude Code plugin: the two commands, with no token in them, and
+  // the data folder to paste when Claude Code asks for it.
+  const plugin = stdio.getByTestId('claude-plugin');
+  await expect(plugin.getByLabel('the add marketplace command', { exact: true })).toHaveText('claude plugin marketplace add Dhiva-Labs/claude-plugins');
+  await expect(plugin.getByLabel('the plugin install command', { exact: true })).toHaveText('claude plugin install crewline@dhiva-labs');
+  await expect(plugin).toContainText(`${process.env.CREWLINE_E2E_DATA}`);
+  await expect(plugin).not.toContainText('crw_');
+  // Built-in help: the skills and what to ask.
+  const tips = page.getByRole('region', { name: 'How to use Crewline from Claude' });
+  await expect(tips.getByRole('row', { name: /crewline:weekly-status-report/ })).toBeVisible();
+  await expect(tips).toContainText('Everything can be undone');
+
   // An empty state, then a token made and shown once.
   const panel = page.getByRole('region', { name: 'Personal tokens' });
   await expect(panel.getByRole('radio', { name: 'stdio' })).toBeChecked();
@@ -140,6 +152,25 @@ test('Connect Claude: commands, reach table and tokens', async ({ page, browserN
   await page.evaluate(() => document.documentElement.setAttribute('data-theme', 'dark'));
   await expect(page.locator('.ai-badge').first()).toBeVisible();
   await page.evaluate(() => document.documentElement.setAttribute('data-theme', 'light'));
+});
+
+test('Install in Claude Desktop makes a stdio token and shows it once', async ({ page, browserName }) => {
+  test.setTimeout(120_000);
+  test.skip(browserName !== 'chromium', 'the MCP process is shared; one browser drives it');
+  await ensureSetup(page);
+  await page.goto('/settings/claude');
+  const stdio = page.getByRole('region', { name: 'Your Claude on this computer' });
+  await stdio.getByRole('radio', { name: 'Read-only' }).check();
+  await stdio.getByRole('button', { name: 'Install in Claude Desktop' }).click();
+  const once = stdio.getByRole('status').filter({ hasText: 'Paste this token into Claude Desktop' });
+  // The bundle wraps the whole crewline binary (large in a debug build).
+  await expect(once).toBeVisible({ timeout: 90_000 });
+  const secret = (await once.getByLabel('the Claude Desktop stdio token', { exact: true }).textContent())?.trim() ?? '';
+  expect(secret).toMatch(/^crw_/);
+  await once.getByRole('button', { name: 'I have copied it' }).click();
+  await expect(page.getByText(secret)).toHaveCount(0);
+  const row = page.getByRole('region', { name: 'Personal tokens' }).getByRole('row', { name: /Claude Desktop \(read-only\)/ });
+  await expect(row).toContainText('stdio');
 });
 
 test('Claude over stdio changes tasks, History shows the AI badge, revoke stops it', async ({ page, browserName }) => {
