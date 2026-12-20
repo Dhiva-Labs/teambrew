@@ -26,19 +26,25 @@ function HelpPanel({ slug, onSlug, onClose }: { slug: string; onSlug: (s: string
     closeRef.current?.focus();
     bodyRef.current?.scrollTo?.({ top: 0 });
   }, [slug]);
+  // Captured first, so the page's own keys (Esc on a task goes back to the
+  // List, n makes a task) don't also act while the panel is in use.
+  const panelRef = useRef<HTMLElement>(null);
   useEffect(() => {
     const on = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault();
+        e.stopPropagation();
         onClose();
+      } else if (panelRef.current?.contains(e.target as Node)) {
+        e.stopPropagation();
       }
     };
-    window.addEventListener('keydown', on);
-    return () => window.removeEventListener('keydown', on);
+    window.addEventListener('keydown', on, true);
+    return () => window.removeEventListener('keydown', on, true);
   }, [onClose]);
   if (!article) return null;
   return (
-    <aside className="help-panel" role="dialog" aria-modal="false" aria-labelledby="h-help-panel">
+    <aside ref={panelRef} className="help-panel" role="dialog" aria-modal="false" aria-labelledby="h-help-panel">
       <div className="help-panel-head">
         <span className="help-panel-icon" aria-hidden="true"><Icon d={QUESTION} size={16} /></span>
         <h2 id="h-help-panel" className="grow">{article.title}</h2>

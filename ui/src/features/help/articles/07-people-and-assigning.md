@@ -24,7 +24,7 @@ The person you assign gets a notification (if they have one turned on), and the 
 
 ## Comments and mentions
 
-Write in **Add a comment** on the task page. Type **@** and a name to mention someone: they get a notification. Comments accept simple formatting: `**bold**`, `*italic*`, `` `code` ``, lists and links.
+Write in **Add a comment** on the task page. Type **@** and a name to mention someone: they get a notification. Comments accept simple formatting: bold, italic, code, lists and links.
 
 ## Who is handling what
 

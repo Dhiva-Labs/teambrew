@@ -10,10 +10,13 @@ Crewline can be used from Claude: ask it what's overdue, to plan a checklist int
 
 1. Under **Personal tokens**, choose **New token**. Give it a name ("Claude Code on my laptop"), choose **Read-only** or **Read-write**, optionally limit it to some projects and set an expiry, then **Create token**.
 2. Copy the token. It's shown once only. Press **I have copied it**.
-3. Follow the steps for your Claude app under **Your Claude on this computer**:
-   - **Claude Code:** copy the `claude mcp add …` command shown and run it in a terminal.
-   - **Claude Desktop extension:** download the `.mcpb` file, open it with Claude Desktop, and paste the token when asked.
-   - **Claude Desktop (manual config):** add the entry shown to `claude_desktop_config.json` and restart Claude Desktop.
+3. Follow the steps for your Claude app under **Your Claude on this computer**.
+
+| Claude app | What to do |
+|---|---|
+| **Claude Code** | Copy the `claude mcp add …` command shown and run it in a terminal. |
+| **Claude Desktop extension** | Download the `.mcpb` file, open it with Claude Desktop, and paste the token when asked. |
+| **Claude Desktop (manual config)** | Add the entry shown to `claude_desktop_config.json` and restart Claude Desktop. |
 
 It works with the Crewline app open or closed.
 

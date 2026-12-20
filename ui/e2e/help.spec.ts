@@ -78,6 +78,25 @@ test('Help centre: opens from the sidebar, the profile menu and F1, and search f
   await expect(page).toHaveURL(/\/help\/calendar-feeds$/);
 });
 
+test('Every article renders cleanly: no markup left over', async ({ page }) => {
+  await ensureSetup(page);
+  await page.goto('/help');
+  const library = page.locator('.help-groups');
+  await expect(library).toBeVisible();
+  const leftover = /`|\{\{|\}\}|\[\[|\]\(|\*\*/;
+  expect(await library.innerText()).not.toMatch(leftover);
+  const slugs = await page.locator('.help-card').evaluateAll((as) => as.map((a) => (a as HTMLAnchorElement).pathname));
+  expect(slugs.length).toBeGreaterThanOrEqual(20);
+  for (const path of slugs) {
+    await page.goto(path);
+    const body = page.locator('.help-article');
+    await expect(body.getByRole('heading', { level: 1 })).toBeVisible();
+    const text = await body.innerText();
+    expect(text, path).not.toMatch(leftover);
+    expect(text, path).not.toMatch(/^\s*[-*] /m);
+  }
+});
+
 test('Contextual help: the ? button opens the article for the page in a side panel', async ({ page }) => {
   await ensureSetup(page);
   const key = await ensureProject(page);
@@ -111,6 +130,19 @@ test('Contextual help: the ? button opens the article for the page in a side pan
   await page.getByRole('dialog', { name: 'Roles and permissions' }).getByRole('link', { name: 'Settings → People & access' }).first().click();
   await expect(page).toHaveURL(/\/settings\/access$/);
   await expect(page.getByRole('dialog', { name: 'Roles and permissions' })).toBeHidden();
+
+  // Esc on a task page closes the panel only; it doesn't also leave the task.
+  const origin = new URL(page.url()).origin;
+  const project = ((await (await page.request.get('/api/projects')).json()) as { id: string; key: string }[]).find((p) => p.key === key)!;
+  const made = await page.request.post(`/api/projects/${project.id}/tasks`, { data: { title: 'Read the help' }, headers: { Origin: origin } });
+  expect(made.ok()).toBeTruthy();
+  const task = (await made.json()) as { key: string };
+  await page.goto(`/t/${task.key}`);
+  await page.getByRole('button', { name: 'Help for this page' }).click();
+  await expect(page.getByRole('dialog', { name: 'Projects and tasks' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog', { name: 'Projects and tasks' })).toBeHidden();
+  await expect(page).toHaveURL(new RegExp(`/t/${task.key}$`));
 
   // Shift+F1 opens the panel from the keyboard.
   await page.goto('/my-work');

@@ -27,7 +27,7 @@ const SCREEN_ARTICLE: Record<string, string> = {
   review: 'where-your-workspace-lives',
   help: 'getting-started',
   'settings/profile': 'people-and-assigning',
-  'settings/appearance': 'keyboard-shortcuts',
+  'settings/appearance': 'getting-started',
   'settings/notifications': 'my-work-and-notifications',
   'settings/shortcuts': 'keyboard-shortcuts',
   'settings/workspace': 'getting-started',
