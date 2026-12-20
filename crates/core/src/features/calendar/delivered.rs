@@ -279,6 +279,9 @@ fn latest_comment(c: &Connection, task_id: &str) -> Result<Option<String>> {
     }))
 }
 
+/// A project as the charts name it: id, key, name and colour.
+type ProjectRef = (String, String, String, String);
+
 struct TaskFacts {
     created: Option<NaiveDate>,
     completed: Option<NaiveDate>,
@@ -288,7 +291,7 @@ struct TaskFacts {
 
 fn burn_for(
     c: &Connection,
-    project: &(String, String, String, String),
+    project: &ProjectRef,
     person: Option<&str>,
     marks: &[(NaiveDate, NaiveDate, String)],
     today: NaiveDate,
@@ -492,7 +495,7 @@ pub fn delivered(c: &Connection, f: &Filter) -> Result<Delivered> {
         stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))?
             .collect::<rusqlite::Result<_>>()?
     };
-    let mut ranked: Vec<(usize, (String, String, String, String), bool)> = all
+    let mut ranked: Vec<(usize, ProjectRef, bool)> = all
         .into_iter()
         .filter(|p| project.as_ref().is_none_or(|(id, _)| id == &p.0))
         .map(|(id, key, name, colour, status)| {
