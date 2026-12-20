@@ -120,7 +120,10 @@ fn the_delivered_report_over_a_seeded_year() {
             };
             let web = mk(w, "WEB", "Website <b>")?;
             let ops = mk(w, "OPS", "Office")?;
-            let ravi = people::create(w, &people::NewPerson { name: "Ravi Iyer".into(), email: None, colour: None })?;
+            let ravi = people::create(
+                w,
+                &people::NewPerson { name: "Ravi Iyer".into(), email: None, colour: None, ..Default::default() },
+            )?;
             Ok((web, ops, ravi))
         })
         .unwrap();

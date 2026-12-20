@@ -269,6 +269,21 @@ fn every_releases_database_upgrades_to_the_latest_with_a_snapshot() {
                 assert!(
                     perms.iter().all(|(a, who)| who.iter().map(String::as_str).eq(a.default_who().iter().copied()))
                 );
+                // Step 18's two-way Google columns are there.
+                for (table, col) in [
+                    ("google_link", "two_way"),
+                    ("google_link", "sync_token"),
+                    ("google_link", "last_pull_at"),
+                    ("google_event", "pushed_start"),
+                    ("google_event", "pushed_end"),
+                ] {
+                    let n: i64 = c.query_row(
+                        &format!("SELECT count(*) FROM pragma_table_info('{table}') WHERE name = ?1"),
+                        [col],
+                        |r| r.get(0),
+                    )?;
+                    assert_eq!(n, 1, "{table}.{col} after upgrading {}", file.display());
+                }
                 // The search index was filled from the tasks already there.
                 let hits = crewline_core::features::ai::search::search(
                     c,
