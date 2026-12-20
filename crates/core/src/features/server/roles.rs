@@ -501,7 +501,12 @@ pub fn authorize(
         // Holidays and the working week are the workspace's settings.
         (Some("schedule"), Some("holidays" | "working-days"), _) if write => require_workspace(who, WsRole::Admin),
         // Views of the whole workspace: not for guests.
-        (Some("schedule"), Some("portfolio" | "workload"), _) => require_workspace(who, WsRole::Member),
+        (Some("schedule"), Some("portfolio"), _) => require_workspace(who, WsRole::Member),
+        // Everyone's workload: leads, managers and admins by default.
+        (Some("schedule"), Some("workload"), _) => {
+            require_workspace(who, WsRole::Member)?;
+            require_action(c, who, Action::SeeEveryone, None)
+        }
         // Team roles (team slice): a task's nudges and the like; a project's
         // members, which its lead sets; the workspace's permissions.
         (Some("team"), Some("tasks"), Some(t)) => {
@@ -536,7 +541,12 @@ pub fn authorize(
             require_action(c, who, Action::ExportImport, None)
         }
         // Reports and exports across every project: not for guests.
-        (Some("calendar"), Some("report" | "report.csv" | "people" | "export.ics" | "export"), _) => {
+        // Reports across everyone: leads, managers and admins by default.
+        (Some("calendar"), Some("report" | "report.csv"), _) => {
+            require_workspace(who, WsRole::Member)?;
+            require_action(c, who, Action::SeeEveryone, None)
+        }
+        (Some("calendar"), Some("people" | "export.ics" | "export"), _) => {
             require_workspace(who, WsRole::Member)
         }
         // Project export and merge import: owners and admins only.
@@ -573,8 +583,6 @@ pub enum Action {
     Assign,
     /// Move a task to another project (checked on both projects).
     MoveTask,
-    /// Invite people, share links and calendar feeds of a project.
-    Share,
     /// Export or import projects, and the full JSON export.
     ExportImport,
     /// Shift a whole project, or take, rename or delete baselines.
@@ -597,7 +605,6 @@ impl Action {
     pub const ALL: &'static [Action] = &[
         Action::Assign,
         Action::MoveTask,
-        Action::Share,
         Action::ExportImport,
         Action::ShiftBaselines,
         Action::DeleteProject,
@@ -608,7 +615,6 @@ impl Action {
         match self {
             Action::Assign => "assign",
             Action::MoveTask => "move_task",
-            Action::Share => "share",
             Action::ExportImport => "export_import",
             Action::ShiftBaselines => "shift_baselines",
             Action::DeleteProject => "delete_project",
@@ -625,7 +631,6 @@ impl Action {
         match self {
             Action::Assign => "Assign or reassign someone else's task",
             Action::MoveTask => "Move a task to another project",
-            Action::Share => "Invite people, share links and calendar feeds of a project",
             Action::ExportImport => "Export or import projects, and the full JSON export",
             Action::ShiftBaselines => "Shift a whole project, or take or delete baselines",
             Action::DeleteProject => "Delete a project",
@@ -636,7 +641,7 @@ impl Action {
     /// Who may, out of the box (the owner always may).
     pub fn default_who(self) -> &'static [&'static str] {
         match self {
-            Action::Assign | Action::MoveTask | Action::Share | Action::ShiftBaselines => &["lead", "admin"],
+            Action::Assign | Action::MoveTask | Action::ShiftBaselines => &["lead", "admin"],
             Action::ExportImport | Action::DeleteProject => &["admin"],
             Action::SeeEveryone => &["lead", "manager", "admin"],
         }
@@ -647,7 +652,6 @@ impl Action {
         match self {
             Action::Assign => "Only the project lead can assign or reassign other people's tasks.",
             Action::MoveTask => "Only the lead of both projects can move a task between them.",
-            Action::Share => "Only the project lead can share this project.",
             Action::ExportImport => "Only owners and admins can export or import projects.",
             Action::ShiftBaselines => "Only the project lead can shift the whole project or change its baselines.",
             Action::DeleteProject => "Only owners and admins can delete a project.",

@@ -400,3 +400,32 @@ async fn the_team_calendar_shows_the_leads_people_and_drop_to_assign_follows_the
         .await;
     assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_editor_cannot_unassign_or_revert_someone_elses_assignment() {
+    let t = team().await;
+    let s = &t.s;
+    let task = format!("/api/tasks/{}", t.task);
+    assert_eq!(patch(s, &t.lee, &task, json!({ "assignee_id": t.lee_id })).await.status, StatusCode::OK);
+    let r = patch(s, &t.eve, &task, json!({ "assignee_id": null })).await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN, "{:?}", r.body);
+    // Undoing the lead's assignment is the lead's too.
+    let event: String = s
+        .db()
+        .query_row(
+            "SELECT id FROM activity_event WHERE entity_id = ?1 AND changes LIKE '%assignee_id%' ORDER BY seq DESC LIMIT 1",
+            [&t.task],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let r =
+        s.post(&format!("/api/events/{event}/revert"), Some(&t.eve), json!({ "batch": false, "confirm": true })).await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN, "{:?}", r.body);
+    let r =
+        s.post(&format!("/api/events/{event}/revert"), Some(&t.lee), json!({ "batch": false, "confirm": true })).await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
+    // Everyone's Workload and Reports: not for an editor who leads nothing.
+    let r = s.get("/api/schedule/workload", Some(&t.eve)).await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN, "{:?}", r.body);
+    assert_eq!(s.get("/api/schedule/workload", Some(&t.lee)).await.status, StatusCode::OK);
+}

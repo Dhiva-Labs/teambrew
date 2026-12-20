@@ -30,6 +30,7 @@ function ColourPicker({ value, onChange, name }: { value: string; onChange: (c: 
 
 function PersonForm({ person, people, onDone }: { person?: PersonRow; people: PersonRow[]; onDone: () => void }) {
   const act = useAct();
+  const { app } = useStore();
   const [name, setName] = useState(person?.name ?? '');
   const [email, setEmail] = useState(person?.email ?? '');
   const [colour, setColour] = useState(person?.colour ?? COLOURS[1]);
@@ -39,7 +40,7 @@ function PersonForm({ person, people, onDone }: { person?: PersonRow; people: Pe
   const idp = person ? `p-${person.id}` : 'new-person';
   // Someone who signs in edits their own name, email and colour; an owner
   // or admin still places them in the team.
-  const placementOnly = !!person && (person.can_sign_in || person.role === 'owner');
+  const placementOnly = !!person && person.id !== app?.me?.id && (person.can_sign_in || person.role === 'owner');
   const teams = [...new Set(people.map((p) => p.team).filter((t): t is string => !!t))].sort();
   const managers = people.filter((p) => !p.deleted_at && !p.disabled && p.id !== person?.id);
   return (

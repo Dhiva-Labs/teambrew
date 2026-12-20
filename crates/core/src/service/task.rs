@@ -168,7 +168,10 @@ fn set_field(w: &W<'_>, row: &mut Map<String, Value>, statuses: &[(String, Strin
         // (and watching) until someone changes it, and saving the rest of the
         // task must not trip over them.
         "assignee_id" => match v {
-            Value::Null => Value::Null,
+            Value::Null => {
+                check_assign(w, row, v)?;
+                Value::Null
+            }
             Value::String(uid) => {
                 if row.get("assignee_id").and_then(Value::as_str) != Some(uid.as_str()) {
                     check_person(w, uid, row["project_id"].as_str().unwrap_or_default())?;
