@@ -4,8 +4,10 @@ Crewline keeps your tasks in a calendar it makes in your Google account, and
 keeps backups and reports in a folder it makes in your Google Drive (plan,
 D23 and section 8). People never see Google Cloud: they press **Connect
 Google Calendar** or **Connect Google Drive**, see Google's consent screen for
-"Crewline", press **Allow**, and are done. Calendar is one way: Crewline is
-the truth, and changes made in Google never come back.
+"Crewline", press **Allow**, and are done. Crewline is the truth for
+everything but dates: with "Bring date changes back from Google" on (the
+default), moving a task's event in Google changes the task's dates (see
+"Two-way dates" below); every other change made in Google is put back.
 
 Everything here is built and tested against a fake Google
 (`crates/core/tests/calendar_google_fake.rs`, `crates/core/tests/calendar_drive.rs`
@@ -424,9 +426,22 @@ People then connect from the same page, as in steps 5 to 7 of "Only me".
 
 - Each change reaches Google a few seconds after it is saved, while the app (or
   server) runs. A desktop that was closed catches up when it starts.
-- **Check now** compares the whole calendar with Crewline: events moved,
+- **Check now** first takes any date changes made in Google (when two-way
+  dates are on), then compares the whole calendar with Crewline: events
   edited or deleted in Google are put back, and events you added stay. The
   same check runs daily, after a reconnect and after a restore.
+- **Two-way dates** (schema step 18, `google/pull.rs`). Each worker pass,
+  and every push, lists the calendar's changes with Google's sync token
+  (a 410 lists everything again). An event Crewline made (matched by its
+  `crewline_task` and `crewline_instance` properties) whose dates differ
+  from what Crewline last sent changes the task: both planned dates, the
+  one planned date it has, or its deadline, logged as the calendar's owner
+  through `Service::command` and checked with their project role. Titles
+  and descriptions are put back, a deleted event never deletes the task, a
+  task whose dates also changed in Crewline since the last push keeps
+  Crewline's, and nothing is pulled in an offline copy or a locked
+  workspace. With no sync token yet (a new link, or the switch turned back
+  on), Crewline only takes one. Turning the switch off is logged.
 - **Reconnect Google** shows when Google refuses Crewline's access (you removed
   it in your Google account, the token went unused for six months, a Workspace
   admin blocked it, or the client was left in Testing). Reconnecting keeps the

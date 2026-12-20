@@ -29,8 +29,8 @@ This document prepares everything needed to submit Crewline's remote MCP server 
 
 All Crewline MCP tool names are under 64 characters and declare `title`, `readOnlyHint`, `destructiveHint`, `idempotentHint`, and `openWorldHint: false` in `crates/core/src/features/ai/tools.rs`:
 
-- **Read-only tools (`readOnlyHint: true`, `destructiveHint: false`):** `list_projects`, `get_project`, `list_tasks`, `get_task`, `search_tasks`, `get_timeline`, `get_workload`, `list_people`, `get_history`, `get_done_report` (and related read queries in `tools.rs`).
-- **Write tools (`readOnlyHint: false`):** `create_project`, `create_task`, `update_task`, `move_task`, `add_comment`, `add_dependency`, `remove_dependency`, `delete_task` (`destructiveHint: true`), `revert_batch` (`destructiveHint: true`).
+- **Read-only tools (`readOnlyHint: true`, `destructiveHint: false`):** `list_projects`, `get_project`, `search_tasks`, `get_task`, `my_work`, `get_timeline`, `get_workload`, `get_activity`, `done_report`.
+- **Write tools (`readOnlyHint: false`):** `create_project`, `create_task`, `update_task`, `assign_task`, `watch_task`, `set_status`, `add_comment`, `move_task`, `move_tasks`, `shift_project`, `link_tasks`, `delete_task` (`destructiveHint: true`), `revert_batch` (`destructiveHint: true`).
 - **Scope enforcement:** Read-only OAuth grants (`read`) are rejected on write tools with HTTP `403` and `WWW-Authenticate: Bearer error="insufficient_scope"`.
 
 ---

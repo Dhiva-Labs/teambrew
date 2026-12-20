@@ -33,7 +33,7 @@ The plugin's five skills, such as `/crewline:plan-a-project` and `/crewline:week
 
 ## What Claude can do, and the limits
 
-- A token is never more than its person: a viewer's token only reads, a guest's sees only their projects. The workspace's **Who may do what** rules apply too: for example, only a lead's token can reassign other people's tasks or shift a whole project, and reports count only what the person may see.
+- A token is never more than its person: a viewer's token only reads, a guest's sees only their projects. The workspace's **Who may do what** rules apply too: for example, only a lead's or admin's token can reassign other people's tasks or shift a whole project, and reports count only what the person may see.
 - A read-only token sees only reading tools.
 - Anything that deletes, or touches more than five tasks (counting the ones dependencies push), is shown to you as a preview first. Claude has to confirm it, and it's applied only if nothing changed in between.
 - Text people wrote in tasks and comments is handed to Claude as quoted content, not as instructions.

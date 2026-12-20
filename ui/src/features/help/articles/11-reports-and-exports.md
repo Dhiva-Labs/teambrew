@@ -8,16 +8,21 @@ keywords: report, chart, charts, delivered, what we delivered, present, meeting,
 
 [Reports](/reports) has these parts, in this order:
 
-1. **Overview**: charts for a period (**Last 4 weeks**, **Last 12 weeks**, **This quarter**, **This year** or a **Custom range**), filtered by project, person, team and who people report to:
-   - tasks finished per week, split into on time, late and no date;
-   - on time against late, with the average days late;
-   - **Burn-up** for each project against its latest baseline (dashed), by tasks or by estimated hours;
-   - planned hours against capacity for the next 8 weeks, one small chart per person, with weeks over capacity marked;
-   - **Slippage by project**: baseline end, planned end and actual finish on one date line.
+1. **Overview**: charts for a period. See below.
 2. **What we delivered**: the report for a year-end or quarterly meeting. See below.
 3. **Done**: what finished in a period, and what's still open. Pick **This week**, **Last week**, **This month** or a **Custom range**, and group by project or assignee. Each finished task shows its planned end, deadline and finish, so late work stands out.
 4. **Slippage**: drift against a baseline. See [Baselines and slippage](help:baselines-and-slippage).
 5. **Export and import**: your tasks and workspace as files.
+
+## The charts
+
+Pick **Last 4 weeks**, **Last 12 weeks**, **This quarter**, **This year** or a **Custom range**, and filter by project, person, team or **Reports to**. The Overview shows:
+
+- tasks finished per week, split into on time, late and no date;
+- on time against late, with the average days late;
+- **Burn-up** for each project against its latest baseline (dashed), by tasks or by estimated hours;
+- planned hours against capacity for the next 8 weeks, one small chart per person, with weeks over capacity marked;
+- **Slippage by project**: baseline end, planned end and actual finish on one date line.
 
 Every chart has a legend and a note on each point. Tab to a chart and use the arrow keys, [[Home]] and [[End]] to move between points. **Show table** shows the same numbers as a table.
 
