@@ -4,7 +4,7 @@
 // renders inside ChartFrame, so each has a legend, keyboard focus on its
 // points with a tip, and its numbers as a table.
 import { type ReactNode } from 'react';
-import { ChartFrame, Legend, type TableData, Tip, type Tone, fmt, labelEvery, niceMax, useRoving, useWidth } from './core';
+import { ChartFrame, Legend, type TableData, Tip, type Tone, axisTop, fmt, labelEvery, useRoving, useWidth } from './core';
 
 export type Series = { key: string; name: string; tone: Tone; values: (number | null)[]; dashed?: boolean };
 
@@ -31,17 +31,21 @@ type Common = { title: string; summary?: ReactNode; empty?: string | null; actio
 /** Vertical bars, the series stacked in order from the baseline. With
  *  `capacity`, a dashed step line, and any bar above it drawn in the
  *  warning tone (`overTone`) and named "over". */
-export function StackedBars({ labels, series, capacity, unit = '', title, summary, empty, actions, height = 220, className, tableLabel = 'Period' }: Common & {
+export function StackedBars({ labels, series, capacity, unit = '', title, summary, empty, actions, height = 220, className, tableLabel = 'Period', onPick, picked, pickHint }: Common & {
   labels: string[];
   series: Series[];
   capacity?: number[];
   unit?: string;
   tableLabel?: string;
+  /** Makes each bar a button (click, Enter or Space). */
+  onPick?: (i: number) => void;
+  picked?: number | null;
+  pickHint?: string;
 }) {
   const [box, width] = useWidth<HTMLDivElement>();
-  const { root, active, point, onKeyDown } = useRoving(labels.length);
+  const { root, active, point, onKeyDown } = useRoving(labels.length, onPick);
   const totals = labels.map((_, i) => series.reduce((s, x) => s + (x.values[i] ?? 0), 0));
-  const top = niceMax(Math.max(0, ...totals, ...(capacity ?? [])));
+  const top = axisTop([...totals, ...(capacity ?? [])]);
   const [x0, x1, y0, y1] = [PAD.l, width - PAD.r, PAD.t, height - PAD.b];
   const step = (x1 - x0) / Math.max(1, labels.length);
   const bw = Math.max(3, Math.min(40, step * 0.68));
@@ -65,13 +69,13 @@ export function StackedBars({ labels, series, capacity, unit = '', title, summar
   return (
     <ChartFrame title={title} summary={summary} legend={<Legend items={legend} />} table={table} empty={empty} actions={actions} className={className}>
       <div className="chart-plot" ref={box}>
-        <svg ref={root} width={width} height={height} viewBox={`0 0 ${width} ${height}`} onKeyDown={onKeyDown} role="group" aria-label={`${title}. Use the arrow keys to move between bars.`}>
+        <svg ref={root} width={width} height={height} viewBox={`0 0 ${width} ${height}`} onKeyDown={onKeyDown} role="group" aria-label={`${title}. Use the arrow keys to move between bars${onPick ? ', and Enter to choose one' : ''}.`}>
           <YGrid top={top} x0={x0} x1={x1} y0={y0} y1={y1} unit={unit} />
           {labels.map((l, i) => {
             const cx = x0 + step * (i + 0.5);
             let acc = 0;
             return (
-              <g key={i} className={`chart-col${active === i ? ' on' : ''}`} {...point(i, describe(i))}>
+              <g key={i} className={`chart-col${active === i ? ' on' : ''}${picked === i ? ' picked' : ''}`} {...point(i, `${describe(i)}${picked === i ? ', selected' : ''}${pickHint ? `. ${pickHint}` : ''}`)}>
                 <rect className="chart-hit" x={cx - step / 2} y={y0} width={step} height={y1 - y0} />
                 {series.map((s) => {
                   const v = s.values[i] ?? 0;
@@ -104,18 +108,19 @@ export function StackedBars({ labels, series, capacity, unit = '', title, summar
 }
 
 /** One horizontal bar per row, the series stacked left to right. */
-export function HBars({ rows, series, title, summary, empty, actions, className, rowLabel = 'Name' }: Common & {
+export function HBars({ rows, series, title, summary, empty, actions, className, rowLabel = 'Name', rowHeight = 26 }: Common & {
   rows: { label: string; values: number[] }[];
   series: { key: string; name: string; tone: Tone }[];
   rowLabel?: string;
+  rowHeight?: number;
 }) {
   const [box, width] = useWidth<HTMLDivElement>();
   const { root, active, point, onKeyDown } = useRoving(rows.length);
   const totals = rows.map((r) => r.values.reduce((a, b) => a + b, 0));
-  const top = niceMax(Math.max(0, ...totals));
+  const top = axisTop(totals);
   const labelW = Math.min(170, Math.max(90, width * 0.28));
   const [x0, x1] = [labelW, width - 36];
-  const rowH = 26;
+  const rowH = rowHeight;
   const height = rows.length * rowH + 8;
   const x = (v: number) => ((x1 - x0) * v) / top;
   const table: TableData = { columns: [rowLabel, ...series.map((s) => s.name), 'Total'], rows: rows.map((r, i) => [r.label, ...r.values.map(fmt), fmt(totals[i])]) };
@@ -130,14 +135,14 @@ export function HBars({ rows, series, title, summary, empty, actions, className,
             return (
               <g key={r.label + i} className={`chart-col${active === i ? ' on' : ''}`} {...point(i, describe(i))}>
                 <rect className="chart-hit" x={0} y={yy} width={width} height={rowH} />
-                <text className="chart-y" x={x0 - 8} y={yy + 16} textAnchor="end">{r.label.length > 24 ? `${r.label.slice(0, 23)}…` : r.label}</text>
+                <text className="chart-y" x={x0 - 8} y={yy + Math.min(28, rowH - 8) / 2 + 8} textAnchor="end">{r.label.length > 24 ? `${r.label.slice(0, 23)}…` : r.label}</text>
                 {r.values.map((v, j) => {
                   if (v <= 0) return null;
                   const at = x0 + x(acc);
                   acc += v;
-                  return <rect key={j} className={`chart-bar tone-${series[j].tone}`} x={at} y={yy + 4} width={Math.max(1, x(v) - 1)} height={rowH - 8} rx={3} />;
+                  return <rect key={j} className={`chart-bar tone-${series[j].tone}`} x={at} y={yy + 4} width={Math.max(1, x(v) - 1)} height={Math.min(28, rowH - 8)} rx={3} />;
                 })}
-                <text className="chart-val" x={x0 + x(totals[i]) + 6} y={yy + 16}>{fmt(totals[i])}</text>
+                <text className="chart-val" x={x0 + x(totals[i]) + 6} y={yy + Math.min(28, rowH - 8) / 2 + 8}>{fmt(totals[i])}</text>
               </g>
             );
           })}
@@ -162,7 +167,7 @@ export function Lines({ labels, series, unit = '', title, summary, empty, action
 }) {
   const [box, width] = useWidth<HTMLDivElement>();
   const { root, active, point, onKeyDown } = useRoving(labels.length);
-  const top = niceMax(Math.max(0, ...series.flatMap((s) => s.values.filter((v): v is number => v !== null))));
+  const top = axisTop(series.flatMap((s) => s.values.filter((v): v is number => v !== null)));
   const [x0, x1, y0, y1] = [PAD.l, width - PAD.r, PAD.t, height - PAD.b];
   const n = labels.length;
   const x = (i: number) => (n <= 1 ? (x0 + x1) / 2 : x0 + ((x1 - x0) * i) / (n - 1));

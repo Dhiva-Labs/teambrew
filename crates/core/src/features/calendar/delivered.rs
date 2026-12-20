@@ -340,9 +340,10 @@ fn burn_for(
         .collect();
     let points = marks
         .iter()
-        .map(|(_, end, label)| {
-            let d = *end;
-            let past = d <= today;
+        .map(|(start, end, label)| {
+            // The bucket under way ends today, so the latest point is now.
+            let d = if *start <= today && today < *end { today } else { *end };
+            let past = *start <= today;
             let mut scope = 0;
             let mut done = 0;
             let mut scope_h = 0.0;

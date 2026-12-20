@@ -18,6 +18,17 @@ export function niceMax(max: number): number {
   return 10 * mag;
 }
 
+/** An axis top for counts: whole numbers at each of the four gridlines. */
+export function countMax(max: number): number {
+  return Math.max(4, Math.ceil(niceMax(max) / 4) * 4);
+}
+
+/** The axis top: whole steps when every value is a whole number. */
+export function axisTop(values: number[]): number {
+  const max = Math.max(0, ...values);
+  return values.every((v) => Number.isInteger(v)) ? countMax(max) : niceMax(max);
+}
+
 export function fmt(v: number): string {
   return Number.isInteger(v) ? String(v) : v.toFixed(1);
 }
@@ -42,7 +53,7 @@ export function useWidth<T extends HTMLElement>(fallback = 640): [RefObject<T | 
 /** Arrow-key focus across a chart's points: one tab stop, then Left/Right
  *  (or Up/Down), Home and End. Returns the props for each point and which
  *  one is active (focused or hovered). */
-export function useRoving(count: number) {
+export function useRoving(count: number, onPick?: (i: number) => void) {
   const [active, setActive] = useState<number | null>(null);
   const [stop, setStop] = useState(0);
   const root = useRef<SVGSVGElement>(null);
@@ -62,7 +73,11 @@ export function useRoving(count: number) {
     else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') next = Math.max(0, at - 1);
     else if (e.key === 'Home') next = 0;
     else if (e.key === 'End') next = count - 1;
-    else if (e.key === 'Escape') {
+    else if ((e.key === 'Enter' || e.key === ' ') && onPick) {
+      e.preventDefault();
+      onPick(at);
+      return;
+    } else if (e.key === 'Escape') {
       (e.target as SVGElement).blur();
       setActive(null);
       return;
@@ -74,7 +89,7 @@ export function useRoving(count: number) {
   const point = (i: number, label: string) => ({
     'data-i': i,
     tabIndex: i === stop ? 0 : -1,
-    role: 'img',
+    role: onPick ? 'button' : 'img',
     'aria-label': label,
     focusable: 'true' as const,
     onFocus: () => {
@@ -83,6 +98,7 @@ export function useRoving(count: number) {
     },
     onBlur: () => setActive((a) => (a === i ? null : a)),
     onMouseEnter: () => setActive(i),
+    ...(onPick ? { onClick: () => onPick(i), style: { cursor: 'pointer' } } : {}),
     onMouseLeave: () => setActive((a) => (a === i ? null : a)),
   });
   return { root, active, point, onKeyDown };

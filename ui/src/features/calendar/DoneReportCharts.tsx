@@ -15,6 +15,7 @@ const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? o
 export function ThroughputChart({ buckets, bucket, height }: { buckets: Bucket[]; bucket: 'week' | 'month'; height?: number }) {
   const total = buckets.reduce((a, b) => a + b.done, 0);
   const best = buckets.reduce<Bucket | null>((m, b) => (!m || b.done > m.done ? b : m), null);
+  const tie = best ? buckets.filter((b) => b.done === best.done).length > 1 : true;
   const dated = buckets.reduce((a, b) => a + b.on_time + b.late, 0);
   const onTime = buckets.reduce((a, b) => a + b.on_time, 0);
   return (
@@ -22,7 +23,7 @@ export function ThroughputChart({ buckets, bucket, height }: { buckets: Bucket[]
       title={`Finished per ${bucket}`}
       tableLabel={bucket === 'week' ? 'Week of' : 'Month'}
       height={height}
-      summary={total === 0 ? undefined : `${plural(total, 'task')} finished${dated ? `, ${Math.round((onTime / dated) * 100)}% of those with a date on time` : ''}. Busiest ${bucket}: ${best?.label} (${best?.done}).`}
+      summary={total === 0 ? undefined : `${plural(total, 'task')} finished${dated ? `, ${Math.round((onTime / dated) * 100)}% of those with a date on time` : ''}.${tie ? '' : ` Busiest ${bucket}: ${best?.label} (${best?.done}).`}`}
       empty={total === 0 ? 'Nothing was finished in this period. Tasks count once they reach a done status.' : null}
       labels={buckets.map((b) => b.label)}
       series={[
@@ -57,10 +58,11 @@ export function OnTimeDonut({ totals }: { totals: Totals }) {
   );
 }
 
-export function PeopleChart({ groups }: { groups: Group[] }) {
+export function PeopleChart({ groups, big }: { groups: Group[]; big?: boolean }) {
   const rows = groups.slice(0, 12);
   return (
     <HBars
+      rowHeight={big ? 44 : 26}
       title="Finished per person"
       rowLabel="Person"
       summary={groups.length > 12 ? `The 12 people who finished the most, of ${groups.length}.` : undefined}
@@ -83,7 +85,8 @@ export function BurnChart({ burn, height }: { burn: Burn[]; height?: number }) {
   if (!b) {
     return <Lines title="Burn-up" labels={[]} series={[]} empty="No project had work finished in this period." />;
   }
-  const last = [...b.points].reverse().find((p) => p.done !== null);
+  const lastPoint = [...b.points].reverse().find((p) => p.done !== null);
+  const last = lastPoint && { ...lastPoint, label: lastPoint.date === isoDay(new Date()) ? 'today' : lastPoint.label };
   const v = (n: number | null) => n;
   const series = hours
     ? [

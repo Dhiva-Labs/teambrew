@@ -193,14 +193,15 @@ fn the_delivered_report_over_a_seeded_year() {
     // People, most finished first.
     let ppl: Vec<_> = r.by_person.iter().map(|g| (g.name.as_str(), g.totals.done)).collect();
     assert_eq!(ppl, [("Asha Rao", 12), ("Ravi Iyer", 4)]);
-    // Burn-up, cumulative, one point per month end and none after today:
+    // Burn-up, cumulative, one point per month end, the last one today:
     // WEB has done 12 by November, last year's included (Launch, open, was
     // entered after it).
     let wb = r.burn.iter().find(|b| b.key == "WEB").unwrap();
     assert_eq!(wb.points.len(), 12);
     let nov = &wb.points[10];
     assert_eq!((nov.date.as_str(), nov.scope, nov.done), ("2026-11-30", Some(12), Some(12)));
-    assert_eq!(wb.points[11].done, None);
+    // The month under way ends today.
+    assert_eq!((wb.points[11].date.as_str(), wb.points[11].done), ("2026-12-20", Some(13)));
     assert_eq!(wb.points[0].done, Some(2));
     assert!(wb.baseline_name.is_none() && nov.baseline.is_none());
     let ob = r.burn.iter().find(|b| b.key == "OPS").unwrap();

@@ -159,7 +159,7 @@ function slides(d: Delivered): Slide[] {
     { title, body: <div className="present-cover"><p className="muted">{d.workspace}, {shortDate(d.from)} to {shortDate(d.to)}</p><Tiles d={d} /></div> },
     { title: `Finished per ${d.bucket}`, body: <ThroughputChart buckets={d.throughput} bucket={d.bucket} height={380} /> },
     { title: 'On time against late', body: <OnTimeDonut totals={d.totals} /> },
-    { title: 'Who finished what', body: <PeopleChart groups={d.by_person} /> },
+    { title: 'Who finished what', body: <PeopleChart groups={d.by_person} big /> },
     ...(d.burn.length ? [{ title: 'Burn-up', body: <BurnChart burn={d.burn} height={380} /> }] : []),
     ...(d.slippage.length ? [{ title: 'Slippage', body: <SlippageChart rows={d.slippage} /> }] : []),
     { title: 'Milestones and slips', body: <div className="present-two"><Milestones d={d} /><Slips d={d} /></div> },
