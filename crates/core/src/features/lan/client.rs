@@ -50,6 +50,37 @@ pub async fn get(
     tokio::time::timeout(TIMEOUT, fut).await.map_err(|_| Error::Refused(format!("{addr} did not answer in time")))?
 }
 
+/// POST a JSON `body` to `path` over TLS with `config`; returns (status, body).
+pub async fn post_json(
+    addr: SocketAddr,
+    host: &str,
+    path: &str,
+    body: &serde_json::Value,
+    config: Arc<rustls::ClientConfig>,
+) -> Result<(u16, Vec<u8>)> {
+    let payload = body.to_string();
+    let fut = async {
+        let tcp = TcpStream::connect(addr).await?;
+        let mut tls = TlsConnector::from(config).connect(server_name(host)?, tcp).await?;
+        let req = format!(
+            "POST {path} HTTP/1.1\r\nHost: {}\r\nAccept: application/json\r\nContent-Type: application/json\r\n\
+             Content-Length: {}\r\nConnection: close\r\n\r\n{payload}",
+            host_header(host, addr.port()),
+            payload.len()
+        );
+        tls.write_all(req.as_bytes()).await?;
+        let mut buf = Vec::new();
+        (&mut tls).take(MAX_BODY as u64 + 16 * 1024).read_to_end(&mut buf).await?;
+        parse_response(&buf)
+    };
+    tokio::time::timeout(TIMEOUT, fut).await.map_err(|_| Error::Refused(format!("{addr} did not answer in time")))?
+}
+
+/// A client config pinned to `pin` (and nothing else).
+pub fn pinned_config(pin: CaPin) -> Arc<rustls::ClientConfig> {
+    Arc::new(Arc::new(PinnedVerifier::new(pin)).client_config())
+}
+
 /// Splits an HTTP/1.1 response into status and body (content-length,
 /// chunked, or to the end).
 pub fn parse_response(buf: &[u8]) -> Result<(u16, Vec<u8>)> {

@@ -273,7 +273,38 @@ pub async fn run(opts: Options) -> Result<()> {
         let _ = tokio::task::spawn_blocking(move || import_staged(&a2)).await;
     }
     let state = svc.store().read(store::setup_state)?;
-    if !state.owner_ready {
+    let lan_box = svc.store().read(|c| Ok(crate::features::lan::host::is_lan_box(c))).unwrap_or(false);
+    if !state.owner_ready && lan_box {
+        // An office LAN box: the admin key, kept only as a hash. One made
+        // by `init --lan` was printed there; a missing or expired one is
+        // made again here, once, and printed.
+        match super::setup_key::live(&dir) {
+            Some(until) => {
+                eprintln!("crewline: waiting for the owner. Paste the admin key `crewline init --lan` printed into");
+                eprintln!(
+                    "crewline:   the desktop app: Join a team, then \"I'm setting up this server\" (valid until {until})."
+                );
+                eprintln!("crewline: Lost it? Run `crewline admin-key` on this machine for a new one.");
+            }
+            None => {
+                let k = super::setup_key::issue(&dir)?;
+                let tls = crate::features::lan::tls::TlsManager::open(&dir).ok();
+                let link = crate::features::lan::join::ClaimLink {
+                    host: cfg.host.trim_start_matches('[').trim_end_matches(']').to_string(),
+                    port: url::Url::parse(&cfg.public_url).ok().and_then(|u| u.port_or_known_default()).unwrap_or(443),
+                    key: k.key.clone(),
+                    ca: tls.as_ref().map(|t| t.ca_pin()),
+                    instance_id: None,
+                };
+                eprintln!("crewline: waiting for the owner. A new one-time admin key (valid until {}):", k.expires_at);
+                eprintln!("crewline:   {}", k.key);
+                eprintln!(
+                    "crewline: setup string for the desktop app (Join a team, then \"I'm setting up this server\"):"
+                );
+                eprintln!("crewline:   {}", link.to_url());
+            }
+        }
+    } else if !state.owner_ready {
         let token = setup_token(&dir, false)?;
         eprintln!("crewline: this server is not set up yet. Open the setup link to create the owner:");
         eprintln!("crewline:   {}", setup_link(&cfg, &token));
@@ -293,7 +324,6 @@ pub async fn run(opts: Options) -> Result<()> {
 
     // On an `init --lan` box (built-in TLS, no Caddy), serve HTTPS directly
     // through LanListener using the box's per-instance CA and leaf.
-    let lan_box = svc.store().read(|c| Ok(crate::features::lan::host::is_lan_box(c))).unwrap_or(false);
     if lan_box
         && let Some(lan_st) = app.slices.lan.identity()
         && let Some(tls) = lan_st.tls.clone()

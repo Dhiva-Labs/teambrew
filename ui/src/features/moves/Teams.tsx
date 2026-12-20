@@ -10,6 +10,7 @@ import { useFetch, useStore } from '../../store';
 import {
   addTeam,
   checkTeamReachability,
+  claimLanServer,
   discoverLanTeams,
   host,
   joinLanTeam,
@@ -42,6 +43,114 @@ function looksLikeTypedLan(s: string): boolean {
   );
 }
 
+function looksLikeSetupString(s: string): boolean {
+  const t = s.trim();
+  return t.startsWith('https://') && t.includes('/setup-server#') && t.includes('token=');
+}
+
+/** "I'm setting up this server (I have the admin key)": the owner of an
+ * office LAN box pastes the setup string `crewline init --lan` printed (or
+ * the address, fingerprint and key apart). Crewline checks the box against
+ * the pinned team CA and the key, then opens the server's own setup in the
+ * team's window: owner, workspace, email, checks. */
+export function ClaimServerForm({ onDone, onBack }: { onDone: () => void; onBack: () => void }) {
+  const [setup, setSetup] = useState('');
+  const [split, setSplit] = useState(false);
+  const [address, setAddress] = useState('');
+  const [fingerprint, setFingerprint] = useState('');
+  const [key, setKey] = useState('');
+  const [name, setName] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const { refresh } = useStore();
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    setError(null);
+    try {
+      const body = split
+        ? { address: address.trim(), fingerprint: fingerprint.trim(), key: key.trim(), name: name.trim() || undefined }
+        : { setup: setup.trim(), name: name.trim() || undefined };
+      if (!split && !looksLikeSetupString(setup)) {
+        throw new Error('That is not a setup string. It starts with https:// and has /setup-server#token= in it. Or enter the address, fingerprint and key apart.');
+      }
+      const t = await claimLanServer(body);
+      refresh();
+      openTeam(t.id);
+      onDone();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+      setBusy(false);
+    }
+  };
+
+  return (
+    <form onSubmit={submit} aria-label="Set up this server">
+      <h2 id="h-join-team">Set up your team server</h2>
+      <p className="muted small">
+        You ran <code>crewline init --lan</code> on the office machine, and it printed an admin key. Paste what it
+        printed here. Crewline checks that machine’s certificate, then opens its setup: your name, email and password,
+        then the workspace. After that you are its owner, with Admin in the team window.
+      </p>
+      {!split ? (
+        <label className="field">
+          <span>Setup string</span>
+          <textarea
+            autoFocus
+            required
+            rows={3}
+            value={setup}
+            onChange={(e) => setSetup(e.target.value)}
+            placeholder="https://192.168.1.20:47300/setup-server#token=…&ca=…"
+            spellCheck={false}
+            autoCapitalize="off"
+            autoComplete="off"
+          />
+        </label>
+      ) : (
+        <>
+          <label className="field">
+            <span>Server address</span>
+            <input autoFocus required value={address} onChange={(e) => setAddress(e.target.value)}
+              placeholder="192.168.1.20:47300" spellCheck={false} autoCapitalize="off" autoComplete="off" />
+          </label>
+          <label className="field">
+            <span>Team CA fingerprint</span>
+            <input required value={fingerprint} onChange={(e) => setFingerprint(e.target.value)}
+              placeholder="ABCD-EFGH-IJKL-MNOP" spellCheck={false} autoCapitalize="characters" autoComplete="off" />
+          </label>
+          <label className="field">
+            <span>Admin key</span>
+            <input required value={key} onChange={(e) => setKey(e.target.value)}
+              spellCheck={false} autoCapitalize="off" autoComplete="off" />
+          </label>
+        </>
+      )}
+      <label className="field">
+        <span>Name in your sidebar (optional)</span>
+        <input value={name} maxLength={80} onChange={(e) => setName(e.target.value)} placeholder="Office" />
+      </label>
+      <p className="muted small">
+        <button type="button" className="btn small" onClick={() => setSplit((v) => !v)}>
+          {split ? 'Paste the setup string instead' : 'Enter the address, fingerprint and key apart'}
+        </button>
+      </p>
+      <p className="muted small">
+        The admin key works once and runs out after 7 days. Lost it, or it ran out? On the server run{' '}
+        <code>crewline admin-key</code> for a new one; the old one stops working.
+      </p>
+      {error && <p className="error-text" role="alert">{error}</p>}
+      <div className="row end">
+        <button type="button" className="btn" onClick={onBack} disabled={busy}>Back</button>
+        <button type="submit" className="btn primary" disabled={busy}>
+          {busy ? 'Checking the server…' : 'Check and set up'}
+        </button>
+      </div>
+    </form>
+  );
+}
+
 export function JoinTeamDialog({ open, onClose, kind = 'any', initial = '' }: {
   open: boolean;
   onClose: () => void;
@@ -57,6 +166,7 @@ export function JoinTeamDialog({ open, onClose, kind = 'any', initial = '' }: {
   const [discovering, setDiscovering] = useState(false);
   const [discovered, setDiscovered] = useState<DiscoveredTeam[] | null>(null);
   const [probed, setProbed] = useState<LanProbe | null>(null);
+  const [claiming, setClaiming] = useState(false);
   const { refresh } = useStore();
 
   useEffect(() => {
@@ -69,6 +179,7 @@ export function JoinTeamDialog({ open, onClose, kind = 'any', initial = '' }: {
       setBusy(false);
       setDiscovered(null);
       setProbed(null);
+      setClaiming(false);
       d.showModal();
     }
     if (!open && d.open) d.close();
@@ -130,6 +241,10 @@ export function JoinTeamDialog({ open, onClose, kind = 'any', initial = '' }: {
       await confirmProbed();
       return;
     }
+    if (looksLikeSetupString(address)) {
+      setClaiming(true);
+      return;
+    }
     setBusy(true);
     setError(null);
     try {
@@ -158,6 +273,9 @@ export function JoinTeamDialog({ open, onClose, kind = 'any', initial = '' }: {
 
   return (
     <dialog ref={ref} className="dialog moves-dialog" onClose={onClose} aria-labelledby="h-join-team">
+      {claiming ? (
+        <ClaimServerForm onDone={onClose} onBack={() => setClaiming(false)} />
+      ) : (
       <form onSubmit={submit}>
         <h2 id="h-join-team">Join a team</h2>
         <p className="muted small">
@@ -189,6 +307,9 @@ export function JoinTeamDialog({ open, onClose, kind = 'any', initial = '' }: {
             <div className="row wrap">
               <button type="button" className="btn small" disabled={discovering || busy} onClick={scanNetwork}>
                 {discovering ? 'Searching local network…' : 'Find teams on this network'}
+              </button>
+              <button type="button" className="btn small" disabled={busy} onClick={() => setClaiming(true)}>
+                I’m setting up this server (I have the admin key)
               </button>
             </div>
 
@@ -251,6 +372,7 @@ export function JoinTeamDialog({ open, onClose, kind = 'any', initial = '' }: {
           )}
         </div>
       </form>
+      )}
     </dialog>
   );
 }

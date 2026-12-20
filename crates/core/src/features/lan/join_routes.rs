@@ -17,7 +17,7 @@ use super::client;
 use super::discovery::{self, Advert, DuplicateOutcome, Sighting};
 use super::host::{FenceResult, apply_fence};
 use super::identity::{Epoch, unb64};
-use super::join::{InviteLink, url_host};
+use super::join::{ClaimLink, InviteLink, url_host};
 use super::pin::CaPin;
 use crate::api::handlers::{ApiError, ApiResult, blocking, to_json};
 use crate::api::{App, AppKind};
@@ -33,6 +33,7 @@ pub fn routes() -> Router<Arc<App>> {
         .route("/api/lan/discover", get(discover))
         .route("/api/lan/probe", post(probe))
         .route("/api/lan/join", post(join))
+        .route("/api/lan/claim", post(claim))
         .route("/api/lan/teams/{id}/address", post(update_team_address))
         .route("/api/lan/teams/reachability", get(teams_reachability))
 }
@@ -252,6 +253,157 @@ async fn join(State(app): State<Arc<App>>, Json(b): Json<JoinBody>) -> ApiResult
         .map_err(|e| ApiError(Error::Refused(format!("Could not verify {host}:{port} against the pinned CA: {e}"))))?;
     let ws_name = b.name.filter(|s| !s.trim().is_empty());
     let url = format!("{origin}/");
+    let team = blocking(move || {
+        teams::add_lan(
+            &dir,
+            LanTeamInput {
+                origin,
+                url,
+                name: ws_name,
+                ca_pin: pin.to_b64url(),
+                ca_fingerprint: pin.display(),
+                instance_id: Some(verified.instance_id),
+                instance_key_b64: Some(ans.public_key),
+                alt_addresses: Vec::new(),
+                local_name: host.ends_with(".local").then_some(host),
+            },
+        )
+    })
+    .await?;
+    to_json(team)
+}
+
+#[derive(Deserialize)]
+struct ClaimBody {
+    /// The one-line setup string `crewline init --lan` printed.
+    #[serde(default)]
+    setup: Option<String>,
+    /// Or: the address, typed.
+    #[serde(default)]
+    address: Option<String>,
+    /// The admin key, when not in the setup string.
+    #[serde(default)]
+    key: Option<String>,
+    /// The fingerprint the server printed, typed or pasted (checked against
+    /// what the server presents).
+    #[serde(default)]
+    fingerprint: Option<String>,
+    /// A probed pin the person confirmed by eye (typed address, no fingerprint).
+    #[serde(default)]
+    ca_pin: Option<String>,
+    #[serde(default)]
+    confirmed: bool,
+    #[serde(default)]
+    name: Option<String>,
+}
+
+/// `POST /api/lan/claim`: "I'm setting up this server (I have the admin
+/// key)". Checks the office LAN box against its pinned CA, asks it whether
+/// the admin key opens setup, and saves it as a team whose first window
+/// opens the server's own setup (owner, workspace, email, checks), signed
+/// in from then on in that team's window. The key is in the saved URL
+/// until that first open, which clears it (teams::open).
+async fn claim(State(app): State<Arc<App>>, Json(b): Json<ClaimBody>) -> ApiResult {
+    require_desktop(&app)?;
+    let dir = app.dir.clone();
+    let typed_fp = b.fingerprint.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
+
+    let (host, port, key, mut pin, instance_id) =
+        if let Some(raw) = b.setup.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            let l = ClaimLink::parse(raw)?;
+            (l.host, l.port, l.key, l.ca, l.instance_id)
+        } else {
+            let addr = b
+                .address
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| ApiError(invalid("Paste the setup string, or type the server's address.")))?;
+            let (h, p, _) = parse_host_port(addr)?;
+            (h, p, String::new(), None, None)
+        };
+    let key = if key.is_empty() { b.key.as_deref().unwrap_or("").trim().to_string() } else { key };
+    if key.is_empty() {
+        return Err(ApiError(invalid("Paste the admin key the server printed.")));
+    }
+    let origin = if port == 443 {
+        format!("https://{}", url_host(&host))
+    } else {
+        format!("https://{}:{port}", url_host(&host))
+    };
+
+    let unreachable = |e: String| {
+        ApiError(Error::Refused(format!(
+            "Can't reach {host}:{port} ({e}). Check that `crewline serve` is running on the server, that this \
+             computer is on the same network, and that port {port} is open in the server's firewall."
+        )))
+    };
+    let sock = resolve_one(&host, port).await.map_err(|e| unreachable(e.to_string()))?;
+    let seen = client::probe_ca(sock, &host).await.map_err(|e| unreachable(e.to_string()))?;
+    if let Some(fp) = &typed_fp
+        && !seen.display_matches(fp)
+    {
+        return Err(ApiError(Error::Refused(format!(
+            "Fingerprint mismatch: {host}:{port} shows {}, not the fingerprint you entered. Do not continue: \
+             check the address, or that this is the machine you ran `crewline init --lan` on.",
+            seen.display()
+        ))));
+    }
+    match pin {
+        Some(p) if p != seen => {
+            return Err(ApiError(Error::Refused(format!(
+                "Fingerprint mismatch: {host}:{port} shows {}, but your setup string expects {}. Do not continue: \
+                 another machine may be answering at that address.",
+                seen.display(),
+                p.display()
+            ))));
+        }
+        Some(_) => {}
+        None if typed_fp.is_some() => pin = Some(seen),
+        None => {
+            let probed = b.ca_pin.as_deref().map(CaPin::from_b64url).transpose()?;
+            match probed {
+                Some(p) if p == seen && b.confirmed => pin = Some(seen),
+                Some(_) if b.confirmed => {
+                    return Err(ApiError(Error::Refused(
+                        "The server's certificate changed since you checked it. Check the fingerprint again.".into(),
+                    )));
+                }
+                _ => {
+                    return Err(ApiError(Error::Refused(
+                        "Enter the team CA fingerprint the server printed, so Crewline can check it is the right \
+                         machine."
+                            .into(),
+                    )));
+                }
+            }
+        }
+    }
+    let pin = pin.expect("set above");
+
+    let (ans, verified) = client::fetch_hello(sock, &host, pin, None, instance_id.as_deref())
+        .await
+        .map_err(|e| ApiError(Error::Refused(format!("Could not verify {host}:{port} against the pinned CA: {e}"))))?;
+
+    let (status, body) = client::post_json(
+        sock,
+        &host,
+        "/api/server/setup/check-key",
+        &json!({ "token": key }),
+        client::pinned_config(pin),
+    )
+    .await
+    .map_err(|e| unreachable(e.to_string()))?;
+    if status != 200 {
+        let msg = serde_json::from_slice::<Value>(&body)
+            .ok()
+            .and_then(|v| v.get("error").and_then(|e| e.as_str()).map(str::to_string))
+            .unwrap_or_else(|| format!("The server answered {status} for the admin key."));
+        return Err(ApiError(Error::Refused(msg)));
+    }
+
+    let ws_name = b.name.filter(|s| !s.trim().is_empty());
+    let url = format!("{origin}/setup-server#token={}", super::join::pct(&key));
     let team = blocking(move || {
         teams::add_lan(
             &dir,

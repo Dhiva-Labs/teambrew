@@ -50,6 +50,7 @@ pub fn open_route(method: &Method, path: &str) -> bool {
             && matches!(
                 path,
                 "/api/server/setup/owner"
+                    | "/api/server/setup/check-key"
                     | "/api/server/setup/import"
                     | "/api/auth/signin"
                     | "/api/auth/two-factor"

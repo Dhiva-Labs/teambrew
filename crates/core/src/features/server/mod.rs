@@ -28,6 +28,7 @@ mod routes_setup;
 pub mod secrets;
 pub mod serve;
 pub mod service;
+pub mod setup_key;
 pub mod setup_link;
 pub mod store;
 
@@ -89,6 +90,7 @@ pub fn routes() -> Router<Arc<App>> {
         .route("/api/server/status", get(s::status))
         .route("/api/server/setup", get(s::setup_state))
         .route("/api/server/setup/owner", post(s::create_owner))
+        .route("/api/server/setup/check-key", post(s::check_key))
         // The handler streams the body to a file and caps it itself
         // (routes_setup::IMPORT_LIMIT), after checking the token.
         .route("/api/server/setup/import", post(s::import_workspace))

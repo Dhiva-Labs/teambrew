@@ -185,3 +185,90 @@ pub fn confirm_typed_fingerprint(probed: CaPin, typed: Option<&str>, confirmed: 
     }
     if confirmed { Ok(probed) } else { Err(invalid("Compare the fingerprint with the host first.")) }
 }
+
+/// The office LAN box's setup string (docs/OFFICE-SERVER.md): the address,
+/// the team CA pin and the one-time admin key, in one line the owner pastes
+/// into the desktop app's "I'm setting up this server". It is also the
+/// browser setup link: `/setup-server` reads `token=` and ignores the rest.
+///
+/// ```text
+/// https://<ip>:<port>/setup-server#token=<admin key>&ca=<CA SHA-256, base64url>&id=<instance_id>
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClaimLink {
+    pub host: String,
+    pub port: u16,
+    pub key: String,
+    pub ca: Option<CaPin>,
+    pub instance_id: Option<String>,
+}
+
+impl ClaimLink {
+    pub fn to_url(&self) -> String {
+        let mut frag = vec![format!("token={}", pct(&self.key))];
+        if let Some(ca) = &self.ca {
+            frag.push(format!("ca={}", ca.to_b64url()));
+        }
+        if let Some(id) = &self.instance_id {
+            frag.push(format!("id={}", pct(id)));
+        }
+        format!("https://{}:{}/setup-server#{}", url_host(&self.host), self.port, frag.join("&"))
+    }
+
+    /// Parses a pasted setup string. Refuses anything but https and a
+    /// string without the admin key.
+    pub fn parse(s: &str) -> Result<ClaimLink> {
+        let s = s.trim();
+        let rest = s.strip_prefix("https://").ok_or_else(|| invalid("the setup string starts with https://"))?;
+        let (before, frag) = rest
+            .split_once('#')
+            .ok_or_else(|| invalid("the setup string has lost its part after # (the admin key)"))?;
+        let authority = before.split('/').next().unwrap_or("");
+        let (host, port) = if let Some(r) = authority.strip_prefix('[') {
+            let (h, p) = r.split_once("]:").ok_or_else(|| invalid("the setup string has no port"))?;
+            (h.to_string(), p)
+        } else {
+            let (h, p) = authority.rsplit_once(':').ok_or_else(|| invalid("the setup string has no port"))?;
+            (h.to_string(), p)
+        };
+        let port: u16 = port.parse().map_err(|_| invalid("the setup string's port is not a number"))?;
+        if host.is_empty() {
+            return Err(invalid("the setup string has no address"));
+        }
+        let (mut key, mut ca, mut id) = (None, None, None);
+        for kv in frag.split('&').filter(|s| !s.is_empty()) {
+            let (k, v) = kv.split_once('=').unwrap_or((kv, ""));
+            match k {
+                "token" | "key" => key = Some(unpct(v)?),
+                "ca" => ca = Some(CaPin::from_b64url(v)?),
+                "id" => id = Some(unpct(v)?),
+                _ => {}
+            }
+        }
+        let key = key.filter(|k| !k.is_empty()).ok_or_else(|| invalid("the setup string has no admin key (token=)"))?;
+        Ok(ClaimLink { host: host.to_ascii_lowercase(), port, key, ca, instance_id: id })
+    }
+}
+
+#[cfg(test)]
+mod claim_tests {
+    use super::*;
+
+    #[test]
+    fn claim_link_round_trips() {
+        let pin = CaPin::of_spki(b"some spki");
+        let l = ClaimLink {
+            host: "192.168.0.133".into(),
+            port: 47300,
+            key: "abcDEF123_-abcDEF123_-xyz".into(),
+            ca: Some(pin),
+            instance_id: Some("inst-1".into()),
+        };
+        let u = l.to_url();
+        assert!(u.starts_with("https://192.168.0.133:47300/setup-server#token="));
+        assert_eq!(ClaimLink::parse(&format!("  {u}\n")).unwrap(), l);
+        assert!(ClaimLink::parse("http://192.168.0.133:47300/setup-server#token=x").is_err());
+        assert!(ClaimLink::parse("https://192.168.0.133:47300/setup-server").is_err());
+        assert!(ClaimLink::parse("https://192.168.0.133:47300/setup-server#ca=x").is_err());
+    }
+}
