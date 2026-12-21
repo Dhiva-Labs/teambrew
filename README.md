@@ -24,12 +24,12 @@ By [Dhiva Labs](https://github.com/Dhiva-Labs). Free and open source
 ## Get the app
 
 All files are on the
-[release page](https://github.com/Dhiva-Labs/teambrew/releases/tag/v0.3.0-pre.3).
+[release page](https://github.com/Dhiva-Labs/teambrew/releases/tag/v0.3.0-pre.4).
 
 ### Windows
 
 1. Download
-   [teambrew-desktop-0.3.0-pre.3-win-x64.zip](https://github.com/Dhiva-Labs/teambrew/releases/download/v0.3.0-pre.3/teambrew-desktop-0.3.0-pre.3-win-x64.zip)
+   [teambrew-desktop-0.3.0-pre.4-win-x64.zip](https://github.com/Dhiva-Labs/teambrew/releases/download/v0.3.0-pre.4/teambrew-desktop-0.3.0-pre.4-win-x64.zip)
    (about 160 MB).
 2. Right-click the file, choose **Extract All**, then open the new folder.
 3. Double-click **Teambrew.exe**.
@@ -41,12 +41,12 @@ An installer and a Microsoft Store version are coming.
 ### Linux (Ubuntu, Debian and similar)
 
 1. Download
-   [teambrew-desktop_0.3.0-pre.3_amd64.deb](https://github.com/Dhiva-Labs/teambrew/releases/download/v0.3.0-pre.3/teambrew-desktop_0.3.0-pre.3_amd64.deb)
+   [teambrew-desktop_0.3.0-pre.4_amd64.deb](https://github.com/Dhiva-Labs/teambrew/releases/download/v0.3.0-pre.4/teambrew-desktop_0.3.0-pre.4_amd64.deb)
    (about 110 MB). Your browser saves it in the **Downloads** folder.
 2. Open a terminal and paste this. It installs the app:
 
 ```bash
-sudo apt install ~/Downloads/teambrew-desktop_0.3.0-pre.3_amd64.deb
+sudo apt install ~/Downloads/teambrew-desktop_0.3.0-pre.4_amd64.deb
 ```
 
 3. Open **Teambrew** from your applications menu.
@@ -95,14 +95,14 @@ sudo apt update && sudo apt install -y curl ca-certificates
 ### Step 2: Download the Teambrew server program
 
 ```bash
-curl -fL -o ~/teambrew https://github.com/Dhiva-Labs/teambrew/releases/download/v0.3.0-pre.3/teambrew-0.3.0-pre.3-x86_64-linux
+curl -fL -o ~/teambrew https://github.com/Dhiva-Labs/teambrew/releases/download/v0.3.0-pre.4/teambrew-0.3.0-pre.4-x86_64-linux
 ```
 
 ```bash
 sudo install -m 0755 ~/teambrew /usr/local/bin/teambrew && rm ~/teambrew
 ```
 
-Check that it works. It should print `teambrew 0.3.0-pre.3`:
+Check that it works. It should print `teambrew 0.3.0-pre.4`:
 
 ```bash
 teambrew --version
@@ -409,8 +409,12 @@ sudo userdel teambrew
 
 Teambrew can work with Claude, so you can ask Claude about your plan.
 
+- **The easy way:** in the Teambrew app, open **Settings → Claude** and
+  click **Connect Claude**. It sets up Claude Desktop, Claude Code and VS Code
+  on this computer, and **Disconnect** undoes it. From a terminal,
+  `teambrew connect claude` does the same.
 - **Claude Desktop:** download
-  [teambrew-0.3.0-pre.3-linux-x86_64.mcpb](https://github.com/Dhiva-Labs/teambrew/releases/download/v0.3.0-pre.3/teambrew-0.3.0-pre.3-linux-x86_64.mcpb)
+  [teambrew-0.3.0-pre.4-linux-x86_64.mcpb](https://github.com/Dhiva-Labs/teambrew/releases/download/v0.3.0-pre.4/teambrew-0.3.0-pre.4-linux-x86_64.mcpb)
   and open it in Claude Desktop. It connects to a Teambrew workspace on that
   Linux computer.
 - **Claude Code:** see [docs/CLAUDE-PLUGIN.md](docs/CLAUDE-PLUGIN.md).

@@ -1,8 +1,49 @@
-# Teambrew 1.0 Status (`0.3.0-pre.3`)
+# Teambrew 1.0 Status (`0.3.0-pre.4`)
 
 Date: 2026-12-21  
 Branch: `main` (migrations 1–18; the roles, two-way-sync, charts, claude-plugin-build and help branches merged with `--no-ff`)  
 Licence: AGPL-3.0-only (`LICENSE`, `NOTICE`; named in `Cargo.toml`, both `package.json` files, the snap, the plugin and the `.mcpb`)
+
+## What 0.3.0-pre.4 changes
+
+**One-click Claude.** Settings -> Claude leads with one Connect Claude
+button that sets up every Claude app it finds on the computer: Claude
+Desktop, Claude Code (the CLI, which its VS Code and JetBrains extensions
+use), and VS Code, VS Code Insiders and VSCodium chat. Each app gets one
+`teambrew` stdio entry with a token of its own, written by splicing only
+that member into the app's config (atomic, 0600, one-time backup, never
+through a link, the rest of the file byte-for-byte). Claude Code also gets
+the plugin's five skills. Entries Teambrew did not write are left alone
+unless the person chooses Replace it. Disconnect removes the entry, the
+skills and the token. A card per app follows with Connect, Reconnect or
+Disconnect and the details behind Details; the plugin, the `.mcpb` and the
+commands move under Other ways to connect. Core: `features/ai/connect`;
+desktop endpoints `/api/ai/claude/{clients,connect,disconnect}`, refused
+on a team server.
+
+**Teams without a pasted key.** The desktop window makes each app's key
+on a joined team with the team window's signed-in session (the team's own
+`/api/ai/tokens`, so the team enforces the person's rights; no new server
+route), and Disconnect revokes those keys. A team that needs signing in
+shows amber with Open the team to sign in, or a key to paste.
+
+**Skills refresh on their own.** At start the app refreshes Claude Code's
+Teambrew skills left by an older version, keeping the working token.
+
+**`teambrew connect claude`** does the same from a terminal
+(`--status`, `--json`, `--dry-run`, `--disconnect`).
+
+**Team MCP bridge fix.** `teambrew mcp --team` now speaks Streamable HTTP
+to the team's `/mcp`: it accepts an event stream and carries the session,
+opening it again when the server forgets it. Before, every forwarded call
+got 406.
+
+**Layout.** The sidebar and the Settings sub-nav run the full height of a
+long page, and on narrow windows the top bar keeps only the current crumb
+instead of overlapping them.
+
+**PPA packaging** in `packaging/ppa` (source package for noble, offline
+build with vendored Node, AppArmor profile; see `packaging/ppa/PPA.md`).
 
 ## What 0.3.0-pre.3 changes
 

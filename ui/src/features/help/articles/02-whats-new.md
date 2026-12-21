@@ -6,9 +6,17 @@ keywords: release, changes, new, version, update, changelog, roadmap
 ---
 You're running Teambrew {{version}}, a pre-release of 1.0. Your data carries into later versions through the normal upgrades.
 
+## New in 0.3.0-pre.4
+
+- **Connect Claude in one click.** [Settings → Claude](/settings/claude) now has one **Connect Claude** button. It finds the Claude apps on this computer (Claude Desktop, Claude Code with its VS Code and JetBrains extensions, and chat in VS Code, VS Code Insiders or VSCodium) and sets up each one with its own access. Claude Code also gets five ready-made skills. **Disconnect** on any app's card undoes it. See [Connect Claude](help:connecting-claude).
+- **Teams connect too, with no key to paste.** Teams you've joined connect with the same button, using the sign-in you already have. If a team needs you to sign in again, its card turns amber and offers to open the team.
+- **Skills stay up to date.** After an update, Teambrew refreshes Claude Code's skills on its own.
+- **From a terminal.** `teambrew connect claude` does the same setup without the app.
+- **Claude on a team server works again** through `teambrew mcp --team`, which had stopped passing requests on.
+- **Tidier screens.** The sidebar runs the full height of long pages, and on narrow windows the path at the top no longer overlaps itself.
+
 ## New in 0.3.0-pre.3
 
-- **Connect Claude in one click.** [Settings → Claude](/settings/claude) finds Claude Desktop, Claude Code and VS Code on this computer and sets up each with its own access, plus five skills for Claude Code; **Disconnect** undoes it. Teams you've joined connect the same way, and `teambrew connect claude` does it from a terminal. See [Connect Claude](help:connecting-claude).
 - **What each lead and manager can see.** Owners and admins choose, per person, whether a lead or manager sees only their own work, the projects they lead, the people who report to them, both, or the whole workspace, and turn Reports & charts, Workload, the audit log and exports on or off for them. Claude, working for them, sees the same. See [Roles and permissions](help:roles-and-permissions).
 - **The right lead in the project header.** The header and Portfolio now always name the lead shown under **Members**.
 - **The Claude Code plugin** now starts Teambrew through a small launcher it ships with, explains its three settings in plainer words, and points at the Dhiva-Labs/teambrew repository.
