@@ -1,8 +1,33 @@
-# Teambrew 1.0 Status (`0.3.0-pre.2`)
+# Teambrew 1.0 Status (`0.3.0-pre.3`)
 
 Date: 2026-12-21  
 Branch: `main` (migrations 1–18; the roles, two-way-sync, charts, claude-plugin-build and help branches merged with `--no-ff`)  
 Licence: AGPL-3.0-only (`LICENSE`, `NOTICE`; named in `Cargo.toml`, both `package.json` files, the snap, the plugin and the `.mcpb`)
+
+## What 0.3.0-pre.3 changes
+
+**What a lead or manager can see, per person.** Owners and admins give
+each member a "What they can see" (`user.visibility`, schema step 19,
+logged): their own work only, projects they lead, people who report to
+them, both, or the whole workspace, with switches for Reports & charts,
+Workload, the audit log and exports. Unset follows the workspace's "See
+Workload and Reports for everyone". Only owners and admins set it, so
+nobody widens their own. Enforced in the route guard, reports, the
+delivered report, Workload, the weekly Drive report, the audit log and its
+export, and the MCP `done_report`, `get_workload` and `get_activity` tools.
+Offered in the UI when someone is made a lead (Members) or given a first
+report (People); editable from People and Admin -> Manage.
+
+**The header's lead is the Members lead.** `project.lead_id` (header,
+Portfolio) follows the Members tab on every path, including PATCH
+`lead_id`; drifted projects are fixed by a logged system command on open.
+
+**README** rewritten for non-technical readers (copy-paste install for the
+desktop apps and a bare Linux server); developer notes moved to
+`docs/DEVELOPING.md`. **Claude Code plugin:** starts the MCP server through
+a shipped launcher (`bin/teambrew-mcp.sh`, settings passed as
+`CLAUDE_PLUGIN_OPTION_*`), plainer setting and skill wording, and points at
+`Dhiva-Labs/teambrew`.
 
 ## What 0.3.0-pre.2 changes
 

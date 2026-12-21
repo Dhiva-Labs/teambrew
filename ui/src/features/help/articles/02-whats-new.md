@@ -6,6 +6,12 @@ keywords: release, changes, new, version, update, changelog, roadmap
 ---
 You're running Teambrew {{version}}, a pre-release of 1.0. Your data carries into later versions through the normal upgrades.
 
+## New in 0.3.0-pre.3
+
+- **What each lead and manager can see.** Owners and admins choose, per person, whether a lead or manager sees only their own work, the projects they lead, the people who report to them, both, or the whole workspace, and turn Reports & charts, Workload, the audit log and exports on or off for them. Claude, working for them, sees the same. See [Roles and permissions](help:roles-and-permissions).
+- **The right lead in the project header.** The header and Portfolio now always name the lead shown under **Members**.
+- **The Claude Code plugin** now starts Teambrew through a small launcher it ships with, explains its three settings in plainer words, and points at the Dhiva-Labs/teambrew repository.
+
 ## New in this version
 
 - **A new name.** Crewline is now Teambrew. Nothing else changes: the first start moves your workspace, its backups and the window's settings to the new folders (see [Where your workspace lives](help:where-your-workspace-lives)). Team servers you joined ask you to sign in once more, and the command is now `teambrew`.

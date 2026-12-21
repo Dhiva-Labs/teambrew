@@ -27,7 +27,7 @@ description: |
   The snap keeps the workspace on this computer. Teams can join a Teambrew
   server from the app.
 # The version is set by the release build (sed, or adopt-info from a part).
-version: '0.3.0-pre.2'
+version: '0.3.0-pre.3'
 base: core24
 grade: devel
 confinement: strict

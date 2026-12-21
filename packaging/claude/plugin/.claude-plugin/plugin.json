@@ -1,7 +1,7 @@
 {
   "name": "teambrew",
   "displayName": "Teambrew",
-  "version": "0.3.0-pre.2",
+  "version": "0.3.0-pre.3",
   "description": "Plan projects, report status and reschedule work in Teambrew from Claude Code.",
   "author": {
     "name": "Dhiva Labs",
