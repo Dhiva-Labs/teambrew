@@ -12,6 +12,7 @@ import { EmailForm } from './EmailForm';
 import { KeysPanel } from './Keys';
 import { OfflineDevicesPanel, OfflinePolicyPanel } from '../sync';
 import { usePeople } from '../team/people';
+import type { PersonRow as TeamPerson } from '../team/types';
 import { CanSee, VisibilityEditor, hasVisibility } from '../team/visibility';
 
 type Tab = 'account' | 'people' | 'invites' | 'sessions' | 'keys' | 'offline' | 'email' | 'backups';
@@ -271,7 +272,14 @@ function Account({ me, reload }: { me: Me; reload: () => void }) {
 
 // --- People and roles ---
 
-function PersonRow({ u, me, projects, onChange }: { u: UserRow; me: Me; projects: Project[]; onChange: () => void }) {
+function PersonRow({ u, me, projects, person, onChange }: {
+  u: UserRow;
+  me: Me;
+  projects: Project[];
+  /** Their People row, for "What they can see". */
+  person?: TeamPerson;
+  onChange: () => void;
+}) {
   const [open, setOpen] = useState(false);
   const [link, setLink] = useState<string | null>(null);
   const [clears, setClears] = useState(false);
@@ -287,8 +295,6 @@ function PersonRow({ u, me, projects, onChange }: { u: UserRow; me: Me; projects
       setError(errorText(e));
     }
   };
-  const { byId } = usePeople();
-  const person = byId.get(u.id);
   const roleIn = (pid: string) => u.projects.find((p) => p.project_id === pid)?.role ?? '';
   const state = u.disabled ? 'Disabled' : u.can_sign_in ? 'Active' : 'No sign-in';
   return (
@@ -381,6 +387,7 @@ function PersonRow({ u, me, projects, onChange }: { u: UserRow; me: Me; projects
 }
 
 function People({ me }: { me: Me }) {
+  const { byId } = usePeople();
   const [users, error, load] = useLoad<UserRow[]>('/api/admin/users');
   const { projects } = useStore();
   if (error) return <p className="error-text" role="alert">{error}</p>;
@@ -391,7 +398,7 @@ function People({ me }: { me: Me }) {
       <div className="table-wrap">
         <table className="srv-table">
           <thead><tr><th>Name</th><th>Email</th><th>Role</th><th>State</th><th>Two-factor</th><th>Last seen</th><th><span className="sr">Actions</span></th></tr></thead>
-          <tbody>{users.map((u) => <PersonRow key={u.id} u={u} me={me} projects={projects} onChange={load} />)}</tbody>
+          <tbody>{users.map((u) => <PersonRow key={u.id} u={u} me={me} projects={projects} person={byId.get(u.id)} onChange={load} />)}</tbody>
         </table>
       </div>
     </section>

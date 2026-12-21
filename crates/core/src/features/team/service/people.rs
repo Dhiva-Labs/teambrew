@@ -322,6 +322,14 @@ pub fn set_deleted(w: &mut W<'_>, id: &str, deleted: bool) -> Result<()> {
         // subscribe links (none, usually, for someone who never signs in).
         crate::features::ai::revoke_for_user(w, id, "person removed")?;
         crate::features::calendar::revoke_person_feeds(w, id)?;
+        // A project that named them its lead names the next one in Members.
+        let named: Vec<String> = {
+            let mut st = w.tx.prepare("SELECT id FROM project WHERE lead_id = ?1 AND deleted_at IS NULL")?;
+            st.query_map([id], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?
+        };
+        for pid in named {
+            crate::features::server::service::sync_lead(w, &pid, Some(id))?;
+        }
     }
     Ok(())
 }

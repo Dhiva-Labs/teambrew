@@ -430,4 +430,42 @@ async fn the_header_lead_is_the_members_lead() {
             )
             .unwrap();
     assert_eq!(role, "lead");
+    // Naming the owner, who has no row, while Lee has one: the owner gets a
+    // lead row too, so the name stays theirs and Members agrees.
+    let r =
+        w.s.call(
+            Method::PATCH,
+            &format!("/api/projects/{}", w.doc),
+            Some(&w.owner),
+            Some(json!({ "lead_id": w.owner_id })),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
+    assert_eq!(lead_of(&w.doc), Some(w.owner_id.clone()));
+    let m = w.s.get(&format!("/api/team/projects/{}/members", w.doc), Some(&w.owner)).await;
+    let leads: Vec<&str> = m.body["members"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|x| x["role"] == "lead" && x["source"] == "row")
+        .map(|x| x["user_id"].as_str().unwrap())
+        .collect();
+    assert!(leads.contains(&w.owner_id.as_str()) && leads.contains(&w.lee_id.as_str()), "{leads:?}");
+    // Naming nobody leaves the name to Members: the first lead row.
+    let r =
+        w.s.call(Method::PATCH, &format!("/api/projects/{}", w.doc), Some(&w.owner), Some(json!({ "lead_id": null })))
+            .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
+    assert_eq!(lead_of(&w.doc), Some(w.lee_id.clone()));
+    // Removing a person without sign-in who is named lead moves the name on.
+    let p = w.s.post("/api/people", Some(&w.owner), json!({ "name": "Pat" })).await;
+    let pat = p.body["id"].as_str().unwrap().to_string();
+    let r =
+        w.s.call(Method::PATCH, &format!("/api/projects/{}", w.web), Some(&w.owner), Some(json!({ "lead_id": pat })))
+            .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
+    assert_eq!(lead_of(&w.web), Some(pat.clone()));
+    let r = w.s.call(Method::DELETE, &format!("/api/people/{pat}"), Some(&w.owner), None).await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
+    assert_eq!(lead_of(&w.web), Some(w.lee_id.clone()));
 }

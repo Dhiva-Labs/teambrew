@@ -351,6 +351,18 @@ test.describe('on a team server', () => {
     await leeSees.getByRole('button', { name: 'Cancel' }).click();
     await shot(owner, 'people-visibility');
 
+    // Admin → Manage shows and changes it too.
+    await owner.goto('/admin#people');
+    await owner.getByRole('row', { name: /^eve/ }).getByRole('button', { name: 'Manage' }).click();
+    const adminSees = owner.getByRole('group', { name: 'What they can see' });
+    await expect(adminSees.getByLabel('In Reports, Workload, the audit log and exports')).toHaveValue('led');
+    await adminSees.getByLabel('In Reports, Workload, the audit log and exports').selectOption('both');
+    await adminSees.getByRole('button', { name: 'Save what they can see' }).click();
+    await expect.poll(async () => {
+      const all = await json<{ id: string; visibility: { scope: string } | null }[]>(api.get('/api/people'));
+      return all.find((p) => p.id === idOf('eve'))?.visibility?.scope;
+    }).toBe('both');
+
     // On the server: Lee downloads nothing, and can't widen their own.
     const lee = await playwright.request.newContext({ baseURL: BASE });
     await post(lee, '/api/auth/signin', { email: 'lee@example.com', password: PASSWORD });
