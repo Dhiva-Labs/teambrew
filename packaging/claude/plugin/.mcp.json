@@ -1,10 +1,12 @@
 {
   "mcpServers": {
     "teambrew": {
-      "command": "${user_config.teambrew_program}",
-      "args": ["mcp", "--data-dir", "${user_config.data_dir}"],
+      "command": "sh",
+      "args": ["${CLAUDE_PLUGIN_ROOT}/bin/teambrew-mcp.sh"],
       "env": {
-        "TEAMBREW_TOKEN": "${user_config.teambrew_token}"
+        "CLAUDE_PLUGIN_OPTION_TEAMBREW_PROGRAM": "${user_config.teambrew_program}",
+        "CLAUDE_PLUGIN_OPTION_DATA_DIR": "${user_config.data_dir}",
+        "CLAUDE_PLUGIN_OPTION_TEAMBREW_TOKEN": "${user_config.teambrew_token}"
       }
     }
   }

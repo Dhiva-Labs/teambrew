@@ -7,8 +7,8 @@
     "name": "Dhiva Labs",
     "url": "https://github.com/Dhiva-Labs"
   },
-  "homepage": "https://github.com/Dhiva-Labs/crewline",
-  "repository": "https://github.com/Dhiva-Labs/crewline",
+  "homepage": "https://github.com/Dhiva-Labs/teambrew",
+  "repository": "https://github.com/Dhiva-Labs/teambrew",
   "license": "AGPL-3.0-only",
   "keywords": [
     "project-management",
@@ -21,21 +21,21 @@
     "teambrew_token": {
       "type": "string",
       "title": "Teambrew token",
-      "description": "A stdio token from Teambrew: Settings, Connect Claude, Personal tokens. Kept in Claude Code's credential store.",
+      "description": "A personal token you make in Teambrew under Settings, Claude, Personal tokens. Paste it here.",
       "sensitive": true,
       "required": true
     },
     "teambrew_program": {
       "type": "string",
       "title": "teambrew program",
-      "description": "The teambrew executable. The .deb installs /usr/bin/teambrew; Connect Claude in the app shows the exact path.",
+      "description": "Where the teambrew program is installed. The Linux package puts it at /usr/bin/teambrew.",
       "default": "teambrew",
       "required": true
     },
     "data_dir": {
       "type": "directory",
       "title": "Teambrew data folder",
-      "description": "Where your Teambrew workspace is kept, usually ~/.local/share/teambrew written out in full. Connect Claude in the app shows it.",
+      "description": "Your Teambrew data folder. Teambrew shows it under Settings, Claude.",
       "required": true
     }
   }
