@@ -89,9 +89,39 @@ desktop works, with its pinned certificate.
 
 ## 5. Build on Windows (Store package, and a native check)
 
-The Linux cross-build (section 6) makes the zip and the installer. The Store
-`.appx` needs the Windows SDK's `makeappx.exe`, so it is built on a Windows
-machine. Run these steps in **PowerShell**, as your normal user.
+The Linux cross-build (section 6) makes the zip. The NSIS installer and the
+Store `.appx` are built on a Windows machine. Run these steps in
+**PowerShell**, as your normal user.
+
+### 5a. Quick route: only Node.js, reusing the cross-built crewline.exe
+
+This route makes the installer and checks `crewline.exe` with no compiler
+on Windows. Copy `crewline.exe` from the Linux build
+(`target/x86_64-pc-windows-gnullvm/release/crewline.exe`) to the Windows
+machine first, for example to `$HOME\Downloads\crewline.exe`.
+
+```powershell
+winget install --id Git.Git -e
+winget install --id OpenJS.NodeJS.LTS -e
+# open a new PowerShell window, then:
+git clone https://github.com/Dhiva-Labs/crewline.git
+cd crewline
+git checkout feat/windows-build        # or main, once merged
+New-Item -ItemType Directory -Force desktop\resources | Out-Null
+Copy-Item $HOME\Downloads\crewline.exe desktop\resources\crewline.exe
+.\desktop\resources\crewline.exe --version
+.\desktop\resources\crewline.exe doctor
+cd desktop
+npm ci --no-audit --no-fund
+npm test
+npm run dist:win     # desktop\dist\…-win-x64.zip and …-win-x64-setup.exe
+```
+
+For the Store package, add the Windows SDK
+(`winget install --id Microsoft.WindowsSDK.10.0.26100 -e`) and continue with
+section 5c.
+
+### 5b. Full native build (MSVC)
 
 Install the tools once. Each of them shows its own license; accept it
 yourself:
@@ -134,7 +164,9 @@ npm test
 npm run dist:win     # zip + NSIS installer in desktop\dist
 ```
 
-**Store package.** Do these steps once, in
+### 5c. Store package
+
+Do these steps once, in
 [Partner Center](https://partner.microsoft.com/dashboard):
 
 1. Register as an app developer, as an individual or a company. Microsoft
@@ -147,7 +179,9 @@ npm run dist:win     # zip + NSIS installer in desktop\dist
    `packaging/electron-builder.yml`. They replace the three `REPLACE_WITH_…`
    values.
 
-Then build, still in `desktop\`:
+The Store tiles (`StoreLogo`, `Square44x44Logo`, `Square150x150Logo`,
+`Wide310x150Logo`) are in `desktop/build/appx/`, made from
+`packaging/icons/512x512.png`. Then build, still in `desktop\`:
 
 ```powershell
 npm run dist:appx    # desktop\dist\crewline-desktop-<version>-win-x64.appx
@@ -208,8 +242,8 @@ the integrity fuse would stop the app from starting.
    front instead (single-instance lock).
 5. In PowerShell, run
    `& "$env:LOCALAPPDATA\Programs\Crewline\resources\crewline.exe" doctor`.
-   Close the app first, because the workspace lock is exclusive. Expected:
-   every line OK or "not checked on this system".
+   It works with the app open. Expected: every line OK or "not checked on
+   this system".
 6. Join the office server as in section 3: certificate, address
    `https://<server IP>`, sign in with the admin account. Check that the
    admin pages open, and that you can invite a teammate and change a
