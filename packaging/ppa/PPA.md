@@ -17,7 +17,7 @@ Launchpad's builders have **no network**, so the source package carries
 every build input. From a clean checkout of the commit you want to ship:
 
 ```bash
-cd ~/dhiva-labs/crewline-wt/ppa     # the packaging/ppa branch (or main, once merged)
+cd ~/dhiva-labs/crewline     # a clean checkout of main (the packaging is merged)
 export PATH=$HOME/.cargo/bin:$PATH  # cargo
 nvm use 24.13.0                     # the Node version debian/rules pins
 packaging/ppa/make-source.sh
@@ -26,11 +26,11 @@ packaging/ppa/make-source.sh
 It writes, under `out/` (gitignored):
 
 ```
-out/teambrew-0.3.0~pre.3/                       the source tree, debian/ included
-out/teambrew_0.3.0~pre.3.orig.tar.xz            ~245 MB
-out/teambrew_0.3.0~pre.3-1~ppa1.dsc             unsigned, for a local test build
-out/teambrew_0.3.0~pre.3-1~ppa1.debian.tar.xz
-out/teambrew_0.3.0~pre.3-1~ppa1_source.changes  unsigned
+out/teambrew-0.3.0~pre.4/                       the source tree, debian/ included
+out/teambrew_0.3.0~pre.4.orig.tar.xz            ~245 MB
+out/teambrew_0.3.0~pre.4-1~ppa1.dsc             unsigned, for a local test build
+out/teambrew_0.3.0~pre.4-1~ppa1.debian.tar.xz
+out/teambrew_0.3.0~pre.4-1~ppa1_source.changes  unsigned
 ```
 
 What goes into the orig tarball (see `debian/rules` for how each is used):
@@ -54,7 +54,7 @@ upstream version** (another series, a `-1~ppa2` rebuild): Launchpad
 refuses a different file with the same name. `make-source.sh` reuses an
 existing `out/teambrew_<ver>.orig.tar.xz` for that reason; keep it until
 the next upstream version. `REUSE_ORIG=0` rebuilds it (only for a new
-upstream version). The tarball is not bit-reproducible (two runs on the
+upstream version; run `REUSE_ORIG=0 packaging/ppa/make-source.sh` for a new one). The tarball is not bit-reproducible (two runs on the
 same commit differ by a few KB), so after the first upload never
 regenerate it for that version; if `out/` is lost, download the orig
 from the PPA's package page instead.
@@ -66,41 +66,56 @@ the Node pin changes. Bump `NODE_VERSION` in both `make-source.sh` and
 
 ## 2. Test it like Launchpad (optional, recommended)
 
-A clean Ubuntu 24.04 container with its network removed after the build
-dependencies are in. This is how 0.3.0~pre.3-1~ppa1 was checked:
+A buildd-style noble chroot inside a privileged LXD container with
+nesting on, and its network removed after the build dependencies are in.
+This is how 0.3.0~pre.4-1~ppa1 was checked:
 
 ```bash
-lxc launch ubuntu:24.04 tb-ppa-build
-lxc file push out/teambrew_0.3.0~pre.3.orig.tar.xz out/teambrew_0.3.0~pre.3-1~ppa1.debian.tar.xz \
-    out/teambrew_0.3.0~pre.3-1~ppa1.dsc tb-ppa-build/build/ --create-dirs
+lxc launch ubuntu:24.04 tb-ppa-build -c security.privileged=true -c security.nesting=true
+lxc exec tb-ppa-build -- bash -c 'apt-get update && apt-get install -y debootstrap &&
+  debootstrap --variant=buildd noble /srv/chroot http://archive.ubuntu.com/ubuntu'
+# noble main+universe, noble-updates and noble-security in /srv/chroot/etc/apt/sources.list
+for f in out/teambrew_0.3.0~pre.4.orig.tar.xz out/teambrew_0.3.0~pre.4-1~ppa1.debian.tar.xz \
+         out/teambrew_0.3.0~pre.4-1~ppa1.dsc; do lxc file push $f tb-ppa-build/srv/chroot/build/ --create-dirs; done
 lxc exec tb-ppa-build -- bash -c '
-  apt-get update && apt-get install -y build-essential devscripts equivs
-  useradd -m builder && chown -R builder /build && cd /build
-  su builder -c "dpkg-source -x teambrew_0.3.0~pre.3-1~ppa1.dsc src"
-  cd src && mk-build-deps -i -r -t "apt-get -y --no-install-recommends" debian/control'
-lxc config device add tb-ppa-build eth0 none        # masks the profile's NIC: no network from here
-lxc exec tb-ppa-build -- curl -sS -m 10 https://crates.io   # must fail: Could not resolve host
-lxc exec tb-ppa-build -- su builder -c 'cd /build/src && dpkg-buildpackage -b -us -uc'
-lxc file pull tb-ppa-build/build/teambrew_0.3.0~pre.3-1~ppa1_amd64.deb tb-ppa-build/build/teambrew-desktop_0.3.0~pre.3-1~ppa1_amd64.deb out/
+  c=/srv/chroot; mount -t proc proc $c/proc; mount --bind /dev $c/dev; mount -t devpts devpts $c/dev/pts
+  chroot $c bash -c "apt-get update && apt-get install -y build-essential fakeroot &&
+    useradd -m builder && chown -R builder /build && cd /build &&
+    su builder -c \"dpkg-source -x teambrew_0.3.0~pre.4-1~ppa1.dsc src\" &&
+    apt-get build-dep -y --no-install-recommends ./teambrew_0.3.0~pre.4-1~ppa1.dsc"'
+lxc config device add tb-ppa-build eth0 none          # no network from here
+lxc exec tb-ppa-build -- chroot /srv/chroot getent hosts crates.io   # must fail
+lxc exec tb-ppa-build -- chroot /srv/chroot su builder -c 'cd /build/src && dpkg-buildpackage -b -us -uc'
+for p in teambrew teambrew-desktop; do lxc file pull tb-ppa-build/srv/chroot/build/${p}_0.3.0~pre.4-1~ppa1_amd64.deb out/; done
 lxc delete --force tb-ppa-build
 ```
 
-What that check showed for 0.3.0~pre.3-1~ppa1 (2026-12-21): the binary
+(`/proc` has to be mounted in the chroot: the TypeScript 7 compiler reads
+`/proc/self/exe` and panics without it. The container needs
+`security.nesting=true` for the mounts. If the container gets no IPv4
+address from DHCP, give it one by hand with `ip addr add` and `ip route
+add` before the build-dependency step.)
+
+What that check showed for 0.3.0~pre.4-1~ppa1 (2026-12-21): the binary
 build from the `.dsc` passed in a buildd-style chroot like Launchpad's
-(`debootstrap --variant=buildd noble`, then only build-essential and
-`apt-get build-dep --no-install-recommends ./teambrew_*.dsc`: no git, curl,
-unzip or node) with the network masked: the UI, `cargo build` with rustc
-1.91.1 from noble-updates, electron-builder `--dir` from the vendored zip
-(the Electron fuses match the GitHub .deb), about 10 minutes on 6 cores.
-In a fresh 24.04 container `apt install ./teambrew_*.deb
-./teambrew-desktop_*.deb` worked and `ldd` found every library the
-Electron tree needs; `teambrew --version` printed 0.3.0-pre.3, `teambrew
-serve --desktop` answered 401 without the launch secret and served the UI
-with it, the AppArmor profile loaded, both units stayed disabled, the
-office unit ran after `teambrew init --lan`, and the app started under
-Xvfb with the sandbox on and launched `resources/teambrew`. A plain `apt
-install` over the GitHub 0.3.0~pre.3 .deb upgraded it (no
-`--allow-downgrades`), and purging both packages was clean.
+(only build-essential, fakeroot and the build-dependencies: no git, curl,
+unzip or node) with the network removed: the UI, `cargo build` with rustc
+1.91.1 from noble-updates, electron-builder `--dir` from the vendored zip,
+the release build 5 min 14 s on 12 cores. Install checks in fresh 24.04
+containers: `apt install ./teambrew_*.deb ./teambrew-desktop_*.deb`
+worked, `teambrew --version` printed 0.3.0-pre.4, `teambrew serve
+--desktop` (secret as the first stdin line, 64 hex characters) answered
+401 without the launch secret and 200 with it (`/healthz` 200), `teambrew
+connect claude --status --json` under a temporary HOME listed all five
+clients (Claude Desktop, Claude Code, VS Code, VS Code Insiders, VSCodium)
+as `not_found` with every path under that HOME and wrote nothing (it needs a
+workspace with an owner, so the test sets one up first through `POST
+/api/setup` on the running desktop server), and both units stayed
+disabled. A plain `apt install` of the two PPA .debs over the GitHub
+0.3.0~pre.4 `teambrew-desktop` .deb upgraded it (no `--allow-downgrades`).
+The same earlier checks passed for 0.3.0~pre.3-1~ppa1 (AppArmor profile,
+office unit after `teambrew init --lan`, the app under Xvfb with the
+sandbox on, a clean purge).
 
 ## 3. Sign and upload (owner only)
 
@@ -110,21 +125,21 @@ Launchpad account that owns `~dhiva-labs`. The `dhiva-apps` stanza in
 `~/.dput.cf` already points at `~dhiva-labs/ubuntu/apps/`.
 
 1. The series is the top line of `packaging/ppa/debian/changelog`
-   (`noble` for 0.3.0~pre.3-1~ppa1, already set). If you change anything
+   (`noble` for 0.3.0~pre.4-1~ppa1, already set). If you change anything
    in `packaging/ppa/debian/`, regenerate the tree so `out/` has it (this
    reuses the orig tarball):
 
    ```bash
-   cd ~/dhiva-labs/crewline-wt/ppa       # the packaging/ppa branch (or main, once merged)
-   SKIP_DSC=1 packaging/ppa/make-source.sh   # reuses out/teambrew_0.3.0~pre.3.orig.tar.xz
+   cd ~/dhiva-labs/crewline       # a clean checkout of main (the packaging is merged)
+   SKIP_DSC=1 packaging/ppa/make-source.sh   # reuses out/teambrew_0.3.0~pre.4.orig.tar.xz
    ```
 
 2. Sign and upload:
 
    ```bash
-   cd ~/dhiva-labs/crewline-wt/ppa/out/teambrew-0.3.0~pre.3
-   debuild -S -sa -k11A6EF76 -d          # or -kAF4D50E6: whichever key Launchpad has
-   dput dhiva-apps ../teambrew_0.3.0~pre.3-1~ppa1_source.changes
+   cd ~/dhiva-labs/crewline/out/teambrew-0.3.0~pre.4
+   debuild -S -sa -kAF4D50E6 -d          # or -k11A6EF76: whichever key Launchpad has
+   dput dhiva-apps ../teambrew_0.3.0~pre.4-1~ppa1_source.changes
    ```
 
    `-S` builds the source package only (Launchpad compiles), `-sa`
@@ -150,10 +165,10 @@ another series, add an entry on top with a version that sorts below the
 noble one for older series (and reuse the same orig tarball):
 
 ```bash
-cd ~/dhiva-labs/crewline-wt/ppa/out/teambrew-0.3.0~pre.3
-dch -b -v 0.3.0~pre.3-1~ppa1~jammy1 -D jammy "Build for Ubuntu 22.04."
+cd ~/dhiva-labs/crewline/out/teambrew-0.3.0~pre.4
+dch -b -v 0.3.0~pre.4-1~ppa1~jammy1 -D jammy "Build for Ubuntu 22.04."
 debuild -S -sd -k11A6EF76 -d        # -sd: the orig is already on Launchpad
-dput dhiva-apps ../teambrew_0.3.0~pre.3-1~ppa1~jammy1_source.changes
+dput dhiva-apps ../teambrew_0.3.0~pre.4-1~ppa1~jammy1_source.changes
 ```
 
 Check first that the series still has what `debian/control` asks for:
@@ -198,9 +213,9 @@ Team server behind a proxy: write `/etc/teambrew/teambrew.env` from
   (rolldown, the TypeScript 7 compiler) are x64. arm64 needs the arm64
   Electron zip and an npm cache filled on arm64.
 - **Version order against the GitHub .deb.** The upstream version keeps
-  the pre-release dot (`0.3.0-pre.3` becomes `0.3.0~pre.3`, as
-  electron-builder writes it), so `0.3.0~pre.3-1~ppa1` sorts just above the
-  GitHub .deb `0.3.0~pre.3` and below `0.3.0`: `apt upgrade` moves people
+  the pre-release dot (`0.3.0-pre.4` becomes `0.3.0~pre.4`, as
+  electron-builder writes it), so `0.3.0~pre.4-1~ppa1` sorts just above the
+  GitHub .deb `0.3.0~pre.4` and below `0.3.0`: `apt upgrade` moves people
   from the GitHub .deb to the PPA build. Keep it that way for later
   versions (`make-source.sh` does it by default).
 - **No bundled Google client.** The PPA build has no
