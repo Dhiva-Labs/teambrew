@@ -18,9 +18,10 @@ cd "$repo"
 
 NODE_VERSION=24.13.0
 ELECTRON_VERSION=$(python3 -c 'import json;print(json.load(open("desktop/package-lock.json"))["packages"]["node_modules/electron"]["version"])')
-# 0.3.0-pre.2 -> 0.3.0~pre2 (the ~ makes 0.3.0 itself sort higher).
+# 0.3.0-pre.3 -> 0.3.0~pre.3 (the ~ makes 0.3.0 itself sort higher, and the
+# dot keeps it above the GitHub .deb, whose version is 0.3.0~pre.3).
 CARGO_VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
-UPSTREAM=${UPSTREAM:-$(echo "$CARGO_VERSION" | sed -E 's/-pre\.?([0-9]+)$/~pre\1/')}
+UPSTREAM=${UPSTREAM:-${CARGO_VERSION/-/\~}}
 DEB_VERSION=$(dpkg-parsechangelog -l packaging/ppa/debian/changelog -S Version)
 case "$DEB_VERSION" in "$UPSTREAM"-*) ;; *) echo "debian/changelog version $DEB_VERSION does not match upstream $UPSTREAM" >&2; exit 1 ;; esac
 
