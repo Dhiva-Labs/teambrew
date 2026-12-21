@@ -9,7 +9,7 @@
 
 [Unit]
 Description=Teambrew office server
-Documentation=https://github.com/Dhiva-Labs/crewline/blob/main/docs/OFFICE-SERVER.md
+Documentation=https://github.com/Dhiva-Labs/teambrew/blob/main/docs/OFFICE-SERVER.md
 After=network-online.target
 Wants=network-online.target
 

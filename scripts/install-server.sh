@@ -4,7 +4,7 @@
 # keeps the data and keys (the server may be running), and prints how to get
 # a new admin key if it still has no owner.
 #
-#   git clone https://github.com/Dhiva-Labs/crewline && cd crewline
+#   git clone https://github.com/Dhiva-Labs/teambrew && cd crewline
 #   ./scripts/install-server.sh                  # office mode: reached by IP, Teambrew's own TLS
 #   ./scripts/install-server.sh --ip 192.168.1.20 --port 47300
 #   ./scripts/install-server.sh --domain https://plan.example.com   # behind Caddy/nginx with a real name

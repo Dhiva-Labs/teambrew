@@ -14,7 +14,7 @@
 
 [Unit]
 Description=Teambrew team server
-Documentation=https://github.com/Dhiva-Labs/crewline/blob/main/docs/INSTALL-server.md
+Documentation=https://github.com/Dhiva-Labs/teambrew/blob/main/docs/INSTALL-server.md
 After=network-online.target
 Wants=network-online.target
 
