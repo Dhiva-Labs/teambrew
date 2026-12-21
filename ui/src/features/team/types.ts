@@ -19,6 +19,21 @@ export type PersonRow = {
   manager_id?: string | null;
   /** How many people report to them. */
   reports?: number;
+  /** How many projects they lead. */
+  leads?: number;
+  /** Their own "What they can see"; null follows the workspace default. */
+  visibility?: Visibility | null;
+  /** "Can see: …", written out by the server. */
+  can_see?: string;
+};
+
+export type VisibilityScope = 'own' | 'led' | 'reports' | 'both' | 'all';
+export type Visibility = {
+  scope: VisibilityScope;
+  reports: boolean;
+  workload: boolean;
+  audit: boolean;
+  exports: boolean;
 };
 
 export type Comment = {

@@ -7,6 +7,7 @@ import { Avatar } from '../../components/bits';
 import { useAct, useFetch } from '../../store';
 import { usePeople } from './people';
 import type { Members, ProjectRoleName } from './types';
+import { CanSee, VisibilityEditor, hasVisibility, suggestedScope, useSetsVisibility } from './visibility';
 
 export const PROJECT_ROLES: [ProjectRoleName, string, string][] = [
   ['lead', 'Lead', 'Manages the project: assigns work, sets members, moves and shares it'],
@@ -19,15 +20,26 @@ const ROLE_NAME = Object.fromEntries(PROJECT_ROLES.map(([k, n]) => [k, n])) as R
 
 export function ProjectMembers({ project }: { project: Project }) {
   const { data } = useFetch<Members>(`/api/team/projects/${project.id}/members`);
-  const { live } = usePeople();
+  const { live, byId } = usePeople();
   const act = useAct();
   const [adding, setAdding] = useState('');
   const [role, setRole] = useState<ProjectRoleName>('editor');
+  // Whose "What they can see" is open, and whether they were just made lead.
+  const [seeing, setSeeing] = useState<{ id: string; madeLead: boolean } | null>(null);
+  const setsVisibility = useSetsVisibility();
   if (!data) return null;
   const inIt = new Set(data.members.map((m) => m.user_id));
   const others = live.filter((p) => !inIt.has(p.id));
-  const setMember = (uid: string, r: ProjectRoleName | null) =>
-    act(() => api.put(`/api/team/projects/${project.id}/members/${uid}`, { role: r }));
+  const setMember = async (uid: string, r: ProjectRoleName | null) => {
+    const ok = await act(() => api.put(`/api/team/projects/${project.id}/members/${uid}`, { role: r }));
+    // Made a lead: an owner or admin chooses what they can see (their own
+    // choice stays if they have one).
+    const p = byId.get(uid);
+    if (ok && r === 'lead' && setsVisibility && p && hasVisibility(p) && !p.visibility) {
+      setSeeing({ id: uid, madeLead: true });
+    }
+    return ok;
+  };
   return (
     <section className="panel form members" aria-labelledby="h-members">
       <h2 id="h-members">Members</h2>
@@ -48,6 +60,14 @@ export function ProjectMembers({ project }: { project: Project }) {
                     ? 'Named as the lead'
                     : PROJECT_ROLES.find((r) => r[0] === m.role)?.[2]}
               </div>
+              {m.role === 'lead' && byId.get(m.user_id) && (
+                <div className="small"><CanSee person={byId.get(m.user_id)!} /></div>
+              )}
+              {seeing?.id === m.user_id && byId.get(m.user_id) && (
+                <VisibilityEditor person={byId.get(m.user_id)!}
+                  suggest={seeing.madeLead ? suggestedScope({ ...byId.get(m.user_id)!, leads: Math.max(byId.get(m.user_id)!.leads ?? 0, 1) }) : undefined}
+                  onDone={() => setSeeing(null)} />
+              )}
             </div>
             {m.source === 'workspace' ? (
               <span className="pill role-pill">Lead</span>
@@ -61,6 +81,11 @@ export function ProjectMembers({ project }: { project: Project }) {
                 {data.can_edit && m.source === 'row' && (
                   <button type="button" className="btn small" onClick={() => setMember(m.user_id, null)}>
                     Remove {m.name}
+                  </button>
+                )}
+                {setsVisibility && m.role === 'lead' && m.workspace_role === 'member' && seeing?.id !== m.user_id && (
+                  <button type="button" className="btn small" onClick={() => setSeeing({ id: m.user_id, madeLead: false })}>
+                    What {m.name} can see
                   </button>
                 )}
               </>

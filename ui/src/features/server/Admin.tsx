@@ -11,6 +11,8 @@ import {
 import { EmailForm } from './EmailForm';
 import { KeysPanel } from './Keys';
 import { OfflineDevicesPanel, OfflinePolicyPanel } from '../sync';
+import { usePeople } from '../team/people';
+import { CanSee, VisibilityEditor, hasVisibility } from '../team/visibility';
 
 type Tab = 'account' | 'people' | 'invites' | 'sessions' | 'keys' | 'offline' | 'email' | 'backups';
 const TABS: [Tab, string][] = [
@@ -285,6 +287,8 @@ function PersonRow({ u, me, projects, onChange }: { u: UserRow; me: Me; projects
       setError(errorText(e));
     }
   };
+  const { byId } = usePeople();
+  const person = byId.get(u.id);
   const roleIn = (pid: string) => u.projects.find((p) => p.project_id === pid)?.role ?? '';
   const state = u.disabled ? 'Disabled' : u.can_sign_in ? 'Active' : 'No sign-in';
   return (
@@ -339,6 +343,11 @@ function PersonRow({ u, me, projects, onChange }: { u: UserRow; me: Me; projects
                   </>
                 )}
               </fieldset>
+              {person && (hasVisibility(person) ? (
+                <VisibilityEditor key={JSON.stringify(person.visibility ?? null)} person={person} named={false} />
+              ) : (
+                <p className="small"><CanSee person={person} /></p>
+              ))}
               {manageable && (
                 <div className="srv-form">
                   {u.can_sign_in && (

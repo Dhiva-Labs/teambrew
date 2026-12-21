@@ -304,4 +304,68 @@ test.describe('on a team server', () => {
     await expect(lee.getByRole('list', { name: 'Requests about this task' })).toContainText('eve asked: Assign to ben');
     await expect(lee.getByRole('list', { name: 'Requests about this task' })).toContainText('approved by lee');
   });
+
+  test('what a lead or manager can see is chosen as they are made one, and the header names the Members lead', async ({ browser, playwright }) => {
+    const api = await playwright.request.newContext({ baseURL: BASE });
+    await post(api, '/api/auth/signin', { email: 'asha@example.com', password: PASSWORD });
+    const people = await json<{ id: string; name: string }[]>(api.get('/api/people'));
+    const idOf = (n: string) => people.find((p) => p.name === n)!.id;
+    const owner = await (await browser.newContext({ baseURL: BASE, extraHTTPHeaders: {} })).newPage();
+    await signIn(owner, 'asha@example.com');
+
+    // The owner made WEB, but Lee leads it in Members: the header says so.
+    await owner.goto('/p/WEB/settings');
+    await expect(owner.getByText('Lead: lee')).toBeVisible();
+    await expect(owner.getByText('Lead: Asha Rao')).toHaveCount(0);
+
+    // Making Eve a lead offers what she can see, "Projects they lead" first.
+    const members = owner.getByRole('region', { name: 'Members' });
+    await members.getByLabel('Role of eve').selectOption('lead');
+    const eveSees = members.getByRole('group', { name: 'What eve can see' });
+    await expect(eveSees.getByLabel('In Reports, Workload, the audit log and exports')).toHaveValue('led');
+    await eveSees.getByRole('checkbox', { name: 'Workload' }).uncheck();
+    await eveSees.getByRole('button', { name: 'Save what eve can see' }).click();
+    await expect(eveSees).toHaveCount(0);
+    await expect(members).toContainText('Can see: Projects they lead · Reports & charts, Audit log, Exports');
+    // Lee steps down: the header names Eve.
+    await members.getByLabel('Role of lee').selectOption('editor');
+    await expect(owner.getByText('Lead: eve')).toBeVisible();
+    if (SHOTS) await members.screenshot({ path: join(SHOTS, 'members-visibility.png') });
+
+    // Giving Lee a report offers what Lee can see, "People who report to them".
+    await owner.goto('/people');
+    const benRow = owner.getByRole('list', { name: 'People' }).getByRole('listitem').filter({ hasText: 'ben@example.com' });
+    await benRow.getByRole('button', { name: 'Edit ben' }).click();
+    await owner.getByRole('form', { name: 'Edit ben' }).getByLabel('Reports to').selectOption({ label: 'lee' });
+    await owner.getByRole('form', { name: 'Edit ben' }).getByRole('button', { name: 'Save' }).click();
+    const leeRow = owner.getByRole('list', { name: 'People' }).getByRole('listitem').filter({ hasText: 'lee@example.com' });
+    await expect(leeRow).toContainText('lee now has people reporting to them');
+    const leeSees = leeRow.getByRole('group', { name: 'What lee can see' });
+    await expect(leeSees.getByLabel('In Reports, Workload, the audit log and exports')).toHaveValue('reports');
+    await leeSees.getByRole('checkbox', { name: 'Exports' }).uncheck();
+    await leeSees.getByRole('button', { name: 'Save what lee can see' }).click();
+    await expect(leeRow).toContainText('Can see: People who report to them · Reports & charts, Workload, Audit log');
+    // Editable later: back to the workspace default from the same row.
+    await leeRow.getByRole('button', { name: 'What lee can see' }).click();
+    await expect(leeSees.getByLabel('In Reports, Workload, the audit log and exports')).toHaveValue('reports');
+    await leeSees.getByRole('button', { name: 'Cancel' }).click();
+    await shot(owner, 'people-visibility');
+
+    // On the server: Lee downloads nothing, and can't widen their own.
+    const lee = await playwright.request.newContext({ baseURL: BASE });
+    await post(lee, '/api/auth/signin', { email: 'lee@example.com', password: PASSWORD });
+    const today = day(0);
+    expect((await lee.get(`/api/calendar/report.csv?from=${today}&to=${today}`)).status()).toBe(403);
+    expect((await lee.get(`/api/calendar/report?from=${today}&to=${today}`)).status()).toBe(200);
+    const widen = await lee.patch(`/api/people/${idOf('lee')}`, {
+      headers: H,
+      data: { visibility: { scope: 'all', reports: true, workload: true, audit: true, exports: true } },
+    });
+    expect(widen.status()).toBe(403);
+    // Lee's profile shows it.
+    const leePage = await (await browser.newContext({ baseURL: BASE, extraHTTPHeaders: {} })).newPage();
+    await signIn(leePage, 'lee@example.com');
+    await leePage.goto('/settings/profile');
+    await expect(leePage.getByText('Can see: People who report to them · Reports & charts, Workload, Audit log')).toBeVisible();
+  });
 });

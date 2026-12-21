@@ -2,7 +2,7 @@
 title: Reports and exports
 summary: Charts, the What we delivered report, the Done report, slippage, Portfolio and Workload, and getting your data out as CSV, JSON or PDF.
 group: Planning
-keywords: report, chart, charts, delivered, what we delivered, present, meeting, burn-up, throughput, done report, weekly, export, csv, json, pdf, print, import, portfolio, workload, slippage, year end, drive, download
+keywords: report, chart, charts, delivered, what we delivered, present, meeting, burn-up, throughput, done report, weekly, export, csv, json, pdf, print, import, portfolio, workload, slippage, year end, drive, download, can see, restricted
 ---
 ## The Reports page
 
@@ -37,7 +37,7 @@ Pick **This year**, **Last year**, **A quarter** or a **Custom range**, and filt
 
 > **Tip:** For the year-end meeting, pick **Last year**, check the biggest slips, then press **Present**.
 
-On a team server, a lead sees the projects they lead and a manager the people who report to them; owners and admins see everything. See [Roles and permissions](help:roles-and-permissions).
+On a team server, a lead sees the projects they lead and a manager the people who report to them; owners and admins see everything. An owner or admin can give someone their own **What they can see**: their own work, the projects they lead, their reports, both, or the whole workspace, with Reports & charts, Workload, the audit log and exports each on or off. See [Roles and permissions](help:roles-and-permissions).
 
 ## Share a report
 
@@ -53,6 +53,7 @@ From the Done report:
 
 - **Download tasks CSV**: the tasks of one project or all of them, with a status filter.
 - **Download JSON**: the whole workspace as JSON, for owners and admins.
+- On a team server, someone whose **What they can see** has **Exports** off downloads none of these, and nothing is saved to Google Drive for them. With it on, report downloads count what their Reports count.
 - **Export projects** (in [Settings → Backups & data](/settings/backups)): one or more projects as a file another Teambrew workspace can import, with their history.
 
 ## Import
