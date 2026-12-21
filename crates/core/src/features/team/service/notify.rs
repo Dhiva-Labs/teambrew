@@ -1,5 +1,5 @@
 //! In-app notifications (plan, section 8). They are made from the log, not
-//! by the commands, so a change from any process (the app, `crewline mcp`,
+//! by the commands, so a change from any process (the app, `teambrew mcp`,
 //! an import) notifies the same way. The live pump and the notification
 //! reads call [`process`]; [`reminders`] adds "due tomorrow" and "overdue".
 //! Notifications are not content: they are never logged or synced.

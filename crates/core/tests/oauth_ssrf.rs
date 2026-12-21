@@ -11,10 +11,10 @@ mod oauth_support;
 use std::net::{IpAddr, Ipv4Addr};
 use std::time::{Duration, Instant};
 
-use crewline_core::features::oauth::FetchPolicy;
-use crewline_core::features::oauth::ssrf::{FetchError, MAX_DOCUMENT_BYTES, fetch};
-use crewline_core::features::oauth::url::{WebUrl, check_client_id};
 use oauth_support::{Canary, FakeHost, HOST, Reply, test_tls, web_client_doc};
+use teambrew_core::features::oauth::FetchPolicy;
+use teambrew_core::features::oauth::ssrf::{FetchError, MAX_DOCUMENT_BYTES, fetch};
+use teambrew_core::features::oauth::url::{WebUrl, check_client_id};
 
 fn url(s: &str) -> WebUrl {
     WebUrl::parse(s).unwrap()
@@ -215,7 +215,7 @@ async fn status_type_time_and_tls_are_checked() {
     // A certificate from a root the policy does not trust is refused: the
     // override adds one root, it never turns checking off.
     let stranger = test_tls(&[HOST, "127.0.0.1"]);
-    let wrong_root = crewline_core::features::oauth::FetchPolicy::with_test_override(host.addr, stranger.root_der)
+    let wrong_root = teambrew_core::features::oauth::FetchPolicy::with_test_override(host.addr, stranger.root_der)
         .with_test_host(HOST, &[IpAddr::V4(Ipv4Addr::LOCALHOST)]);
     assert!(matches!(fetch(&wrong_root, &url(&host.url("/jsonish"))).await.unwrap_err(), FetchError::Tls(_)));
     // And a name the certificate does not carry.

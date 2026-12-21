@@ -1,5 +1,5 @@
 //! The connect flow (section 8, section 10):
-//! 1. The window asks to connect: Crewline makes a 256-bit single-use state
+//! 1. The window asks to connect: Teambrew makes a 256-bit single-use state
 //!    (kept only as a hash) and a PKCE verifier, and answers Google's page
 //!    address, with `access_type=offline` and `prompt=consent`, for the
 //!    system browser (never an Electron window).
@@ -7,7 +7,7 @@
 //!    127.0.0.1 (a random port; it answers only a GET on its exact path with
 //!    the expected state, 404 to anything else, and closes on success or
 //!    after 10 minutes); on a server to /api/calendar/google/callback.
-//! 3. Crewline exchanges the code with the verifier, checks the granted
+//! 3. Teambrew exchanges the code with the verifier, checks the granted
 //!    scopes (without calendar.app.created it keeps nothing and says why)
 //!    and the admin's domain, and holds the token in memory.
 //! 4. The window that started asks "Connect <address>?"; only then is the
@@ -149,7 +149,7 @@ pub async fn start_for(
     projects: Vec<String>,
     purpose: Purpose,
 ) -> Result<Started> {
-    let svc = app.service().ok_or_else(|| Error::Refused("Crewline is in recovery; restore first.".into()))?;
+    let svc = app.service().ok_or_else(|| Error::Refused("Teambrew is in recovery; restore first.".into()))?;
     crate::features::calendar::service::check_selection(selection, &projects)?;
     let dir = super::data_dir(svc.store());
     let uid = user_id.to_string();
@@ -207,7 +207,7 @@ pub async fn start_for(
                     .await
                     .map_err(|e| Error::Refused(e.to_string()))?
                     .map_err(|e| {
-                        Error::Refused(format!("Crewline couldn't start Google sign-in through Dhiva Labs' relay: {e}"))
+                        Error::Refused(format!("Teambrew couldn't start Google sign-in through Dhiva Labs' relay: {e}"))
                     })?;
             client_id = started.0;
             google_state = started.2;
@@ -326,7 +326,7 @@ fn end_flows(flows: &mut HashMap<String, Flow>, end: impl Fn(&str, &Flow) -> boo
     unkept
 }
 
-/// Revokes refresh tokens Crewline got but never kept, so an account the
+/// Revokes refresh tokens Teambrew got but never kept, so an account the
 /// person did not confirm (the wrong one, or an attempt that ended) keeps
 /// no live grant, and none counts toward Google's limit of 100 tokens per
 /// account and client. Best effort. Blocking.
@@ -456,9 +456,9 @@ struct Granted {
 /// Plain words for a scope Google did not grant.
 fn missing_scope_message(scope: &str) -> &'static str {
     if scope == SCOPE_DRIVE {
-        "Google Drive access was not allowed on Google's page, so Crewline kept nothing new. Connect again and leave the box for the files Crewline makes ticked."
+        "Google Drive access was not allowed on Google's page, so Teambrew kept nothing new. Connect again and leave the box for the files Teambrew makes ticked."
     } else {
-        "Google Calendar access was not allowed on Google's page, so Crewline kept nothing. Connect again and leave the box for Crewline's own calendars ticked."
+        "Google Calendar access was not allowed on Google's page, so Teambrew kept nothing. Connect again and leave the box for Teambrew's own calendars ticked."
     }
 }
 
@@ -472,7 +472,7 @@ pub async fn handle_reply(app: &Arc<App>, flow_id: &str, reply: Reply) -> String
             Some(f) => {
                 (f.verifier.clone(), f.redirect_uri.clone(), f.needed.clone(), f.keep_grant, f.link_email.clone())
             }
-            None => return "This connection attempt has ended. Start again in Crewline.".into(),
+            None => return "This connection attempt has ended. Start again in Teambrew.".into(),
         }
     };
     if let Some(e) = reply.error {
@@ -486,9 +486,9 @@ pub async fn handle_reply(app: &Arc<App>, flow_id: &str, reply: Reply) -> String
     }
     let Some(code) = reply.code else {
         set_status(st, flow_id, FlowStatus::Failed { message: "Google sent no code.".into() }, None);
-        return "Google sent no code. Start again in Crewline.".into();
+        return "Google sent no code. Start again in Teambrew.".into();
     };
-    let Some(svc) = app.service() else { return "Crewline is in recovery.".into() };
+    let Some(svc) = app.service() else { return "Teambrew is in recovery.".into() };
     let app2 = app.clone();
     let result = tokio::task::spawn_blocking(move || -> std::result::Result<Granted, String> {
         let st = &app2.slices.calendar.google;
@@ -514,19 +514,19 @@ pub async fn handle_reply(app: &Arc<App>, flow_id: &str, reply: Reply) -> String
         }
         let Some(refresh) = t.refresh_token.clone() else {
             give_back(&t.access_token);
-            return Err("Google sent no refresh token, so Crewline kept nothing. Connect again.".into());
+            return Err("Google sent no refresh token, so Teambrew kept nothing. Connect again.".into());
         };
         let claims = t.id_token.as_deref().and_then(id_claims).unwrap_or_default();
         let email = claims["email"].as_str().unwrap_or("").to_string();
         if email.is_empty() {
             give_back(&refresh);
-            return Err("Google did not say which account this is, so Crewline kept nothing.".into());
+            return Err("Google did not say which account this is, so Teambrew kept nothing.".into());
         }
         if !super::domain_ok(domain.as_deref(), &email, claims["hd"].as_str()) {
             // Another account than the link's has a grant of its own.
             let _ = g.revoke(&refresh);
             return Err(format!(
-                "Your workspace allows only Google accounts at {}; {email} is not one, so Crewline kept nothing.",
+                "Your workspace allows only Google accounts at {}; {email} is not one, so Teambrew kept nothing.",
                 domain.unwrap_or_default()
             ));
         }
@@ -553,9 +553,9 @@ pub async fn handle_reply(app: &Arc<App>, flow_id: &str, reply: Reply) -> String
                 let app2 = app.clone();
                 let _ = tokio::task::spawn_blocking(move || revoke_unkept(&app2.slices.calendar.google, vec![unkept]))
                     .await;
-                return "This connection attempt has ended, so Crewline kept nothing. Start again in Crewline.".into();
+                return "This connection attempt has ended, so Teambrew kept nothing. Start again in Teambrew.".into();
             }
-            format!("Crewline is connected to {email}. You can close this tab and go back to Crewline.")
+            format!("Teambrew is connected to {email}. You can close this tab and go back to Teambrew.")
         }
         Err(message) => {
             set_status(st, flow_id, FlowStatus::Failed { message: message.clone() }, None);
@@ -568,9 +568,9 @@ pub async fn handle_reply(app: &Arc<App>, flow_id: &str, reply: Reply) -> String
 pub fn reply_page(message: &str) -> Response {
     let esc = crate::features::server::markdown::to_safe_html(message);
     let body = format!(
-        "<!doctype html><meta charset=utf-8><title>Crewline</title>\
+        "<!doctype html><meta charset=utf-8><title>Teambrew</title>\
          <body style=\"font:15px system-ui,sans-serif;max-width:560px;margin:60px auto;padding:0 20px;color:#1c1b19;background:#f6f4ef\">\
-         <h1 style=\"font-size:20px\">Crewline and Google Calendar</h1>{esc}</body>"
+         <h1 style=\"font-size:20px\">Teambrew and Google Calendar</h1>{esc}</body>"
     );
     (
         StatusCode::OK,
@@ -609,7 +609,7 @@ async fn loopback_reply(State(app): State<Arc<App>>, Query(r): Query<Reply>) -> 
     reply_page(&msg)
 }
 
-pub const FLOW_COOKIE: &str = "crewline_gcal_flow";
+pub const FLOW_COOKIE: &str = "teambrew_gcal_flow";
 
 pub fn flow_set_cookie(nonce: &str, secure: bool) -> String {
     let sec = if secure { "; Secure" } else { "" };
@@ -675,15 +675,15 @@ pub async fn callback(app: &Arc<App>, headers: &axum::http::HeaderMap, r: Reply)
         None
     };
     let Some(state) = r.state.as_deref() else {
-        return reply_page("This link has expired or was already used. Start again in Crewline.");
+        return reply_page("This link has expired or was already used. Start again in Teambrew.");
     };
     let flow_id = match flow_for_bound(&app.slices.calendar.google, state, cookie_hash.as_deref()) {
         FlowLookup::Ok(id) => id,
         FlowLookup::WrongSession => {
-            return reply_page("Start Google Calendar sign-in from the same browser session in Crewline.");
+            return reply_page("Start Google Calendar sign-in from the same browser session in Teambrew.");
         }
         FlowLookup::NotFound => {
-            return reply_page("This link has expired or was already used. Start again in Crewline.");
+            return reply_page("This link has expired or was already used. Start again in Teambrew.");
         }
     };
     let msg = handle_reply(app, &flow_id, r).await;

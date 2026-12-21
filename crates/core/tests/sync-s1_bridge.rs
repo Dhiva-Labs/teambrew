@@ -4,10 +4,10 @@
 #[path = "sync-s1_support/mod.rs"]
 mod support;
 
-use crewline_core::features::sync_s1::client::bridge::{self, Answer};
-use crewline_core::features::sync_s1::client::settings::{Choice, CopyState};
 use serde_json::{Map, Value, json};
 use support::{Authority, Device};
+use teambrew_core::features::sync_s1::client::bridge::{self, Answer};
+use teambrew_core::features::sync_s1::client::settings::{Choice, CopyState};
 
 const API_TOKEN: &str = "crw_the_persons_own_http_token_for_tests_0001";
 
@@ -100,7 +100,7 @@ fn bridge_refuses_a_token_never_checked_online() {
     let ans = bridge::call_offline(d.dir.path(), &id, Some("crw_another_token"), "list_projects", &Map::new());
     assert!(matches!(ans, Answer::Refused(ref m) if m.contains("has not been checked")), "{ans:?}");
     let ans = bridge::call_offline(d.dir.path(), &id, None, "list_projects", &Map::new());
-    assert!(matches!(ans, Answer::Refused(ref m) if m.contains("CREWLINE_TOKEN")), "{ans:?}");
+    assert!(matches!(ans, Answer::Refused(ref m) if m.contains("TEAMBREW_TOKEN")), "{ans:?}");
 }
 
 #[test]
@@ -112,7 +112,7 @@ fn bridge_asks_to_rebuild_on_schema_tag_mismatch() {
     c.execute("UPDATE replica_meta SET schema_tag = '1/1/1'", []).unwrap();
     drop(c);
     let ans = bridge::call_offline(d.dir.path(), &id, Some(API_TOKEN), "list_projects", &Map::new());
-    assert_eq!(ans, Answer::Refused("Open Crewline to rebuild the offline copy.".into()));
+    assert_eq!(ans, Answer::Refused("Open Teambrew to rebuild the offline copy.".into()));
 
     // The app says the same offline, and rebuilds at the next contact.
     let mut d = d;
@@ -124,8 +124,8 @@ fn bridge_asks_to_rebuild_on_schema_tag_mismatch() {
     assert_eq!(d.step().state, CopyState::Ready);
     assert_eq!(
         d.copy().1.schema_tag,
-        crewline_core::features::sync_s1::client::replica::schema_tag(
-            crewline_core::features::sync_s1::protocol::PROTOCOL
+        teambrew_core::features::sync_s1::client::replica::schema_tag(
+            teambrew_core::features::sync_s1::protocol::PROTOCOL
         )
     );
 }
@@ -140,7 +140,7 @@ fn without_a_copy_every_call_cannot_reach_the_team() {
     assert_eq!(ans, Answer::Refused("Can't reach Northwind.".into()));
 }
 
-/// The courtesy lock covers `crewline mcp --team` as it covers the copy
+/// The courtesy lock covers `teambrew mcp --team` as it covers the copy
 /// view (SYNC.md, 7.6): after `offline_max_days` without contact, every
 /// offline call is refused.
 #[test]

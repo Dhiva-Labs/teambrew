@@ -1,17 +1,17 @@
-# Crewline team server with Caddy for HTTPS (plan, 9.2).
+# Teambrew team server with Caddy for HTTPS (plan, 9.2).
 #
-#   cp .env.example .env        # set CREWLINE_PUBLIC_URL
+#   cp .env.example .env        # set TEAMBREW_PUBLIC_URL
 #   docker compose up -d
-#   docker compose exec crewline crewline setup-link
+#   docker compose exec teambrew teambrew setup-link
 #
-# Crewline publishes no ports: only Caddy reaches it. Both keep their data in
+# Teambrew publishes no ports: only Caddy reaches it. Both keep their data in
 # named volumes, so certificates and the workspace survive a container being
 # recreated. Behind a proxy you already run, add compose.proxy.yaml.
-name: crewline
+name: teambrew
 
 services:
-  crewline:
-    image: ${CREWLINE_IMAGE:-ghcr.io/dhiva-labs/crewline:1}
+  teambrew:
+    image: ${TEAMBREW_IMAGE:-ghcr.io/dhiva-labs/teambrew:1}
     restart: unless-stopped
     read_only: true
     tmpfs:
@@ -19,27 +19,27 @@ services:
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     environment:
-      CREWLINE_PUBLIC_URL: ${CREWLINE_PUBLIC_URL:?Set CREWLINE_PUBLIC_URL in .env, for example https://plan.example.com}
-      CREWLINE_TRUSTED_PROXIES: ${CREWLINE_CADDY_IP:-172.30.157.10}
-      CREWLINE_BIND: 0.0.0.0:8080
-      CREWLINE_DATA_DIR: /data
-      CREWLINE_BACKUP_HOUR: ${CREWLINE_BACKUP_HOUR:-3}
-      CREWLINE_ALLOW_INSECURE_HTTP: ${CREWLINE_ALLOW_INSECURE_HTTP:-false}
+      TEAMBREW_PUBLIC_URL: ${TEAMBREW_PUBLIC_URL:?Set TEAMBREW_PUBLIC_URL in .env, for example https://plan.example.com}
+      TEAMBREW_TRUSTED_PROXIES: ${TEAMBREW_CADDY_IP:-172.30.157.10}
+      TEAMBREW_BIND: 0.0.0.0:8080
+      TEAMBREW_DATA_DIR: /data
+      TEAMBREW_BACKUP_HOUR: ${TEAMBREW_BACKUP_HOUR:-3}
+      TEAMBREW_ALLOW_INSECURE_HTTP: ${TEAMBREW_ALLOW_INSECURE_HTTP:-false}
     volumes:
-      - crewline_data:/data
+      - teambrew_data:/data
     networks:
-      - crewline
+      - teambrew
     stop_grace_period: 10s
 
   caddy:
     image: caddy:2
     restart: unless-stopped
     depends_on:
-      - crewline
+      - teambrew
     cap_drop: [ALL]
     cap_add: [NET_BIND_SERVICE]
     environment:
-      CREWLINE_PUBLIC_URL: ${CREWLINE_PUBLIC_URL}
+      TEAMBREW_PUBLIC_URL: ${TEAMBREW_PUBLIC_URL}
     ports:
       - "80:80"
       - "443:443"
@@ -49,17 +49,17 @@ services:
       - caddy_data:/data
       - caddy_config:/config
     networks:
-      crewline:
-        ipv4_address: ${CREWLINE_CADDY_IP:-172.30.157.10}
+      teambrew:
+        ipv4_address: ${TEAMBREW_CADDY_IP:-172.30.157.10}
 
 networks:
-  crewline:
+  teambrew:
     ipam:
       config:
-        - subnet: ${CREWLINE_SUBNET:-172.30.157.0/24}
+        - subnet: ${TEAMBREW_SUBNET:-172.30.157.0/24}
 
 volumes:
-  crewline_data:
+  teambrew_data:
   # Caddy's certificates and keys: keep this volume when starting over.
   caddy_data:
   caddy_config:

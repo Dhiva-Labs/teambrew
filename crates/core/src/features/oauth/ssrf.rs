@@ -364,7 +364,7 @@ async fn fetch_inner(policy: &FetchPolicy, url: &WebUrl) -> Result<Fetched, Fetc
     let req = hyper::Request::get(url.request_target())
         .header(header::HOST, host_header)
         .header(header::ACCEPT, "application/json")
-        .header(header::USER_AGENT, "Crewline-OAuth/1")
+        .header(header::USER_AGENT, "Teambrew-OAuth/1")
         .header(header::CONNECTION, "close")
         .body(Empty::<Bytes>::new())
         .map_err(|e| FetchError::Http(e.to_string()))?;

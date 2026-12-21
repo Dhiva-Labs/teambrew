@@ -49,8 +49,8 @@ function looksLikeSetupString(s: string): boolean {
 }
 
 /** "I'm setting up this server (I have the admin key)": the owner of an
- * office LAN box pastes the setup string `crewline init --lan` printed (or
- * the address, fingerprint and key apart). Crewline checks the box against
+ * office LAN box pastes the setup string `teambrew init --lan` printed (or
+ * the address, fingerprint and key apart). Teambrew checks the box against
  * the pinned team CA and the key, then opens the server's own setup in the
  * team's window: owner, workspace, email, checks. */
 export function ClaimServerForm({ onDone, onBack }: { onDone: () => void; onBack: () => void }) {
@@ -89,8 +89,8 @@ export function ClaimServerForm({ onDone, onBack }: { onDone: () => void; onBack
     <form onSubmit={submit} aria-label="Set up this server">
       <h2 id="h-join-team">Set up your team server</h2>
       <p className="muted small">
-        You ran <code>crewline init --lan</code> on the office machine, and it printed an admin key. Paste what it
-        printed here. Crewline checks that machine’s certificate, then opens its setup: your name, email and password,
+        You ran <code>teambrew init --lan</code> on the office machine, and it printed an admin key. Paste what it
+        printed here. Teambrew checks that machine’s certificate, then opens its setup: your name, email and password,
         then the workspace. After that you are its owner, with Admin in the team window.
       </p>
       {!split ? (
@@ -138,7 +138,7 @@ export function ClaimServerForm({ onDone, onBack }: { onDone: () => void; onBack
       </p>
       <p className="muted small">
         The admin key works once and runs out after 7 days. Lost it, or it ran out? On the server run{' '}
-        <code>crewline admin-key</code> for a new one; the old one stops working.
+        <code>teambrew admin-key</code> for a new one; the old one stops working.
       </p>
       {error && <p className="error-text" role="alert">{error}</p>}
       <div className="row end">
@@ -344,7 +344,7 @@ export function JoinTeamDialog({ open, onClose, kind = 'any', initial = '' }: {
           <div className="field">
             <p className="muted small">
               Compare this certificate fingerprint with the host’s <strong>Sharing</strong> panel (or{' '}
-              <code>crewline tls show-ca</code>). Only continue if every character matches.
+              <code>teambrew tls show-ca</code>). Only continue if every character matches.
             </p>
             <dl className="facts">
               <dt>Host</dt><dd className="mono">{probed.origin}</dd>
@@ -417,7 +417,7 @@ function ReachNewAddressDialog({ team, onClose }: { team: Team | null; onClose: 
       <form onSubmit={submit}>
         <h2 id="h-reach-new">Reach {team?.name} at a new address…</h2>
         <p className="muted small">
-          Type the team host’s new IP address or hostname. Crewline verifies the same pinned team certificate before
+          Type the team host’s new IP address or hostname. Teambrew verifies the same pinned team certificate before
           connecting.
         </p>
         <label className="field">

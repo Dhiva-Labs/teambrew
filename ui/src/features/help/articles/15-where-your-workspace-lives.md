@@ -36,3 +36,9 @@ On a team server that allows them, a computer can keep an **offline copy**: you 
 - A device that's removed from the account wipes its copy.
 
 > **Careful:** Keep the workspace folder out of Dropbox, OneDrive and Syncthing. They can copy the database half-written. Copying the **backups** folder with them is fine.
+
+## The folder on this computer
+
+On Linux the workspace is in `~/.local/share/teambrew`; on Windows, in `%LOCALAPPDATA%\Teambrew`. Its backups are in the `backups` folder inside it.
+
+Teambrew was called Crewline before version 0.3.0-pre.2. The first time Teambrew starts, it moves the old `crewline` folder (and the window's own settings in `~/.config/Crewline`) to the new names. If the old app is still open, Teambrew asks you to close it first. If the new folder is on another disk, the old one is copied and kept, with a note inside saying where your work went.

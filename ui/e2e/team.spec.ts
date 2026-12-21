@@ -17,7 +17,7 @@ function day(offset: number): string {
 
 async function ensureSetup(page: Page) {
   await page.goto('/');
-  const setup = page.getByRole('heading', { name: 'Welcome to Crewline' });
+  const setup = page.getByRole('heading', { name: 'Welcome to Teambrew' });
   const shell = page.getByRole('navigation', { name: 'Workspace' });
   await expect(setup.or(shell)).toBeVisible();
   if (await setup.isVisible()) {
@@ -250,9 +250,9 @@ test('revert with the later-change warning, the audit page and export', async ({
   await page.getByLabel('Filter by type').selectOption('task');
   await expect(log.locator('.event[data-action="created"]')).toHaveCount(1);
   const [csv] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Export CSV' }).click()]);
-  expect(csv.suggestedFilename()).toBe('crewline-log.csv');
+  expect(csv.suggestedFilename()).toBe('teambrew-log.csv');
   const [jl] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Export JSON lines' }).click()]);
-  expect(jl.suggestedFilename()).toBe('crewline-log.jsonl');
+  expect(jl.suggestedFilename()).toBe('teambrew-log.jsonl');
   const res = await page.request.get(`/api/events/export?format=csv&type=task`);
   expect(res.headers()['content-type']).toContain('text/csv');
   expect(await res.text()).toContain('"reverted"');

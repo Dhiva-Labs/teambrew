@@ -1,10 +1,10 @@
 [Desktop Entry]
-Name=Crewline
+Name=Teambrew
 GenericName=Project planner
 Comment=Plan projects and keep a log of every change
-Exec=crewline %U
+Exec=teambrew %U
 Icon=${SNAP}/meta/gui/icon.png
 Type=Application
 Categories=Office;ProjectManagement;
 Keywords=plan;project;tasks;timeline;gantt;
-StartupWMClass=crewline-desktop
+StartupWMClass=teambrew-desktop

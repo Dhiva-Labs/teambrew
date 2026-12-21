@@ -1,4 +1,4 @@
-//! The `crewline` program. The desktop window starts `crewline serve
+//! The `teambrew` program. The desktop window starts `teambrew serve
 //! --desktop`; the other commands work on a data folder directly.
 
 use std::io::{BufRead, Write};
@@ -6,14 +6,14 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
-use crewline_core::api::desktop;
-use crewline_core::ops::{self, DataLock, backup, doctor, restore};
-use crewline_core::{config, health};
+use teambrew_core::api::desktop;
+use teambrew_core::ops::{self, DataLock, backup, doctor, restore};
+use teambrew_core::{config, health};
 
 mod slices;
 
 #[derive(Parser)]
-#[command(name = "crewline", version, about = "Crewline: a team project planner. Pre-release (M0).")]
+#[command(name = "teambrew", version, about = "Teambrew: a team project planner. Pre-release (M0).")]
 struct Cli {
     #[command(subcommand)]
     cmd: Cmd,
@@ -21,8 +21,8 @@ struct Cli {
 
 #[derive(clap::Args, Clone)]
 struct DataDir {
-    /// The data folder. Default: ~/.local/share/crewline
-    #[arg(long, env = "CREWLINE_DATA_DIR")]
+    /// The data folder. Default: ~/.local/share/teambrew
+    #[arg(long, env = "TEAMBREW_DATA_DIR")]
     data_dir: Option<PathBuf>,
 }
 
@@ -131,13 +131,15 @@ enum Cmd {
 }
 
 fn main() -> ExitCode {
-    // Everything Crewline writes is readable only by this user.
-    crewline_core::platform::private_umask();
+    // Old CREWLINE_* variables still work (before any thread starts).
+    teambrew_core::config::adopt_legacy_env();
+    // Everything Teambrew writes is readable only by this user.
+    teambrew_core::platform::private_umask();
     let cli = Cli::parse();
     match run(cli) {
         Ok(code) => code,
         Err(e) => {
-            eprintln!("crewline: {e}");
+            eprintln!("teambrew: {e}");
             ExitCode::from(1)
         }
     }
@@ -149,17 +151,17 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
             if is_hosted {
                 let data_dir = dir.resolve()?;
                 let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build()?;
-                let opts = crewline_core::features::lan::hosted::HostedOptions {
+                let opts = teambrew_core::features::lan::hosted::HostedOptions {
                     data_dir,
                     port,
                     lan_port,
                     allow_network_fs: network_fs,
                 };
-                return match rt.block_on(crewline_core::features::lan::hosted::run(opts)) {
+                return match rt.block_on(teambrew_core::features::lan::hosted::run(opts)) {
                     Ok(()) => Ok(ExitCode::SUCCESS),
                     Err(e) => {
                         desktop::emit(serde_json::json!({ "event": "error", "message": e.to_string() }));
-                        eprintln!("crewline: {e}");
+                        eprintln!("teambrew: {e}");
                         Ok(ExitCode::from(2))
                     }
                 };
@@ -174,7 +176,7 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
                 Ok(()) => Ok(ExitCode::SUCCESS),
                 Err(e) => {
                     desktop::emit(serde_json::json!({ "event": "error", "message": e.to_string() }));
-                    eprintln!("crewline: {e}");
+                    eprintln!("teambrew: {e}");
                     Ok(ExitCode::from(2))
                 }
             }
@@ -247,7 +249,7 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
                 Some(u) => u,
                 None => {
                     let d = dir.resolve()?;
-                    let info = ops::read_run_info(&d).ok_or_else(|| anyhow::anyhow!("Crewline is not running here"))?;
+                    let info = ops::read_run_info(&d).ok_or_else(|| anyhow::anyhow!("Teambrew is not running here"))?;
                     format!("http://127.0.0.1:{}", info.port)
                 }
             };
@@ -257,7 +259,7 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
                     Ok(ExitCode::SUCCESS)
                 }
                 Err(e) => {
-                    eprintln!("crewline: {base}/healthz: {e}");
+                    eprintln!("teambrew: {base}/healthz: {e}");
                     Ok(ExitCode::from(1))
                 }
             }

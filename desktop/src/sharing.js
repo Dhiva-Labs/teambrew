@@ -9,7 +9,7 @@ const QUIT_PROMPT = {
   type: 'question',
   title: 'Stop sharing and quit?',
   message: 'Stop sharing and quit?',
-  detail: 'Teammates without an offline copy will lose access until you open Crewline again.',
+  detail: 'Teammates without an offline copy will lose access until you open Teambrew again.',
   buttons: ['Stop sharing and quit', 'Keep open'],
   defaultId: 1,
   cancelId: 1,
@@ -17,7 +17,7 @@ const QUIT_PROMPT = {
 };
 
 /**
- * Tracks LAN sharing state from `crewline` stdout events, manages
+ * Tracks LAN sharing state from `teambrew` stdout events, manages
  * `powerSaveBlocker`, and confirms quit while sharing is active.
  *
  * @param {{
@@ -53,7 +53,7 @@ function createSharingController({ powerSaveBlocker, showMessageBoxSync }) {
     syncBlocker();
   }
 
-  /** Consumes a parsed JSON message emitted on stdout by `crewline`. */
+  /** Consumes a parsed JSON message emitted on stdout by `teambrew`. */
   function handleCoreMessage(msg) {
     if (!msg || typeof msg !== 'object') return false;
     if (msg.event === 'ready') {

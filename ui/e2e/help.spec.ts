@@ -2,7 +2,7 @@ import { expect, test, type Page } from '@playwright/test';
 
 async function ensureSetup(page: Page) {
   await page.goto('/');
-  const setup = page.getByRole('heading', { name: 'Welcome to Crewline' });
+  const setup = page.getByRole('heading', { name: 'Welcome to Teambrew' });
   const shell = page.getByRole('navigation', { name: 'Workspace' });
   await expect(setup.or(shell)).toBeVisible();
   if (await setup.isVisible()) {
@@ -158,8 +158,8 @@ test('Contextual help: the ? button opens the article for the page in a side pan
 test('Tips: one per screen, dismissed for good, and the Settings switch', async ({ page }) => {
   await ensureSetup(page);
   await page.evaluate(() => {
-    localStorage.removeItem('crewline.help.tipsSeen');
-    localStorage.removeItem('crewline.help.tipsOff');
+    localStorage.removeItem('teambrew.help.tipsSeen');
+    localStorage.removeItem('teambrew.help.tipsOff');
   });
   const tip = page.getByRole('note', { name: 'Tip' });
 

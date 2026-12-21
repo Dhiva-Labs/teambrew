@@ -144,11 +144,11 @@ async fn ownership_moves_to_a_member_and_the_old_owner_stays_an_admin() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_office_box_rotates_its_ca_and_instance_key_from_the_panel() {
     // SAFETY: set before any request; the route reads it to skip its restart.
-    unsafe { std::env::set_var("CREWLINE_NO_RESTART", "1") };
+    unsafe { std::env::set_var("TEAMBREW_NO_RESTART", "1") };
     let s = server();
     let owner = s.owner().await;
-    let tls = crewline_core::features::lan::tls::TlsManager::create(s.dir.path(), &Default::default()).unwrap();
-    crewline_core::features::lan::identity::InstanceKey::load_or_create(s.dir.path()).unwrap();
+    let tls = teambrew_core::features::lan::tls::TlsManager::create(s.dir.path(), &Default::default()).unwrap();
+    teambrew_core::features::lan::identity::InstanceKey::load_or_create(s.dir.path()).unwrap();
     s.db()
         .execute("INSERT INTO server_setting (key, value, updated_at) VALUES ('lan_box', 'true', '2026-01-01')", [])
         .unwrap();

@@ -1,4 +1,4 @@
-//! `crewline restore`: every file from outside is hostile (plan, section 10
+//! `teambrew restore`: every file from outside is hostile (plan, section 10
 //! and 9.6). The checks run in order, the current file is snapshotted, and
 //! the swap follows the file-swap rules of section 4.
 
@@ -15,7 +15,7 @@ use crate::error::{Error, Result};
 const KEEP_RESTORE_SNAPSHOTS: usize = 3;
 
 pub enum Source {
-    /// A `crewline backup` archive, or a snapshot `.db` file.
+    /// A `teambrew backup` archive, or a snapshot `.db` file.
     File(PathBuf),
     /// The newest pre-upgrade snapshot this build can open.
     PreUpgrade,
@@ -74,7 +74,7 @@ pub fn check_hostile(path: &Path, want_mode: &str) -> Result<FileInfo> {
     }
     let version = migrate::user_version(&conn)?;
     if version == 0 {
-        return Err(Error::Refused("this is not a Crewline workspace".into()));
+        return Err(Error::Refused("this is not a Teambrew workspace".into()));
     }
     if version > migrate::LATEST {
         return Err(migrate::newer(version));

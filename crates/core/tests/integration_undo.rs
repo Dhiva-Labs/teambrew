@@ -8,16 +8,16 @@ mod common;
 
 use std::collections::BTreeSet;
 
-use crewline_core::features::calendar::{export, service as cal};
-use crewline_core::features::moves::{self, bundle, service as mv};
-use crewline_core::features::schedule::service as sched;
-use crewline_core::features::team;
-use crewline_core::ops::DataLock;
-use crewline_core::service::project::{self, NewProject};
-use crewline_core::service::task::{self, NewTask};
-use crewline_core::service::{Actor, Service, Via, query};
 use rusqlite::Connection;
 use serde_json::{Map, Value, json};
+use teambrew_core::features::calendar::{export, service as cal};
+use teambrew_core::features::moves::{self, bundle, service as mv};
+use teambrew_core::features::schedule::service as sched;
+use teambrew_core::features::team;
+use teambrew_core::ops::DataLock;
+use teambrew_core::service::project::{self, NewProject};
+use teambrew_core::service::task::{self, NewTask};
+use teambrew_core::service::{Actor, Service, Via, query};
 
 fn obj(v: Value) -> Map<String, Value> {
     v.as_object().unwrap().clone()
@@ -144,7 +144,7 @@ fn one_imported_event_undoes_like_a_native_one() {
     let exported = bundle::export_bundle(&ws.svc, &ws.owner, ws.dir.path(), None, None).unwrap();
 
     let sd = tempfile::tempdir().unwrap();
-    crewline_core::config::prepare_data_dir(sd.path()).unwrap();
+    teambrew_core::config::prepare_data_dir(sd.path()).unwrap();
     let slock = DataLock::try_acquire(sd.path()).unwrap();
     let rep = moves::import_desktop(&slock, &exported.path).unwrap();
     assert!(rep.events > 0);

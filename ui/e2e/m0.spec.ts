@@ -7,7 +7,7 @@ const B = (name: string) => ({ chromium: 'C', firefox: 'F', webkit: 'K' })[name]
 
 async function ensureSetup(page: Page) {
   await page.goto('/');
-  const setup = page.getByRole('heading', { name: 'Welcome to Crewline' });
+  const setup = page.getByRole('heading', { name: 'Welcome to Teambrew' });
   const shell = page.getByRole('navigation', { name: 'Workspace' });
   await expect(setup.or(shell)).toBeVisible();
   if (await setup.isVisible()) {
@@ -137,7 +137,7 @@ test('the listener refuses callers without the launch secret', async ({ baseURL 
   expect((await bare.get('/api/state')).status()).toBe(401);
   expect((await bare.get('/')).status()).toBe(401);
   expect((await bare.get('/healthz')).status()).toBe(200);
-  const secret = { 'x-crewline-launch': process.env.CREWLINE_E2E_SECRET! };
+  const secret = { 'x-crewline-launch': process.env.TEAMBREW_E2E_SECRET! };
   const evil = await request.newContext({ baseURL, extraHTTPHeaders: { ...secret, Origin: 'http://evil.example' } });
   expect((await evil.get('/api/state')).status()).toBe(403);
   const port = new URL(baseURL!).port;

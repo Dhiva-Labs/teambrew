@@ -19,15 +19,15 @@ use std::sync::{Arc, Mutex};
 
 use axum::http::{Method, StatusCode};
 use chrono::{DateTime, Duration, Utc};
-use crewline_core::api::{App, Mode};
-use crewline_core::config::Storage;
-use crewline_core::features::release_ops::{data, wiring};
-use crewline_core::features::server::config::ServerConfig;
-use crewline_core::features::team::{query as team_query, service::notify as team_notify};
-use crewline_core::service::project::{self, NewProject};
-use crewline_core::service::task::{self, NewTask};
 use serde_json::json;
 use server_util::*;
+use teambrew_core::api::{App, Mode};
+use teambrew_core::config::Storage;
+use teambrew_core::features::release_ops::{data, wiring};
+use teambrew_core::features::server::config::ServerConfig;
+use teambrew_core::features::team::{query as team_query, service::notify as team_notify};
+use teambrew_core::service::project::{self, NewProject};
+use teambrew_core::service::task::{self, NewTask};
 
 fn utc(s: &str) -> DateTime<Utc> {
     DateTime::parse_from_rfc3339(s).unwrap().with_timezone(&Utc)
@@ -37,9 +37,11 @@ fn backups(dir: &Path) -> Vec<String> {
     let mut v: Vec<String> = fs::read_dir(dir.join("backups"))
         .unwrap()
         .map(|e| e.unwrap().file_name().to_string_lossy().to_string())
-        .filter(|n| n.starts_with("crewline-backup-") && n.ends_with(".tar"))
+        // Both names: archives from before the rename to Teambrew too.
+        .filter(|n| (n.starts_with("teambrew-backup-") || n.starts_with("crewline-backup-")) && n.ends_with(".tar"))
         .collect();
-    v.sort();
+    // By time: both prefixes are 16 characters long.
+    v.sort_by(|a, b| a[16..].cmp(&b[16..]));
     v
 }
 
@@ -166,7 +168,7 @@ fn desktop_closed_two_days_writes_backup_and_shows_overdue_reminder_in_team_bell
     assert_eq!(kept.len(), 14, "{kept:?}");
     let scratch = tempfile::tempdir().unwrap();
     let manifest =
-        crewline_core::ops::backup::extract(&dir.join("backups").join(&kept[13]), &scratch.path().join("c.db"))
+        teambrew_core::ops::backup::extract(&dir.join("backups").join(&kept[13]), &scratch.path().join("c.db"))
             .unwrap();
     assert!(manifest.file.events > 0);
 
@@ -247,7 +249,7 @@ async fn reminder_and_digest_emails_reach_fake_smtp_sink_with_no_cron() {
                 "port": smtp_port,
                 "security": "none",
                 "from_address": "plan@example.com",
-                "from_name": "Crewline"
+                "from_name": "Teambrew"
             })),
         )
         .await;
@@ -343,7 +345,7 @@ async fn reminder_and_digest_emails_reach_fake_smtp_sink_with_no_cron() {
     assert_eq!(mails.len(), 1, "expected 1 digest email, got {mails:?}");
     let body = mails[0].replace("=\r\n", "").replace("=3D", "=");
     assert!(body.contains("To: asha@example.com"), "{body}");
-    assert!(body.contains("Subject: Crewline (Northwind): 1 overdue, 1 due tomorrow, 1 update"), "{body}");
+    assert!(body.contains("Subject: Teambrew (Northwind): 1 overdue, 1 due tomorrow, 1 update"), "{body}");
     assert!(body.contains("WEB-1  Content audit"), "{body}");
     assert!(body.contains("WEB-2  Sign the lease"), "{body}");
     assert!(body.contains("ravi assigned you WEB-3 Fix the footer"), "{body}");

@@ -7,15 +7,15 @@ mod support;
 use std::os::unix::fs::PermissionsExt;
 use std::sync::Arc;
 
-use crewline_core::features::sync_s1::authority::device;
-use crewline_core::features::sync_s1::client::engine::SignInError;
-use crewline_core::features::sync_s1::client::keyring::{
-    self, FileStore, KeyringStore, SecretStore, SessionStore, TokenStorage,
-};
-use crewline_core::features::sync_s1::client::settings::{Choice, CopyState};
-use crewline_core::features::sync_s1::client::{self, replica};
 use serde_json::json;
 use support::{Authority, Device};
+use teambrew_core::features::sync_s1::authority::device;
+use teambrew_core::features::sync_s1::client::engine::SignInError;
+use teambrew_core::features::sync_s1::client::keyring::{
+    self, FileStore, KeyringStore, SecretStore, SessionStore, TokenStorage,
+};
+use teambrew_core::features::sync_s1::client::settings::{Choice, CopyState};
+use teambrew_core::features::sync_s1::client::{self, replica};
 
 fn person() -> (Authority, String) {
     let a = Authority::start();
@@ -126,7 +126,7 @@ fn session_store_forgets_on_restart_and_the_copy_stays_readable() {
     let (a, _) = person();
     let mut d = Device::new(&a, "ravi");
     d.sign_in("ravi@example.test", Choice::ReadOnly).unwrap();
-    // "Sign in each time Crewline opens": a restart starts a new store.
+    // "Sign in each time Teambrew opens": a restart starts a new store.
     let restarted = client::engine::TeamWorker::open(
         d.dir.path(),
         &d.worker.settings.instance_id,
@@ -158,13 +158,13 @@ fn keyring_store_works_on_the_mock_store_and_probes() {
 struct Broken;
 
 impl SecretStore for Broken {
-    fn get(&self, _: &str) -> crewline_core::Result<Option<String>> {
+    fn get(&self, _: &str) -> teambrew_core::Result<Option<String>> {
         Ok(None)
     }
-    fn set(&self, _: &str, _: &str) -> crewline_core::Result<()> {
-        Err(crewline_core::Error::Refused("no keyring".into()))
+    fn set(&self, _: &str, _: &str) -> teambrew_core::Result<()> {
+        Err(teambrew_core::Error::Refused("no keyring".into()))
     }
-    fn delete(&self, _: &str) -> crewline_core::Result<()> {
+    fn delete(&self, _: &str) -> teambrew_core::Result<()> {
         Ok(())
     }
 }
@@ -190,18 +190,18 @@ fn restore_and_import_refuse_replicas_and_backups_never_hold_them() {
     let mut d = Device::new(&a, "ravi");
     d.sign_in("ravi@example.test", Choice::ReadOnly).unwrap();
     let r = d.paths().replica();
-    assert!(crewline_core::ops::restore::check_hostile(&r, "desktop").is_err());
+    assert!(teambrew_core::ops::restore::check_hostile(&r, "desktop").is_err());
     // The device folder's own workspace backup holds only crewline.db.
-    let store = match crewline_core::ops::upgrade::open_desktop(&d.lock).unwrap() {
-        crewline_core::ops::upgrade::Opened::Ready { store, .. } => store,
+    let store = match teambrew_core::ops::upgrade::open_desktop(&d.lock).unwrap() {
+        teambrew_core::ops::upgrade::Opened::Ready { store, .. } => store,
         _ => panic!("opens"),
     };
     drop(store);
-    let out = crewline_core::ops::backup::backup(d.dir.path(), None).unwrap();
+    let out = teambrew_core::ops::backup::backup(d.dir.path(), None).unwrap();
     // The archive holds exactly its manifest and crewline.db: extract
     // refuses any other entry.
     let x = tempfile::tempdir().unwrap();
-    crewline_core::ops::backup::extract(&out.path, &x.path().join("crewline.db")).unwrap();
+    teambrew_core::ops::backup::extract(&out.path, &x.path().join("crewline.db")).unwrap();
     let mut t = tar::Archive::new(std::fs::File::open(&out.path).unwrap());
     let names: Vec<String> =
         t.entries().unwrap().map(|e| e.unwrap().path().unwrap().to_string_lossy().to_string()).collect();
@@ -214,8 +214,8 @@ fn a_sync_folder_keeps_no_copy() {
     let a = Authority::start();
     a.add_person("Ravi", "ravi@example.test", "member");
     let base = tempfile::tempdir().unwrap();
-    let dir = base.path().join("Dropbox").join("crewline");
-    crewline_core::config::prepare_data_dir(&dir).unwrap();
+    let dir = base.path().join("Dropbox").join("teambrew");
+    teambrew_core::config::prepare_data_dir(&dir).unwrap();
     let mut w = client::engine::TeamWorker::open(
         &dir,
         &a.instance_id(),
@@ -256,13 +256,13 @@ fn tidy_removes_half_built_copies() {
 /// export RUSTUP_HOME=~/.rustup CARGO_HOME=~/.cargo
 /// HOME=$(mktemp -d) XDG_RUNTIME_DIR=$(mktemp -d) dbus-run-session -- sh -c \
 ///   'printf spike | gnome-keyring-daemon --unlock --replace --components=secrets >/dev/null; sleep 2;
-///    CREWLINE_KEYRING_SPIKE=1 cargo test -p crewline-core --features keyring-secret-service \
+///    TEAMBREW_KEYRING_SPIKE=1 cargo test -p teambrew-core --features keyring-secret-service \
 ///      --test sync-s1_device -- --ignored keyring_spike'
 /// ```
 #[test]
 #[ignore = "needs a private Secret Service; see the doc comment"]
 fn keyring_spike_secret_service_round_trip() {
-    if std::env::var_os("CREWLINE_KEYRING_SPIKE").is_none() {
+    if std::env::var_os("TEAMBREW_KEYRING_SPIKE").is_none() {
         return;
     }
     let store = KeyringStore::platform().expect("this build has the Secret Service store");

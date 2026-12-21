@@ -2,7 +2,7 @@
 //! that keeps one grant per account (as Google does: a revoke of any token
 //! ends the whole grant, and a new consent with include_granted_scopes adds
 //! to it) and a fake Drive (files.create for folders, multipart and
-//! resumable uploads, files.list with Crewline's queries, files.get, media
+//! resumable uploads, files.list with Teambrew's queries, files.get, media
 //! downloads, trash, about).
 //!
 //! Covers: incremental consent adds drive.file only (never a broader Drive
@@ -28,14 +28,14 @@ use axum::http::{HeaderMap, Method, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use crewline_core::api::{App, AppKind, Mode};
-use crewline_core::features::calendar::google::{self, Endpoints, Timing, crypt, drive, oauth, push};
-use crewline_core::features::calendar::{export, service as cal, util};
-use crewline_core::ops::{backup, restore};
-use crewline_core::service::project::{self, NewProject};
-use crewline_core::service::task::{self, NewTask};
-use crewline_core::service::{Actor, Service};
 use serde_json::{Value, json};
+use teambrew_core::api::{App, AppKind, Mode};
+use teambrew_core::features::calendar::google::{self, Endpoints, Timing, crypt, drive, oauth, push};
+use teambrew_core::features::calendar::{export, service as cal, util};
+use teambrew_core::ops::{backup, restore};
+use teambrew_core::service::project::{self, NewProject};
+use teambrew_core::service::task::{self, NewTask};
+use teambrew_core::service::{Actor, Service};
 
 const CLIENT_ID: &str = "fake-client.apps.googleusercontent.com";
 const CLIENT_SECRET: &str = "GOCSPX-fake-desktop-secret";
@@ -202,7 +202,7 @@ fn quoted_after<'a>(q: &'a str, marker: &str) -> Option<&'a str> {
     Some(&rest[..rest.find('\'')?])
 }
 
-/// Crewline's queries: parents, mimeType, one appProperties pair, trashed = false.
+/// Teambrew's queries: parents, mimeType, one appProperties pair, trashed = false.
 fn matches(q: &str, f: &FFile) -> bool {
     if q.contains("trashed = false") && f.trashed {
         return false;
@@ -486,7 +486,7 @@ fn start_fake(rt: &tokio::runtime::Runtime) -> FakeState {
     f
 }
 
-// ---- The Crewline side ----
+// ---- The Teambrew side ----
 
 struct Env {
     rt: tokio::runtime::Runtime,
@@ -523,7 +523,7 @@ fn env_with(fake: Option<FakeState>, rt: Option<tokio::runtime::Runtime>) -> Env
     })
     .unwrap();
     let svc = Arc::new(Service::new(svc.store_arc()));
-    let storage = crewline_core::config::Storage::inspect(tmp.path());
+    let storage = teambrew_core::config::Storage::inspect(tmp.path());
     let app = Arc::new(
         App::new(Mode::Normal(svc.clone()), 1, "a".repeat(64), Arc::new(lock), storage).with_kind(AppKind::Desktop),
     );
@@ -577,7 +577,7 @@ impl Env {
 
     fn connect(&self, purpose: oauth::Purpose) -> String {
         let (flow, page) = self.consent(purpose);
-        assert!(page.contains("Crewline is connected to"), "{page}");
+        assert!(page.contains("Teambrew is connected to"), "{page}");
         let c = oauth::take_confirmed(self.st(), &flow, &self.me).unwrap();
         push::save_confirmed(&self.svc, self.st(), AppKind::Desktop, &self.owner, &self.dir, &c).unwrap()
     }
@@ -677,7 +677,7 @@ fn drive_joins_the_calendar_link_with_incremental_consent_and_folders_are_made_o
         .cloned()
         .collect();
     assert_eq!(folders.len(), 3, "{folders:?}");
-    assert!(folders.iter().any(|f| f.name == "Crewline – Northwind Studio" && f.parents.is_empty()));
+    assert!(folders.iter().any(|f| f.name == "Teambrew – Northwind Studio" && f.parents.is_empty()));
     assert!(folders.iter().any(|f| f.name == "Backups" && f.parents == vec![f1.root.clone()]));
     assert!(folders.iter().any(|f| f.name == "Reports" && f.parents == vec![f1.root.clone()]));
     assert_eq!(
@@ -730,7 +730,7 @@ fn reports_are_saved_recorded_logged_and_refresh_marks_files_gone_from_drive() {
         .svc
         .store()
         .read(|c| {
-            crewline_core::features::calendar::report::done_report(
+            teambrew_core::features::calendar::report::done_report(
                 c,
                 "2026-12-01",
                 "2026-12-31",
@@ -738,10 +738,10 @@ fn reports_are_saved_recorded_logged_and_refresh_marks_files_gone_from_drive() {
             )
         })
         .unwrap();
-    let html = crewline_core::features::calendar::report::done_html(&report);
+    let html = teambrew_core::features::calendar::report::done_html(&report);
     assert!(html.contains("Wireframes &amp; sitemap"));
     assert!(!html.contains("<script>"), "every string is escaped, and the page has no script");
-    let a = e.save("crewline-done-2026-12-01-to-2026-12-31.html", "text/html", &html);
+    let a = e.save("teambrew-done-2026-12-01-to-2026-12-31.html", "text/html", &html);
     let csv = e.svc.store().read(|c| export::tasks_csv(c, &export::TaskFilter::default())).unwrap();
     let b = drive::save(
         &e.svc,
@@ -749,7 +749,7 @@ fn reports_are_saved_recorded_logged_and_refresh_marks_files_gone_from_drive() {
         AppKind::Desktop,
         &e.owner,
         "export",
-        "crewline-tasks.csv",
+        "teambrew-tasks.csv",
         "text/csv",
         csv.as_bytes(),
     )
@@ -799,7 +799,7 @@ fn backups_go_up_encrypted_without_secrets_or_tokens_and_the_last_n_stay() {
     e.backups_on(2);
     let first = e.backup_now(true);
     let up = first.uploaded.clone().unwrap();
-    assert!(up.name.starts_with("crewline-backup-") && up.name.ends_with(".tar.crwl"), "{}", up.name);
+    assert!(up.name.starts_with("teambrew-backup-") && up.name.ends_with(".tar.crwl"), "{}", up.name);
     let local = backup::last_backup(&e.dir).unwrap();
     assert!(tar_entries(&local).iter().any(|(n, _)| n == "secrets.json"), "the local backup has the secrets file");
     let data = e.fake.lock().unwrap().files[&up.drive_file_id].data.clone();
@@ -840,12 +840,12 @@ fn backups_go_up_encrypted_without_secrets_or_tokens_and_the_last_n_stay() {
     let today = util::today();
     drive::tick(&e.svc, e.st(), AppKind::Desktop, &e.dir, today);
     drive::tick(&e.svc, e.st(), AppKind::Desktop, &e.dir, today);
-    assert_eq!(e.files_named("crewline-backup-").len(), 2);
+    assert_eq!(e.files_named("teambrew-backup-").len(), 2);
     // A third: the oldest goes to Drive's trash, and its record is marked.
     std::thread::sleep(Duration::from_millis(1100));
     let third = e.backup_now(true);
     assert_eq!(third.trashed, 1);
-    let live: Vec<FFile> = e.files_named("crewline-backup-").into_iter().filter(|f| !f.trashed).collect();
+    let live: Vec<FFile> = e.files_named("teambrew-backup-").into_iter().filter(|f| !f.trashed).collect();
     assert_eq!(live.len(), 2);
     assert!(e.fake.lock().unwrap().files[&up.drive_file_id].trashed);
     assert_eq!(e.count("SELECT count(*) FROM drive_file WHERE kind = 'backup' AND deleted = 1"), 1);
@@ -893,10 +893,10 @@ fn restore_from_drive_goes_through_the_hostile_file_checks() {
         drive::fetch_backup(&e.svc, e.st(), AppKind::Desktop, &e.dir, &e.me, &up.drive_file_id, None, &dest).unwrap();
     assert!(name.ends_with(".tar") && !name.ends_with(".crwl.tar"), "{name}");
     let p = restore::prepare(&e.dir, restore::Source::File(dest.clone())).unwrap();
-    assert_eq!(p.info.instance_id, e.svc.store().read(crewline_core::ops::file_info).unwrap().instance_id);
+    assert_eq!(p.info.instance_id, e.svc.store().read(teambrew_core::ops::file_info).unwrap().instance_id);
     p.discard();
     // Through the desktop's own restore flow (the picked file's checks).
-    let picked = crewline_core::features::moves::replace::pick(&e.app, dest.clone(), false, name).unwrap();
+    let picked = teambrew_core::features::moves::replace::pick(&e.app, dest.clone(), false, name).unwrap();
     assert_eq!(picked.workspace_name.as_deref(), Some("Northwind Studio"));
     // A file changed in Drive: refused, nothing left behind.
     let bad = tmp.path().join("bad.tar");
@@ -924,12 +924,12 @@ fn restore_from_drive_goes_through_the_hostile_file_checks() {
     let out = tmp.path().join("evil.tar");
     drive::fetch_backup(&e.svc, e.st(), AppKind::Desktop, &e.dir, &e.me, &id, None, &out).unwrap();
     assert!(restore::prepare(&e.dir, restore::Source::File(out.clone())).is_err());
-    assert!(crewline_core::features::moves::replace::pick(&e.app, out.clone(), false, "evil.tar".into()).is_err());
-    // Something that isn't one of Crewline's backups is never downloaded.
+    assert!(teambrew_core::features::moves::replace::pick(&e.app, out.clone(), false, "evil.tar".into()).is_err());
+    // Something that isn't one of Teambrew's backups is never downloaded.
     let other = e.save("notes.html", "text/html", "<p>hi</p>");
     let err = drive::fetch_backup(&e.svc, e.st(), AppKind::Desktop, &e.dir, &e.me, &other.drive_file_id, None, &out)
         .unwrap_err();
-    assert!(err.to_string().contains("not one of Crewline's backups"), "{err}");
+    assert!(err.to_string().contains("not one of Teambrew's backups"), "{err}");
 }
 
 #[test]
@@ -990,7 +990,7 @@ fn disconnect_drive_keeps_the_files_and_revokes_only_when_calendar_is_off_too() 
     assert!(e.grant_live());
     assert!(push::push_due(&e.svc, e.st(), AppKind::Desktop).unwrap().is_empty(), "Calendar is off: nothing to push");
     e.save("still.csv", "text/csv", "ok\n");
-    // Drive off as well: the link goes, and Crewline's access is revoked.
+    // Drive off as well: the link goes, and Teambrew's access is revoked.
     drive::disconnect(&e.svc, e.st(), AppKind::Desktop, &e.owner, &e.me).unwrap();
     assert!(e.link().is_none());
     assert!(!e.grant_live());
@@ -1007,12 +1007,12 @@ fn the_weekly_report_is_saved_once_each_monday() {
     let mon = util::date("2026-12-21").unwrap();
     assert_eq!(drive::weekly(&e.svc, e.st(), AppKind::Desktop, mon).unwrap(), 1);
     assert_eq!(drive::weekly(&e.svc, e.st(), AppKind::Desktop, util::date("2026-12-22").unwrap()).unwrap(), 0);
-    let names: BTreeSet<String> = e.files_named("crewline-done-").into_iter().map(|f| f.name).collect();
+    let names: BTreeSet<String> = e.files_named("teambrew-done-").into_iter().map(|f| f.name).collect();
     assert_eq!(
         names,
         BTreeSet::from([
-            "crewline-done-2026-12-14-to-2026-12-20.html".to_string(),
-            "crewline-done-2026-12-14-to-2026-12-20.csv".to_string()
+            "teambrew-done-2026-12-14-to-2026-12-20.html".to_string(),
+            "teambrew-done-2026-12-14-to-2026-12-20.csv".to_string()
         ])
     );
     drive::set_weekly(&e.svc, &e.owner, false, mon).unwrap();
@@ -1077,7 +1077,7 @@ fn no_token_reaches_the_log_the_exports_or_drive() {
 /// its own single-use state, and the relay keeps nothing.
 #[test]
 fn a_team_server_connects_through_the_relay() {
-    use crewline_core::features::calendar::google::relay;
+    use teambrew_core::features::calendar::google::relay;
     let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
     let fake = start_fake(&rt);
     let fport = fake.lock().unwrap().port;
@@ -1097,7 +1097,7 @@ fn a_team_server_connects_through_the_relay() {
     let common::Ws { dir: tmp, lock, svc, owner } = common::workspace();
     let me = owner.user_id.clone().unwrap();
     let svc = Arc::new(Service::new(svc.store_arc()));
-    let storage = crewline_core::config::Storage::inspect(tmp.path());
+    let storage = teambrew_core::config::Storage::inspect(tmp.path());
     let app = Arc::new(
         App::new(Mode::Normal(svc.clone()), 1, "a".repeat(64), Arc::new(lock), storage).with_kind(AppKind::Server),
     );
@@ -1107,8 +1107,8 @@ fn a_team_server_connects_through_the_relay() {
     let al = rt.block_on(tokio::net::TcpListener::bind(("127.0.0.1", 0))).unwrap();
     let server_url = format!("http://127.0.0.1:{}", al.local_addr().unwrap().port());
     let u = server_url.clone();
-    svc.store().write(|tx| crewline_core::features::server::store::set_setting(tx, "public_url", &json!(u))).unwrap();
-    let router = crewline_core::api::routes().with_state(app.clone());
+    svc.store().write(|tx| teambrew_core::features::server::store::set_setting(tx, "public_url", &json!(u))).unwrap();
+    let router = teambrew_core::api::routes().with_state(app.clone());
     rt.spawn(async move { axum::serve(al, router).await.unwrap() });
     let dir = tmp.path().to_path_buf();
     let c = svc.store().read(|c| google::client_for(c, &dir, AppKind::Server, st)).unwrap().unwrap();
@@ -1128,7 +1128,7 @@ fn a_team_server_connects_through_the_relay() {
     let to_server = to_server.unwrap();
     assert!(to_server.starts_with(&format!("{server_url}/api/calendar/google/callback?")), "{to_server}");
     let (_, _, page) = fetch(&to_server);
-    assert!(page.contains("Crewline is connected to"), "{page}");
+    assert!(page.contains("Teambrew is connected to"), "{page}");
     // The server's own state is single-use, through the relay too.
     let (_, _, page) = fetch(&to_server);
     assert!(page.contains("expired or was already used"), "{page}");
@@ -1170,7 +1170,7 @@ fn cancelling_another_accounts_consent_revokes_only_its_grant() {
     e.connect(oauth::Purpose::Calendar);
     e.fake.lock().unwrap().next_email = "bob@example.com".into();
     let (flow, page) = e.consent(oauth::Purpose::Drive);
-    assert!(page.contains("Crewline is connected to"), "{page}");
+    assert!(page.contains("Teambrew is connected to"), "{page}");
     oauth::cancel(e.st(), &flow, &e.me);
     assert!(e.fake.lock().unwrap().grants["bob@example.com"].revoked);
     assert!(e.grant_live());

@@ -9,17 +9,17 @@ mod support;
 
 use std::sync::{Arc, Barrier, Mutex};
 
-use crewline_core::clock;
-use crewline_core::features::sync_s2::client::Submitted;
-use crewline_core::features::sync_s2::client::review::changes_to_review;
-use crewline_core::features::sync_s2::hooks::{DeviceIdentity, Hooks, Team};
-use crewline_core::features::sync_s2::protocol::{
+use serde_json::{Value, json};
+use teambrew_core::clock;
+use teambrew_core::features::sync_s2::client::Submitted;
+use teambrew_core::features::sync_s2::client::review::changes_to_review;
+use teambrew_core::features::sync_s2::hooks::{DeviceIdentity, Hooks, Team};
+use teambrew_core::features::sync_s2::protocol::{
     Command, HoldKind, PushCommand, PushRequest, Resolution, ResolveRequest, Status,
 };
-use crewline_core::features::sync_s2::service::fallback::FallbackTeam;
-use crewline_core::features::team::RevertOutcome;
-use crewline_core::service::W;
-use serde_json::{Value, json};
+use teambrew_core::features::sync_s2::service::fallback::FallbackTeam;
+use teambrew_core::features::team::RevertOutcome;
+use teambrew_core::service::W;
 
 /// The team slice as S2 calls it: comments as the fallback writes them,
 /// reverts that report the conflicts a test plants, and notices recorded.
@@ -30,11 +30,11 @@ struct RecordingTeam {
 }
 
 impl Team for RecordingTeam {
-    fn add_comment(&self, w: &mut W<'_>, id: &str, task_id: &str, body: &str) -> crewline_core::Result<()> {
+    fn add_comment(&self, w: &mut W<'_>, id: &str, task_id: &str, body: &str) -> teambrew_core::Result<()> {
         FallbackTeam.add_comment(w, id, task_id, body)
     }
 
-    fn revert(&self, _w: &mut W<'_>, _event_id: &str, _batch: bool) -> crewline_core::Result<RevertOutcome> {
+    fn revert(&self, _w: &mut W<'_>, _event_id: &str, _batch: bool) -> teambrew_core::Result<RevertOutcome> {
         let conflicts = self.conflicts.lock().unwrap().clone();
         Ok(RevertOutcome { reverted: conflicts.is_empty(), conflicts, ..Default::default() })
     }
@@ -46,7 +46,7 @@ impl Team for RecordingTeam {
         kind: &str,
         task_id: &str,
         event_seq: i64,
-    ) -> crewline_core::Result<()> {
+    ) -> teambrew_core::Result<()> {
         self.notices.lock().unwrap().push((user_id.into(), kind.into(), task_id.into(), event_seq));
         Ok(())
     }
@@ -315,16 +315,16 @@ fn resolutions_at_the_same_time_settle_once() {
 struct RefusingTeam;
 
 impl Team for RefusingTeam {
-    fn add_comment(&self, w: &mut W<'_>, id: &str, task_id: &str, body: &str) -> crewline_core::Result<()> {
+    fn add_comment(&self, w: &mut W<'_>, id: &str, task_id: &str, body: &str) -> teambrew_core::Result<()> {
         FallbackTeam.add_comment(w, id, task_id, body)
     }
 
-    fn revert(&self, w: &mut W<'_>, event_id: &str, batch: bool) -> crewline_core::Result<RevertOutcome> {
+    fn revert(&self, w: &mut W<'_>, event_id: &str, batch: bool) -> teambrew_core::Result<RevertOutcome> {
         FallbackTeam.revert(w, event_id, batch)
     }
 
-    fn notify(&self, _w: &mut W<'_>, _user: &str, _kind: &str, _task: &str, _seq: i64) -> crewline_core::Result<()> {
-        Err(crewline_core::Error::Refused("that person is not in this workspace".into()))
+    fn notify(&self, _w: &mut W<'_>, _user: &str, _kind: &str, _task: &str, _seq: i64) -> teambrew_core::Result<()> {
+        Err(teambrew_core::Error::Refused("that person is not in this workspace".into()))
     }
 }
 

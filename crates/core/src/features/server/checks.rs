@@ -1,4 +1,4 @@
-//! Setup Step 4's checks (plan, 9.3) and the server lines `crewline doctor`
+//! Setup Step 4's checks (plan, 9.3) and the server lines `teambrew doctor`
 //! adds: the address, HTTPS and its certificate, proxy headers, local disk,
 //! the backup folder and the first backup.
 
@@ -40,7 +40,7 @@ pub fn proxy_item(seen: Option<&Seen>, https: bool) -> Item {
             "Proxy headers",
             "warn",
             format!(
-                "A proxy at {} sends X-Forwarded-For, but it is not in CREWLINE_TRUSTED_PROXIES, so every \
+                "A proxy at {} sends X-Forwarded-For, but it is not in TEAMBREW_TRUSTED_PROXIES, so every \
                  client shows as the proxy and the sign-in limiter counts them together.",
                 s.peer.map(|p| p.to_string()).unwrap_or_default()
             ),
@@ -50,7 +50,7 @@ pub fn proxy_item(seen: Option<&Seen>, https: bool) -> Item {
             "warn",
             format!(
                 "No forwarded address arrived, so clients show as {}. Behind a proxy, set it to send \
-                 X-Forwarded-For and list it in CREWLINE_TRUSTED_PROXIES.",
+                 X-Forwarded-For and list it in TEAMBREW_TRUSTED_PROXIES.",
                 s.client.map(|p| p.to_string()).unwrap_or_default()
             ),
         ),
@@ -81,7 +81,7 @@ pub fn disk_items(dir: &Path) -> Vec<Item> {
     });
     out.push(match super::backups::last_backup_time(dir) {
         Some(t) => item("First backup", "ok", format!("The latest backup was written at {}.", super::auth::iso(t))),
-        None => item("First backup", "warn", "No backup yet. The nightly job writes one; or run `crewline backup`."),
+        None => item("First backup", "warn", "No backup yet. The nightly job writes one; or run `teambrew backup`."),
     });
     out
 }
@@ -113,7 +113,7 @@ pub fn setup_checks(rt: &Runtime, dir: &Path, request_host: &str) -> Vec<Item> {
         item(
             "HTTPS",
             "warn",
-            "Plain http (CREWLINE_ALLOW_INSECURE_HTTP): passwords and cookies cross the network unencrypted.",
+            "Plain http (TEAMBREW_ALLOW_INSECURE_HTTP): passwords and cookies cross the network unencrypted.",
         )
     } else {
         item("HTTPS", "ok", "Plain http on this machine only (loopback), which is allowed for one person here.")
@@ -124,7 +124,7 @@ pub fn setup_checks(rt: &Runtime, dir: &Path, request_host: &str) -> Vec<Item> {
     out
 }
 
-/// The lines `crewline doctor` adds for a server data folder.
+/// The lines `teambrew doctor` adds for a server data folder.
 pub fn doctor(dir: &Path) -> Vec<Check> {
     let level = |l: &str| match l {
         "ok" => Level::Ok,
@@ -142,7 +142,7 @@ pub fn doctor(dir: &Path) -> Vec<Check> {
             name: "setup",
             level: if s.owner_ready { Level::Ok } else { Level::Warn },
             detail: if !s.owner_ready {
-                "no owner yet; run `crewline setup-link` and open the link".into()
+                "no owner yet; run `teambrew setup-link` and open the link".into()
             } else if s.completed_at.is_none() {
                 format!("the owner exists; setup is at step {} of 4", s.step)
             } else {

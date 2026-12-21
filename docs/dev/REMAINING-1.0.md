@@ -1,4 +1,4 @@
-# What's left for Crewline 1.0
+# What's left for Teambrew 1.0
 
 This is a hand-over for the agent that continues the build. Read it all, then work through the tasks in order. State as of 2026-12-19.
 
@@ -11,7 +11,7 @@ This is a hand-over for the agent that continues the build. Read it all, then wo
   - team: people, assignee, watchers, comments, notifications, My Work, Board, filters, live updates, audit, revert
   - schedule: Timeline, dependencies and pushes, baselines, Calendar view, Portfolio, Workload, holidays
   - calendar: iCal feeds, Google Calendar push, Done report, CSV/JSON export, CSV import
-  - ai: tokens, `crewline mcp`, `/mcp`, tools, full-text search, Connect Claude
+  - ai: tokens, `teambrew mcp`, `/mcp`, tools, full-text search, Connect Claude
 
   At merge time 260 Rust tests passed, the browser tests passed in Chromium (51) and Firefox (49), the desktop tests passed, and clippy had no warnings.
 - **Plan (the spec):** `~/dhiva-labs/notes/team-planner-plan.md`. Section 13 lists the milestones and their "Done looks like" items. Sections 3 (decisions) and 10 (security defaults) apply to everything.
@@ -23,7 +23,7 @@ Each lives in its own worktree under `~/dhiva-labs/crewline-wt/<name>`, cut from
 
 | Branch | What it is | Head |
 |---|---|---|
-| `feat/lan-engine` | L1 and L2 engine: per-instance CA and leaf with name constraints, pinned verifier, signed hello, network detection, LAN listener, mDNS, invite links and QR, `crewline tls`, `desktop/src/lan-pin.js` | `2ca5c94` |
+| `feat/lan-engine` | L1 and L2 engine: per-instance CA and leaf with name constraints, pinned verifier, signed hello, network detection, LAN listener, mDNS, invite links and QR, `teambrew tls`, `desktop/src/lan-pin.js` | `2ca5c94` |
 | `feat/oauth` | M6 OAuth 2.1 for `/mcp` (CIMD, PKCE, consent, refresh rotation, SSRF guard) | `19dc6be` |
 | `feat/merge-import` | M7 project export and merge import (origin ids, key-clash renames, people matching) | `aa9aa93` |
 | `feat/sync-s1` | S1 read-only offline copies (row_seq, devices, copy filter, snapshot/pull/poke, replica, read-only view) | `3a2fcb2` |
@@ -68,7 +68,7 @@ Check it against milestone L1:
 - the Sharing panel, with the invite link and QR, the CA fingerprint and "Download team CA"
 - host backups with an off-machine folder
 - the chooser's network options: Pause sharing, Resume sharing, Move this team to a server, Make this local only again, Take a separate local copy
-- `crewline init --lan`
+- `teambrew init --lan`
 - `/mcp` on the LAN listener
 
 ### 3. LAN join side (`feat/int-lan-join`, from `feat/int-lan-host`)
@@ -90,7 +90,7 @@ Check it against milestone L1:
 - The desktop copy worker per joined team, with the "Offline copy" switch (Off or Read-only).
 - The read-only view marked "Offline copy as of <time>".
 - Delete the copy on revoke. Archive it on a restore, with "Export what the server lost".
-- `crewline mcp --team`.
+- `teambrew mcp --team`.
 - "Move and keep a synced copy" and "Link this computer to the server".
 
 ### 5. Offline edits (`feat/int-sync-s2`, from `feat/int-sync-s1`)
@@ -143,8 +143,8 @@ Test S2's "Done looks like" items through the real stack.
    - `docs/STATUS-1.0.md`: every plan item from M1 to S2 marked done, partial or not done, with evidence or the reason
 8. **Release, only if the owner asks:**
    - Tag `v0.2.0-pre.1` and publish a GitHub pre-release on `Dhiva-Labs/crewline` with the `.deb`, the static binary and `SHA256SUMS`.
-   - Then archive the `.deb` to `~/CloudDrop/Builds/Crewline/Linux/` and add a row to `~/CloudDrop/Builds/MANIFEST.tsv` (date, path, note, copy, size, sha256).
-   - Wait until `clouddrop status` shows Waiting 0 and Failed 0, then run `clouddrop free ~/CloudDrop/Builds/Crewline/`.
+   - Then archive the `.deb` to `~/CloudDrop/Builds/Teambrew/Linux/` and add a row to `~/CloudDrop/Builds/MANIFEST.tsv` (date, path, note, copy, size, sha256).
+   - Wait until `clouddrop status` shows Waiting 0 and Failed 0, then run `clouddrop free ~/CloudDrop/Builds/Teambrew/`.
    - Run the CloudDrop commands outside the sandbox.
 
 ## Rules
@@ -153,7 +153,7 @@ Test S2's "Done looks like" items through the real stack.
 - **Don't push, tag or publish** unless the owner asks in their own words. Never make the repo public: the licence (plan D10) isn't chosen.
 - Every write goes through `Service::command` and is logged with old and new values. The one-write-path and completeness tests keep passing. Role enforcement covers every new route: extend the walk-all-routes test.
 - Never put tokens or secrets in logs, events, exports, bundles, process arguments or error messages.
-- Don't touch `~/.local/share/crewline`, `~/.config/Crewline` or the installed Crewline app the owner uses. Use temporary data folders.
+- Don't touch `~/.local/share/teambrew`, `~/.config/Teambrew` or the installed Teambrew app the owner uses. Use temporary data folders.
 - No sudo, no firewall changes, no system packages. Pinned cargo and npm dependencies are fine.
 - Don't run `claude mcp add` or change any Claude configuration.
 - **Disk here is tight** (about 20 GB free; `~/dhiva-labs/crewline/target` is about 22 GB, and `cargo clean` frees it). Run heavy cargo builds and tests on the ThinkPad with `~/dhiva-labs/crewline-wt/laptop.sh <checkout-dir> <name> '<command>'`. It rsyncs the checkout without `target`, `node_modules` and `.git`, then runs the command there with Rust 1.97.1. Connect with `ssh -o HostName=192.168.0.133 -o User=dhivakar -i ~/.ssh/id_ed25519 lenovo`. The laptop's host key was verified with the owner.

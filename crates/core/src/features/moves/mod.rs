@@ -1,6 +1,6 @@
 //! The moves slice: where a workspace lives (just this computer, or a team
 //! server), "Move to a server" with its export bundle and the lock it leaves
-//! behind, `crewline import` into a fresh server, replacing this computer's
+//! behind, `teambrew import` into a fresh server, replacing this computer's
 //! workspace with a backup or a new one, and the list of joined teams the
 //! desktop's "Join a team" windows open (plan, 2.1, 2.3, 2.4, 2.6, 9.1).
 //! Paths under /api/moves/.... Owned by the moves slice alone
@@ -197,13 +197,13 @@ pub fn import_desktop_as(lock: &DataLock, bundle: &Path, actor: &Actor) -> crate
     result
 }
 
-/// The actor `crewline import` runs as (plan, section 5: admin commands are
+/// The actor `teambrew import` runs as (plan, section 5: admin commands are
 /// logged with via = cli and the actor "server admin").
 pub fn cli_actor() -> Actor {
     Actor { user_id: Some(SERVER_ADMIN.to_string()), via: Via::Cli, agent: None }
 }
 
-/// `crewline import` while the server holds the data folder: the file is
+/// `teambrew import` while the server holds the data folder: the file is
 /// checked and staged as `<data>/import-staged.tar`, for the running server
 /// to import with [`take_staged_import`] (plan, 9.3: "The command checks and
 /// stages the file; the running server migrates it").

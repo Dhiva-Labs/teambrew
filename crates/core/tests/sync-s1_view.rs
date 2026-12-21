@@ -4,9 +4,9 @@
 #[path = "sync-s1_support/mod.rs"]
 mod support;
 
-use crewline_core::features::sync_s1::client::settings::{Choice, CopyState};
 use serde_json::json;
 use support::{Authority, Device, View};
+use teambrew_core::features::sync_s1::client::settings::{Choice, CopyState};
 
 fn synced() -> (Authority, Device, String) {
     let a = Authority::start();

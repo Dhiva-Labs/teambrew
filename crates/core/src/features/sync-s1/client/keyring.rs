@@ -2,12 +2,12 @@
 //! section 8). The Rust core keeps it; Electron never holds it.
 //!
 //! - [`KeyringStore`]: the system keyring through `keyring-core`, under
-//!   service `Crewline` and account `device-token:<instance_id>`. On Linux the
+//!   service `Crewline` (the name before Teambrew) and account `device-token:<instance_id>`. On Linux the
 //!   store is the Secret Service over D-Bus (`zbus-secret-service-keyring-store`,
 //!   behind the `keyring-secret-service` feature). Tests use keyring-core's
 //!   mock store and never touch a real keyring.
 //! - With no usable keyring ([`probe`] fails), the person picks one of two:
-//!   - "Sign in each time Crewline opens": [`SessionStore`], memory only.
+//!   - "Sign in each time Teambrew opens": [`SessionStore`], memory only.
 //!   - "Save on this computer without encryption": [`FileStore`],
 //!     `sync/<instance_id>.token`, 0600, readable by anything running as this
 //!     OS user (the Settings screen says so).
@@ -33,6 +33,8 @@ use serde::{Deserialize, Serialize};
 use super::Paths;
 use crate::error::{Error, Result};
 
+/// The keychain service name. It keeps the name from before the rename to
+/// Teambrew, so the device tokens saved by earlier versions are still found.
 pub const SERVICE: &str = "Crewline";
 
 pub trait SecretStore: Send + Sync {
@@ -47,7 +49,7 @@ pub trait SecretStore: Send + Sync {
 pub enum TokenStorage {
     #[default]
     Keyring,
-    /// "Sign in each time Crewline opens".
+    /// "Sign in each time Teambrew opens".
     Session,
     /// "Save on this computer without encryption".
     File,

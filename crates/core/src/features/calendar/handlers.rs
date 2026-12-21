@@ -57,7 +57,7 @@ fn ics_response(body: String) -> Response {
 pub async fn feed(State(app): State<Arc<App>>, Path(file): Path<String>) -> Response {
     let token = file.strip_suffix(".ics").unwrap_or(&file).to_string();
     let Some(svc) = app.service() else {
-        return ics_response(events::to_ics("Crewline", "", &[]));
+        return ics_response(events::to_ics("Teambrew", "", &[]));
     };
     let hash = util::sha256_hex(&token);
     let kind = app.kind;
@@ -96,11 +96,11 @@ pub async fn feed(State(app): State<Arc<App>>, Path(file): Path<String>) -> Resp
             let (name, set) = match &pid {
                 Some(p) => {
                     let pr = query::project(c, p)?;
-                    (format!("Crewline: {} {}", pr.key, pr.name), events::Set::Project(p.clone()))
+                    (format!("Teambrew: {} {}", pr.key, pr.name), events::Set::Project(p.clone()))
                 }
                 None => {
                     let who: String = c.query_row("SELECT name FROM user WHERE id = ?1", [&uid], |r| r.get(0))?;
-                    (format!("Crewline: {who}'s tasks ({ws})"), events::Set::Person(uid.clone()))
+                    (format!("Teambrew: {who}'s tasks ({ws})"), events::Set::Person(uid.clone()))
                 }
             };
             let base = google::workspace_url(c, kind)?;
@@ -116,7 +116,7 @@ pub async fn feed(State(app): State<Arc<App>>, Path(file): Path<String>) -> Resp
     .await;
     match res {
         Ok(Some(body)) => ics_response(body),
-        _ => ics_response(events::to_ics("Crewline (this link was reset)", "", &[])),
+        _ => ics_response(events::to_ics("Teambrew (this link was reset)", "", &[])),
     }
 }
 
@@ -228,12 +228,12 @@ pub async fn export_ics(
         let (set, file) = match &project {
             Some(p) => {
                 let pr = query::project(c, p)?;
-                (events::Set::Project(pr.id.clone()), format!("crewline-{}.ics", pr.key.to_lowercase()))
+                (events::Set::Project(pr.id.clone()), format!("teambrew-{}.ics", pr.key.to_lowercase()))
             }
-            None => (events::Set::Person(uid.clone()), format!("crewline-{}-my-tasks.ics", slug(&ws))),
+            None => (events::Set::Person(uid.clone()), format!("teambrew-{}-my-tasks.ics", slug(&ws))),
         };
         let evs = events::events(c, &set, util::today(), google::workspace_url(c, kind)?.as_deref())?;
-        Ok(("Crewline".to_string(), file, events::to_ics(&format!("Crewline: {ws}"), &instance, &evs)))
+        Ok(("Teambrew".to_string(), file, events::to_ics(&format!("Teambrew: {ws}"), &instance, &evs)))
     })
     .await?;
     let _ = name;
@@ -285,7 +285,7 @@ pub async fn done_report_csv(
         report::done_csv(&report::done_report_in(c, &p.from, &p.to, today, &reach_of(c, &actor)?)?)
     })
     .await?;
-    Ok(download("text/csv; charset=utf-8", format!("crewline-done-{from}-to-{to}.csv"), body))
+    Ok(download("text/csv; charset=utf-8", format!("teambrew-done-{from}-to-{to}.csv"), body))
 }
 
 /// "What we delivered": the charts on Reports and the year-end report.
@@ -304,7 +304,7 @@ pub async fn delivered_csv(
 ) -> Result<Response, ApiError> {
     let (name, body) = read(&app, move |c| {
         let r = dl::delivered_in(c, &f, &reach_of(c, &actor)?)?;
-        Ok((format!("crewline-delivered-{}-to-{}.csv", r.from, r.to), dl::delivered_csv(&r)?))
+        Ok((format!("teambrew-delivered-{}-to-{}.csv", r.from, r.to), dl::delivered_csv(&r)?))
     })
     .await?;
     Ok(download("text/csv; charset=utf-8", name, body))
@@ -318,7 +318,7 @@ pub async fn delivered_html(
 ) -> Result<Response, ApiError> {
     let (name, body) = read(&app, move |c| {
         let r = dl::delivered_in(c, &f, &reach_of(c, &actor)?)?;
-        Ok((format!("crewline-delivered-{}-to-{}.html", r.from, r.to), dl::delivered_html(&r)))
+        Ok((format!("teambrew-delivered-{}-to-{}.html", r.from, r.to), dl::delivered_html(&r)))
     })
     .await?;
     Ok(download("text/html; charset=utf-8", name, body))
@@ -328,8 +328,8 @@ pub async fn delivered_html(
 
 pub async fn tasks_csv(State(app): State<Arc<App>>, Query(f): Query<export::TaskFilter>) -> Result<Response, ApiError> {
     let name = match f.project.as_deref().filter(|p| !p.is_empty()) {
-        Some(p) => format!("crewline-tasks-{}.csv", slug(p)),
-        None => "crewline-tasks.csv".to_string(),
+        Some(p) => format!("teambrew-tasks-{}.csv", slug(p)),
+        None => "teambrew-tasks.csv".to_string(),
     };
     let body = read(&app, move |c| export::tasks_csv(c, &f)).await?;
     Ok(download("text/csv; charset=utf-8", name, body))
@@ -343,7 +343,7 @@ pub async fn workspace_json(State(app): State<Arc<App>>) -> Result<Response, Api
     .await?;
     let body = serde_json::to_string_pretty(&v).map_err(|e| ApiError(Error::from(e)))?;
     let day = util::today().format("%Y-%m-%d");
-    Ok(download("application/json; charset=utf-8", format!("crewline-{}-{day}.json", slug(&name)), body))
+    Ok(download("application/json; charset=utf-8", format!("teambrew-{}-{day}.json", slug(&name)), body))
 }
 
 // ---- CSV import ----
@@ -901,9 +901,9 @@ pub async fn drive_save(
                 let (from, to) = period()?;
                 let r = report::done_report_in(c, &from, &to, today, &reach_of(c, &a)?)?;
                 if b.what == "done_csv" {
-                    ("report", format!("crewline-done-{from}-to-{to}.csv"), "text/csv", report::done_csv(&r)?)
+                    ("report", format!("teambrew-done-{from}-to-{to}.csv"), "text/csv", report::done_csv(&r)?)
                 } else {
-                    ("report", format!("crewline-done-{from}-to-{to}.html"), "text/html", report::done_html(&r))
+                    ("report", format!("teambrew-done-{from}-to-{to}.html"), "text/html", report::done_html(&r))
                 }
             }
             "delivered_csv" | "delivered_html" => {
@@ -918,7 +918,7 @@ pub async fn drive_save(
                     bucket: b.bucket.clone(),
                 };
                 let r = dl::delivered_in(c, &f, &reach_of(c, &a)?)?;
-                let stem = format!("crewline-delivered-{}-to-{}", r.from, r.to);
+                let stem = format!("teambrew-delivered-{}-to-{}", r.from, r.to);
                 if b.what == "delivered_csv" {
                     ("report", format!("{stem}.csv"), "text/csv", dl::delivered_csv(&r)?)
                 } else {
@@ -928,8 +928,8 @@ pub async fn drive_save(
             "tasks_csv" => {
                 let f = b.filter.unwrap_or_default();
                 let name = match f.project.as_deref().filter(|p| !p.is_empty()) {
-                    Some(p) => format!("crewline-tasks-{}.csv", slug(p)),
-                    None => "crewline-tasks.csv".to_string(),
+                    Some(p) => format!("teambrew-tasks-{}.csv", slug(p)),
+                    None => "teambrew-tasks.csv".to_string(),
                 };
                 ("export", name, "text/csv", export::tasks_csv(c, &f)?)
             }
@@ -940,7 +940,7 @@ pub async fn drive_save(
                 let ws = query::workspace(c)?.map(|w| w.name).unwrap_or_default();
                 let body = serde_json::to_string_pretty(&export::workspace_json(c)?)?;
                 let day = util::today().format("%Y-%m-%d");
-                ("export", format!("crewline-{}-{day}.json", slug(&ws)), "application/json", body)
+                ("export", format!("teambrew-{}-{day}.json", slug(&ws)), "application/json", body)
             }
             _ => return Err(invalid("Save a Done or delivered report, a tasks CSV or the workspace JSON")),
         })
@@ -1050,7 +1050,7 @@ pub struct RestoreBody {
 /// "Restore from Drive": downloads and decrypts one backup into the
 /// existing restore flow, with the same checks of hostile files. On just
 /// this computer it is picked for "Replace this workspace"; a team server
-/// keeps it in backups/ for `crewline restore`.
+/// keeps it in backups/ for `teambrew restore`.
 pub async fn drive_restore(
     State(app): State<Arc<App>>,
     CurrentActor(actor): CurrentActor,
@@ -1083,7 +1083,7 @@ pub async fn drive_restore(
         } else {
             let folder = dir.join("backups");
             std::fs::create_dir_all(&folder)?;
-            let dest = folder.join(format!("crewline-drive-{}.tar", crate::clock::stamp()));
+            let dest = folder.join(format!("teambrew-drive-{}.tar", crate::clock::stamp()));
             let checked = drive::fetch_backup(&svc, st, app2.kind, &dir, &uid, &b.file_id, key, &dest).and_then(|_| {
                 crate::ops::restore::prepare_mode(&dir, crate::ops::restore::Source::File(dest.clone()), "server")
             });
@@ -1094,7 +1094,7 @@ pub async fn drive_restore(
                     Ok(json!({
                         "saved_as": dest.display().to_string(),
                         "summary": summary,
-                        "command": format!("crewline restore --data-dir {} {}", dir.display(), dest.display()),
+                        "command": format!("teambrew restore --data-dir {} {}", dir.display(), dest.display()),
                     }))
                 }
                 Err(e) => {

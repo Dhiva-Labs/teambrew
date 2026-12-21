@@ -14,18 +14,18 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-use crewline_core::clock;
-use crewline_core::features::sync_s2::authority::Authority;
-use crewline_core::features::sync_s2::client::transport::InProcess;
-use crewline_core::features::sync_s2::client::{CallError, ConfirmedCopy, Paths, TeamCopy};
-use crewline_core::features::sync_s2::hooks::{DeviceIdentity, Hooks};
-use crewline_core::features::sync_s2::protocol::Command;
-use crewline_core::service::project::{self, NewProject};
-use crewline_core::service::task::{self, NewTask};
-use crewline_core::service::{Actor, Service, Via, fields};
 use rusqlite::Connection;
 use rusqlite::backup::{Backup, StepResult};
 use serde_json::{Map, Value, json};
+use teambrew_core::clock;
+use teambrew_core::features::sync_s2::authority::Authority;
+use teambrew_core::features::sync_s2::client::transport::InProcess;
+use teambrew_core::features::sync_s2::client::{CallError, ConfirmedCopy, Paths, TeamCopy};
+use teambrew_core::features::sync_s2::hooks::{DeviceIdentity, Hooks};
+use teambrew_core::features::sync_s2::protocol::Command;
+use teambrew_core::service::project::{self, NewProject};
+use teambrew_core::service::task::{self, NewTask};
+use teambrew_core::service::{Actor, Service, Via, fields};
 
 use crate::common;
 
@@ -142,7 +142,7 @@ impl Auth {
 
     pub fn key(&self, task_id: &str) -> String {
         let id = task_id.to_string();
-        self.svc.store().read(move |c| Ok(crewline_core::service::query::task(c, &id)?.key)).unwrap()
+        self.svc.store().read(move |c| Ok(teambrew_core::service::query::task(c, &id)?.key)).unwrap()
     }
 }
 
@@ -229,11 +229,11 @@ pub struct Link {
     pub asleep: Arc<AtomicBool>,
 }
 
-impl crewline_core::features::sync_s2::client::transport::PushTransport for Link {
+impl teambrew_core::features::sync_s2::client::transport::PushTransport for Link {
     fn push(
         &self,
-        req: &crewline_core::features::sync_s2::protocol::PushRequest,
-    ) -> Result<crewline_core::features::sync_s2::protocol::PushResponse, CallError> {
+        req: &teambrew_core::features::sync_s2::protocol::PushRequest,
+    ) -> Result<teambrew_core::features::sync_s2::protocol::PushResponse, CallError> {
         if self.asleep.load(Ordering::SeqCst) {
             return Err(CallError::Unreachable("host asleep".into()));
         }
@@ -241,14 +241,14 @@ impl crewline_core::features::sync_s2::client::transport::PushTransport for Link
     }
     fn preview(
         &self,
-        req: &crewline_core::features::sync_s2::protocol::PreviewRequest,
-    ) -> Result<crewline_core::features::sync_s2::protocol::Preview, CallError> {
+        req: &teambrew_core::features::sync_s2::protocol::PreviewRequest,
+    ) -> Result<teambrew_core::features::sync_s2::protocol::Preview, CallError> {
         if self.asleep.load(Ordering::SeqCst) {
             return Err(CallError::Unreachable("host asleep".into()));
         }
         self.inner.preview(req)
     }
-    fn holds(&self, open: bool) -> Result<Vec<crewline_core::features::sync_s2::protocol::Hold>, CallError> {
+    fn holds(&self, open: bool) -> Result<Vec<teambrew_core::features::sync_s2::protocol::Hold>, CallError> {
         if self.asleep.load(Ordering::SeqCst) {
             return Err(CallError::Unreachable("host asleep".into()));
         }
@@ -257,8 +257,8 @@ impl crewline_core::features::sync_s2::client::transport::PushTransport for Link
     fn resolve(
         &self,
         id: &str,
-        req: &crewline_core::features::sync_s2::protocol::ResolveRequest,
-    ) -> Result<crewline_core::features::sync_s2::protocol::ResolveResponse, CallError> {
+        req: &teambrew_core::features::sync_s2::protocol::ResolveRequest,
+    ) -> Result<teambrew_core::features::sync_s2::protocol::ResolveResponse, CallError> {
         if self.asleep.load(Ordering::SeqCst) {
             return Err(CallError::Unreachable("host asleep".into()));
         }
@@ -328,13 +328,13 @@ impl Dev {
         self.copy.set_reachable(!yes);
     }
 
-    pub fn submit(&self, cmd: &str, args: Value) -> crewline_core::features::sync_s2::client::Submitted {
+    pub fn submit(&self, cmd: &str, args: Value) -> teambrew_core::features::sync_s2::client::Submitted {
         self.copy.submit(Command::new(cmd, args)).unwrap()
     }
 
     /// Reconnects and sends everything, clearing back-offs (tests never
     /// fake time).
-    pub fn sync(&self) -> crewline_core::features::sync_s2::client::engine::PushReport {
+    pub fn sync(&self) -> teambrew_core::features::sync_s2::client::engine::PushReport {
         self.copy.set_reachable(true);
         self.copy.outbox.clear_backoff().unwrap();
         self.copy.sync().unwrap()
@@ -347,12 +347,12 @@ impl Dev {
     /// A task as this copy shows it (pending included).
     pub fn task(&self, id: &str) -> Value {
         let id = id.to_string();
-        self.copy.read(true, move |c| Ok(serde_json::to_value(crewline_core::service::query::task(c, &id)?)?)).unwrap()
+        self.copy.read(true, move |c| Ok(serde_json::to_value(teambrew_core::service::query::task(c, &id)?)?)).unwrap()
     }
 
     pub fn confirmed_task(&self, id: &str) -> Value {
         let id = id.to_string();
-        self.copy.read(false, move |c| Ok(serde_json::to_value(crewline_core::service::query::task(c, &id)?)?)).unwrap()
+        self.copy.read(false, move |c| Ok(serde_json::to_value(teambrew_core::service::query::task(c, &id)?)?)).unwrap()
     }
 }
 

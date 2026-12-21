@@ -1,13 +1,14 @@
 [package]
-name = "crewline-core"
+name = "teambrew-core"
 build = "build.rs"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
+license.workspace = true
 
 [lib]
-name = "crewline_core"
+name = "teambrew_core"
 
 [build-dependencies]
 
@@ -66,7 +67,7 @@ tower.workspace = true
 rcgen.workspace = true
 # The OAuth tests turn on the SSRF guard's test override (a single loopback
 # address and one extra trusted root); no other build has it.
-crewline-core = { path = ".", features = ["oauth-test-override"] }
+teambrew-core = { path = ".", features = ["oauth-test-override"] }
 
 [features]
 # The Secret Service store for device tokens (Linux, D-Bus).

@@ -36,7 +36,7 @@ impl Access {
     }
 }
 
-/// Where a token works (D9): `stdio` only through `crewline mcp` on this
+/// Where a token works (D9): `stdio` only through `teambrew mcp` on this
 /// computer, `http` only over HTTP (the REST API and /mcp).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -145,21 +145,21 @@ impl Refusal {
     pub fn message(&self) -> String {
         match self {
             Refusal::Missing => {
-                "No Crewline token was given. Make one in Crewline under Settings, Connect Claude, and pass it as CREWLINE_TOKEN (stdio) or an Authorization: Bearer header (HTTP).".into()
+                "No Teambrew token was given. Make one in Teambrew under Settings, Connect Claude, and pass it as TEAMBREW_TOKEN (stdio) or an Authorization: Bearer header (HTTP).".into()
             }
-            Refusal::Malformed | Refusal::Unknown => "This Crewline token is not valid.".into(),
+            Refusal::Malformed | Refusal::Unknown => "This Teambrew token is not valid.".into(),
             Refusal::Revoked => {
-                "This Crewline token was revoked. Make a new one on the Connect Claude screen.".into()
+                "This Teambrew token was revoked. Make a new one on the Connect Claude screen.".into()
             }
-            Refusal::Expired(at) => format!("This Crewline token expired on {}.", &at[..at.len().min(10)]),
+            Refusal::Expired(at) => format!("This Teambrew token expired on {}.", &at[..at.len().min(10)]),
             Refusal::PersonDisabled => {
-                "The person this Crewline token belongs to is disabled, so the token no longer works.".into()
+                "The person this Teambrew token belongs to is disabled, so the token no longer works.".into()
             }
             Refusal::WrongChannel(Channel::Stdio) => {
-                "This is a stdio token: it works only through `crewline mcp` on its own computer, never over the network. Make an http token for HTTP.".into()
+                "This is a stdio token: it works only through `teambrew mcp` on its own computer, never over the network. Make an http token for HTTP.".into()
             }
             Refusal::WrongChannel(Channel::Http) => {
-                "This is an http token: it works only over HTTP (the REST API and /mcp). Make a stdio token for `crewline mcp`.".into()
+                "This is an http token: it works only over HTTP (the REST API and /mcp). Make a stdio token for `teambrew mcp`.".into()
             }
         }
     }

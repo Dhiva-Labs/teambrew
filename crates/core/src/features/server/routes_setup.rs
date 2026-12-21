@@ -30,7 +30,7 @@ pub const IMPORT_LIMIT: usize = 512 << 20;
 /// up, and its epoch, which windows compare with the highest they have seen.
 pub async fn status(State(app): State<Arc<App>>) -> Res {
     let rt = runtime(&app)?;
-    // A workspace `crewline import` staged while this server ran is
+    // A workspace `teambrew import` staged while this server ran is
     // imported while setup is still waiting for its owner.
     if !rt.owner_ready_cached() && crate::features::moves::bundle::staged_path(&app.dir).exists() {
         let a2 = app.clone();
@@ -80,7 +80,7 @@ async fn refusal(app: &Arc<App>, given: &str) -> String {
             Ok(()) => setup_key::Refusal::None.message(owner),
         }
     } else {
-        "This setup link is not valid or was already used. Run `crewline setup-link` on the server for a new one."
+        "This setup link is not valid or was already used. Run `teambrew setup-link` on the server for a new one."
             .into()
     }
 }

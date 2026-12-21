@@ -53,11 +53,11 @@ From the Done report:
 
 - **Download tasks CSV**: the tasks of one project or all of them, with a status filter.
 - **Download JSON**: the whole workspace as JSON, for owners and admins.
-- **Export projects** (in [Settings → Backups & data](/settings/backups)): one or more projects as a file another Crewline workspace can import, with their history.
+- **Export projects** (in [Settings → Backups & data](/settings/backups)): one or more projects as a file another Teambrew workspace can import, with their history.
 
 ## Import
 
-- **Import tasks from CSV**: choose the file, then match its columns to Crewline's fields (**Goes into**), check the first values, and pick the project. The whole import is one change, so **Undo this import** takes it back.
+- **Import tasks from CSV**: choose the file, then match its columns to Teambrew's fields (**Goes into**), check the first values, and pick the project. The whole import is one change, so **Undo this import** takes it back.
 - **Import projects** (in [Settings → Backups & data](/settings/backups)): bring in projects exported from another workspace. People are matched by email; you confirm each match, and a project key that's already used gets renamed.
 
 ## Portfolio and Workload

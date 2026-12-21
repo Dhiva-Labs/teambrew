@@ -1,7 +1,7 @@
 //! The server slice: team server mode, accounts, roles and Docker. Paths under /api/auth/..., /api/admin/... and /api/server/....
 //! Owned by the server slice alone (docs/dev/SLICES.md).
 //!
-//! - `serve`: `crewline serve` without `--desktop` (plan, 9.2 to 9.4)
+//! - `serve`: `teambrew serve` without `--desktop` (plan, 9.2 to 9.4)
 //! - `guard`: Host and Origin checks, CSRF, sessions, roles, headers
 //! - `auth`, `roles`: who a request acts as, and what they may do
 //! - `service`: every write this slice makes, through `Service::command`

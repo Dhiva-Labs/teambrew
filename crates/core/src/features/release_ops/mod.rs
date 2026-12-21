@@ -1,8 +1,8 @@
 //! Release and operations (plan, sections 8, 9.5, 9.6, 9.7 and 13's M4 and
 //! M5): the "due tomorrow" and "overdue" reminders and the daily email digest
 //! as scheduler jobs, the desktop scheduler (a daily backup at launch and
-//! reminders with catch-up), `crewline migrate --check`, the rest of
-//! `crewline doctor`, and the signed update check.
+//! reminders with catch-up), `teambrew migrate --check`, the rest of
+//! `teambrew doctor`, and the signed update check.
 //!
 //! The scheduler loop of a team server, SMTP and the in-app notification
 //! list belong to other slices (server and team). This module talks to them

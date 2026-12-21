@@ -307,7 +307,7 @@ pub fn export_within(src: &Connection, req: &ExportRequest, out: &Path, max_byte
 
     // Write the bundle's database in a scratch folder beside `out`.
     let folder = out.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
-    let scratch = folder.join(format!(".crewline-export-{}-{}", clock::stamp(), &clock::new_id()[24..]));
+    let scratch = folder.join(format!(".teambrew-export-{}-{}", clock::stamp(), &clock::new_id()[24..]));
     fs::create_dir_all(&scratch)?;
     let result = (|| -> Result<ExportReport> {
         let dbfile = scratch.join(BUNDLE_DB);

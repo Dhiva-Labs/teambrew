@@ -5,12 +5,12 @@
 //! - It runs on servers and the GitHub `.deb` (one build, [`Channel::Release`]).
 //!   Snap and Store builds never run it: they update themselves.
 //! - It is on by default where it runs, and can be switched off: in the app
-//!   (`PUT /api/ops/update-check`), with `crewline update-check --off`, or
-//!   with `CREWLINE_UPDATE_CHECK=off` in the environment, which wins.
+//!   (`PUT /api/ops/update-check`), with `teambrew update-check --off`, or
+//!   with `TEAMBREW_UPDATE_CHECK=off` in the environment, which wins.
 //! - The file is verified with the release key embedded in the build
 //!   ([`super::release_key`]) before anything in it is read. A build without
 //!   a key never checks.
-//! - It only ever tells: "Crewline 1.2.3 is out". There is no self-updater
+//! - It only ever tells: "Teambrew 1.2.3 is out". There is no self-updater
 //!   (plan, section 12).
 //! - It waits until the workspace is set up, so the first request comes
 //!   after the first-launch note (desktop) or setup (server) has shown the
@@ -67,7 +67,7 @@ pub const RETRY: chrono::Duration = chrono::Duration::hours(3);
 /// the future (a wrong clock, or a forged file) can't hold back later ones.
 pub const FUTURE_SLACK: chrono::Duration = chrono::Duration::days(1);
 /// One line on what the check does, for the first-launch note and setup.
-pub const WHAT_IT_DOES: &str = "Once a day Crewline fetches a small signed file from GitHub Releases to see \
+pub const WHAT_IT_DOES: &str = "Once a day Teambrew fetches a small signed file from GitHub Releases to see \
     whether a newer version is out. It sends nothing about this install.";
 
 const ENABLED_KEY: &str = "update_check.enabled";
@@ -303,21 +303,21 @@ pub fn evaluate(
 #[serde(rename_all = "snake_case")]
 pub enum Channel {
     /// GitHub `.deb`, the server package (PPA), the Docker image and the
-    /// static binaries: release builds made with `CREWLINE_CHANNEL=release`.
+    /// static binaries: release builds made with `TEAMBREW_CHANNEL=release`.
     Release,
     /// The snap: it updates itself.
     Snap,
-    /// The Microsoft Store: it updates Crewline itself.
+    /// The Microsoft Store: it updates Teambrew itself.
     Store,
     /// Built from source, or a development build.
     Source,
 }
 
 impl Channel {
-    /// From the build (`CREWLINE_CHANNEL` when compiled) and the environment
+    /// From the build (`TEAMBREW_CHANNEL` when compiled) and the environment
     /// (`SNAP` is set inside every snap, whatever the build said).
     pub fn detect() -> Channel {
-        Channel::from_parts(option_env!("CREWLINE_CHANNEL"), std::env::var_os("SNAP").is_some_and(|v| !v.is_empty()))
+        Channel::from_parts(option_env!("TEAMBREW_CHANNEL"), std::env::var_os("SNAP").is_some_and(|v| !v.is_empty()))
     }
 
     pub fn from_parts(build: Option<&str>, in_snap: bool) -> Channel {
@@ -349,7 +349,7 @@ impl Policy {
     pub fn unavailable(&self) -> Option<&'static str> {
         match self.channel {
             Channel::Snap => Some("The snap updates itself, so there is no update check."),
-            Channel::Store => Some("The Microsoft Store updates Crewline, so there is no update check."),
+            Channel::Store => Some("The Microsoft Store updates Teambrew, so there is no update check."),
             _ if self.key.is_none() => Some("This build has no release key, so it does not check for updates."),
             _ => None,
         }
@@ -377,13 +377,13 @@ impl Policy {
 }
 
 fn env_switch() -> Option<String> {
-    std::env::var("CREWLINE_UPDATE_CHECK").ok().filter(|v| !v.trim().is_empty())
+    std::env::var("TEAMBREW_UPDATE_CHECK").ok().filter(|v| !v.trim().is_empty())
 }
 
-/// The address checked: [`UPDATE_URL`], or `CREWLINE_UPDATE_URL` (https only)
+/// The address checked: [`UPDATE_URL`], or `TEAMBREW_UPDATE_URL` (https only)
 /// for a mirror or a test.
 pub fn update_url() -> String {
-    std::env::var("CREWLINE_UPDATE_URL")
+    std::env::var("TEAMBREW_UPDATE_URL")
         .ok()
         .filter(|u| u.starts_with("https://"))
         .unwrap_or_else(|| UPDATE_URL.to_string())
@@ -406,7 +406,7 @@ impl Fetcher for HttpsFetcher {
             .https_only(true)
             .timeout_global(Some(Duration::from_secs(20)))
             .max_redirects(5)
-            .user_agent("Crewline update check")
+            .user_agent("Teambrew update check")
             .build()
             .into();
         let mut res = agent.get(url).call().map_err(|e| refused(format!("could not fetch {url}: {e}")))?;
@@ -427,7 +427,7 @@ pub struct Status {
     pub reason: Option<String>,
     pub channel: Channel,
     pub enabled: bool,
-    /// The environment decides (`CREWLINE_UPDATE_CHECK`), so the switch is
+    /// The environment decides (`TEAMBREW_UPDATE_CHECK`), so the switch is
     /// greyed out.
     pub set_by_environment: bool,
     pub running: String,
@@ -635,7 +635,7 @@ impl Job for UpdateCheckJob {
         }
         let (verdict, release) = check_now(cx.store, &self.policy, self.fetcher.as_ref(), &self.url, cx.now)?;
         Ok(match verdict {
-            Verdict::Available => JobReport::note(1, format!("Crewline {} is available", release.version)),
+            Verdict::Available => JobReport::note(1, format!("Teambrew {} is available", release.version)),
             _ => JobReport::note(0, "up to date"),
         })
     }

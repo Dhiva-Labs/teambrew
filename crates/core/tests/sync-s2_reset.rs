@@ -10,10 +10,10 @@ mod support;
 use std::path::Path;
 use std::time::Duration;
 
-use crewline_core::features::sync_s2::protocol::{HoldKind, PushRequest};
 use rusqlite::Connection;
 use rusqlite::backup::Backup;
 use serde_json::json;
+use teambrew_core::features::sync_s2::protocol::{HoldKind, PushRequest};
 
 fn copy_db(from: &Path, to: &Path) {
     let src = Connection::open(from).unwrap();

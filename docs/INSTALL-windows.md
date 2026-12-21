@@ -1,10 +1,10 @@
-# Crewline on Windows (desktop app)
+# Teambrew on Windows (desktop app)
 
 Windows gets the **desktop app only**, for admins and team members. The team
 server stays on Linux (docs/INSTALL-server.md). Mac users open the server's
 address in a browser.
 
-The app bundles its own `crewline.exe`, which keeps the "on this computer"
+The app bundles its own `teambrew.exe`, which keeps the "on this computer"
 workspace and runs the "Join a team" windows. Nothing else is installed.
 
 **Status: pre-release, not yet run on Windows.** Everything here was
@@ -15,37 +15,37 @@ run. Report what fails, with the text of any error box.
 
 | File | What it is |
 | --- | --- |
-| `crewline-desktop-<version>-win-x64-setup.exe` | NSIS installer. Per user, no administrator rights; Start menu and desktop shortcuts. Built on Windows (section 5). |
-| `crewline-desktop-<version>-win-x64.zip` | Portable copy: unzip anywhere, run `Crewline.exe`. |
-| `crewline-desktop-<version>-win-x64.appx` | Microsoft Store package, built on Windows (section 5). |
+| `teambrew-desktop-<version>-win-x64-setup.exe` | NSIS installer. Per user, no administrator rights; Start menu and desktop shortcuts. Built on Windows (section 5). |
+| `teambrew-desktop-<version>-win-x64.zip` | Portable copy: unzip anywhere, run `Teambrew.exe`. |
+| `teambrew-desktop-<version>-win-x64.appx` | Microsoft Store package, built on Windows (section 5). |
 
 Nothing is code-signed. Windows SmartScreen therefore shows "Windows
-protected your PC" for the installer and the zip's `Crewline.exe`. Choose
+protected your PC" for the installer and the zip's `Teambrew.exe`. Choose
 **More info → Run anyway**. The Store package has no warning, because the
 Store signs it.
 
 ## 2. Install
 
-**Installer:** run `crewline-desktop-<version>-win-x64-setup.exe`. It goes to
-`%LOCALAPPDATA%\Programs\Crewline` by default.
+**Installer:** run `teambrew-desktop-<version>-win-x64-setup.exe`. It goes to
+`%LOCALAPPDATA%\Programs\Teambrew` by default.
 
-**Portable:** unzip into a folder you own, such as `C:\Users\<you>\Apps\Crewline`.
-Then run `Crewline.exe`. Don't unzip into a OneDrive-synced folder.
+**Portable:** unzip into a folder you own, such as `C:\Users\<you>\Apps\Teambrew`.
+Then run `Teambrew.exe`. Don't unzip into a OneDrive-synced folder.
 
-**Store:** search for **Crewline** in the Microsoft Store, once it is
+**Store:** search for **Teambrew** in the Microsoft Store, once it is
 published there (section 5).
 
 Where things live:
 
 - Workspace (the database, `backups\`, `snapshots\`, LAN and offline-copy
-  folders): `%LOCALAPPDATA%\Crewline`. That folder inherits your user
+  folders): `%LOCALAPPDATA%\Teambrew`. That folder inherits your user
   profile's permissions, so only you, SYSTEM and Administrators can read it.
   The Store package redirects it into the package's own folder, under
-  `%LOCALAPPDATA%\Packages\<package>\LocalCache\Local\Crewline` (this
+  `%LOCALAPPDATA%\Packages\<package>\LocalCache\Local\Teambrew` (this
   redirection is not verified yet).
 - The window's own settings and sign-ins for team windows:
-  `%APPDATA%\Crewline`.
-- Uninstalling (Settings → Apps → Crewline) leaves `%LOCALAPPDATA%\Crewline`
+  `%APPDATA%\Teambrew`.
+- Uninstalling (Settings → Apps → Teambrew) leaves `%LOCALAPPDATA%\Teambrew`
   in place. Delete that folder yourself to remove the workspace.
 
 ## 3. Use it with the office server
@@ -57,7 +57,7 @@ Where things live:
    Current User → Place all certificates in the following store →
    Trusted Root Certification Authorities**, then confirm. Skip this step
    when the server has a real domain with a public certificate.
-2. Open Crewline. On "How will you use Crewline?", choose **My team, through
+2. Open Teambrew. On "How will you use Teambrew?", choose **My team, through
    a server → Join a team server**. You can also use **Join a team** in
    Settings later.
 3. Enter the address the server admin gave you, such as
@@ -77,14 +77,14 @@ desktop works, with its pinned certificate.
 - **File permissions.** On Linux every file is chmod 600 or 700. Windows has
   no modes. The default folder is private through the profile's ACL. A
   custom `--data-dir` gets whatever permissions its parent folder has, so
-  keep it inside your profile. `crewline doctor` reports permissions as
+  keep it inside your profile. `teambrew doctor` reports permissions as
   "not checked on this system".
 - **Free-space check** is skipped. **Network-drive detection** is not done
   either: don't put the workspace on a mapped drive or a `\\server\share`
   path, because SQLite's WAL mode breaks there.
 - **System keyring** for device tokens (offline copies) has no Windows store
   yet. The app offers the two "no keyring" choices instead.
-- **Server mode** (`crewline serve` without `--desktop`) is not supported on
+- **Server mode** (`teambrew serve` without `--desktop`) is not supported on
   Windows. Run the server on Linux.
 
 ## 5. Build on Windows (Store package, and a native check)
@@ -93,12 +93,12 @@ The Linux cross-build (section 6) makes the zip. The NSIS installer and the
 Store `.appx` are built on a Windows machine. Run these steps in
 **PowerShell**, as your normal user.
 
-### 5a. Quick route: only Node.js, reusing the cross-built crewline.exe
+### 5a. Quick route: only Node.js, reusing the cross-built teambrew.exe
 
-This route makes the installer and checks `crewline.exe` with no compiler
-on Windows. Copy `crewline.exe` from the Linux build
-(`target/x86_64-pc-windows-gnullvm/release/crewline.exe`) to the Windows
-machine first, for example to `$HOME\Downloads\crewline.exe`.
+This route makes the installer and checks `teambrew.exe` with no compiler
+on Windows. Copy `teambrew.exe` from the Linux build
+(`target/x86_64-pc-windows-gnullvm/release/teambrew.exe`) to the Windows
+machine first, for example to `$HOME\Downloads\teambrew.exe`.
 
 ```powershell
 winget install --id Git.Git -e
@@ -108,9 +108,9 @@ git clone https://github.com/Dhiva-Labs/crewline.git
 cd crewline
 git checkout feat/windows-build        # or main, once merged
 New-Item -ItemType Directory -Force desktop\resources | Out-Null
-Copy-Item $HOME\Downloads\crewline.exe desktop\resources\crewline.exe
-.\desktop\resources\crewline.exe --version
-.\desktop\resources\crewline.exe doctor
+Copy-Item $HOME\Downloads\teambrew.exe desktop\resources\teambrew.exe
+.\desktop\resources\teambrew.exe --version
+.\desktop\resources\teambrew.exe doctor
 cd desktop
 npm ci --no-audit --no-fund
 npm test
@@ -148,15 +148,15 @@ rustup default stable
 # The UI
 npm --prefix ui ci --no-audit --no-fund
 npm --prefix ui run build
-# crewline.exe, natively with MSVC
-cargo build --release --locked -p crewline
+# teambrew.exe, natively with MSVC
+cargo build --release --locked -p teambrew
 New-Item -ItemType Directory -Force desktop\resources | Out-Null
-Copy-Item target\release\crewline.exe desktop\resources\crewline.exe
-.\desktop\resources\crewline.exe --version
-.\desktop\resources\crewline.exe doctor
+Copy-Item target\release\teambrew.exe desktop\resources\teambrew.exe
+.\desktop\resources\teambrew.exe --version
+.\desktop\resources\teambrew.exe doctor
 # Tests that run on Windows (some are Unix-only and won't compile yet;
 # note which ones fail)
-cargo test -p crewline-core --lib
+cargo test -p teambrew-core --lib
 # The desktop packages
 cd desktop
 npm ci --no-audit --no-fund
@@ -172,7 +172,7 @@ Do these steps once, in
 1. Register as an app developer, as an individual or a company. Microsoft
    shows the terms and any fee, and you accept them yourself.
 2. **Apps and games → New product → MSIX or PWA app**, and reserve the name
-   **Crewline**.
+   **Teambrew**.
 3. Open **Product management → Product identity**. Copy
    `Package/Identity/Name`, `Package/Identity/Publisher` (`CN=…`) and
    `Package/Properties/PublisherDisplayName` into the `appx:` section of
@@ -184,7 +184,7 @@ The Store tiles (`StoreLogo`, `Square44x44Logo`, `Square150x150Logo`,
 `packaging/icons/512x512.png`. Then build, still in `desktop\`:
 
 ```powershell
-npm run dist:appx    # desktop\dist\crewline-desktop-<version>-win-x64.appx
+npm run dist:appx    # desktop\dist\teambrew-desktop-<version>-win-x64.appx
 ```
 
 The package is unsigned on purpose: the Store signs it after upload. To try
@@ -196,11 +196,11 @@ folder. For local tests only:
 ```powershell
 $pub = "CN=REPLACE_WITH_PUBLISHER_ID"   # the same value as in the yml
 $cert = New-SelfSignedCertificate -Type Custom -Subject $pub -KeyUsage DigitalSignature `
-  -FriendlyName "Crewline test" -CertStoreLocation Cert:\CurrentUser\My `
+  -FriendlyName "Teambrew test" -CertStoreLocation Cert:\CurrentUser\My `
   -TextExtension @("2.5.29.37={text}1.3.6.1.5.5.7.3.3", "2.5.29.19={text}")
 # Trust it (Local Machine > Trusted People needs an admin PowerShell), then:
-& "C:\Program Files (x86)\Windows Kits\10\bin\10.0.26100.0\x64\signtool.exe" sign /fd SHA256 /sha1 $cert.Thumbprint dist\crewline-desktop-*-win-x64.appx
-Add-AppxPackage dist\crewline-desktop-*-win-x64.appx
+& "C:\Program Files (x86)\Windows Kits\10\bin\10.0.26100.0\x64\signtool.exe" sign /fd SHA256 /sha1 $cert.Thumbprint dist\teambrew-desktop-*-win-x64.appx
+Add-AppxPackage dist\teambrew-desktop-*-win-x64.appx
 ```
 
 Submit: in Partner Center, **Submissions → Start submission**. Fill in
@@ -208,8 +208,8 @@ Pricing (free), Properties (category **Productivity**), Age ratings and
 Store listing, using the description from the Linux listing. Under
 **Packages**, upload the `.appx`. The package declares
 `runFullTrust` (all Electron apps do), so explain it under **Submission
-options → Restricted capabilities**: "Crewline is an Electron desktop app.
-It runs its bundled crewline.exe for the local workspace." Then submit for
+options → Restricted capabilities**: "Teambrew is an Electron desktop app.
+It runs its bundled teambrew.exe for the local workspace." Then submit for
 certification.
 
 ## 6. Cross-build on Linux (what CI and the owner's laptop use)
@@ -219,29 +219,29 @@ certification.
 scripts/build-windows.sh --package
 ```
 
-It builds `target/x86_64-pc-windows-gnullvm/release/crewline.exe` with the
+It builds `target/x86_64-pc-windows-gnullvm/release/teambrew.exe` with the
 C runtime linked statically, checks that it imports only Windows' own DLLs,
-copies it to `desktop/resources/crewline.exe`, then packages the desktop
+copies it to `desktop/resources/teambrew.exe`, then packages the desktop
 app. Without wine it makes only the zip. electron-builder runs the NSIS
 uninstaller stub under wine, so the installer is built on Windows
 (`npm run dist:win`, section 5) or on a Linux machine that has wine. The
 `.appx` always needs Windows. The script also checks that the packaged
-`Crewline.exe` carries the `ELECTRONASAR` integrity resource; without it,
+`Teambrew.exe` carries the `ELECTRONASAR` integrity resource; without it,
 the integrity fuse would stop the app from starting.
 
 ## 7. Test on Windows (first run checklist)
 
 1. Run the installer: SmartScreen → More info → Run anyway; it installs
    without an admin prompt.
-2. Start Crewline from the Start menu. Expected: no console window, the
-   "How will you use Crewline?" screen.
+2. Start Teambrew from the Start menu. Expected: no console window, the
+   "How will you use Teambrew?" screen.
 3. Choose **Just me, on this computer**, make a workspace, add a project and
    two tasks. Close and reopen the app: the work is still there. Check that
-   `%LOCALAPPDATA%\Crewline\crewline.db` exists.
+   `%LOCALAPPDATA%\Teambrew\crewline.db` exists.
 4. Start a second copy from the Start menu: the first window comes to the
    front instead (single-instance lock).
 5. In PowerShell, run
-   `& "$env:LOCALAPPDATA\Programs\Crewline\resources\crewline.exe" doctor`.
+   `& "$env:LOCALAPPDATA\Programs\Teambrew\resources\teambrew.exe" doctor`.
    It works with the app open. Expected: every line OK or "not checked on
    this system".
 6. Join the office server as in section 3: certificate, address
@@ -250,4 +250,4 @@ the integrity fuse would stop the app from starting.
    member's role.
 7. Close the app while a team window is open. Reopen it: the team is still
    listed, and its window signs you back in.
-8. Uninstall from Settings → Apps. `%LOCALAPPDATA%\Crewline` stays.
+8. Uninstall from Settings → Apps. `%LOCALAPPDATA%\Teambrew` stays.

@@ -6,11 +6,11 @@
 #[path = "sync-s1_support/mod.rs"]
 mod support;
 
-use crewline_core::features::sync_s1::authority;
-use crewline_core::features::sync_s1::client::settings::{Choice, CopyState};
-use crewline_core::features::sync_s1::protocol::{PROTOCOL, ProtocolRange};
 use serde_json::{Value, json};
 use support::{Authority, Device};
+use teambrew_core::features::sync_s1::authority;
+use teambrew_core::features::sync_s1::client::settings::{Choice, CopyState};
+use teambrew_core::features::sync_s1::protocol::{PROTOCOL, ProtocolRange};
 
 fn raw(d: &Device, path: &str, protocol: Option<&str>, token: &str) -> (u16, Value) {
     let mut b =
@@ -76,7 +76,7 @@ fn outside_range_is_426_and_copy_stays_readable() {
     authority::settings(&a.app).set_protocols(ProtocolRange { min: 0, max: 0 });
     let st = d.step();
     assert_eq!(st.state, CopyState::UpdateNeeded);
-    assert!(st.message.unwrap().starts_with("Ask the owner to update Crewline on"));
+    assert!(st.message.unwrap().starts_with("Ask the owner to update Teambrew on"));
 
     // Back in range, syncing resumes.
     authority::settings(&a.app).set_protocols(ProtocolRange::served());
@@ -98,7 +98,7 @@ fn a_call_without_the_protocol_header_is_invalid() {
 
 #[test]
 fn every_spec_example_body_parses() {
-    use crewline_core::features::sync_s1::protocol::*;
+    use teambrew_core::features::sync_s1::protocol::*;
     let _: Hello = serde_json::from_value(json!({
         "instance_id": "0193f1c2-0000-7000-8000-000000000001", "epoch": {"counter": 3, "nonce": "b5c1e2f04a9d"},
         "public_url": "https://team.example.com", "moved_to": null, "app_version": "1.0.0",

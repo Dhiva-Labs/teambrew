@@ -8,7 +8,7 @@
 //!   Once the global budget is spent, an address that has not passed a
 //!   check in the window is refused before any lookup until the window ends;
 //!   addresses that passed one keep working, so a flood of bad tokens cannot
-//!   lock out people already using Crewline.
+//!   lock out people already using Teambrew.
 
 use std::collections::HashMap;
 use std::net::IpAddr;

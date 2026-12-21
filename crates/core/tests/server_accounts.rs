@@ -34,7 +34,7 @@ async fn sign_in_sessions_and_sign_out() {
     };
     for t in [&owner, &laptop] {
         assert!(!raw.contains(t));
-        assert!(raw.contains(&crewline_core::features::server::crypto::sha256_hex(t)));
+        assert!(raw.contains(&teambrew_core::features::server::crypto::sha256_hex(t)));
     }
     // /api/state names the signed-in person.
     let st = s.get("/api/state", Some(&laptop)).await;
@@ -67,7 +67,7 @@ async fn the_limiter_stops_guessing() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn failed_link_checks_have_a_global_budget() {
-    use crewline_core::features::server::limiter::{LINKS_GLOBAL, LINKS_PER_ADDRESS};
+    use teambrew_core::features::server::limiter::{LINKS_GLOBAL, LINKS_PER_ADDRESS};
     let s = server();
     s.owner().await;
     let check = |peer: String| {
@@ -350,7 +350,7 @@ async fn the_guard_checks_host_origin_and_the_desktop_secret() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn forwarded_addresses_count_only_from_trusted_proxies() {
-    use crewline_core::features::server::config::{Input, ServerConfig};
+    use teambrew_core::features::server::config::{Input, ServerConfig};
     let cfg = ServerConfig::from_input(&Input {
         public_url: Some("https://plan.example.com"),
         bind: None,
@@ -370,7 +370,7 @@ async fn forwarded_addresses_count_only_from_trusted_proxies() {
     let r = s.send(Method::POST, "/api/server/setup/owner", Some(body), &via("172.30.157.10", "198.51.100.7")).await;
     assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
     let set = r.headers.get("set-cookie").unwrap().to_str().unwrap();
-    assert!(set.starts_with("__Host-crewline=") && set.contains("Secure"), "{set}");
+    assert!(set.starts_with("__Host-teambrew=") && set.contains("Secure"), "{set}");
     assert_eq!(r.headers.get("strict-transport-security").unwrap(), "max-age=31536000");
     let ip: String = s.db().query_row("SELECT ip FROM session", [], |r| r.get(0)).unwrap();
     assert_eq!(ip, "198.51.100.7");
@@ -526,7 +526,7 @@ fn count(all: &[StatusCode], want: StatusCode) -> usize {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn guesses_sent_at_once_are_counted_before_they_are_checked() {
-    use crewline_core::features::server::limiter::{PER_ACCOUNT, PER_ADDRESS};
+    use teambrew_core::features::server::limiter::{PER_ACCOUNT, PER_ADDRESS};
     let s = server();
     let owner = s.owner().await;
     s.join(&owner, "ben@example.com", "member", json!([])).await;
@@ -563,7 +563,7 @@ async fn two_factor_owner(s: &Srv) -> (Vec<String>, String) {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn second_factor_codes_sent_at_once_are_counted_too() {
-    use crewline_core::features::server::limiter::PER_ACCOUNT;
+    use teambrew_core::features::server::limiter::PER_ACCOUNT;
     let s = server();
     let (_codes, pending) = two_factor_owner(&s).await;
     let (srv, pending) = (&s, pending.as_str());
@@ -574,7 +574,7 @@ async fn second_factor_codes_sent_at_once_are_counted_too() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn recovery_codes_work_when_the_secrets_file_was_lost() {
-    use crewline_core::features::server::{runtime, secrets};
+    use teambrew_core::features::server::{runtime, secrets};
     let s = server();
     let (codes, pending) = two_factor_owner(&s).await;
     // The secrets file is gone (or a restore came without one): a new one

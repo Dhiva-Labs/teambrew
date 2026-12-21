@@ -18,7 +18,7 @@ A team server opens in any modern browser, a phone's included, though the screen
 
 ### How do I get my data out?
 
-From [Reports](/reports): tasks as CSV, the whole workspace as JSON, and the Done report as CSV or PDF. Projects can be exported to another Crewline from [Settings → Backups & data](/settings/backups). See [Reports and exports](help:reports-and-exports).
+From [Reports](/reports): tasks as CSV, the whole workspace as JSON, and the Done report as CSV or PDF. Projects can be exported to another Teambrew from [Settings → Backups & data](/settings/backups). See [Reports and exports](help:reports-and-exports).
 
 ### Can I bring tasks in from another tool?
 
@@ -30,7 +30,7 @@ Yes. Every change is logged and can be reverted, including Claude's. See [Histor
 
 ### What's the difference between planned end and deadline?
 
-The planned end is when you expect to finish; the deadline is when it must be done. The finish (result) date is when it really was. Keeping them apart is what lets Crewline show slippage.
+The planned end is when you expect to finish; the deadline is when it must be done. The finish (result) date is when it really was. Keeping them apart is what lets Teambrew show slippage.
 
 ### Who can see my tasks?
 

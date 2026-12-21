@@ -2,7 +2,7 @@
 //! app is open, with catch-up on launch.
 //!
 //! - A daily backup at launch (plan, 9.6: "Just this computer: daily at
-//!   launch"), keeping 14. At most one a day: `crewline backup` keeps the
+//!   launch"), keeping 14. At most one a day: `teambrew backup` keeps the
 //!   newest 14 files, so one per launch would push out two weeks of history
 //!   on a day the app is opened often. An app left open past midnight writes
 //!   the next day's on its next tick. Unattended, it is careful with the
@@ -37,7 +37,7 @@ pub const TICK: Duration = Duration::from_secs(300);
 pub fn last_backup_time(dir: &Path) -> Option<DateTime<Utc>> {
     let p = backup::last_backup(dir)?;
     let name = p.file_name()?.to_string_lossy().to_string();
-    let stamp = name.strip_prefix("crewline-backup-")?.strip_suffix(".tar")?;
+    let stamp = backup::after_backup_prefix(&name)?.strip_suffix(".tar")?;
     when::parse_iso(&stamp_to_iso(stamp))
 }
 
@@ -52,7 +52,7 @@ pub fn backup_due(last: Option<DateTime<Utc>>, now: DateTime<Utc>, tz: Tz) -> bo
 /// After a failed backup, the next try waits this long.
 pub const BACKUP_RETRY: chrono::Duration = chrono::Duration::hours(3);
 /// What an interrupted backup left behind is removed once it is this old: a
-/// `crewline backup` running right now is still writing to its files.
+/// `teambrew backup` running right now is still writing to its files.
 pub const LEFTOVER_AGE: Duration = Duration::from_secs(6 * 3600);
 /// The last failed backup, `{"at": ..., "error": ...}`, until one succeeds.
 /// `doctor` shows it.
@@ -78,8 +78,9 @@ pub fn sweep_leftovers(folder: &Path, older_than: SystemTime) -> usize {
     let mut n = 0;
     for e in entries.flatten() {
         let name = e.file_name().to_string_lossy().to_string();
-        let ours = (name.starts_with(".crewline-backup-") && name.ends_with(".db.tmp"))
-            || (name.starts_with("crewline-backup-") && name.ends_with(".tar.tmp"));
+        let ours = (name.strip_prefix('.').and_then(backup::after_backup_prefix).is_some()
+            && name.ends_with(".db.tmp"))
+            || (backup::after_backup_prefix(&name).is_some() && name.ends_with(".tar.tmp"));
         let Ok(m) = e.metadata() else { continue };
         if ours && m.is_file() && m.modified().is_ok_and(|t| t < older_than) && std::fs::remove_file(e.path()).is_ok() {
             n += 1;
@@ -149,7 +150,7 @@ impl Job for DesktopBackupJob {
         if let Some(t) = SystemTime::now().checked_sub(LEFTOVER_AGE) {
             let n = sweep_leftovers(&cx.dir.join("backups"), t);
             if n > 0 {
-                eprintln!("crewline: removed {n} files an interrupted backup left in backups/");
+                eprintln!("teambrew: removed {n} files an interrupted backup left in backups/");
             }
         }
         let at = when::iso(cx.now);

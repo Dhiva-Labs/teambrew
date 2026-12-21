@@ -694,7 +694,7 @@ pub fn delivered_html(r: &Delivered) -> String {
     );
     h.push_str(&format!("<h1>What we delivered: {}</h1>\n", e(&r.workspace)));
     h.push_str(&format!(
-        "<p class=\"meta\">Finished from {} to {}{}. Made by Crewline on {}.</p>\n",
+        "<p class=\"meta\">Finished from {} to {}{}. Made by Teambrew on {}.</p>\n",
         e(&r.from),
         e(&r.to),
         if scope.is_empty() { String::new() } else { format!(" ({})", e(&scope)) },

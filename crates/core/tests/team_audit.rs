@@ -4,12 +4,12 @@
 
 mod common;
 
-use crewline_core::features::team::query::{self, AuditFilter};
-use crewline_core::features::team::service::people;
-use crewline_core::service::project::{self, NewProject};
-use crewline_core::service::task::{self, NewTask};
-use crewline_core::service::{Actor, Via};
 use serde_json::json;
+use teambrew_core::features::team::query::{self, AuditFilter};
+use teambrew_core::features::team::service::people;
+use teambrew_core::service::project::{self, NewProject};
+use teambrew_core::service::task::{self, NewTask};
+use teambrew_core::service::{Actor, Via};
 
 fn filter(v: serde_json::Value) -> AuditFilter {
     serde_json::from_value(v).unwrap()
@@ -198,7 +198,7 @@ fn days_and_undone() {
             )?)
         })
         .unwrap();
-    let out = ws.svc.command(&me, None, |w| crewline_core::features::team::revert(w, &ev, false, true)).unwrap();
+    let out = ws.svc.command(&me, None, |w| teambrew_core::features::team::revert(w, &ev, false, true)).unwrap();
     assert!(out.reverted);
 
     let all = ws.svc.store().read(|c| query::audit(c, &filter(json!({})))).unwrap();

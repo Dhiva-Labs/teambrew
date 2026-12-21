@@ -340,14 +340,14 @@ pub trait NetSource: Send + Sync + 'static {
 }
 
 /// The message shown when sharing is refused on a Windows Public network.
-pub const PUBLIC_NETWORK_MESSAGE: &str = "This network is set to Public. Crewline will not share on a Public \
+pub const PUBLIC_NETWORK_MESSAGE: &str = "This network is set to Public. Teambrew will not share on a Public \
     network (such as café or airport Wi-Fi). On Windows, open Settings -> Network & internet -> Properties and \
     switch the network profile to Private to share here.";
 
 /// The firewall guidance for non-admin Windows users and blocked connections.
 pub const FIREWALL_MESSAGE: &str = "If teammates can see this team but cannot connect, check that your firewall \
-    allows Crewline on Private networks. On Windows without administrator rights, an administrator must allow \
-    Crewline through Windows Defender Firewall for Private networks.";
+    allows Teambrew on Private networks. On Windows without administrator rights, an administrator must allow \
+    Teambrew through Windows Defender Firewall for Private networks.";
 
 /// This machine's network.
 #[derive(Debug, Default, Clone, Copy)]

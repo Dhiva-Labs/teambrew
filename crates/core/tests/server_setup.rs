@@ -7,10 +7,10 @@ mod server_util;
 use std::sync::Arc;
 
 use axum::http::{Method, StatusCode};
-use crewline_core::features::server::config::{Input, ServerConfig};
-use crewline_core::features::server::{serve, store};
 use serde_json::json;
 use server_util::*;
+use teambrew_core::features::server::config::{Input, ServerConfig};
+use teambrew_core::features::server::{serve, store};
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn setup_mode_answers_only_health_and_setup() {
@@ -199,10 +199,10 @@ fn a_server_needs_its_address_and_https() {
 #[test]
 fn server_files_and_desktop_files_never_mix() {
     let dir = tempfile::tempdir().unwrap();
-    crewline_core::config::prepare_data_dir(dir.path()).unwrap();
+    teambrew_core::config::prepare_data_dir(dir.path()).unwrap();
     {
-        let lock = crewline_core::ops::DataLock::try_acquire(dir.path()).unwrap();
-        let _ = crewline_core::ops::upgrade::open_desktop(&lock).unwrap();
+        let lock = teambrew_core::ops::DataLock::try_acquire(dir.path()).unwrap();
+        let _ = teambrew_core::ops::upgrade::open_desktop(&lock).unwrap();
     }
     let err = serve::open_app(dir.path(), ServerConfig::loopback(PORT), false).err().unwrap().to_string();
     assert!(err.contains("desktop workspace"), "{err}");
@@ -211,8 +211,8 @@ fn server_files_and_desktop_files_never_mix() {
     drop(s.router);
     let path = s.dir.path().to_path_buf();
     drop(s.app);
-    let lock = crewline_core::ops::DataLock::try_acquire(&path).unwrap();
-    assert!(crewline_core::ops::upgrade::open_desktop(&lock).is_err());
+    let lock = teambrew_core::ops::DataLock::try_acquire(&path).unwrap();
+    assert!(teambrew_core::ops::upgrade::open_desktop(&lock).is_err());
 }
 
 #[test]
@@ -226,7 +226,7 @@ fn a_server_file_commits_with_synchronous_full() {
 fn an_older_desktop_file_is_refused_before_any_upgrade() {
     let dir = tempfile::tempdir().unwrap();
     let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/schema1.db");
-    crewline_core::config::prepare_data_dir(dir.path()).unwrap();
+    teambrew_core::config::prepare_data_dir(dir.path()).unwrap();
     std::fs::copy(&fixture, dir.path().join("crewline.db")).unwrap();
     let err = serve::open_app(dir.path(), ServerConfig::loopback(PORT), false).err().unwrap().to_string();
     assert!(err.contains("desktop workspace"), "{err}");
@@ -239,8 +239,8 @@ fn an_older_desktop_file_is_refused_before_any_upgrade() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_owner_claims_an_imported_workspace_and_skips_step_two() {
-    use crewline_core::service::setup::{SetupInput, setup};
-    use crewline_core::service::{Actor, Via};
+    use teambrew_core::service::setup::{SetupInput, setup};
+    use teambrew_core::service::{Actor, Via};
     let s = server();
     // What the moves slice's import leaves (contract, docs/dev/SLICES.md):
     // the desktop's workspace, and its owner row without a sign-in.
@@ -340,6 +340,6 @@ async fn the_import_reads_no_body_before_the_token_is_checked() {
         .unwrap();
     let r = s.reply(req, None).await;
     assert_ne!(r.status, StatusCode::PAYLOAD_TOO_LARGE, "{:?}", r.body);
-    assert!(r.error().contains("This is not a Crewline workspace file"), "{:?}", r.body);
+    assert!(r.error().contains("This is not a Teambrew workspace file"), "{:?}", r.body);
     assert_eq!(staged(), 0);
 }

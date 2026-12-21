@@ -93,7 +93,7 @@ async fn email_settings_test_send_and_invites_by_email() {
     let (port, got) = sink();
     let settings = json!({
         "host": "127.0.0.1", "port": port, "security": "none", "username": "mailer",
-        "password": "smtp-pass-123", "from_address": "plan@example.com", "from_name": "Crewline",
+        "password": "smtp-pass-123", "from_address": "plan@example.com", "from_name": "Teambrew",
     });
     let r = s.call(Method::PUT, "/api/admin/email", Some(&owner), Some(settings.clone())).await;
     assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
@@ -146,7 +146,7 @@ async fn email_settings_test_send_and_invites_by_email() {
     assert_eq!(r.status, StatusCode::OK);
     let r = s.post("/api/admin/email/test", Some(&owner), json!({ "to": "asha@example.com" })).await;
     assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
-    assert!(got.lock().unwrap().iter().any(|m| m.contains("Subject: Crewline test email")));
+    assert!(got.lock().unwrap().iter().any(|m| m.contains("Subject: Teambrew test email")));
 
     let r = s
         .post(

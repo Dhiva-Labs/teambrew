@@ -22,7 +22,7 @@ Run on 2026-12-18 on the ThinkPad (Intel Core Ultra 7 258V, 8 cores, Linux
 
 ```
 TMPDIR=<a folder on the ext4 disk> \
-  cargo test --release -p crewline-core --test sync-s2_spike -- --ignored --nocapture --test-threads=1
+  cargo test --release -p teambrew-core --test sync-s2_spike -- --ignored --nocapture --test-threads=1
 ```
 
 - The authority is seeded with N tasks in 10 projects. Each task has a

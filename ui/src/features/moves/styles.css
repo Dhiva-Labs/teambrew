@@ -1,6 +1,6 @@
 /* The moves slice's styles (docs/dev/SLICES.md). Imported by its index.tsx. */
 
-/* First launch: "How will you use Crewline?" */
+/* First launch: "How will you use Teambrew?" */
 .welcome {
   min-height: 100vh; box-sizing: border-box; display: flex; flex-direction: column; align-items: center;
   gap: 28px; padding: 40px 24px 36px;

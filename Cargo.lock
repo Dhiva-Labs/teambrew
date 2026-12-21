@@ -662,75 +662,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "crewline"
-version = "0.3.0-pre.1"
-dependencies = [
- "anyhow",
- "cc",
- "chrono",
- "clap",
- "crewline-core",
- "libc",
- "serde_json",
- "tempfile",
- "tokio",
-]
-
-[[package]]
-name = "crewline-core"
-version = "0.3.0-pre.1"
-dependencies = [
- "anyhow",
- "argon2",
- "axum",
- "base64 0.22.1",
- "chacha20poly1305",
- "chrono",
- "chrono-tz",
- "crewline-core",
- "csv",
- "data-encoding",
- "futures-util",
- "getrandom 0.4.4",
- "hmac 0.12.1",
- "http-body-util",
- "hyper",
- "hyper-util",
- "keyring-core",
- "lettre",
- "libc",
- "mdns-sd",
- "mime_guess",
- "pulldown-cmark",
- "qrcodegen",
- "rand 0.8.5",
- "rcgen",
- "ring",
- "rmcp",
- "rusqlite",
- "rust-embed",
- "rustls",
- "rustls-webpki",
- "serde",
- "serde_json",
- "sha1",
- "sha2",
- "subtle",
- "tar",
- "tempfile",
- "thiserror",
- "tokio",
- "tokio-rustls",
- "tower",
- "tower-service",
- "ureq",
- "url",
- "uuid",
- "webpki-roots",
- "zbus-secret-service-keyring-store",
-]
-
-[[package]]
 name = "crossbeam-utils"
 version = "0.8.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2622,6 +2553,75 @@ dependencies = [
  "filetime",
  "libc",
  "xattr",
+]
+
+[[package]]
+name = "teambrew"
+version = "0.3.0-pre.2"
+dependencies = [
+ "anyhow",
+ "cc",
+ "chrono",
+ "clap",
+ "libc",
+ "serde_json",
+ "teambrew-core",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
+name = "teambrew-core"
+version = "0.3.0-pre.2"
+dependencies = [
+ "anyhow",
+ "argon2",
+ "axum",
+ "base64 0.22.1",
+ "chacha20poly1305",
+ "chrono",
+ "chrono-tz",
+ "csv",
+ "data-encoding",
+ "futures-util",
+ "getrandom 0.4.4",
+ "hmac 0.12.1",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "keyring-core",
+ "lettre",
+ "libc",
+ "mdns-sd",
+ "mime_guess",
+ "pulldown-cmark",
+ "qrcodegen",
+ "rand 0.8.5",
+ "rcgen",
+ "ring",
+ "rmcp",
+ "rusqlite",
+ "rust-embed",
+ "rustls",
+ "rustls-webpki",
+ "serde",
+ "serde_json",
+ "sha1",
+ "sha2",
+ "subtle",
+ "tar",
+ "teambrew-core",
+ "tempfile",
+ "thiserror",
+ "tokio",
+ "tokio-rustls",
+ "tower",
+ "tower-service",
+ "ureq",
+ "url",
+ "uuid",
+ "webpki-roots",
+ "zbus-secret-service-keyring-store",
 ]
 
 [[package]]

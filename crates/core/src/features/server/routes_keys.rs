@@ -7,7 +7,7 @@
 //!   setup a new one is the owner's recovery key, a 7-day reset link that
 //!   also clears two-factor sign-in; a new one kills the old one at once
 //! - the team CA and the instance key of an office LAN box: rotated with
-//!   the same code as `crewline tls rotate-ca` / `rotate-instance-key`;
+//!   the same code as `teambrew tls rotate-ca` / `rotate-instance-key`;
 //!   the server then restarts itself to serve the new certificate
 //! - ownership: handed to another member, the old owner becomes an admin
 
@@ -199,7 +199,7 @@ pub async fn rotate_instance_key(
 
 async fn lan_box_only(app: &Arc<App>) -> Result<(), axum::response::Response> {
     if !read(app, |c| Ok(is_lan_box(c))).await? {
-        return Err(fail(StatusCode::CONFLICT, "Only an office LAN box (crewline init --lan) has its own team CA."));
+        return Err(fail(StatusCode::CONFLICT, "Only an office LAN box (teambrew init --lan) has its own team CA."));
     }
     Ok(())
 }
@@ -207,12 +207,12 @@ async fn lan_box_only(app: &Arc<App>) -> Result<(), axum::response::Response> {
 /// The listener holds the old keys in memory: the process ends after the
 /// answer is sent, and the service manager starts it again.
 fn restart_soon() {
-    if std::env::var_os("CREWLINE_NO_RESTART").is_some() {
+    if std::env::var_os("TEAMBREW_NO_RESTART").is_some() {
         return;
     }
     tokio::spawn(async {
         tokio::time::sleep(std::time::Duration::from_millis(800)).await;
-        eprintln!("crewline: keys rotated; exiting so the service manager restarts with the new keys");
+        eprintln!("teambrew: keys rotated; exiting so the service manager restarts with the new keys");
         std::process::exit(RESTART_EXIT);
     });
 }

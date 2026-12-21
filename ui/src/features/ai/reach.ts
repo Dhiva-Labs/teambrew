@@ -18,7 +18,7 @@ export const REACH: ReachRow[] = [
     cells: [
       {
         status: 'notyet',
-        note: '.deb: through stdio (crewline mcp), or the crewline plugin with skills (marketplace not public yet; not verified with Claude Code). Tested with a scripted MCP client, not yet with Claude Code itself. Snap and Store: not verified yet.',
+        note: '.deb: through stdio (teambrew mcp), or the teambrew plugin with skills (marketplace not public yet; not verified with Claude Code). Tested with a scripted MCP client, not yet with Claude Code itself. Snap and Store: not verified yet.',
       },
       {
         status: 'notyet',
@@ -26,7 +26,7 @@ export const REACH: ReachRow[] = [
       },
       {
         status: 'notyet',
-        note: 'OAuth sign-in (`claude mcp add --transport http crewline https://<server>/mcp`, then `/mcp`) or a personal token header. Tested in-process; not yet verified against a public server.',
+        note: 'OAuth sign-in (`claude mcp add --transport http teambrew https://<server>/mcp`, then `/mcp`) or a personal token header. Tested in-process; not yet verified against a public server.',
       },
     ],
   },
@@ -53,7 +53,7 @@ export const REACH: ReachRow[] = [
     ],
   },
   {
-    app: 'Claude Code or Claude Desktop through the crewline mcp --team bridge',
+    app: 'Claude Code or Claude Desktop through the teambrew mcp --team bridge',
     cells: [
       { status: 'notused', note: 'No team.' },
       { status: 'notyet', note: "Online, forwards to the host's /mcp; offline, reads an offline copy. Comes later." },

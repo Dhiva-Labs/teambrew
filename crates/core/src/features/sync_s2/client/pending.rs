@@ -49,7 +49,7 @@ pub fn export_pending(team: &TeamCopy) -> Result<PendingExport> {
     let failed: Vec<Value> =
         team.outbox.failed(false)?.into_iter().map(|f| serde_json::to_value(f).unwrap_or(Value::Null)).collect();
     let mut text = format!(
-        "Pending changes for {} (exported {})\nNothing here was sent to {}. Re-enter what matters, or send it from Crewline.\n",
+        "Pending changes for {} (exported {})\nNothing here was sent to {}. Re-enter what matters, or send it from Teambrew.\n",
         team.team,
         clock::now(),
         team.team
@@ -77,12 +77,12 @@ pub fn export_pending(team: &TeamCopy) -> Result<PendingExport> {
     Ok(PendingExport { json, text })
 }
 
-/// Writes `crewline-<team>-pending-<stamp>.json` and `.txt` into `dir` (the
+/// Writes `teambrew-<team>-pending-<stamp>.json` and `.txt` into `dir` (the
 /// folder the save dialog chose).
 pub fn write_export(dir: &Path, team: &TeamCopy) -> Result<(PathBuf, PathBuf)> {
     let e = export_pending(team)?;
     let safe: String = team.team.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' { c } else { '-' }).collect();
-    let stem = format!("crewline-{safe}-pending-{}", clock::stamp());
+    let stem = format!("teambrew-{safe}-pending-{}", clock::stamp());
     let json_path = dir.join(format!("{stem}.json"));
     let text_path = dir.join(format!("{stem}.txt"));
     std::fs::write(&json_path, serde_json::to_vec_pretty(&e.json)?)?;

@@ -1,12 +1,12 @@
 //! The admin key of an office LAN box (docs/OFFICE-SERVER.md): the setup
-//! token's form for a box reached by IP. `crewline init --lan` prints it
+//! token's form for a box reached by IP. `teambrew init --lan` prints it
 //! once; the owner pastes it into the desktop app's "Join a team, I'm
 //! setting up this server" (or a browser's /setup-server#token=...).
 //!
 //! - kept as a SHA-256 hash in `<data>/admin-key`, never in plain text
 //! - works once: creating the owner removes it
 //! - expires [`TTL_DAYS`] after it was made
-//! - a new one (`crewline admin-key`) replaces the old one, and removes any
+//! - a new one (`teambrew admin-key`) replaces the old one, and removes any
 //!   plain setup token, so only one way in is live at a time
 
 use std::path::Path;
@@ -55,14 +55,14 @@ impl Refusal {
                 .into();
         }
         match self {
-            Refusal::None => "This server has no admin key waiting. On the server, run `crewline admin-key` for a \
+            Refusal::None => "This server has no admin key waiting. On the server, run `teambrew admin-key` for a \
                               new one."
                 .into(),
-            Refusal::Wrong => "That admin key is not right. Check it was pasted whole, or run `crewline admin-key` \
+            Refusal::Wrong => "That admin key is not right. Check it was pasted whole, or run `teambrew admin-key` \
                                on the server for a new one."
                 .into(),
             Refusal::Expired(at) => {
-                format!("This admin key expired at {at}. On the server, run `crewline admin-key` for a new one.")
+                format!("This admin key expired at {at}. On the server, run `teambrew admin-key` for a new one.")
             }
         }
     }
@@ -157,7 +157,7 @@ mod tests {
         let old = issue_at(d.path(), t0 - Duration::days(8)).unwrap();
         assert!(live(d.path()).is_none());
         let msg = check(d.path(), &old.key).unwrap_err().message(false);
-        assert!(msg.contains("expired") && msg.contains("crewline admin-key"), "{msg}");
+        assert!(msg.contains("expired") && msg.contains("teambrew admin-key"), "{msg}");
     }
 
     #[test]

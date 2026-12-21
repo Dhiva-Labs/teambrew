@@ -10,7 +10,7 @@
 //! - [`client`]: what a desktop keeps: the replica file, the engine that keeps
 //!   it current, the read-only copy view, the device-token keyring, archives
 //!   and "Export what the server lost", and the offline reads for
-//!   `crewline mcp --team`.
+//!   `teambrew mcp --team`.
 //! - [`service`]: the slice's only content write, the offline-copies policy.
 //!
 //! [`routes`] is not merged into `features::routes()` yet: the integration
@@ -30,7 +30,7 @@
 //!   sign-in limiter and the hash cap, or accepts a signed-in session (the
 //!   request's headers are passed), and answers the person's id.
 //! - `disable-user` calls `authority::device::revoke_for_user(w, id,
-//!   "disabled")` in its command; `crewline admin list-devices` and
+//!   "disabled")` in its command; `teambrew admin list-devices` and
 //!   `revoke-device <id>` call `authority::device::list` and `revoke` (actor
 //!   `server-admin`, `via = cli`); Admin → Workspace calls
 //!   [`service::set_policy`] behind its role check.
@@ -59,11 +59,11 @@
 //! `AppKind::Copy` (shared `api/actor.rs`) makes the copy's person the
 //! view's actor.
 //!
-//! AI slice: `crewline mcp --team <id>` forwards online after a hello and
+//! AI slice: `teambrew mcp --team <id>` forwards online after a hello and
 //! `GET /api/sync/v1/whoami` (its `check_http_token`), records each success
 //! with `client::bridge::record_token_check`, and offline answers through
 //! `client::bridge::call_offline`, or its own tool code on
-//! `OfflineCopy::service` with `bridge::CopyInfo` (`CrewlineMcp::copy`).
+//! `OfflineCopy::service` with `bridge::CopyInfo` (`TeambrewMcp::copy`).
 
 pub mod authority;
 pub mod client;

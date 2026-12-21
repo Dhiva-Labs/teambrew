@@ -8,19 +8,19 @@ mod server_util;
 use std::path::Path;
 
 use axum::http::StatusCode;
-use crewline_core::features::server::config::ServerConfig;
-use crewline_core::features::server::{restore, serve, store};
-use crewline_core::ops::restore::Source;
-use crewline_core::ops::{DataLock, backup};
 use serde_json::json;
 use server_util::*;
+use teambrew_core::features::server::config::ServerConfig;
+use teambrew_core::features::server::{restore, serve, store};
+use teambrew_core::ops::restore::Source;
+use teambrew_core::ops::{DataLock, backup};
 
 fn epoch(dir: &Path) -> i64 {
     let c = rusqlite::Connection::open(dir.join("crewline.db")).unwrap();
     c.query_row("SELECT epoch_counter FROM instance", [], |r| r.get(0)).unwrap()
 }
 
-/// Restores `archive` into the stopped server at `dir`, as `crewline restore` does.
+/// Restores `archive` into the stopped server at `dir`, as `teambrew restore` does.
 fn restore_into(dir: &Path, archive: &Path, above: Option<i64>, sign_out: bool) -> store::Epoch {
     let lock = DataLock::try_acquire(dir).unwrap();
     let planned = restore::plan(dir, Source::File(archive.to_path_buf()), above).unwrap();
@@ -161,7 +161,7 @@ async fn the_backup_banner_and_backup_now() {
     let owner = s.owner().await;
     // Step 1 takes the first backup in the background; wait for it.
     for _ in 0..50 {
-        if crewline_core::features::server::backups::last_backup_time(s.dir.path()).is_some() {
+        if teambrew_core::features::server::backups::last_backup_time(s.dir.path()).is_some() {
             break;
         }
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
@@ -190,7 +190,7 @@ impl DbAt for Srv {
     }
 }
 
-/// `crewline restore --revoke-tokens` (D19): the tokens and calendar links
+/// `teambrew restore --revoke-tokens` (D19): the tokens and calendar links
 /// the backup brings back end when the server starts, in one logged
 /// command; sessions and passwords stay.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

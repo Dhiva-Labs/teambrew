@@ -43,8 +43,8 @@ pub const KEEP_DAILY: usize = 14;
 pub const KEEP_SESSION: usize = 5;
 pub const SETTING_OFF_MACHINE: &str = "off_machine_backup";
 pub const SECRETS_KEY_OFF_MACHINE: &str = "off_machine_backup_kdf";
-pub const SECRETS_ENC_FORMAT: &str = "crewline-secrets-enc-v1";
-pub const HOST_BACKUP_PREFIX: &str = "crewline-host-";
+pub const SECRETS_ENC_FORMAT: &str = "teambrew-secrets-enc-v1";
+pub const HOST_BACKUP_PREFIX: &str = "teambrew-host-";
 
 /// Why a host backup was taken (determines retention bucket).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -175,11 +175,11 @@ pub fn check_off_machine_folder(data_dir: &Path, folder: &Path) -> Result<PathBu
     let canon_data = fs::canonicalize(data_dir).unwrap_or_else(|_| data_dir.to_path_buf());
     if canon_folder.starts_with(&canon_data) {
         return Err(Error::Refused(
-            "Choose a folder outside Crewline's own data folder (a USB drive or NAS share).".into(),
+            "Choose a folder outside Teambrew's own data folder (a USB drive or NAS share).".into(),
         ));
     }
     // Check writable by creating and removing a tiny probe file.
-    let probe = canon_folder.join(format!(".crewline-probe-{}", clock::new_id()));
+    let probe = canon_folder.join(format!(".teambrew-probe-{}", clock::new_id()));
     File::create(&probe).map_err(|e| Error::Refused(format!("cannot write to {}: {e}", canon_folder.display())))?;
     let _ = fs::remove_file(&probe);
     Ok(canon_folder)
@@ -318,7 +318,7 @@ pub fn write_host_archive(
     let folder = dest.parent().unwrap_or_else(|| Path::new("."));
     fs::create_dir_all(folder)?;
     let stamp = clock::stamp();
-    let copy = folder.join(format!(".crewline-host-backup-{stamp}.db.tmp"));
+    let copy = folder.join(format!(".teambrew-host-backup-{stamp}.db.tmp"));
     ops::vacuum_into(&conn, &copy)?;
     drop(conn);
 
@@ -480,7 +480,7 @@ pub fn last_host_backup_time(hosted_dir: &Path) -> Option<DateTime<Utc>> {
             let rest = name
                 .strip_prefix(HOST_BACKUP_PREFIX)
                 .and_then(|s| s.split_once('-').map(|(_, stamp)| stamp))
-                .or_else(|| name.strip_prefix("crewline-backup-"))?
+                .or_else(|| ops::backup::after_backup_prefix(&name))?
                 .strip_suffix(".tar")?;
             auth::parse_iso(&ops::stamp_to_iso(rest))
         })
@@ -753,7 +753,7 @@ pub fn restore_host_archive(
     )?;
     let instance_id: String = conn.query_row("SELECT instance_id FROM instance LIMIT 1", [], |r| r.get(0))?;
     let workspace_name: String =
-        conn.query_row("SELECT name FROM workspace LIMIT 1", [], |r| r.get(0)).unwrap_or_else(|_| "Crewline".into());
+        conn.query_row("SELECT name FROM workspace LIMIT 1", [], |r| r.get(0)).unwrap_or_else(|_| "Teambrew".into());
     let owner_id: Option<String> = conn
         .query_row("SELECT id FROM user WHERE role = 'owner' AND deleted_at IS NULL LIMIT 1", [], |r| r.get(0))
         .ok();

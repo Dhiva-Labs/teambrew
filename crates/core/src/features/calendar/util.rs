@@ -40,7 +40,7 @@ pub fn b64url_decode(s: &str) -> Option<Vec<u8>> {
 pub fn event_id_for_task(task_id: &str) -> String {
     match uuid::Uuid::parse_str(task_id) {
         Ok(u) => BASE32HEX_NOPAD.encode(u.as_bytes()).to_ascii_lowercase(),
-        // Not a UUID (never in Crewline's own data): hash it instead.
+        // Not a UUID (never in Teambrew's own data): hash it instead.
         Err(_) => BASE32HEX_NOPAD.encode(&sha256(task_id.as_bytes())[..20]).to_ascii_lowercase(),
     }
 }

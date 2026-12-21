@@ -24,7 +24,7 @@ export function Setup() {
   return (
     <div className="center-page">
       <form className="panel setup" onSubmit={submit}>
-        <h1>Welcome to Crewline</h1>
+        <h1>Welcome to Teambrew</h1>
         <p className="muted">
           This workspace is kept on this computer. Nothing leaves it, and there is no account to make.
         </p>

@@ -1,6 +1,6 @@
 ---
 name: whats-slipping
-description: Find Crewline tasks that are overdue or at risk - late predecessors, overloaded assignees, past planned end without progress - and explain why each one is slipping.
+description: Find Teambrew tasks that are overdue or at risk - late predecessors, overloaded assignees, past planned end without progress - and explain why each one is slipping.
 when_to_use: Use for "what is late", "what is at risk", "are we on track", or before a planning meeting. Reads only; changes nothing.
 ---
 

@@ -1,6 +1,6 @@
 'use strict';
-// Crewline's desktop window: a thin shell with no app logic (plan, D12).
-// It starts `crewline serve --desktop`, hands it a fresh launch secret on
+// Teambrew's desktop window: a thin shell with no app logic (plan, D12).
+// It starts `teambrew serve --desktop`, hands it a fresh launch secret on
 // stdin, and adds that secret as a header only to requests for the app's
 // own http://127.0.0.1:<port>. The page gets no Node.js, no preload and no
 // messaging into this process.
@@ -11,10 +11,12 @@ const http = require('node:http');
 const path = require('node:path');
 const readline = require('node:readline');
 const { spawn } = require('node:child_process');
+const os = require('node:os');
 const { app, BrowserWindow, Menu, dialog, nativeTheme, powerSaveBlocker, session, shell } = require('electron');
 const { isAppOrigin, isExternalWebLink } = require('./origin');
 const { pinTeamSession } = require('./lan-pin');
 const { createSharingController } = require('./sharing');
+const { migrateLegacyProfile } = require('./legacy-profile');
 const { checkTeam, gestureGate, inviteLinkFromArgv, isTeamUrl, teamOpenRequest, withTeamCsp } = require('./teams');
 
 const HEADER = 'X-Crewline-Launch';
@@ -36,31 +38,46 @@ if (app.isPackaged) {
 const profileDir = argument('profile-dir');
 if (profileDir) app.setPath('userData', path.resolve(profileDir));
 
-// The bundled program: `crewline` on Linux, `crewline.exe` on Windows.
-const CORE_NAME = process.platform === 'win32' ? 'crewline.exe' : 'crewline';
+// The first start after the rename from Crewline moves the old Electron
+// profile to this one (legacy-profile.js). While the old app still runs
+// with it, nothing moves and this start stops at once, using a throwaway
+// profile so that the real new one is not made empty.
+let legacyProfile = 'nothing';
+if (!profileDir) {
+  try {
+    legacyProfile = migrateLegacyProfile(app.getPath('userData'));
+  } catch (e) {
+    process.stderr.write(`teambrew: could not move the old Crewline profile: ${e.message}\n`);
+  }
+  if (legacyProfile === 'busy') app.setPath('userData', fs.mkdtempSync(path.join(os.tmpdir(), 'teambrew-wait-')));
+}
 
-function crewlineBinary() {
+// The bundled program: `teambrew` on Linux, `teambrew.exe` on Windows.
+const CORE_NAME = process.platform === 'win32' ? 'teambrew.exe' : 'teambrew';
+
+function teambrewBinary() {
   if (app.isPackaged) return path.join(process.resourcesPath, CORE_NAME);
-  if (process.env.CREWLINE_BIN) return process.env.CREWLINE_BIN;
+  const bin = process.env.TEAMBREW_BIN || process.env.CREWLINE_BIN; // CREWLINE_BIN: the old name
+  if (bin) return bin;
   const root = path.join(__dirname, '..', '..', 'target');
   const release = path.join(root, 'release', CORE_NAME);
   return fs.existsSync(release) ? release : path.join(root, 'debug', CORE_NAME);
 }
 
 /**
- * The environment for crewline: everything this app has, with the Google
+ * The environment for teambrew: everything this app has, with the Google
  * client variables only when they hold a value (an empty one would hide a
  * bundled google-client.json).
  */
 function googleClientEnv(env) {
   const out = { ...env };
-  for (const k of ['CREWLINE_GOOGLE_CLIENT_ID', 'CREWLINE_GOOGLE_CLIENT_SECRET']) {
+  for (const k of ['TEAMBREW_GOOGLE_CLIENT_ID', 'TEAMBREW_GOOGLE_CLIENT_SECRET', 'CREWLINE_GOOGLE_CLIENT_ID', 'CREWLINE_GOOGLE_CLIENT_SECRET']) {
     if (typeof out[k] === 'string' && out[k].trim() === '') delete out[k];
   }
   return out;
 }
 
-let core = null; // the crewline child process
+let core = null; // the teambrew child process
 const coreLog = []; // its stderr lines, kept only for the dev spike driver
 let port = null;
 let secret = null;
@@ -73,17 +90,17 @@ const sharing = createSharingController({
   showMessageBoxSync: (win, opts) => (win ? dialog.showMessageBoxSync(win, opts) : dialog.showMessageBoxSync(opts)),
 });
 
-/** Starts crewline and waits for its ready line. */
+/** Starts teambrew and waits for its ready line. */
 function startCore() {
   secret = crypto.randomBytes(32).toString('hex');
   const args = ['serve', '--desktop'];
   const dataDir = argument('data-dir');
   if (dataDir) args.push('--data-dir', path.resolve(dataDir));
-  // The environment passes through, so CREWLINE_GOOGLE_CLIENT_ID and
-  // CREWLINE_GOOGLE_CLIENT_SECRET (a bundled Google client, docs/GOOGLE.md)
-  // reach crewline. A packaged build also finds google-client.json beside it.
-  // windowsHide: crewline.exe is a console program; no console window opens.
-  core = spawn(crewlineBinary(), args, {
+  // The environment passes through, so TEAMBREW_GOOGLE_CLIENT_ID and
+  // TEAMBREW_GOOGLE_CLIENT_SECRET (a bundled Google client, docs/GOOGLE.md)
+  // reach teambrew. A packaged build also finds google-client.json beside it.
+  // windowsHide: teambrew.exe is a console program; no console window opens.
+  core = spawn(teambrewBinary(), args, {
     stdio: ['pipe', 'pipe', 'pipe'],
     env: googleClientEnv(process.env),
     windowsHide: true,
@@ -92,7 +109,7 @@ function startCore() {
   core.stdin.write(`${secret}\n`);
   core.stderr.on('data', (d) => {
     process.stderr.write(d);
-    if (process.env.CREWLINE_SPIKE_OUT) for (const l of String(d).split('\n')) if (l) coreLog.push(l);
+    if (process.env.TEAMBREW_SPIKE_OUT) for (const l of String(d).split('\n')) if (l) coreLog.push(l);
   });
   const lines = readline.createInterface({ input: core.stdout });
   return new Promise((resolve, reject) => {
@@ -111,9 +128,9 @@ function startCore() {
       else if (msg.event === 'error') reject(new Error(msg.message));
     });
     core.on('exit', (code, signal) => {
-      reject(new Error(`crewline stopped before it was ready (${signal || code})`));
+      reject(new Error(`teambrew stopped before it was ready (${signal || code})`));
       if (!quitting) {
-        dialog.showErrorBox('Crewline stopped', 'The Crewline program stopped unexpectedly. Your work up to the last change is saved.');
+        dialog.showErrorBox('Teambrew stopped', 'The Teambrew program stopped unexpectedly. Your work up to the last change is saved.');
         app.quit();
       }
     });
@@ -151,7 +168,7 @@ function createWindow(url) {
     height: 880,
     minWidth: 760,
     minHeight: 520,
-    title: 'Crewline',
+    title: 'Teambrew',
     backgroundColor: background(),
     show: false,
     autoHideMenuBar: true,
@@ -276,9 +293,9 @@ async function openInviteUrl(inviteUrl) {
       defaultId: 1,
       cancelId: 0,
       title: 'Join team from invite link?',
-      message: `Join the Crewline team at ${u.host}?`,
+      message: `Join the Teambrew team at ${u.host}?`,
       detail: isLan
-        ? 'Crewline will verify the pinned team certificate from this invite link before connecting.'
+        ? 'Teambrew will verify the pinned team certificate from this invite link before connecting.'
         : 'The team will open in its own window with its own sign-in.',
     });
     if (choice !== 1) return;
@@ -301,7 +318,7 @@ async function openTeamWindow(id) {
     return;
   }
   if (!team) {
-    dialog.showErrorBox('Could not open the team', 'That team\'s address is not one Crewline opens. Join it again with its https:// address.');
+    dialog.showErrorBox('Could not open the team', 'That team\'s address is not one Teambrew opens. Join it again with its https:// address.');
     return;
   }
   const ses = session.fromPartition(team.partition);
@@ -313,7 +330,7 @@ async function openTeamWindow(id) {
   if (team.ca_pin) {
     // LAN teams pin strictly to their team CA in their own partition: system
     // roots are never trusted here (plan 2.7, section 10).
-    pinTeamSession(ses, { pin: team.ca_pin }, (msg) => process.stderr.write(`crewline: team ${id}: ${msg}\n`));
+    pinTeamSession(ses, { pin: team.ca_pin }, (msg) => process.stderr.write(`teambrew: team ${id}: ${msg}\n`));
   }
   const open = teamWindows.get(id);
   if (open && !open.isDestroyed()) {
@@ -394,7 +411,7 @@ function hardenContents(contents) {
         overrideBrowserWindowOptions: {
           width: 1100,
           height: 800,
-          title: 'Crewline',
+          title: 'Teambrew',
           backgroundColor: background(),
           autoHideMenuBar: true,
           webPreferences: PREFS,
@@ -407,6 +424,16 @@ function hardenContents(contents) {
 }
 
 function main() {
+  if (legacyProfile === 'busy') {
+    app.whenReady().then(() => {
+      dialog.showErrorBox(
+        'Close Crewline first',
+        'The old Crewline app is still open. Close it, then start Teambrew again: Teambrew moves your work over the first time it starts.',
+      );
+      app.quit();
+    });
+    return;
+  }
   if (!app.requestSingleInstanceLock()) {
     app.quit();
     return;
@@ -459,7 +486,7 @@ function main() {
     try {
       ready = await startCore();
     } catch (e) {
-      dialog.showErrorBox('Crewline could not start', String(e.message || e));
+      dialog.showErrorBox('Teambrew could not start', String(e.message || e));
       quitting = true;
       app.quit();
       return;
@@ -468,10 +495,10 @@ function main() {
     const win = createWindow(ready.url);
     const initialInvite = inviteLinkFromArgv(process.argv);
     if (initialInvite) openInviteUrl(initialInvite);
-    if (!app.isPackaged && process.env.CREWLINE_SPIKE_OUT) {
+    if (!app.isPackaged && process.env.TEAMBREW_SPIKE_OUT) {
       require('../test/spike-driver')({ app, win, ready, coreLog, corePid: core.pid });
     }
-    if (!app.isPackaged && process.env.CREWLINE_TEAMS_PROBE_OUT) {
+    if (!app.isPackaged && process.env.TEAMBREW_TEAMS_PROBE_OUT) {
       require('../test/teams-driver')({ app, win, session });
     }
   });

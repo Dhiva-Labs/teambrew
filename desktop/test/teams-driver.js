@@ -1,8 +1,8 @@
 'use strict';
 // A probe of the "Join a team" window in real Electron. Loaded only by an
-// unpackaged app run with CREWLINE_TEAMS_PROBE_OUT set (desktop/test/README
+// unpackaged app run with TEAMBREW_TEAMS_PROBE_OUT set (desktop/test/README
 // in the commit message has the command). It starts a stand-in team server
-// on CREWLINE_TEAMS_PROBE_PORT, joins it from the app's page, and checks the
+// on TEAMBREW_TEAMS_PROBE_PORT, joins it from the app's page, and checks the
 // team window: its own partition, only its origin, no launch secret, the
 // added CSP, navigation kept in, and cookies apart from the app's.
 
@@ -12,7 +12,7 @@ const { BrowserWindow, shell } = require('electron');
 
 module.exports = function teamsProbe({ app, win, session }) {
   const out = { steps: [] };
-  const teamPort = Number(process.env.CREWLINE_TEAMS_PROBE_PORT || 27127);
+  const teamPort = Number(process.env.TEAMBREW_TEAMS_PROBE_PORT || 27127);
   const seen = [];
   const server = http.createServer((req, res) => {
     seen.push({ url: req.url, launch: req.headers['x-crewline-launch'] || null });
@@ -26,9 +26,9 @@ module.exports = function teamsProbe({ app, win, session }) {
   const finish = () => {
     out.team_requests = seen;
     out.opened_externally = opened;
-    fs.writeFileSync(process.env.CREWLINE_TEAMS_PROBE_OUT, JSON.stringify(out, null, 2));
+    fs.writeFileSync(process.env.TEAMBREW_TEAMS_PROBE_OUT, JSON.stringify(out, null, 2));
     server.close();
-    if (!process.env.CREWLINE_TEAMS_PROBE_STAY) app.quit();
+    if (!process.env.TEAMBREW_TEAMS_PROBE_STAY) app.quit();
   };
   server.listen(teamPort, '127.0.0.1', () => {
     win.webContents.once('did-finish-load', async () => {

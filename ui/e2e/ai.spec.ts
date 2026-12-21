@@ -5,20 +5,20 @@ import { fileURLToPath } from 'node:url';
 import { expect, test, type Page } from '@playwright/test';
 
 // M3's "You try it", in this window: make a token on the Connect Claude
-// screen, let a scripted Claude change tasks through the real `crewline mcp`
+// screen, let a scripted Claude change tasks through the real `teambrew mcp`
 // over stdio, find the changes in History with the AI badge, then revoke the
 // token and see the next call refused.
 
-const bin = process.env.CREWLINE_BIN ?? resolve(dirname(fileURLToPath(import.meta.url)), '../../target/debug/crewline');
+const bin = process.env.TEAMBREW_BIN ?? resolve(dirname(fileURLToPath(import.meta.url)), '../../target/debug/teambrew');
 
-/** A scripted MCP client driving `crewline mcp` as Claude does. */
+/** A scripted MCP client driving `teambrew mcp` as Claude does. */
 class Claude {
   child: ChildProcessWithoutNullStreams;
   waiting = new Map<number, (v: any) => void>();
   next = 1;
   constructor(token: string) {
-    this.child = spawn(bin, ['mcp', '--data-dir', process.env.CREWLINE_E2E_DATA!], {
-      env: { ...process.env, CREWLINE_TOKEN: token },
+    this.child = spawn(bin, ['mcp', '--data-dir', process.env.TEAMBREW_E2E_DATA!], {
+      env: { ...process.env, TEAMBREW_TOKEN: token },
     });
     createInterface({ input: this.child.stdout }).on('line', (l) => {
       const m = JSON.parse(l);
@@ -45,7 +45,7 @@ class Claude {
 
 async function ensureSetup(page: Page) {
   await page.goto('/');
-  const setup = page.getByRole('heading', { name: 'Welcome to Crewline' });
+  const setup = page.getByRole('heading', { name: 'Welcome to Teambrew' });
   const shell = page.getByRole('navigation', { name: 'Workspace' });
   await expect(setup.or(shell)).toBeVisible();
   if (await setup.isVisible()) {
@@ -82,7 +82,7 @@ async function makeToken(page: Page, name: string, access: 'Read-only' | 'Read-w
   const secret = (await once.getByLabel('the new token', { exact: true }).innerText()).trim();
   expect(secret).toMatch(/^crw_[0-9a-f]{64}$/);
   // The command with the token filled in, with absolute paths.
-  await expect(once.getByLabel('the Claude Code command with the token', { exact: true })).toContainText(`CREWLINE_TOKEN=${secret} -- /`);
+  await expect(once.getByLabel('the Claude Code command with the token', { exact: true })).toContainText(`TEAMBREW_TOKEN=${secret} -- /`);
   await once.getByRole('button', { name: 'I have copied it' }).click();
   await expect(once).toBeHidden();
   return secret;
@@ -106,22 +106,22 @@ test('Connect Claude: commands, reach table and tokens', async ({ page, browserN
   // The exact commands, with the program's absolute path and the data folder.
   const stdio = page.getByRole('region', { name: 'Your Claude on this computer' });
   const cmd = stdio.getByLabel('the Claude Code stdio command', { exact: true });
-  await expect(cmd).toContainText('claude mcp add --transport stdio crewline --env CREWLINE_TOKEN=… -- /');
-  await expect(cmd).toContainText(` mcp --data-dir ${process.env.CREWLINE_E2E_DATA}`);
+  await expect(cmd).toContainText('claude mcp add --transport stdio teambrew --env TEAMBREW_TOKEN=… -- /');
+  await expect(cmd).toContainText(` mcp --data-dir ${process.env.TEAMBREW_E2E_DATA}`);
   await expect(stdio.getByLabel('the Claude Desktop config', { exact: true })).toContainText('"mcpServers"');
-  await expect(page.getByRole('region', { name: "A project's shared .mcp.json" })).toContainText('${CREWLINE_TOKEN}');
+  await expect(page.getByRole('region', { name: "A project's shared .mcp.json" })).toContainText('${TEAMBREW_TOKEN}');
   await expect(page.getByRole('region', { name: 'claude.ai and Claude Desktop custom connectors' })).toContainText('connectors connect from Anthropic');
 
   // The Claude Code plugin: the two commands, with no token in them, and
   // the data folder to paste when Claude Code asks for it.
   const plugin = stdio.getByTestId('claude-plugin');
   await expect(plugin.getByLabel('the add marketplace command', { exact: true })).toHaveText('claude plugin marketplace add Dhiva-Labs/claude-plugins');
-  await expect(plugin.getByLabel('the plugin install command', { exact: true })).toHaveText('claude plugin install crewline@dhiva-labs');
-  await expect(plugin).toContainText(`${process.env.CREWLINE_E2E_DATA}`);
+  await expect(plugin.getByLabel('the plugin install command', { exact: true })).toHaveText('claude plugin install teambrew@dhiva-labs');
+  await expect(plugin).toContainText(`${process.env.TEAMBREW_E2E_DATA}`);
   await expect(plugin).not.toContainText('crw_');
   // Built-in help: the skills and what to ask.
-  const tips = page.getByRole('region', { name: 'How to use Crewline from Claude' });
-  await expect(tips.getByRole('row', { name: /crewline:weekly-status-report/ })).toBeVisible();
+  const tips = page.getByRole('region', { name: 'How to use Teambrew from Claude' });
+  await expect(tips.getByRole('row', { name: /teambrew:weekly-status-report/ })).toBeVisible();
   await expect(tips).toContainText('Everything can be undone');
 
   // An empty state, then a token made and shown once.
@@ -168,7 +168,7 @@ test('Install in Claude Desktop makes a stdio token and shows it once', async ({
   await stdio.getByRole('radio', { name: 'Read-only' }).check();
   await stdio.getByRole('button', { name: 'Install in Claude Desktop' }).click();
   const once = stdio.getByRole('status').filter({ hasText: 'Paste this token into Claude Desktop' });
-  // The bundle wraps the whole crewline binary (large in a debug build).
+  // The bundle wraps the whole teambrew binary (large in a debug build).
   await expect(once).toBeVisible({ timeout: 90_000 });
   const secret = (await once.getByLabel('the Claude Desktop stdio token', { exact: true }).textContent())?.trim() ?? '';
   expect(secret).toMatch(/^crw_/);

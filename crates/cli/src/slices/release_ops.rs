@@ -1,18 +1,18 @@
-//! The `crewline` subcommands of release and operations: `migrate --check`,
+//! The `teambrew` subcommands of release and operations: `migrate --check`,
 //! `update-check` and `reminders`. main.rs flattens them into the list.
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::Subcommand;
-use crewline_core::config;
-use crewline_core::db::{self, Store, migrate};
-use crewline_core::features::release_ops::{jobs, migrate_check, release_key, reminders, update};
+use teambrew_core::config;
+use teambrew_core::db::{self, Store, migrate};
+use teambrew_core::features::release_ops::{jobs, migrate_check, release_key, reminders, update};
 
 #[derive(clap::Args, Clone)]
 pub struct Dir {
-    /// The data folder. Default: ~/.local/share/crewline
-    #[arg(long, env = "CREWLINE_DATA_DIR")]
+    /// The data folder. Default: ~/.local/share/teambrew
+    #[arg(long, env = "TEAMBREW_DATA_DIR")]
     data_dir: Option<PathBuf>,
 }
 
@@ -72,15 +72,15 @@ pub enum Cmd {
 
 /// Refuses a data folder that belongs to another user, as `serve` does,
 /// without creating or changing anything. A command run as root (a plain
-/// `sudo crewline ...`) would otherwise leave root-owned files the service
+/// `sudo teambrew ...`) would otherwise leave root-owned files the service
 /// can't read: an archive, or the database's `-wal` and `-shm`. A folder
 /// that does not exist is left to the command to report.
 pub fn refuse_foreign(dir: &Path) -> anyhow::Result<()> {
     let Ok(meta) = std::fs::metadata(dir) else { return Ok(()) };
-    if let Some(owner) = crewline_core::platform::foreign_owner(&meta) {
+    if let Some(owner) = teambrew_core::platform::foreign_owner(&meta) {
         anyhow::bail!(
             "{} belongs to another user (uid {owner}); run this as that user, for example \
-             `sudo -u crewline crewline ... --data-dir {}`",
+             `sudo -u teambrew teambrew ... --data-dir {}`",
             dir.display(),
             dir.display()
         );
@@ -113,7 +113,7 @@ pub fn run(cmd: Cmd) -> anyhow::Result<ExitCode> {
         Cmd::Migrate { check, dir, json } => {
             if !check {
                 anyhow::bail!(
-                    "only `crewline migrate --check` exists: the app upgrades the workspace at its next start"
+                    "only `teambrew migrate --check` exists: the app upgrades the workspace at its next start"
                 );
             }
             let d = dir.resolve()?;
@@ -150,7 +150,7 @@ pub fn run(cmd: Cmd) -> anyhow::Result<ExitCode> {
                         .ok_or_else(|| anyhow::anyhow!("this build has no release key; pass --public-key"))?,
                 };
                 let r = update::verify(&std::fs::read(&file)?, &key)?;
-                println!("Good signature: Crewline {}{}", r.version, if r.security { " (security fix)" } else { "" });
+                println!("Good signature: Teambrew {}{}", r.version, if r.security { " (security fix)" } else { "" });
                 return Ok(ExitCode::SUCCESS);
             }
             let store = open_current(&dir.resolve()?)?;
@@ -161,10 +161,10 @@ pub fn run(cmd: Cmd) -> anyhow::Result<ExitCode> {
             }
             if now {
                 match update::check_now(&store, &policy, &update::HttpsFetcher, &update::update_url(), at) {
-                    Ok((update::Verdict::Available, r)) => println!("Crewline {} is out.", r.version),
+                    Ok((update::Verdict::Available, r)) => println!("Teambrew {} is out.", r.version),
                     Ok(_) => println!("Up to date."),
                     Err(e) => {
-                        eprintln!("crewline: the update check failed: {e}");
+                        eprintln!("teambrew: the update check failed: {e}");
                         return Ok(ExitCode::from(1));
                     }
                 }
@@ -179,7 +179,7 @@ pub fn run(cmd: Cmd) -> anyhow::Result<ExitCode> {
                         println!(
                             "The update check is {}{}.",
                             if st.enabled { "on" } else { "off" },
-                            if st.set_by_environment { " (set by CREWLINE_UPDATE_CHECK)" } else { "" }
+                            if st.set_by_environment { " (set by TEAMBREW_UPDATE_CHECK)" } else { "" }
                         );
                         println!("{}", st.what_it_does);
                         if let Some(at) = &st.last_checked_at {
@@ -189,7 +189,7 @@ pub fn run(cmd: Cmd) -> anyhow::Result<ExitCode> {
                             println!("Last error: {e}");
                         }
                         if let Some(u) = &st.update {
-                            println!("Crewline {} is out (this is {}).", u.version, st.running);
+                            println!("Teambrew {} is out (this is {}).", u.version, st.running);
                         }
                     }
                 }
@@ -198,7 +198,7 @@ pub fn run(cmd: Cmd) -> anyhow::Result<ExitCode> {
         }
         Cmd::Reminders { dir, json } => {
             let store = open_current(&dir.resolve()?)?;
-            let desktop = store.read(|c| Ok(crewline_core::ops::file_info(c)?.mode.as_deref() == Some("desktop")))?;
+            let desktop = store.read(|c| Ok(teambrew_core::ops::file_info(c)?.mode.as_deref() == Some("desktop")))?;
             let hooks = jobs::Hooks { unassigned_to_owner: desktop, ..Default::default() };
             let plans = store.read(|c| reminders::plan(c, chrono::Utc::now(), &hooks))?;
             if json {

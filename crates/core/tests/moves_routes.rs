@@ -2,7 +2,7 @@
 //! it: the upload takes its large body on the desktop alone, and a server
 //! refuses it before reading a byte (plan, section 10); every list of
 //! events marks the ones an import brought in (plan, section 5); and
-//! replacing a newer Crewline's file, in recovery, is confirmed and keeps
+//! replacing a newer Teambrew's file, in recovery, is confirmed and keeps
 //! that file first.
 
 mod common;
@@ -15,21 +15,21 @@ use std::time::Duration;
 
 use axum::Router;
 use axum::extract::DefaultBodyLimit;
-use crewline_core::Error;
-use crewline_core::api::{self, App, AppKind, Mode, Recovery};
-use crewline_core::config::Storage;
-use crewline_core::db::{self, migrate};
-use crewline_core::features::moves::{self, bundle, replace, service as mv};
-use crewline_core::ops::{self, DataLock, upgrade};
-use crewline_core::service::Service;
 use serde_json::Value;
+use teambrew_core::Error;
+use teambrew_core::api::{self, App, AppKind, Mode, Recovery};
+use teambrew_core::config::Storage;
+use teambrew_core::db::{self, migrate};
+use teambrew_core::features::moves::{self, bundle, replace, service as mv};
+use teambrew_core::ops::{self, DataLock, upgrade};
+use teambrew_core::service::Service;
 
 const SECRET: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
 /// Opens the data folder's workspace as the app does: served, or in
-/// recovery when the file is from a newer Crewline.
+/// recovery when the file is from a newer Teambrew.
 fn open(dir: &Path) -> (Arc<DataLock>, Mode) {
-    crewline_core::config::prepare_data_dir(dir).unwrap();
+    teambrew_core::config::prepare_data_dir(dir).unwrap();
     let lock = Arc::new(DataLock::try_acquire(dir).unwrap());
     let mode = match upgrade::open_desktop(&lock).unwrap() {
         upgrade::Opened::Ready { store, .. } => Mode::Normal(Arc::new(Service::new(Arc::new(store)))),
@@ -125,7 +125,7 @@ fn the_desktop_takes_an_upload_larger_than_other_routes_allow() {
     // Read in full, then checked like any file from outside.
     let (status, body) = send(port, &head, &vec![b'x'; BIG]);
     assert_eq!(status, 409, "{body}");
-    assert!(body.contains("not a Crewline workspace file"), "{body}");
+    assert!(body.contains("not a Teambrew workspace file"), "{body}");
 }
 
 #[test]
@@ -136,7 +136,7 @@ fn every_list_of_events_marks_what_an_import_brought_in() {
         .unwrap();
     let r = bundle::export_bundle(&ws.svc, &ws.owner, ws.dir.path(), None, None).unwrap();
     let sd = tempfile::tempdir().unwrap();
-    crewline_core::config::prepare_data_dir(sd.path()).unwrap();
+    teambrew_core::config::prepare_data_dir(sd.path()).unwrap();
     let slock = DataLock::try_acquire(sd.path()).unwrap();
     moves::import_desktop_as(&slock, &r.path, &moves::cli_actor()).unwrap();
     // When each event was imported, as the server's log has it.
@@ -185,7 +185,7 @@ fn every_list_of_events_marks_what_an_import_brought_in() {
     }
 }
 
-/// A desktop data folder whose file a newer Crewline wrote: it opens in recovery.
+/// A desktop data folder whose file a newer Teambrew wrote: it opens in recovery.
 fn newer_desktop() -> (tempfile::TempDir, i64) {
     let ws = common::workspace();
     let path = ws.path();
@@ -230,5 +230,5 @@ async fn replacing_a_newer_file_is_confirmed_and_keeps_it_first() {
     assert_eq!(workspace.as_deref(), Some("Northwind Studio"));
     assert_eq!(schema(&file), migrate::LATEST);
     let svc = app.service().expect("the new workspace is served");
-    assert!(svc.store().read(crewline_core::service::query::workspace).unwrap().is_none());
+    assert!(svc.store().read(teambrew_core::service::query::workspace).unwrap().is_none());
 }

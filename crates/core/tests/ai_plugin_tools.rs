@@ -5,10 +5,10 @@
 #[path = "ai_helpers.rs"]
 mod helpers;
 
-use crewline_core::features::ai::tokens::Channel;
-use crewline_core::service::project;
 use helpers::*;
 use serde_json::{Value, json};
+use teambrew_core::features::ai::tokens::Channel;
+use teambrew_core::service::project;
 
 fn auto_schedule(ws: &Ws, project_id: &str) {
     ws.svc

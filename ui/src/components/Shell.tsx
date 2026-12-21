@@ -185,7 +185,7 @@ export function Shell({ route, children, onNewProject, onNewTask, onShortcuts, o
             Kept on: {app?.kept_on}
           </span>
           <span>Every change is in the activity log</span>
-          <span className="push mono">Crewline {app?.version} (pre-release)</span>
+          <span className="push mono">Teambrew {app?.version} (pre-release)</span>
         </footer>
       </main>
       {toast && (

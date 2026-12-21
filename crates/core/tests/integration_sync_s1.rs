@@ -15,17 +15,17 @@ use std::sync::Arc;
 
 use axum::body::{Body, to_bytes};
 use axum::http::{Method, Request, StatusCode, header};
-use crewline_core::features::moves::teams::Team;
-use crewline_core::features::server::config::ServerConfig;
-use crewline_core::features::sync_s1::client::engine::{SignInForm, TeamWorker};
-use crewline_core::features::sync_s1::client::keyring::{self, TokenStorage};
-use crewline_core::features::sync_s1::client::settings::{Choice, CopyState};
-use crewline_core::features::sync_s1::client::view;
-use crewline_core::features::sync_s1::protocol::PROTOCOL_HEADER;
-use crewline_core::features::sync_s1::wiring::HttpsTransport;
-use crewline_core::ops::DataLock;
 use serde_json::{Value, json};
 use server_util::{Opts, PASSWORD, server, server_with};
+use teambrew_core::features::moves::teams::Team;
+use teambrew_core::features::server::config::ServerConfig;
+use teambrew_core::features::sync_s1::client::engine::{SignInForm, TeamWorker};
+use teambrew_core::features::sync_s1::client::keyring::{self, TokenStorage};
+use teambrew_core::features::sync_s1::client::settings::{Choice, CopyState};
+use teambrew_core::features::sync_s1::client::view;
+use teambrew_core::features::sync_s1::protocol::PROTOCOL_HEADER;
+use teambrew_core::features::sync_s1::wiring::HttpsTransport;
+use teambrew_core::ops::DataLock;
 use tower::ServiceExt;
 
 fn free_low_port(start: u16) -> u16 {
@@ -325,7 +325,7 @@ async fn s1_worker_sync_copy_view_and_wipe_on_revoke() {
                 .method(Method::GET)
                 .uri("/api/sync/view/status")
                 .header(header::HOST, &host_hdr)
-                .header(crewline_core::api::guard::SECRET_HEADER, &vh.secret)
+                .header(teambrew_core::api::guard::SECRET_HEADER, &vh.secret)
                 .body(Body::empty())
                 .unwrap(),
         )
@@ -345,7 +345,7 @@ async fn s1_worker_sync_copy_view_and_wipe_on_revoke() {
                 .method(Method::GET)
                 .uri(format!("/api/projects/{pid}/tasks"))
                 .header(header::HOST, &host_hdr)
-                .header(crewline_core::api::guard::SECRET_HEADER, &vh.secret)
+                .header(teambrew_core::api::guard::SECRET_HEADER, &vh.secret)
                 .body(Body::empty())
                 .unwrap(),
         )
@@ -366,7 +366,7 @@ async fn s1_worker_sync_copy_view_and_wipe_on_revoke() {
                 .uri(format!("/api/projects/{pid}/tasks"))
                 .header(header::HOST, &host_hdr)
                 .header(header::ORIGIN, &origin_hdr)
-                .header(crewline_core::api::guard::SECRET_HEADER, &vh.secret)
+                .header(teambrew_core::api::guard::SECRET_HEADER, &vh.secret)
                 .header(header::CONTENT_TYPE, "application/json")
                 .body(Body::from(json!({ "title": "Should fail" }).to_string()))
                 .unwrap(),
@@ -390,7 +390,7 @@ async fn s1_worker_sync_copy_view_and_wipe_on_revoke() {
     .await
     .unwrap();
     assert_eq!(st_revoked.state, CopyState::Off, "revoked device must wipe and turn off: {st_revoked:?}");
-    let paths = crewline_core::features::sync_s1::client::Paths::new(client_dir.path(), &iid).unwrap();
+    let paths = teambrew_core::features::sync_s1::client::Paths::new(client_dir.path(), &iid).unwrap();
     assert!(!paths.replica().exists(), "replica must be deleted on revoke");
 
     vh.task.abort();

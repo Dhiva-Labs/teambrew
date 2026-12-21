@@ -338,7 +338,7 @@ pub fn compose(p: &PersonPlan, items: &[DigestItem], workspace: &str, base_url: 
     }
     let link = |key: &str| base_url.map(|b| format!("  {}/t/{key}", b.trim_end_matches('/'))).unwrap_or_default();
     let mut body = format!(
-        "Good morning, {}. Your Crewline digest for {}.\n",
+        "Good morning, {}. Your Teambrew digest for {}.\n",
         plain(&p.person.name),
         p.day.format("%A %-d %B %Y")
     );
@@ -361,10 +361,10 @@ pub fn compose(p: &PersonPlan, items: &[DigestItem], workspace: &str, base_url: 
         }
     }
     if let Some(b) = base_url {
-        body.push_str(&format!("\nOpen Crewline: {}/\n", b.trim_end_matches('/')));
+        body.push_str(&format!("\nOpen Teambrew: {}/\n", b.trim_end_matches('/')));
     }
     body.push_str(
-        "\nYou get this because the daily digest is on. Turn it off in Crewline: Settings, Notifications, \
+        "\nYou get this because the daily digest is on. Turn it off in Teambrew: Settings, Notifications, \
          \"A daily email digest\".\n",
     );
     let mut counts = Vec::new();
@@ -379,9 +379,9 @@ pub fn compose(p: &PersonPlan, items: &[DigestItem], workspace: &str, base_url: 
     }
     let ws: String = plain(workspace).chars().take(60).collect();
     let subject = if ws.is_empty() {
-        format!("Crewline: {}", counts.join(", "))
+        format!("Teambrew: {}", counts.join(", "))
     } else {
-        format!("Crewline ({ws}): {}", counts.join(", "))
+        format!("Teambrew ({ws}): {}", counts.join(", "))
     };
     Some(Mail { subject, body })
 }
@@ -416,8 +416,8 @@ mod tests {
             digest: true,
         };
         let m = compose(&p, &[], "North\nwind", Some("https://plan.example.com/")).unwrap();
-        assert_eq!(m.subject, "Crewline (North wind): 1 overdue, 1 due tomorrow");
-        assert!(m.body.contains("Good morning, Asha Rao. Your Crewline digest for Friday 18 December 2026."));
+        assert_eq!(m.subject, "Teambrew (North wind): 1 overdue, 1 due tomorrow");
+        assert!(m.body.contains("Good morning, Asha Rao. Your Teambrew digest for Friday 18 December 2026."));
         assert!(m.body.contains("WEB-3  Content  Bcc: x@y audit (due Tue 15 Dec)  https://plan.example.com/t/WEB-3"));
         assert!(m.body.contains("OPS-1  Sign the lease  https://plan.example.com/t/OPS-1"));
         assert!(!m.subject.contains('\n'));
@@ -430,6 +430,6 @@ mod tests {
             None,
         )
         .unwrap();
-        assert_eq!(one.subject, "Crewline: 1 update");
+        assert_eq!(one.subject, "Teambrew: 1 update");
     }
 }

@@ -45,8 +45,8 @@ use crate::features::calendar::util;
 /// How long a signed state is good for: as long as a connect flow.
 pub const STATE_LIFETIME: Duration = Duration::from_secs(600);
 /// The relay's default address. A build may change it at compile time
-/// (`CREWLINE_GOOGLE_RELAY_URL`), a server at run time (`CREWLINE_GOOGLE_RELAY`).
-pub const DEFAULT_RELAY: &str = match option_env!("CREWLINE_GOOGLE_RELAY_URL") {
+/// (`TEAMBREW_GOOGLE_RELAY_URL`), a server at run time (`TEAMBREW_GOOGLE_RELAY`).
+pub const DEFAULT_RELAY: &str = match option_env!("TEAMBREW_GOOGLE_RELAY_URL") {
     Some(u) => u,
     None => "https://auth.dhivalabs.com",
 };
@@ -79,30 +79,30 @@ pub struct RelayConfig {
 }
 
 impl RelayConfig {
-    /// From `CREWLINE_RELAY_PUBLIC_URL`, `CREWLINE_RELAY_CLIENT_ID` and
-    /// `CREWLINE_RELAY_CLIENT_SECRET` (or `CREWLINE_RELAY_CLIENT_JSON`, the
-    /// path of Google's client file), and `CREWLINE_RELAY_KEY` (hex).
+    /// From `TEAMBREW_RELAY_PUBLIC_URL`, `TEAMBREW_RELAY_CLIENT_ID` and
+    /// `TEAMBREW_RELAY_CLIENT_SECRET` (or `TEAMBREW_RELAY_CLIENT_JSON`, the
+    /// path of Google's client file), and `TEAMBREW_RELAY_KEY` (hex).
     pub fn from_env() -> Result<RelayConfig, String> {
         let var = |k: &str| std::env::var(k).ok().map(|v| v.trim().to_string()).filter(|v| !v.is_empty());
-        let public_url = var("CREWLINE_RELAY_PUBLIC_URL").ok_or("CREWLINE_RELAY_PUBLIC_URL is not set")?;
+        let public_url = var("TEAMBREW_RELAY_PUBLIC_URL").ok_or("TEAMBREW_RELAY_PUBLIC_URL is not set")?;
         if !public_url.starts_with("https://") {
-            return Err("CREWLINE_RELAY_PUBLIC_URL must be an https address".into());
+            return Err("TEAMBREW_RELAY_PUBLIC_URL must be an https address".into());
         }
-        let key = var("CREWLINE_RELAY_KEY")
+        let key = var("TEAMBREW_RELAY_KEY")
             .and_then(|k| data_encoding::HEXLOWER_PERMISSIVE.decode(k.as_bytes()).ok())
             .filter(|k| k.len() >= 32)
-            .ok_or("CREWLINE_RELAY_KEY must be at least 32 random bytes, in hex (openssl rand -hex 32)")?;
+            .ok_or("TEAMBREW_RELAY_KEY must be at least 32 random bytes, in hex (openssl rand -hex 32)")?;
         // The Web application client: two variables, or Google's downloaded
-        // JSON file (`{"web": {...}}`) at CREWLINE_RELAY_CLIENT_JSON.
-        let from_file = match var("CREWLINE_RELAY_CLIENT_JSON") {
+        // JSON file (`{"web": {...}}`) at TEAMBREW_RELAY_CLIENT_JSON.
+        let from_file = match var("TEAMBREW_RELAY_CLIENT_JSON") {
             Some(path) => {
-                let raw = std::fs::read_to_string(&path).map_err(|e| format!("CREWLINE_RELAY_CLIENT_JSON: {e}"))?;
+                let raw = std::fs::read_to_string(&path).map_err(|e| format!("TEAMBREW_RELAY_CLIENT_JSON: {e}"))?;
                 let v: Value =
-                    serde_json::from_str(&raw).map_err(|_| "CREWLINE_RELAY_CLIENT_JSON is not Google's client file")?;
+                    serde_json::from_str(&raw).map_err(|_| "TEAMBREW_RELAY_CLIENT_JSON is not Google's client file")?;
                 let w = &v["web"];
                 match (w["client_id"].as_str(), w["client_secret"].as_str()) {
                     (Some(i), Some(s)) => Some((i.to_string(), s.to_string())),
-                    _ => return Err("CREWLINE_RELAY_CLIENT_JSON is not a Web application client file".into()),
+                    _ => return Err("TEAMBREW_RELAY_CLIENT_JSON is not a Web application client file".into()),
                 }
             }
             None => None,
@@ -110,8 +110,8 @@ impl RelayConfig {
         let (client_id, client_secret) = match from_file {
             Some(x) => x,
             None => (
-                var("CREWLINE_RELAY_CLIENT_ID").ok_or("CREWLINE_RELAY_CLIENT_ID is not set")?,
-                var("CREWLINE_RELAY_CLIENT_SECRET").ok_or("CREWLINE_RELAY_CLIENT_SECRET is not set")?,
+                var("TEAMBREW_RELAY_CLIENT_ID").ok_or("TEAMBREW_RELAY_CLIENT_ID is not set")?,
+                var("TEAMBREW_RELAY_CLIENT_SECRET").ok_or("TEAMBREW_RELAY_CLIENT_SECRET is not set")?,
             ),
         };
         Ok(RelayConfig {
@@ -129,7 +129,7 @@ impl RelayConfig {
     }
 }
 
-/// A server's own state: what Crewline makes (base64url of 32 bytes).
+/// A server's own state: what Teambrew makes (base64url of 32 bytes).
 fn state_ok(s: &str) -> bool {
     (16..=128).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
@@ -204,7 +204,7 @@ pub fn router(cfg: RelayConfig) -> Router {
         .http_status_as_error(false)
         .timeout_global(Some(Duration::from_secs(30)))
         .max_redirects(0)
-        .user_agent("Crewline relay")
+        .user_agent("Teambrew relay")
         .build()
         .into();
     Router::new()
@@ -267,13 +267,13 @@ struct CallbackQuery {
 
 async fn callback(State(r): State<Arc<Relay>>, Query(q): Query<CallbackQuery>) -> Response {
     let Some(state) = q.state.as_deref() else {
-        return plain(StatusCode::BAD_REQUEST, "This link is missing its state. Start again in Crewline.");
+        return plain(StatusCode::BAD_REQUEST, "This link is missing its state. Start again in Teambrew.");
     };
     let (server, server_state) = match open_state(&r.cfg.key, state, now(), r.cfg.allow_loopback) {
         Ok(x) => x,
-        Err("expired") => return plain(StatusCode::BAD_REQUEST, "This link has expired. Start again in Crewline."),
+        Err("expired") => return plain(StatusCode::BAD_REQUEST, "This link has expired. Start again in Teambrew."),
         Err(_) => {
-            return plain(StatusCode::BAD_REQUEST, "This link was not made by Crewline. Start again in Crewline.");
+            return plain(StatusCode::BAD_REQUEST, "This link was not made by Teambrew. Start again in Teambrew.");
         }
     };
     let mut pairs = vec![("state", server_state.as_str())];
@@ -368,7 +368,7 @@ async fn refresh(State(r): State<Arc<Relay>>, Form(b): Form<RefreshBody>) -> Res
 /// Serves the relay on `addr` (behind a TLS proxy) until stopped.
 pub async fn serve(cfg: RelayConfig, addr: std::net::SocketAddr) -> std::io::Result<()> {
     let l = tokio::net::TcpListener::bind(addr).await?;
-    eprintln!("crewline relay: listening on {addr} for {}", cfg.public_url);
+    eprintln!("teambrew relay: listening on {addr} for {}", cfg.public_url);
     axum::serve(l, router(cfg)).await
 }
 
@@ -405,7 +405,7 @@ mod tests {
         for bad in [
             "http://plan.example.com",
             "https://192.168.1.2",
-            "https://crewline.local",
+            "https://teambrew.local",
             "https://localhost:8443",
             "https://user@plan.example.com",
             "https://plan.example.com/x",

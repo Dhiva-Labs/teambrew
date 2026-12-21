@@ -1,8 +1,8 @@
 {
   "mcpServers": {
-    "crewline": {
+    "teambrew": {
       "type": "http",
-      "url": "https://crewline.example.com/mcp"
+      "url": "https://teambrew.example.com/mcp"
     }
   }
 }

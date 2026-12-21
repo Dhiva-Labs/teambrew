@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Prepares the Claude Code plugin and its marketplace for publishing:
 # stamps the workspace version from Cargo.toml into plugin.json, copies the
-# plugin into packaging/claude/marketplace/plugins/crewline (that folder is
+# plugin into packaging/claude/marketplace/plugins/teambrew (that folder is
 # what the public marketplace repo holds), then checks both with
 # scripts/check-claude-plugin.py and, when the claude CLI is on PATH,
 # `claude plugin validate --strict` (read-only; nothing is installed).
@@ -37,7 +37,7 @@ PY
 
 rm -rf "$MARKET/plugins"
 mkdir -p "$MARKET/plugins"
-cp -R "$PLUGIN" "$MARKET/plugins/crewline"
+cp -R "$PLUGIN" "$MARKET/plugins/teambrew"
 
 python3 scripts/check-claude-plugin.py
 

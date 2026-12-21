@@ -26,7 +26,7 @@ Press [[n]] (or **New task** in the top bar) to add a task to the project you're
 | **Labels** | Free tags, set per project. |
 | **Description** | Notes, in simple formatting. |
 
-Plan, deadline and result are separate on purpose: Crewline can then tell you whether work finished on plan, late against the deadline, or both. See [Baselines and slippage](help:baselines-and-slippage).
+Plan, deadline and result are separate on purpose: Teambrew can then tell you whether work finished on plan, late against the deadline, or both. See [Baselines and slippage](help:baselines-and-slippage).
 
 ## Subtasks
 

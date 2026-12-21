@@ -1,7 +1,7 @@
 'use strict';
 // Spike 1 (plan, M0): does the window's secret header reach every request,
 // live updates and new windows? Loaded only by an unpackaged app run with
-// CREWLINE_SPIKE_OUT set, and CREWLINE_LOG_REQUESTS=1 so crewline logs
+// TEAMBREW_SPIKE_OUT set, and TEAMBREW_LOG_REQUESTS=1 so teambrew logs
 // every request it serves with whether the secret came with it.
 
 const fs = require('node:fs');
@@ -64,10 +64,10 @@ module.exports = function spike({ app, win, ready, coreLog, corePid }) {
       out.child = await child.webContents.executeJavaScript(CHILD_PROBE);
       out.child_same_session = child.webContents.session === win.webContents.session;
       await new Promise((r) => setTimeout(r, 300));
-      const served = coreLog.filter((l) => l.startsWith('crewline: served'));
+      const served = coreLog.filter((l) => l.startsWith('teambrew: served'));
       out.served = served.length;
       out.served_without_secret = served.filter((l) => l.endsWith('secret=false'));
-      out.refused = coreLog.filter((l) => l.startsWith('crewline: refused'));
+      out.refused = coreLog.filter((l) => l.startsWith('teambrew: refused'));
       out.kinds = {
         document: served.some((l) => / GET \/ secret=true$/.test(l) || / GET \/settings secret=true$/.test(l)),
         script_or_css: served.some((l) => / GET \/assets\/.*\.(js|css) secret=true$/.test(l)),
@@ -81,7 +81,7 @@ module.exports = function spike({ app, win, ready, coreLog, corePid }) {
     } catch (e) {
       out.error = String(e && e.stack ? e.stack : e);
     }
-    fs.writeFileSync(process.env.CREWLINE_SPIKE_OUT, JSON.stringify(out, null, 2));
-    if (!process.env.CREWLINE_SPIKE_STAY) app.quit();
+    fs.writeFileSync(process.env.TEAMBREW_SPIKE_OUT, JSON.stringify(out, null, 2));
+    if (!process.env.TEAMBREW_SPIKE_STAY) app.quit();
   });
 };

@@ -306,7 +306,7 @@ pub struct OwnerCreated {
     pub session_id: Option<String>,
 }
 
-/// Creates the owner (setup Step 1, unattended installs, `crewline admin
+/// Creates the owner (setup Step 1, unattended installs, `teambrew admin
 /// create-owner`). Exactly one: the check and the insert share the write
 /// transaction, so twenty submissions at once make one owner. An owner row
 /// without a password (an imported desktop workspace) is claimed instead.
@@ -823,7 +823,7 @@ pub fn sign_out_everyone(w: &mut W<'_>) -> Result<usize> {
 }
 
 /// "Revoke every API token and calendar link" (D19, after a restore, and
-/// `crewline restore --revoke-tokens`): ends every API token (the ai slice)
+/// `teambrew restore --revoke-tokens`): ends every API token (the ai slice)
 /// and every calendar subscribe link (the calendar slice) in one command.
 /// Google links end after it, with `features::calendar::disconnect_all`.
 pub fn revoke_tokens_and_feeds(w: &mut W<'_>) -> Result<(usize, usize)> {

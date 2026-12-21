@@ -26,7 +26,7 @@ export function EmailForm({ saved, passwordSet, testTo, saveLabel, onSave }: {
   const [username, setUsername] = useState(saved?.username ?? '');
   const [password, setPassword] = useState('');
   const [from, setFrom] = useState(saved?.from_address ?? '');
-  const [fromName, setFromName] = useState(saved?.from_name ?? 'Crewline');
+  const [fromName, setFromName] = useState(saved?.from_name ?? 'Teambrew');
   const [to, setTo] = useState(testTo);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState(false);

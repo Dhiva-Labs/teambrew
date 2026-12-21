@@ -7,21 +7,21 @@ use std::sync::Arc;
 
 use axum::body::{Body, to_bytes};
 use axum::http::{Method, Request, StatusCode, header};
-use crewline_core::api;
-use crewline_core::config::Storage;
-use crewline_core::features::ai::service::{self as ai_svc, NewToken};
-use crewline_core::features::ai::tokens::{self, Channel};
-use crewline_core::features::lan::backup::{BackupTrigger, configure_off_machine, run_host_backup};
-use crewline_core::features::lan::host::{
+use serde_json::{Value, json};
+use teambrew_core::api;
+use teambrew_core::config::Storage;
+use teambrew_core::features::ai::service::{self as ai_svc, NewToken};
+use teambrew_core::features::ai::tokens::{self, Channel};
+use teambrew_core::features::lan::backup::{BackupTrigger, configure_off_machine, run_host_backup};
+use teambrew_core::features::lan::host::{
     ShareInput, hosted_dir, init_lan_box, is_hosted, make_local_only, seal_for_server_move, separate_local_copy,
     share_on_network,
 };
-use crewline_core::features::lan::hosted::{DbTokenChannels, open_hosted_pair};
-use crewline_core::features::lan::listener::{LanLimits, TokenChannels};
-use crewline_core::features::lan::net::{Gateway, IfAddr, IfaceKind, Interface, NetSource, NetworkSnapshot};
-use crewline_core::ops::DataLock;
-use crewline_core::service::project::{self, NewProject};
-use serde_json::{Value, json};
+use teambrew_core::features::lan::hosted::{DbTokenChannels, open_hosted_pair};
+use teambrew_core::features::lan::listener::{LanLimits, TokenChannels};
+use teambrew_core::features::lan::net::{Gateway, IfAddr, IfaceKind, Interface, NetSource, NetworkSnapshot};
+use teambrew_core::ops::DataLock;
+use teambrew_core::service::project::{self, NewProject};
 use tower::ServiceExt;
 
 struct FakeNet;
@@ -186,7 +186,7 @@ async fn l1_share_conversion_hosted_pair_invites_backups_and_transitions() {
     assert!(inv["qr_svg"].as_str().unwrap().contains("<svg"));
 
     // 3. LAN server router refuses unauthenticated API calls and refuses desktop launch secret.
-    let lan_router = crewline_core::features::server::serve::router(pair.lan_app.clone());
+    let lan_router = teambrew_core::features::server::serve::router(pair.lan_app.clone());
     let lan_host = pair.lan_app.slices.server.runtime().unwrap().cfg.authority.clone();
     let lan_req = Request::builder()
         .method(Method::GET)
@@ -217,9 +217,9 @@ async fn l1_share_conversion_hosted_pair_invites_backups_and_transitions() {
     assert!(brep.off_machine_path.as_ref().is_some_and(|p| p.is_file()));
 
     // 5. Separate local copy and sealed move archive both succeed.
-    let actor = crewline_core::service::Actor {
+    let actor = teambrew_core::service::Actor {
         user_id: Some(owner_id.clone()),
-        via: crewline_core::service::Via::App,
+        via: teambrew_core::service::Via::App,
         agent: None,
     };
     let sep = separate_local_copy(&dir, &svc, &actor).unwrap();

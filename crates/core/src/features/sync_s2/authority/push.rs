@@ -848,7 +848,7 @@ fn run_one(
 ) -> Result<PushResult> {
     // 1. Known command and version.
     if !protocol::accepts(&cmd.cmd, cmd.cmd_v) {
-        return Ok(rejected(pc, "This change was made by an older Crewline that this team no longer accepts"));
+        return Ok(rejected(pc, "This change was made by an older Teambrew that this team no longer accepts"));
     }
     let bulk = protocol::is_bulk(&cmd.cmd);
     let mut hold_bulk = bulk;

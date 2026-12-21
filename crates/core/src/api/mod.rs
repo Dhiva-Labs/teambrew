@@ -33,7 +33,7 @@ pub struct Recovery {
 
 pub enum Mode {
     Normal(Arc<Service>),
-    /// The file is from a newer Crewline: serve only the restore offer
+    /// The file is from a newer Teambrew: serve only the restore offer
     /// (plan, 9.5: "It never just fails to start").
     Recovery(Recovery),
 }
@@ -70,7 +70,7 @@ impl App {
             lock,
             storage,
             live,
-            log_requests: std::env::var_os("CREWLINE_LOG_REQUESTS").is_some(),
+            log_requests: std::env::var_os("TEAMBREW_LOG_REQUESTS").is_some(),
             served: AtomicU64::new(0),
             refused: AtomicU64::new(0),
         }
@@ -91,13 +91,13 @@ impl App {
 
     fn note_refused(&self, why: &str, method: &axum::http::Method, path: &str) {
         self.refused.fetch_add(1, Ordering::Relaxed);
-        eprintln!("crewline: refused ({why}) {method} {path}");
+        eprintln!("teambrew: refused ({why}) {method} {path}");
     }
 
     fn note_served(&self, method: &axum::http::Method, path: &str, with_secret: bool) {
         self.served.fetch_add(1, Ordering::Relaxed);
         if self.log_requests {
-            eprintln!("crewline: served {method} {path} secret={with_secret}");
+            eprintln!("teambrew: served {method} {path} secret={with_secret}");
         }
     }
 }

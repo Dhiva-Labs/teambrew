@@ -1,22 +1,22 @@
-# fail2ban jail for Crewline (optional; plan, 9.2 route 2, and 11.4). Install
-# as /etc/fail2ban/jail.d/crewline.local with the filter, then:
+# fail2ban jail for Teambrew (optional; plan, 9.2 route 2, and 11.4). Install
+# as /etc/fail2ban/jail.d/teambrew.local with the filter, then:
 #   sudo systemctl restart fail2ban
-#   sudo fail2ban-client status crewline
+#   sudo fail2ban-client status teambrew
 #
 # Bans an address from the web ports for an hour after 10 failures in 10
-# minutes. Crewline itself slows an address down long before that.
+# minutes. Teambrew itself slows an address down long before that.
 #
 # ignoreip: Anthropic's outbound addresses, from which claude.ai connectors
 # reach /mcp. Every Claude user shares them, so they are never banned (plan,
-# sections 10 and 11.4); Crewline rate-limits them by token instead. Source,
+# sections 10 and 11.4); Teambrew rate-limits them by token instead. Source,
 # checked 2026-12-18: https://platform.claude.com/docs/en/api/ip-addresses
 # ("Outbound IP addresses": 160.79.104.0/21 and 153.61.208.0/20; the /20
 # covers 153.61.216.0/21, which connectors use). Check the page again when
 # you install, and add any range it lists.
-[crewline]
+[teambrew]
 enabled  = true
 port     = http,https
-filter   = crewline
+filter   = teambrew
 logpath  = /var/log/nginx/access.log
 backend  = auto
 maxretry = 10

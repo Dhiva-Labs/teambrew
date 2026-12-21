@@ -101,7 +101,7 @@ pub(crate) fn check_source(src: &Connection) -> Result<(String, String, String)>
     for row in s.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?)))? {
         let (et, action, via) = row?;
         if !ENTITY_TYPES.contains(&et.as_str()) || !ACTIONS.contains(&action.as_str()) || !VIA.contains(&via.as_str()) {
-            return Err(refuse(&format!("its log has an event this Crewline does not know ({et} {action} via {via})")));
+            return Err(refuse(&format!("its log has an event this Teambrew does not know ({et} {action} via {via})")));
         }
     }
     let bad_json: i64 =

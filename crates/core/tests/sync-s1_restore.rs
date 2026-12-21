@@ -8,12 +8,12 @@ mod support;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use crewline_core::features::sync_s1::client::archive;
-use crewline_core::features::sync_s1::client::settings::{Choice, CopyState};
-use crewline_core::features::sync_s1::client::transport::{InProcess, Request, Response, Transport, Unreachable};
-use crewline_core::features::sync_s1::protocol::{Epoch, Hello, ResetWhy};
 use serde_json::json;
 use support::{Authority, Device};
+use teambrew_core::features::sync_s1::client::archive;
+use teambrew_core::features::sync_s1::client::settings::{Choice, CopyState};
+use teambrew_core::features::sync_s1::client::transport::{InProcess, Request, Response, Transport, Unreachable};
+use teambrew_core::features::sync_s1::protocol::{Epoch, Hello, ResetWhy};
 
 fn epoch(counter: i64, nonce: &str) -> Epoch {
     Epoch { counter, nonce: nonce.into() }
@@ -187,7 +187,7 @@ impl Transport for FailSnapshotOnce {
 /// (SYNC.md, 9.2).
 #[test]
 fn a_reset_whose_snapshot_fails_keeps_the_copy_and_still_offers_the_lost_export() {
-    use crewline_core::features::sync_s1::client::engine::TeamWorker;
+    use teambrew_core::features::sync_s1::client::engine::TeamWorker;
     let a = Authority::start();
     a.add_person("Ravi", "ravi@example.test", "member");
     a.set_epoch(&epoch(1, "aaaa"));
@@ -232,8 +232,8 @@ fn a_reset_whose_snapshot_fails_keeps_the_copy_and_still_offers_the_lost_export(
 /// in (a crash), still offers the lost export once the copy is rebuilt.
 #[test]
 fn a_reset_cut_short_after_its_archive_compares_at_the_rebuild() {
-    use crewline_core::features::sync_s1::client::engine::TeamWorker;
-    use crewline_core::features::sync_s1::client::settings::ArchiveEntry;
+    use teambrew_core::features::sync_s1::client::engine::TeamWorker;
+    use teambrew_core::features::sync_s1::client::settings::ArchiveEntry;
     let a = Authority::start();
     a.add_person("Ravi", "ravi@example.test", "member");
     a.set_epoch(&epoch(1, "aaaa"));
@@ -254,7 +254,7 @@ fn a_reset_cut_short_after_its_archive_compares_at_the_rebuild() {
     s.archives.push(ArchiveEntry {
         file,
         epoch: old,
-        archived_at: crewline_core::clock::now(),
+        archived_at: teambrew_core::clock::now(),
         why: ResetWhy::Epoch,
         compare_pending: true,
     });

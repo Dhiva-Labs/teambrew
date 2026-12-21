@@ -130,9 +130,9 @@ pub async fn handler(State(app): State<Arc<App>>, caller: DeviceCaller) -> Resul
             Err(_) => false,
         });
         if let Err(e) = out {
-            eprintln!("crewline: snapshot stopped: {e}");
+            eprintln!("teambrew: snapshot stopped: {e}");
         } else if stalled {
-            eprintln!("crewline: a snapshot stopped: its device read nothing for {} s", stall.as_secs());
+            eprintln!("teambrew: a snapshot stopped: its device read nothing for {} s", stall.as_secs());
         }
     });
     let stream =

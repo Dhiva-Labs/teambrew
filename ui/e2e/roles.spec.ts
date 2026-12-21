@@ -11,7 +11,7 @@ import { expect, test, type APIRequestContext, type Page } from '@playwright/tes
 // and, on a team server, an editor's refused reassignment with "Ask the
 // lead" and the lead's one-click approval.
 
-const SHOTS = process.env.CREWLINE_SHOTS ?? '';
+const SHOTS = process.env.TEAMBREW_SHOTS ?? '';
 async function shot(page: Page, name: string) {
   if (!SHOTS) return;
   mkdirSync(SHOTS, { recursive: true });
@@ -26,7 +26,7 @@ function day(offset: number): string {
 
 async function ensureSetup(page: Page) {
   await page.goto('/');
-  const setup = page.getByRole('heading', { name: 'Welcome to Crewline' });
+  const setup = page.getByRole('heading', { name: 'Welcome to Teambrew' });
   const shell = page.getByRole('navigation', { name: 'Workspace' });
   await expect(setup.or(shell)).toBeVisible();
   if (await setup.isVisible()) {
@@ -207,10 +207,10 @@ test.describe('on this computer', () => {
 // ---- On a team server: an editor's refused reassignment, and the lead's
 // one-click approval from the notification.
 
-const PORT = Number(process.env.CREWLINE_E2E_PORT ?? 27140) + 2;
+const PORT = Number(process.env.TEAMBREW_E2E_PORT ?? 27140) + 2;
 const BASE = `http://127.0.0.1:${PORT}`;
 const PASSWORD = 'correct horse battery';
-const BIN = process.env.CREWLINE_BIN ?? resolve(dirname(fileURLToPath(import.meta.url)), '../../target/debug/crewline');
+const BIN = process.env.TEAMBREW_BIN ?? resolve(dirname(fileURLToPath(import.meta.url)), '../../target/debug/teambrew');
 
 test.describe('on a team server', () => {
   test.describe.configure({ mode: 'serial' });
@@ -219,7 +219,7 @@ test.describe('on a team server', () => {
   let dataDir: string;
 
   test.beforeAll(async () => {
-    dataDir = mkdtempSync(join(tmpdir(), 'crewline-e2e-roles-'));
+    dataDir = mkdtempSync(join(tmpdir(), 'teambrew-e2e-roles-'));
     child = spawn(BIN, ['serve', '--data-dir', dataDir, '--public-url', BASE, '--bind', `127.0.0.1:${PORT}`], {
       stdio: ['ignore', 'inherit', 'inherit'],
     });

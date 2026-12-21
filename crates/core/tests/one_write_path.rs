@@ -7,7 +7,7 @@
 
 use std::path::{Path, PathBuf};
 
-use crewline_core::service::fields::CONTENT_TABLES;
+use teambrew_core::service::fields::CONTENT_TABLES;
 
 fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
     for e in std::fs::read_dir(dir).unwrap().flatten() {

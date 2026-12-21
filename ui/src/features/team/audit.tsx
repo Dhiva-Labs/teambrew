@@ -113,7 +113,7 @@ async function loadDown(q: string, keep: number | null): Promise<AuditEvent[]> {
 
 /** Saved filters: kept in this window's own storage, so they are this
  *  computer's, like the theme. */
-const SAVED = 'crewline.audit.saved';
+const SAVED = 'teambrew.audit.saved';
 type Saved = { name: string; q: string };
 
 function loadSaved(): Saved[] {
@@ -206,7 +206,7 @@ export function EventLog({ project }: { project?: Project }) {
   const [f, setF] = useState<Filter>(readFilter);
   const [events, setEvents] = useState<AuditEvent[] | null>(null);
   const [more, setMore] = useState(false);
-  const [view, setView] = useState<'batches' | 'events'>(() => (localStorage.getItem('crewline.audit.view') === 'events' ? 'events' : 'batches'));
+  const [view, setView] = useState<'batches' | 'events'>(() => (localStorage.getItem('teambrew.audit.view') === 'events' ? 'events' : 'batches'));
   const grouped = !project && view === 'batches';
   const [chosen, setChosen] = useState<number | null>(null);
   // What the list shows: for which query, and down to which event.
@@ -279,7 +279,7 @@ export function EventLog({ project }: { project?: Project }) {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `crewline-log${project ? `-${project.key}` : ''}.${format}`;
+    a.download = `teambrew-log${project ? `-${project.key}` : ''}.${format}`;
     document.body.append(a);
     a.click();
     a.remove();
@@ -334,7 +334,7 @@ export function EventLog({ project }: { project?: Project }) {
   const setView2 = (v: 'batches' | 'events') => {
     setView(v);
     setChosen(null);
-    localStorage.setItem('crewline.audit.view', v);
+    localStorage.setItem('teambrew.audit.view', v);
   };
   const shownChosen = grouped && chosen !== null && list.some((e) => e.seq === chosen) ? chosen : null;
 

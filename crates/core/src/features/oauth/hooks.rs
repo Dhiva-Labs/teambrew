@@ -1,4 +1,4 @@
-//! The seams between the engine and the rest of Crewline. The engine owns
+//! The seams between the engine and the rest of Teambrew. The engine owns
 //! none of these; the integration wave fills them (docs/OAUTH.md, "Hooks").
 //!
 //! - [`SignInGate`]: the server slice's sign-in and two-factor. The consent
@@ -36,7 +36,7 @@ pub enum Session {
     SignedIn(Member),
 }
 
-/// Crewline's own sign-in, as the server slice provides it.
+/// Teambrew's own sign-in, as the server slice provides it.
 pub trait SignInGate: Send + Sync + 'static {
     /// Who the request's session belongs to. Runs on a blocking thread, so
     /// it may read the database through `svc`.

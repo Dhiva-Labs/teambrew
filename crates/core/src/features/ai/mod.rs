@@ -1,4 +1,4 @@
-//! The ai slice: API tokens, `crewline mcp` over stdio, `/mcp` over HTTP,
+//! The ai slice: API tokens, `teambrew mcp` over stdio, `/mcp` over HTTP,
 //! the tools, full-text search and the Connect Claude screen (plan, section
 //! 11, and section 10's token rules). Paths under /api/ai/... and /mcp.
 //! Owned by the ai slice alone (docs/dev/SLICES.md).
@@ -36,7 +36,7 @@ pub fn routes() -> Router<Arc<App>> {
 }
 
 /// Paths this slice serves on the desktop listener without the launch secret.
-/// None: on the desktop, Claude connects through `crewline mcp` (stdio), and
+/// None: on the desktop, Claude connects through `teambrew mcp` (stdio), and
 /// `/mcp` stays behind the desktop guard (plan, D7 and 11.2).
 pub fn is_open(_method: &Method, _path: &str) -> bool {
     false
@@ -65,7 +65,7 @@ pub struct State {
     /// The public address of a team server (for example
     /// `https://plan.example.com`). It sets `/mcp`'s allowed hosts and
     /// origins and the links in tool results. The server slice sets it with
-    /// [`set_public_url`]; until then `CREWLINE_PUBLIC_URL` is read, and
+    /// [`set_public_url`]; until then `TEAMBREW_PUBLIC_URL` is read, and
     /// without either only loopback hosts are allowed.
     pub(crate) public_url: RwLock<Option<String>>,
     pub(crate) limits: Mutex<limits::Limits>,
@@ -82,5 +82,5 @@ pub fn public_url(app: &App) -> Option<String> {
     if let Some(u) = app.slices.ai.public_url.read().unwrap_or_else(|e| e.into_inner()).clone() {
         return Some(u);
     }
-    std::env::var("CREWLINE_PUBLIC_URL").ok().filter(|s| !s.is_empty()).map(|s| s.trim_end_matches('/').to_string())
+    std::env::var("TEAMBREW_PUBLIC_URL").ok().filter(|s| !s.is_empty()).map(|s| s.trim_end_matches('/').to_string())
 }

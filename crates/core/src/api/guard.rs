@@ -61,7 +61,7 @@ pub async fn check(State(app): State<Arc<App>>, mut req: Request<Body>, next: Ne
         app.note_refused("no-secret", &method, &path);
         return refuse(
             StatusCode::UNAUTHORIZED,
-            "This address belongs to a Crewline desktop window and answers only that window.",
+            "This address belongs to a Teambrew desktop window and answers only that window.",
         );
     }
     // On a desktop host (localhost listener with launch secret), the owner's

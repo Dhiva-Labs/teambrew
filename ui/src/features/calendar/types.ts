@@ -18,7 +18,7 @@ export type GoogleLink = {
   selection: 'mine' | 'projects';
   projects: string[];
   // disconnecting: Disconnect couldn't reach Google; the link has stopped,
-  // and Crewline finishes it once Google answers.
+  // and Teambrew finishes it once Google answers.
   status: 'active' | 'reconnect' | 'paused' | 'disconnecting';
   // Paused: 'calendar_deleted' or 'other_copy'. Disconnecting: why it was
   // disconnected ('disconnected', 'policy', 'person_disabled' and so on).
@@ -43,7 +43,7 @@ export type GoogleStatus = {
     public_url: string | null;
     redirect_uri: string | null;
     has_secret: boolean;
-    // Came with Crewline: a bundled Desktop app client, or Dhiva Labs' relay.
+    // Came with Teambrew: a bundled Desktop app client, or Dhiva Labs' relay.
     bundled: boolean;
     // On a team server: the relay's address, when it connects through it.
     relay: string | null;
@@ -101,7 +101,7 @@ export type DriveBackup = { id: string; name: string; size: number | null; creat
 export type Disconnected = {
   events_removed: number;
   revoked: boolean;
-  /** Google couldn't be reached: the link stopped, and Crewline finishes later. */
+  /** Google couldn't be reached: the link stopped, and Teambrew finishes later. */
   pending: boolean;
   message: string;
 };
@@ -313,7 +313,7 @@ export async function downloadFile(path: string): Promise<void> {
   }
   const blob = await res.blob();
   const cd = res.headers.get('content-disposition') ?? '';
-  const name = /filename="([^"]+)"/.exec(cd)?.[1] ?? 'crewline-download';
+  const name = /filename="([^"]+)"/.exec(cd)?.[1] ?? 'teambrew-download';
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;

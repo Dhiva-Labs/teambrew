@@ -16,7 +16,7 @@ Run on 2026-12-18, Linux x86_64.
 
 ## What the CA carries
 
-`crewline tls export-ca | openssl x509 -noout -text`:
+`teambrew tls export-ca | openssl x509 -noout -text`:
 
 ```text
 X509v3 Name Constraints: critical
@@ -36,7 +36,7 @@ X509v3 Name Constraints: critical
   needs no new CA.
 - Link-local and loopback are never in it.
 - A renamed host's new `.local` name is outside the old CA: the leaf drops
-  it (`TlsManager::allowed_names`), and `crewline tls rotate-ca` fixes it.
+  it (`TlsManager::allowed_names`), and `teambrew tls rotate-ca` fixes it.
 
 ## Results
 

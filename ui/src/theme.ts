@@ -1,7 +1,7 @@
 // Light and dark themes. "system" follows the OS; the choice is kept in this
 // window's own storage.
 export type ThemeChoice = 'system' | 'light' | 'dark';
-const KEY = 'crewline.theme';
+const KEY = 'teambrew.theme';
 
 export function getTheme(): ThemeChoice {
   const v = localStorage.getItem(KEY);

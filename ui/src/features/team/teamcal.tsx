@@ -109,7 +109,7 @@ export function TeamCalendar() {
   };
   const onDrop = (e: React.DragEvent, target: { day?: string; person?: string }) => {
     e.preventDefault();
-    const id = e.dataTransfer.getData('text/x-crewline-task') || dragging;
+    const id = e.dataTransfer.getData('text/x-teambrew-task') || dragging;
     setDragging(null);
     const t = id ? find(id) : undefined;
     if (!t) return;
@@ -122,7 +122,7 @@ export function TeamCalendar() {
     const isDeadline = day && t.deadline === day;
     return (
       <a key={`${t.id}-${day ?? ''}`} {...linkProps(`/t/${t.key}`)} className={`tc-chip${isDeadline ? ' tc-deadline' : ''}`}
-        draggable onDragStart={(e) => { e.dataTransfer.setData('text/x-crewline-task', t.id); setDragging(t.id); }}
+        draggable onDragStart={(e) => { e.dataTransfer.setData('text/x-teambrew-task', t.id); setDragging(t.id); }}
         onDragEnd={() => setDragging(null)}
         onKeyDown={(e) => {
           if (e.altKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {

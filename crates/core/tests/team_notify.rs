@@ -5,13 +5,13 @@ mod common;
 
 use std::sync::Arc;
 
-use crewline_core::Error;
-use crewline_core::features::team::service::{board, comments, notify, people};
-use crewline_core::features::team::{self, query};
-use crewline_core::service::project::{self, NewProject};
-use crewline_core::service::task::{self, NewTask};
-use crewline_core::service::{Actor, Service, Via};
 use serde_json::json;
+use teambrew_core::Error;
+use teambrew_core::features::team::service::{board, comments, notify, people};
+use teambrew_core::features::team::{self, query};
+use teambrew_core::service::project::{self, NewProject};
+use teambrew_core::service::task::{self, NewTask};
+use teambrew_core::service::{Actor, Service, Via};
 
 fn kinds(svc: &Service, uid: &str) -> Vec<String> {
     notify::process(svc.store()).unwrap();
@@ -47,7 +47,7 @@ fn assignment_mentions_comments_and_dates() {
         .command(owner, None, |w| task::create(w, &p, &NewTask { title: "Copy".into(), rest: Default::default() }))
         .unwrap();
     // Mei leads the project, so she may give its tasks to other people.
-    svc.command(owner, None, |w| crewline_core::features::team::service::lead::set_member(w, &p, &mei, Some("lead")))
+    svc.command(owner, None, |w| teambrew_core::features::team::service::lead::set_member(w, &p, &mei, Some("lead")))
         .unwrap();
     // Notifications start from now: nothing for setup's history.
     assert!(kinds(svc, &me).is_empty());
@@ -135,7 +135,7 @@ fn writes_from_another_process_notify_too() {
             )
         })
         .unwrap();
-    // A second store on the same file stands in for `crewline mcp`.
+    // A second store on the same file stands in for `teambrew mcp`.
     let other = Service::new(Arc::new(common::open_store(&ws.path())));
     let claude = Actor { user_id: Some(me.clone()), via: Via::Mcp, agent: Some("Claude".into()) };
     other

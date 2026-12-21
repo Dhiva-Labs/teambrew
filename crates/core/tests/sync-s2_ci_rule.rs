@@ -13,9 +13,9 @@ use std::sync::Arc;
 
 use axum::body::Body;
 use axum::http::Request;
-use crewline_core::api::{self, App, Mode};
-use crewline_core::features::sync_s2::client::view;
 use serde_json::{Value, json};
+use teambrew_core::api::{self, App, Mode};
+use teambrew_core::features::sync_s2::client::view;
 use tower::ServiceExt;
 
 /// (method, path) of every write route the core and the slices register.
@@ -85,7 +85,7 @@ async fn every_copy_write_ends_applied_held_or_rejected() {
         let (p, r) = (p.clone(), ravi.clone());
         auth.svc
             .command(&auth.ws.owner, None, move |w| {
-                crewline_core::features::team::service::lead::set_member(w, &p, &r, Some("lead"))
+                teambrew_core::features::team::service::lead::set_member(w, &p, &r, Some("lead"))
             })
             .unwrap();
     }
@@ -102,9 +102,9 @@ async fn every_copy_write_ends_applied_held_or_rejected() {
             let a = t_dep_a.clone();
             let b = t_dep_b.clone();
             move |w| {
-                Ok(crewline_core::features::schedule::service::add_dependency(
+                Ok(teambrew_core::features::schedule::service::add_dependency(
                     w,
-                    &crewline_core::features::schedule::service::NewDependency {
+                    &teambrew_core::features::schedule::service::NewDependency {
                         predecessor_id: a,
                         successor_id: b,
                         kind: Some("fs".into()),
@@ -121,9 +121,9 @@ async fn every_copy_write_ends_applied_held_or_rejected() {
             let b = t_dep_b.clone();
             let c = t_dep_c.clone();
             move |w| {
-                Ok(crewline_core::features::schedule::service::add_dependency(
+                Ok(teambrew_core::features::schedule::service::add_dependency(
                     w,
-                    &crewline_core::features::schedule::service::NewDependency {
+                    &teambrew_core::features::schedule::service::NewDependency {
                         predecessor_id: b,
                         successor_id: c,
                         kind: Some("fs".into()),
@@ -135,7 +135,7 @@ async fn every_copy_write_ends_applied_held_or_rejected() {
         })
         .unwrap();
     let tid = t_restore.clone();
-    auth.svc.command(&auth.ws.owner, None, move |w| crewline_core::service::task::delete(w, &tid)).unwrap();
+    auth.svc.command(&auth.ws.owner, None, move |w| teambrew_core::service::task::delete(w, &tid)).unwrap();
     let event_id: String = auth
         .svc
         .store()
@@ -147,13 +147,13 @@ async fn every_copy_write_ends_applied_held_or_rejected() {
     dev.offline(true);
 
     let lockdir = tempfile::tempdir().unwrap();
-    let lock = Arc::new(crewline_core::ops::DataLock::try_acquire(lockdir.path()).unwrap());
+    let lock = Arc::new(teambrew_core::ops::DataLock::try_acquire(lockdir.path()).unwrap());
     let app = Arc::new(App::new(
         Mode::Normal(auth.svc.clone()),
         0,
         "s".into(),
         lock,
-        crewline_core::config::Storage::inspect(lockdir.path()),
+        teambrew_core::config::Storage::inspect(lockdir.path()),
     ));
     *app.slices.sync_s2.copy.write().unwrap() = Some(dev.copy.clone());
     let router = api::routes()
@@ -230,7 +230,7 @@ async fn every_copy_write_ends_applied_held_or_rejected() {
             assert!(v["error"].as_str().unwrap().starts_with("Not available in an offline copy"));
         } else {
             assert!(status == 200 || status == 201, "{method} {pattern}: {status} {v}");
-            assert!(pending, "{method} {pattern}: no Crewline-Pending header");
+            assert!(pending, "{method} {pattern}: no Teambrew-Pending header");
             assert_eq!(rows_after, rows_before + 1, "{method} {pattern}: one outbox command");
             mapped.push(format!("{method} {pattern}"));
         }
@@ -290,13 +290,13 @@ async fn a_read_only_copy_refuses_writes_in_the_view() {
     let dev = support::device(&auth, &ravi, "A");
     dev.copy.set_level("read_only");
     let lockdir = tempfile::tempdir().unwrap();
-    let lock = Arc::new(crewline_core::ops::DataLock::try_acquire(lockdir.path()).unwrap());
+    let lock = Arc::new(teambrew_core::ops::DataLock::try_acquire(lockdir.path()).unwrap());
     let app = Arc::new(App::new(
         Mode::Normal(auth.svc.clone()),
         0,
         "s".into(),
         lock,
-        crewline_core::config::Storage::inspect(lockdir.path()),
+        teambrew_core::config::Storage::inspect(lockdir.path()),
     ));
     *app.slices.sync_s2.copy.write().unwrap() = Some(dev.copy.clone());
     let router =

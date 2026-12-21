@@ -5,12 +5,12 @@ mod server_util;
 
 use axum::body::{Body, to_bytes};
 use axum::http::{Method, Request, StatusCode, header};
-use crewline_core::features::merge_import::service::export::{ExportRequest, export_projects};
-use crewline_core::service::project::{self, NewProject};
-use crewline_core::service::task::{self, NewTask};
-use crewline_core::service::{Actor, Change, Via, fields};
 use serde_json::{Map, Value, json};
 use server_util::*;
+use teambrew_core::features::merge_import::service::export::{ExportRequest, export_projects};
+use teambrew_core::service::project::{self, NewProject};
+use teambrew_core::service::task::{self, NewTask};
+use teambrew_core::service::{Actor, Change, Via, fields};
 use tower::ServiceExt;
 
 fn obj(v: Value) -> Map<String, Value> {
@@ -23,7 +23,7 @@ async fn upload(s: &Srv, path: &str, cookie: &str, bytes: Vec<u8>) -> Reply {
         .uri(path)
         .header(header::HOST, s.cfg.authority.clone())
         .header(header::ORIGIN, s.cfg.origin.clone())
-        .header(header::COOKIE, format!("crewline={cookie}"))
+        .header(header::COOKIE, format!("teambrew={cookie}"))
         .header(header::CONTENT_TYPE, "application/x-tar")
         .body(Body::from(bytes))
         .unwrap();
@@ -36,7 +36,7 @@ async fn export_raw(s: &Srv, cookie: &str, projects: Vec<&str>) -> (StatusCode, 
         .uri("/api/imports/export")
         .header(header::HOST, s.cfg.authority.clone())
         .header(header::ORIGIN, s.cfg.origin.clone())
-        .header(header::COOKIE, format!("crewline={cookie}"))
+        .header(header::COOKIE, format!("teambrew={cookie}"))
         .header(header::CONTENT_TYPE, "application/json")
         .body(Body::from(json!({ "projects": projects }).to_string()))
         .unwrap();

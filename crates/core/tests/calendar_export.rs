@@ -4,10 +4,10 @@
 
 mod common;
 
-use crewline_core::features::calendar::{export, service as cal, util};
-use crewline_core::service::project::{self, NewProject};
-use crewline_core::service::task::{self, NewTask};
 use serde_json::{Value, json};
+use teambrew_core::features::calendar::{export, service as cal, util};
+use teambrew_core::service::project::{self, NewProject};
+use teambrew_core::service::task::{self, NewTask};
 
 fn t(title: &str, rest: Value) -> NewTask {
     NewTask { title: title.into(), rest: rest.as_object().unwrap().clone() }
@@ -34,10 +34,10 @@ fn tasks_csv_filters_and_round_trips_through_import() {
                 w,
                 &NewProject { key: "OPS".into(), name: "Office".into(), colour: None, description: None, status: None },
             )?;
-            let l = crewline_core::service::label::create(
+            let l = teambrew_core::service::label::create(
                 w,
                 &web,
-                &crewline_core::service::label::NewLabel { name: "Copy".into(), colour: None },
+                &teambrew_core::service::label::NewLabel { name: "Copy".into(), colour: None },
             )?;
             task::create(
                 w,
@@ -90,7 +90,7 @@ fn tasks_csv_filters_and_round_trips_through_import() {
     assert_eq!(fields[14], Some("labels"));
     let res = ws.svc.command(&ws.owner, None, |w| cal::import(w, &ops, &mapping, &parsed.rows)).unwrap();
     assert_eq!(res.created, 2, "{:?}", res.skipped);
-    let tasks = ws.svc.store().read(|c| crewline_core::service::query::tasks(c, &ops, false)).unwrap();
+    let tasks = ws.svc.store().read(|c| teambrew_core::service::query::tasks(c, &ops, false)).unwrap();
     let audit = tasks.iter().find(|t| t.title == "Content audit").unwrap();
     assert_eq!(audit.planned_end.as_deref(), Some("2026-12-11"));
     assert_eq!(audit.deadline.as_deref(), Some("2026-12-15"));
@@ -160,7 +160,7 @@ fn the_json_export_holds_content_and_no_credentials() {
         .unwrap();
     let v = ws.svc.store().read(export::workspace_json).unwrap();
     let text = v.to_string();
-    assert_eq!(v["format"], "crewline-workspace-export");
+    assert_eq!(v["format"], "teambrew-workspace-export");
     assert_eq!(v["tables"]["task"][0]["title"], "Content audit");
     assert_eq!(v["tables"]["project"][0]["key"], "WEB");
     assert_eq!(v["tables"]["workspace"][0]["name"], "Northwind Studio");
@@ -169,6 +169,6 @@ fn the_json_export_holds_content_and_no_credentials() {
         assert!(!text.contains(secret), "the export holds {secret}");
     }
     for t in v["tables"].as_object().unwrap().keys() {
-        assert!(crewline_core::service::fields::CONTENT_TABLES.contains(&t.as_str()), "{t}");
+        assert!(teambrew_core::service::fields::CONTENT_TABLES.contains(&t.as_str()), "{t}");
     }
 }

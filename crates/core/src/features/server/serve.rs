@@ -1,11 +1,11 @@
-//! `crewline serve` without `--desktop`: a team server (plan, 9.2 to 9.4).
+//! `teambrew serve` without `--desktop`: a team server (plan, 9.2 to 9.4).
 //!
 //! - It refuses to start without a public address, and plain http except on
-//!   loopback or with `CREWLINE_ALLOW_INSECURE_HTTP`.
+//!   loopback or with `TEAMBREW_ALLOW_INSECURE_HTTP`.
 //! - It refuses a data folder on a network drive.
 //! - With no owner yet it is in setup mode: it writes a one-time setup token
 //!   to `<data>/setup-token` and logs the setup link, unless an unattended
-//!   owner is given (`CREWLINE_OWNER_EMAIL` and a password file).
+//!   owner is given (`TEAMBREW_OWNER_EMAIL` and a password file).
 //! - It runs the backup scheduler and the reminders, digest and update check
 //!   (`release_ops::wiring`), and stops on SIGTERM or Ctrl-C.
 
@@ -81,7 +81,7 @@ fn open_app_inner(
     let store = open::open_server(&lock)?;
     let svc = Arc::new(Service::new(Arc::new(store)));
     if let Err(e) = svc.prune_receipts() {
-        eprintln!("crewline: could not prune op receipts: {e}");
+        eprintln!("teambrew: could not prune op receipts: {e}");
     }
     let secrets = secrets::load_or_create(dir)?;
     let port = cfg.bind.port();
@@ -138,7 +138,7 @@ fn open_app_inner(
             std::thread::spawn(move || {
                 let system = Actor { user_id: None, via: Via::Cli, agent: None };
                 if let Err(e) = crate::features::calendar::disconnect_all(&a2, &system, "revoked") {
-                    eprintln!("crewline: could not disconnect Google links: {e}");
+                    eprintln!("teambrew: could not disconnect Google links: {e}");
                 }
             });
         }
@@ -147,25 +147,25 @@ fn open_app_inner(
     Ok(app)
 }
 
-/// After `crewline restore --sign-out-everyone` or `--revoke-tokens`: ends
+/// After `teambrew restore --sign-out-everyone` or `--revoke-tokens`: ends
 /// every session, or every API token and calendar link, logged. Some (with
 /// whether tokens were revoked) when a restore was pending.
 fn finish_restore(svc: &Service, dir: &Path) -> Result<Option<bool>> {
     let Some(p) = open::take_pending(dir) else { return Ok(None) };
-    eprintln!("crewline: restored from a backup taken at {}; the epoch is now {}", p.backup_time, p.epoch);
+    eprintln!("teambrew: restored from a backup taken at {}; the epoch is now {}", p.backup_time, p.epoch);
     let system = Actor { user_id: None, via: Via::Cli, agent: None };
     if p.sign_out_everyone {
         let n = svc.command(&system, None, service::sign_out_everyone)?;
-        eprintln!("crewline: signed everyone out ({n} sessions)");
+        eprintln!("teambrew: signed everyone out ({n} sessions)");
     }
     if p.revoke_tokens {
         let (t, f) = svc.command(&system, None, service::revoke_tokens_and_feeds)?;
-        eprintln!("crewline: revoked every API token ({t}) and calendar subscribe link ({f})");
+        eprintln!("teambrew: revoked every API token ({t}) and calendar subscribe link ({f})");
     }
     Ok(Some(p.revoke_tokens))
 }
 
-/// In setup mode, imports a workspace `crewline import` staged while this
+/// In setup mode, imports a workspace `teambrew import` staged while this
 /// server held the data folder (the moves slice's staged file), so setup
 /// then goes on to the owner's sign-in. Logs what it did; true when it
 /// imported one.
@@ -173,14 +173,14 @@ pub fn import_staged(app: &App) -> bool {
     match crate::features::moves::take_staged_import(&app.lock) {
         Ok(Some(r)) => {
             eprintln!(
-                "crewline: imported the staged workspace \"{}\" ({} events); setup goes on with its owner",
+                "teambrew: imported the staged workspace \"{}\" ({} events); setup goes on with its owner",
                 r.workspace_name, r.events
             );
             true
         }
         Ok(None) => false,
         Err(e) => {
-            eprintln!("crewline: could not import the staged workspace: {e}");
+            eprintln!("teambrew: could not import the staged workspace: {e}");
             false
         }
     }
@@ -224,7 +224,7 @@ pub fn read_password_file(path: &Path) -> Result<String> {
 }
 
 /// Creates the owner without the setup page (unattended installs and
-/// `crewline admin create-owner`). Ignored once an owner exists.
+/// `teambrew admin create-owner`). Ignored once an owner exists.
 pub fn create_owner_unattended(
     svc: &Service,
     dir: &Path,
@@ -263,7 +263,7 @@ pub async fn run(opts: Options) -> Result<()> {
         let pw = read_password_file(pwfile)?;
         if create_owner_unattended(&svc, &dir, email, opts.owner_name.as_deref(), &pw)? {
             eprintln!(
-                "crewline: created the owner {email} from CREWLINE_OWNER_EMAIL; sign in at {}/signin",
+                "teambrew: created the owner {email} from TEAMBREW_OWNER_EMAIL; sign in at {}/signin",
                 cfg.public_url
             );
         }
@@ -280,11 +280,11 @@ pub async fn run(opts: Options) -> Result<()> {
         // made again here, once, and printed.
         match super::setup_key::live(&dir) {
             Some(until) => {
-                eprintln!("crewline: waiting for the owner. Paste the admin key `crewline init --lan` printed into");
+                eprintln!("teambrew: waiting for the owner. Paste the admin key `teambrew init --lan` printed into");
                 eprintln!(
-                    "crewline:   the desktop app: Join a team, then \"I'm setting up this server\" (valid until {until})."
+                    "teambrew:   the desktop app: Join a team, then \"I'm setting up this server\" (valid until {until})."
                 );
-                eprintln!("crewline: Lost it? Run `crewline admin-key` on this machine for a new one.");
+                eprintln!("teambrew: Lost it? Run `teambrew admin-key` on this machine for a new one.");
             }
             None => {
                 let k = super::setup_key::issue(&dir)?;
@@ -296,28 +296,28 @@ pub async fn run(opts: Options) -> Result<()> {
                     ca: tls.as_ref().map(|t| t.ca_pin()),
                     instance_id: None,
                 };
-                eprintln!("crewline: waiting for the owner. A new one-time admin key (valid until {}):", k.expires_at);
-                eprintln!("crewline:   {}", k.key);
+                eprintln!("teambrew: waiting for the owner. A new one-time admin key (valid until {}):", k.expires_at);
+                eprintln!("teambrew:   {}", k.key);
                 eprintln!(
-                    "crewline: setup string for the desktop app (Join a team, then \"I'm setting up this server\"):"
+                    "teambrew: setup string for the desktop app (Join a team, then \"I'm setting up this server\"):"
                 );
-                eprintln!("crewline:   {}", link.to_url());
+                eprintln!("teambrew:   {}", link.to_url());
             }
         }
     } else if !state.owner_ready {
         let token = setup_token(&dir, false)?;
-        eprintln!("crewline: this server is not set up yet. Open the setup link to create the owner:");
-        eprintln!("crewline:   {}", setup_link(&cfg, &token));
+        eprintln!("teambrew: this server is not set up yet. Open the setup link to create the owner:");
+        eprintln!("teambrew:   {}", setup_link(&cfg, &token));
         eprintln!(
-            "crewline: (it is also in {}; `crewline setup-link` prints a new one)",
+            "teambrew: (it is also in {}; `teambrew setup-link` prints a new one)",
             dir.join(SETUP_TOKEN_FILE).display()
         );
     } else if state.completed_at.is_none() {
-        eprintln!("crewline: the owner exists; sign in at {}/signin to finish setup", cfg.public_url);
+        eprintln!("teambrew: the owner exists; sign in at {}/signin to finish setup", cfg.public_url);
     }
     if cfg.insecure() {
         eprintln!(
-            "crewline: WARNING: plain http on {}: passwords and cookies cross the network unencrypted",
+            "teambrew: WARNING: plain http on {}: passwords and cookies cross the network unencrypted",
             cfg.public_url
         );
     }
@@ -364,7 +364,7 @@ pub async fn run(opts: Options) -> Result<()> {
             },
         )?;
         eprintln!(
-            "crewline: LAN box {} listening (TLS) on {} for {} (CA {})",
+            "teambrew: LAN box {} listening (TLS) on {} for {} (CA {})",
             upgrade::VERSION,
             bind_addr,
             cfg.public_url,
@@ -376,7 +376,7 @@ pub async fn run(opts: Options) -> Result<()> {
             _ = tokio::signal::ctrl_c() => {},
             _ = crate::platform::terminate() => {},
         }
-        eprintln!("crewline: stopping");
+        eprintln!("teambrew: stopping");
         lan_listener.stop().await;
         ops::remove_run_info(&opts.data_dir);
         return Ok(());
@@ -390,7 +390,7 @@ pub async fn run(opts: Options) -> Result<()> {
         &dir,
         &RunInfo { pid: std::process::id(), port, started_at: crate::clock::now(), version: upgrade::VERSION.into() },
     )?;
-    eprintln!("crewline: team server {} listening on {} for {}", upgrade::VERSION, cfg.bind, cfg.public_url);
+    eprintln!("teambrew: team server {} listening on {} for {}", upgrade::VERSION, cfg.bind, cfg.public_url);
 
     tokio::spawn(super::backups::scheduler(app.clone()));
     // Reminders, the email digest and the update check (release_ops).
@@ -404,7 +404,7 @@ pub async fn run(opts: Options) -> Result<()> {
             _ = tokio::signal::ctrl_c() => {},
             _ = crate::platform::terminate() => {},
         }
-        eprintln!("crewline: stopping");
+        eprintln!("teambrew: stopping");
         let d = exit_dir.clone();
         // Open live streams would hold a graceful shutdown forever.
         tokio::spawn(async move {

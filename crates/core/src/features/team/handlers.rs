@@ -396,7 +396,7 @@ pub async fn export(
     let mut res = body.into_response();
     let h = res.headers_mut();
     h.insert(header::CONTENT_TYPE, HeaderValue::from_static(ct));
-    if let Ok(v) = HeaderValue::from_str(&format!("attachment; filename=\"crewline-log-{day}.{ext}\"")) {
+    if let Ok(v) = HeaderValue::from_str(&format!("attachment; filename=\"teambrew-log-{day}.{ext}\"")) {
         h.insert(header::CONTENT_DISPOSITION, v);
     }
     Ok(res)

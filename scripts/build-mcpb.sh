@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Builds the Claude Desktop extension (.mcpb) binary bundle around the static
-# crewline binary (desktop/resources/crewline, built by scripts/build-static.sh).
-# The manifest is the binary's own (`crewline mcpb-manifest`), checked with
+# teambrew binary (desktop/resources/teambrew, built by scripts/build-static.sh).
+# The manifest is the binary's own (`teambrew mcpb-manifest`), checked with
 # `npx -y @anthropic-ai/mcpb validate` and packed with `mcpb pack`; the build
 # fails if that can't run, so an unvalidated bundle is never written.
 #
@@ -13,7 +13,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-BINARY="desktop/resources/crewline"
+BINARY="desktop/resources/teambrew"
 OUT=""
 
 while [ "$#" -gt 0 ]; do
@@ -32,7 +32,7 @@ while [ "$#" -gt 0 ]; do
 done
 
 if [ ! -f "$BINARY" ]; then
-  if [ "$BINARY" = "desktop/resources/crewline" ]; then
+  if [ "$BINARY" = "desktop/resources/teambrew" ]; then
     echo "No $BINARY yet: building the static binary first." >&2
     CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-4}" ./scripts/build-static.sh
   fi
@@ -59,7 +59,7 @@ print(m.group(1))
 ARCH=$(uname -m)
 if [ -z "$OUT" ]; then
   mkdir -p dist
-  OUT="dist/crewline-${VERSION}-linux-${ARCH}.mcpb"
+  OUT="dist/teambrew-${VERSION}-linux-${ARCH}.mcpb"
 else
   mkdir -p "$(dirname "$OUT")"
 fi
@@ -68,8 +68,8 @@ WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
 
 mkdir -p "$WORK/server"
-cp "$BINARY" "$WORK/server/crewline"
-chmod 0755 "$WORK/server/crewline"
+cp "$BINARY" "$WORK/server/teambrew"
+chmod 0755 "$WORK/server/teambrew"
 cp "$ICON" "$WORK/icon.png"
 
 # The manifest comes from the binary itself (features/ai/mcpb.rs), the same
@@ -101,22 +101,22 @@ with zipfile.ZipFile(out, "r") as zf:
     bad = zf.testzip()
     assert bad is None, f"corrupt zip entry: {bad}"
     names = set(zf.namelist())
-    assert {"manifest.json", "icon.png", "server/crewline"}.issubset(names), names
+    assert {"manifest.json", "icon.png", "server/teambrew"}.issubset(names), names
     raw_manifest = zf.read("manifest.json").decode("utf-8")
     assert "crw_" not in raw_manifest, "bundle manifest must never embed a token"
     m = json.loads(raw_manifest)
     assert m["manifest_version"] == "0.3"
     assert m["server"]["type"] == "binary"
-    assert m["server"]["entry_point"] == "server/crewline"
-    assert m["server"]["mcp_config"]["env"]["CREWLINE_TOKEN"] == "${user_config.crewline_token}"
-    assert m["user_config"]["crewline_token"]["sensitive"] is True
+    assert m["server"]["entry_point"] == "server/teambrew"
+    assert m["server"]["mcp_config"]["env"]["TEAMBREW_TOKEN"] == "${user_config.teambrew_token}"
+    assert m["user_config"]["teambrew_token"]["sensitive"] is True
     assert m["user_config"]["data_dir"]["type"] == "directory"
     assert len(m["tools"]) >= 15
     for t in m["tools"]:
         assert set(t) == {"name", "description"}, f"tool entries hold only name and description: {t}"
-    info = zf.getinfo("server/crewline")
+    info = zf.getinfo("server/teambrew")
     mode = (info.external_attr >> 16) & 0o777
-    assert mode & 0o111, f"server/crewline is not executable: {oct(mode)}"
+    assert mode & 0o111, f"server/teambrew is not executable: {oct(mode)}"
 print(f"Verified {out} ({len(m['tools'])} tools, manifest_version {m['manifest_version']})")
 PY
 

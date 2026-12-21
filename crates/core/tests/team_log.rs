@@ -6,14 +6,14 @@ mod common;
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crewline_core::features::team::service::{board, comments, people};
-use crewline_core::service::fields::{self, BOOKKEEPING, CONTENT_TABLES};
-use crewline_core::service::label::{self, NewLabel};
-use crewline_core::service::project::{self, NewProject};
-use crewline_core::service::task::{self, NewTask};
-use crewline_core::service::{Actor, Service, Via};
 use rusqlite::Connection;
 use serde_json::{Map, Value, json};
+use teambrew_core::features::team::service::{board, comments, people};
+use teambrew_core::service::fields::{self, BOOKKEEPING, CONTENT_TABLES};
+use teambrew_core::service::label::{self, NewLabel};
+use teambrew_core::service::project::{self, NewProject};
+use teambrew_core::service::task::{self, NewTask};
+use teambrew_core::service::{Actor, Service, Via};
 
 type Snapshot = BTreeMap<(String, String), Map<String, Value>>;
 
@@ -29,7 +29,7 @@ fn snapshot(c: &Connection) -> Snapshot {
         .collect();
     let mut out = Snapshot::new();
     // Tables that are not content: written outside commands, or the log itself.
-    let not_content = crewline_core::features::not_content_tables();
+    let not_content = teambrew_core::features::not_content_tables();
     for t in &tables {
         if not_content.contains(&t.as_str()) {
             continue;
@@ -97,7 +97,7 @@ fn described(c: &Connection, seqs: &[i64]) -> Diff {
             .unwrap();
         // Requests and nudges are the slice's own tables, not content: their
         // events are checked in team_roles.rs, not against the snapshot.
-        if crewline_core::features::not_content_tables().contains(&table_of(&et)) {
+        if teambrew_core::features::not_content_tables().contains(&table_of(&et)) {
             continue;
         }
         let changes: Vec<Value> = serde_json::from_str(&changes).unwrap();
@@ -126,7 +126,7 @@ impl Checker<'_> {
     fn run<T>(
         &mut self,
         name: &str,
-        f: impl FnOnce(&mut crewline_core::service::W<'_>) -> crewline_core::Result<T>,
+        f: impl FnOnce(&mut teambrew_core::service::W<'_>) -> teambrew_core::Result<T>,
     ) -> T
     where
         T: serde::Serialize + serde::de::DeserializeOwned,
@@ -257,17 +257,17 @@ fn team_commands_are_logged_and_described_exactly() {
         ck.run("retitle", |w| task::update(w, &t3, json!({"title": "Launch day"}).as_object().unwrap()));
         seq_of(&ck.conn, "SELECT id FROM activity_event ORDER BY seq DESC LIMIT 1")
     };
-    ck.run("revert a field", |w| crewline_core::features::team::revert(w, &last_title, false, false));
+    ck.run("revert a field", |w| teambrew_core::features::team::revert(w, &last_title, false, false));
     let del = {
         ck.run("delete label", |w| label::delete(w, &urgent));
         seq_of(&ck.conn, "SELECT id FROM activity_event ORDER BY seq DESC LIMIT 1")
     };
-    ck.run("revert the label delete, whole batch", |w| crewline_core::features::team::revert(w, &del, true, false));
+    ck.run("revert the label delete, whole batch", |w| teambrew_core::features::team::revert(w, &del, true, false));
     let mv = {
         ck.run("move", |w| task::move_to_project(w, &t1, &ops));
         seq_of(&ck.conn, "SELECT id FROM activity_event ORDER BY seq DESC LIMIT 1")
     };
-    ck.run("revert the move", |w| crewline_core::features::team::revert(w, &mv, false, false));
+    ck.run("revert the move", |w| teambrew_core::features::team::revert(w, &mv, false, false));
     let gone = {
         ck.run("delete task", |w| task::delete(w, &t1));
         seq_of(
@@ -275,48 +275,48 @@ fn team_commands_are_logged_and_described_exactly() {
             "SELECT id FROM activity_event WHERE action = 'deleted' AND entity_type = 'task' ORDER BY seq LIMIT 1",
         )
     };
-    ck.run("revert the delete", |w| crewline_core::features::team::revert(w, &gone, false, false));
+    ck.run("revert the delete", |w| teambrew_core::features::team::revert(w, &gone, false, false));
     let created =
         seq_of(&ck.conn, &format!("SELECT id FROM activity_event WHERE entity_id = '{t3}' AND action = 'created'"));
-    ck.run("revert a create (with confirm)", |w| crewline_core::features::team::revert(w, &created, false, true));
+    ck.run("revert a create (with confirm)", |w| teambrew_core::features::team::revert(w, &created, false, true));
     let person = seq_of(
         &ck.conn,
         &format!(
             "SELECT id FROM activity_event WHERE entity_id = '{tom}' AND entity_type = 'user' AND action = 'created'"
         ),
     );
-    ck.run("revert adding a person", |w| crewline_core::features::team::revert(w, &person, true, true));
+    ck.run("revert adding a person", |w| teambrew_core::features::team::revert(w, &person, true, true));
     // Watchers and labels revert as sets; a comment and a restore revert too.
     let watch = {
         ck.run("watch t2", |w| board::set_watching(w, &t2, &me, true));
         seq_of(&ck.conn, "SELECT id FROM activity_event ORDER BY seq DESC LIMIT 1")
     };
-    let out = ck.run("revert the watch", |w| crewline_core::features::team::revert(w, &watch, false, false));
+    let out = ck.run("revert the watch", |w| teambrew_core::features::team::revert(w, &watch, false, false));
     assert!(out.reverted, "revert the watch: {:?}", out.message);
     let labelled = {
         ck.run("label t2 again", |w| task::update(w, &t2, json!({"labels": []}).as_object().unwrap()));
         seq_of(&ck.conn, "SELECT id FROM activity_event ORDER BY seq DESC LIMIT 1")
     };
     let out =
-        ck.run("revert taking a label off", |w| crewline_core::features::team::revert(w, &labelled, false, false));
+        ck.run("revert taking a label off", |w| teambrew_core::features::team::revert(w, &labelled, false, false));
     assert!(out.reverted, "revert taking a label off: {:?}", out.message);
     let said = {
         ck.run("comment again", |w| comments::add(w, &t2, "looks good"));
         seq_of(&ck.conn, "SELECT id FROM activity_event ORDER BY seq DESC LIMIT 1")
     };
-    let out = ck.run("revert a comment", |w| crewline_core::features::team::revert(w, &said, false, false));
+    let out = ck.run("revert a comment", |w| teambrew_core::features::team::revert(w, &said, false, false));
     assert!(out.reverted, "revert a comment: {:?}", out.message);
     let back = {
         ck.run("delete t2", |w| task::delete(w, &t2));
         ck.run("restore t2", |w| task::restore(w, &t2));
         seq_of(&ck.conn, "SELECT id FROM activity_event ORDER BY seq DESC LIMIT 1")
     };
-    let out = ck.run("revert a restore", |w| crewline_core::features::team::revert(w, &back, false, false));
+    let out = ck.run("revert a restore", |w| teambrew_core::features::team::revert(w, &back, false, false));
     assert!(out.reverted, "revert a restore: {:?}", out.message);
 
     // Team roles (schema step 17): placement, members, permissions, review,
     // blocked, requests and nudges.
-    use crewline_core::features::team::service::lead;
+    use teambrew_core::features::team::service::lead;
     ck.run("place a person", |w| {
         people::update(w, &mei, json!({"job_title": "Designer", "team": "Web", "manager_id": me}).as_object().unwrap())
     });

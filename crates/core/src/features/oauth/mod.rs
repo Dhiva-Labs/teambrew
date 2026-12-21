@@ -1,5 +1,5 @@
 //! OAuth 2.1 for /mcp (M6; plan 11.4, 11.2, D9 and section 10): an
-//! authorization server for a Crewline server on public HTTPS, so each
+//! authorization server for a Teambrew server on public HTTPS, so each
 //! member of a Claude Team or Enterprise org connects Claude as themselves.
 //! docs/OAUTH.md explains how claude.ai and Claude Code connect, and the
 //! hooks the integration wave wires.
@@ -10,7 +10,7 @@
 //! - clients identify with a Client ID Metadata Document (CIMD), fetched
 //!   through an SSRF guard ([`ssrf`]); there is no dynamic registration
 //! - the authorization code flow with PKCE S256 only, state, the `iss`
-//!   response parameter and a consent page behind Crewline's own sign-in
+//!   response parameter and a consent page behind Teambrew's own sign-in
 //!   and two-factor ([`hooks::SignInGate`])
 //! - single-use codes and consent pages, short-lived, stored as hashes
 //! - access tokens bound to this server's /mcp (resource indicators), and

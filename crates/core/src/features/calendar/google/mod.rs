@@ -1,5 +1,5 @@
 //! Google Calendar (plan D23 and section 8): a push of a person's tasks into
-//! a calendar Crewline makes in their Google account, and (unless turned
+//! a calendar Teambrew makes in their Google account, and (unless turned
 //! off) date changes made to those events in Google brought back to the
 //! tasks.
 //!
@@ -38,15 +38,15 @@ use serde_json::{Value, json};
 use super::util;
 use crate::error::{Error, Result, invalid};
 
-/// The only scopes Crewline asks for (D23).
+/// The only scopes Teambrew asks for (D23).
 pub const SCOPE_CALENDAR: &str = "https://www.googleapis.com/auth/calendar.app.created";
 pub const SCOPES: &str = "https://www.googleapis.com/auth/calendar.app.created openid email";
-/// Google Drive: only the files Crewline makes itself. Never a broader
+/// Google Drive: only the files Teambrew makes itself. Never a broader
 /// Drive scope.
 pub const SCOPE_DRIVE: &str = "https://www.googleapis.com/auth/drive.file";
 
 /// Where Google's endpoints are. Tests and the Playwright run point these
-/// at a fake with `CREWLINE_GOOGLE_BASE` (the fake's address, which serves
+/// at a fake with `TEAMBREW_GOOGLE_BASE` (the fake's address, which serves
 /// `/o/oauth2/v2/auth`, `/token`, `/revoke` and `/calendar/v3`).
 #[derive(Clone, Debug)]
 pub struct Endpoints {
@@ -83,14 +83,14 @@ impl Endpoints {
         }
     }
 
-    /// Google's own endpoints, unless `CREWLINE_GOOGLE_BASE` names a fake on
+    /// Google's own endpoints, unless `TEAMBREW_GOOGLE_BASE` names a fake on
     /// this computer. Only `http://127.0.0.1:<port>` is taken, so the
     /// variable can never send tokens anywhere else.
     fn from_env() -> Endpoints {
-        match std::env::var("CREWLINE_GOOGLE_BASE") {
+        match std::env::var("TEAMBREW_GOOGLE_BASE") {
             Ok(b) if b.starts_with("http://127.0.0.1:") && !b[17..].contains(['@', '/', '?', '#']) => Endpoints::at(&b),
             Ok(b) if !b.trim().is_empty() => {
-                eprintln!("crewline: ignoring CREWLINE_GOOGLE_BASE: only http://127.0.0.1:<port> is taken");
+                eprintln!("teambrew: ignoring TEAMBREW_GOOGLE_BASE: only http://127.0.0.1:<port> is taken");
                 Endpoints::google()
             }
             _ => Endpoints::google(),
@@ -103,7 +103,7 @@ impl Endpoints {
 pub struct Timing {
     /// Changes are gathered this long before a push.
     pub gather: Duration,
-    /// The first backoff when Google slows Crewline down; it doubles.
+    /// The first backoff when Google slows Teambrew down; it doubles.
     pub backoff: Duration,
     /// Retries per request before the push stops and tries again later.
     pub retries: u32,
@@ -140,7 +140,7 @@ pub struct GoogleState {
     pub kick: tokio::sync::Notify,
     pub worker_started: std::sync::atomic::AtomicBool,
     /// The Dhiva Labs relay a team server without its own client uses
-    /// (`CREWLINE_GOOGLE_RELAY`; "off" turns it off).
+    /// (`TEAMBREW_GOOGLE_RELAY`; "off" turns it off).
     pub relay: RwLock<Option<String>>,
     /// The next push first reads the fence of links another copy paused
     /// again: set at start, and whenever this copy's epoch changes
@@ -185,18 +185,18 @@ impl GoogleState {
     }
 }
 
-/// The relay's address: `CREWLINE_GOOGLE_RELAY`, else the build's default.
+/// The relay's address: `TEAMBREW_GOOGLE_RELAY`, else the build's default.
 /// Only https is taken (or a test relay on http://127.0.0.1); "off" or
 /// "none" turns the relay off.
 fn relay_from_env() -> Option<String> {
-    let v = std::env::var("CREWLINE_GOOGLE_RELAY").ok().map(|v| v.trim().trim_end_matches('/').to_string());
+    let v = std::env::var("TEAMBREW_GOOGLE_RELAY").ok().map(|v| v.trim().trim_end_matches('/').to_string());
     match v.as_deref() {
         Some("off" | "none") => None,
         Some(u) if u.starts_with("https://") || (u.starts_with("http://127.0.0.1:") && !u[17..].contains('/')) => {
             Some(u.to_string())
         }
         Some(u) if !u.is_empty() => {
-            eprintln!("crewline: ignoring CREWLINE_GOOGLE_RELAY: it must be an https address");
+            eprintln!("teambrew: ignoring TEAMBREW_GOOGLE_RELAY: it must be an https address");
             Some(relay::DEFAULT_RELAY.to_string())
         }
         _ => Some(relay::DEFAULT_RELAY.to_string()),
@@ -351,7 +351,7 @@ pub struct Client {
     pub kind: String,
     /// The server's public address, for a web client's redirect.
     pub public_url: Option<String>,
-    /// True for a client that came with Crewline: a bundled Desktop app
+    /// True for a client that came with Teambrew: a bundled Desktop app
     /// client, or Dhiva Labs' relay on a team server.
     pub bundled: bool,
     /// On a team server without a client of its own: the Dhiva Labs relay's
@@ -411,11 +411,11 @@ impl BundledSources<'static> {
         }
         files.push(dir.join(BUNDLED_FILE));
         BundledSources {
-            env_id: std::env::var("CREWLINE_GOOGLE_CLIENT_ID").ok(),
-            env_secret: std::env::var("CREWLINE_GOOGLE_CLIENT_SECRET").ok(),
+            env_id: std::env::var("TEAMBREW_GOOGLE_CLIENT_ID").ok(),
+            env_secret: std::env::var("TEAMBREW_GOOGLE_CLIENT_SECRET").ok(),
             files,
-            built_id: option_env!("CREWLINE_GOOGLE_CLIENT_ID"),
-            built_secret: option_env!("CREWLINE_GOOGLE_CLIENT_SECRET"),
+            built_id: option_env!("TEAMBREW_GOOGLE_CLIENT_ID"),
+            built_secret: option_env!("TEAMBREW_GOOGLE_CLIENT_SECRET"),
         }
     }
 }
@@ -585,7 +585,7 @@ pub fn parse_client(input: &ClientInput) -> Result<(String, Option<String>, Opti
 /// event, never the secret), its secret in the secrets file. A different
 /// client ID or kind is refused while anyone is connected: refresh tokens
 /// work only with the client that issued them, so every link would turn to
-/// "Reconnect Google" and Crewline could no longer revoke them. The secret
+/// "Reconnect Google" and Teambrew could no longer revoke them. The secret
 /// (rotated) and the server's address may change at any time.
 pub fn set_client(
     svc: &crate::service::Service,
@@ -643,7 +643,7 @@ pub fn set_client(
                 let links: i64 = w.tx.query_row("SELECT count(*) FROM google_link", [], |r| r.get(0))?;
                 if links > 0 && (bundled_id.as_deref() != Some(id.as_str()) || kind != "desktop") {
                     return Err(Error::Refused(
-                        "People are connected through the Google client that came with Crewline, and their access works only with it. Everyone must disconnect Google first.".into(),
+                        "People are connected through the Google client that came with Teambrew, and their access works only with it. Everyone must disconnect Google first.".into(),
                     ));
                 }
                 let row_id = crate::clock::new_id();
@@ -717,7 +717,7 @@ pub fn domain_ok(domain: Option<&str>, email: &str, hd: Option<&str>) -> bool {
     }
 }
 
-/// The address people open this workspace at, for the "Open in Crewline"
+/// The address people open this workspace at, for the "Open in Teambrew"
 /// link in event bodies: on a server, the public address its Web
 /// application client was set up with. A workspace kept on just this
 /// computer has no address, so its events carry no link (section 8).
@@ -753,7 +753,7 @@ mod tests {
         assert!(check_public_url("http://127.0.0.1:8080").is_ok());
         assert!(check_public_url("http://plan.example.com").is_err());
         assert!(check_public_url("https://192.168.1.20:8443").is_err());
-        assert!(check_public_url("https://crewline.local").is_err());
+        assert!(check_public_url("https://teambrew.local").is_err());
         assert!(check_public_url("https://plan.example.com/x").is_err());
         assert!(check_public_url("ftp://plan.example.com").is_err());
     }

@@ -6,15 +6,15 @@
 use std::collections::HashMap;
 use std::net::IpAddr;
 
-use crewline_core::db::migrate;
-use crewline_core::features::lan::discovery::{
+use teambrew_core::db::migrate;
+use teambrew_core::features::lan::discovery::{
     Advert, DuplicateOutcome, Sighting, classify, judge_duplicate, short_id,
 };
-use crewline_core::features::lan::identity::{Binding, Epoch, InstanceKey, new_nonce};
-use crewline_core::features::lan::join::{InviteLink, address_url, confirm_typed_fingerprint, qr_svg};
-use crewline_core::features::lan::net::ApprovedNetwork;
-use crewline_core::features::lan::pin::CaPin;
-use crewline_core::features::lan::service::{self, PausedBy, Sharing};
+use teambrew_core::features::lan::identity::{Binding, Epoch, InstanceKey, new_nonce};
+use teambrew_core::features::lan::join::{InviteLink, address_url, confirm_typed_fingerprint, qr_svg};
+use teambrew_core::features::lan::net::ApprovedNetwork;
+use teambrew_core::features::lan::pin::CaPin;
+use teambrew_core::features::lan::service::{self, PausedBy, Sharing};
 
 const ID: &str = "0193f9a0-7b2c-7def-8abc-0123456789ab";
 
@@ -51,7 +51,7 @@ fn txt_records_round_trip_and_bad_ones_are_dropped() {
     assert!(Advert::from_txt(&missing, "h", 1, vec![]).is_none());
     assert_eq!(short_id(ID).len(), 12);
     assert_ne!(short_id(ID), short_id("0193f9a0-7b2c-7def-8abc-0123456789ac"));
-    assert!(a.instance_name().starts_with(&format!("crewline-{}-asha-laptop", short_id(ID))));
+    assert!(a.instance_name().starts_with(&format!("teambrew-{}-asha-laptop", short_id(ID))));
 }
 
 #[test]

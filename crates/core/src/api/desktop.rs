@@ -1,4 +1,4 @@
-//! `crewline serve --desktop`: the program the desktop window starts.
+//! `teambrew serve --desktop`: the program the desktop window starts.
 //!
 //! - The window writes a per-launch secret as the first line of stdin, never
 //!   on the command line or in a file, where other OS users could read it.
@@ -74,16 +74,16 @@ pub async fn run(opts: Options) -> Result<()> {
     let (mode, state) = match opened {
         upgrade::Opened::Ready { store, upgraded } => {
             if let Some((from, to)) = upgraded {
-                eprintln!("crewline: upgraded the workspace from schema {from} to {to}; snapshot kept in snapshots/");
+                eprintln!("teambrew: upgraded the workspace from schema {from} to {to}; snapshot kept in snapshots/");
             }
             let svc = Service::new(Arc::new(store));
             if let Err(e) = svc.prune_receipts() {
-                eprintln!("crewline: could not prune op receipts: {e}");
+                eprintln!("teambrew: could not prune op receipts: {e}");
             }
             (Mode::Normal(Arc::new(svc)), "ready")
         }
         upgrade::Opened::Newer { file, program, offers } => {
-            eprintln!("crewline: the workspace is from a newer Crewline (schema {file}); serving the restore offer");
+            eprintln!("teambrew: the workspace is from a newer Teambrew (schema {file}); serving the restore offer");
             (
                 Mode::Recovery(Recovery { reason: "newer_schema", file_schema: file, program_schema: program, offers }),
                 "recovery",

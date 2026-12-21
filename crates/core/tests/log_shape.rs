@@ -2,8 +2,8 @@
 //! ADD COLUMN, CREATE INDEX and VACUUM keep the append-only triggers and
 //! the seq values, even with gaps in seq.
 
-use crewline_core::db::{self, migrate};
 use rusqlite::Connection;
+use teambrew_core::db::{self, migrate};
 
 fn seqs(c: &Connection) -> Vec<(i64, String)> {
     let mut s = c.prepare("SELECT seq, id FROM activity_event ORDER BY seq").unwrap();

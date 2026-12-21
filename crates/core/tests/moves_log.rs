@@ -7,15 +7,15 @@ mod common;
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crewline_core::Error;
-use crewline_core::features::moves::{self, service as mv};
-use crewline_core::service::fields::{self, BOOKKEEPING, CONTENT_TABLES};
-use crewline_core::service::project::{self, NewProject};
-use crewline_core::service::setup::SetupResult;
-use crewline_core::service::task::{self, NewTask};
-use crewline_core::service::{Actor, Service, Via, query};
 use rusqlite::Connection;
 use serde_json::{Map, Value, json};
+use teambrew_core::Error;
+use teambrew_core::features::moves::{self, service as mv};
+use teambrew_core::service::fields::{self, BOOKKEEPING, CONTENT_TABLES};
+use teambrew_core::service::project::{self, NewProject};
+use teambrew_core::service::setup::SetupResult;
+use teambrew_core::service::task::{self, NewTask};
+use teambrew_core::service::{Actor, Service, Via, query};
 
 type Snapshot = BTreeMap<(String, String), Map<String, Value>>;
 
@@ -94,7 +94,7 @@ fn checked<T: serde::Serialize + serde::de::DeserializeOwned>(
     actor: &Actor,
     conn: &Connection,
     name: &str,
-    f: impl FnOnce(&mut crewline_core::service::W<'_>) -> crewline_core::Result<T>,
+    f: impl FnOnce(&mut teambrew_core::service::W<'_>) -> teambrew_core::Result<T>,
 ) -> T {
     let before = snapshot(conn);
     let out = svc.command_outcome(actor, None, f).unwrap_or_else(|e| panic!("{name}: {e}"));
@@ -109,12 +109,12 @@ fn checked<T: serde::Serialize + serde::de::DeserializeOwned>(
 }
 
 /// A fresh desktop file with no workspace yet.
-fn empty_desktop() -> (tempfile::TempDir, crewline_core::ops::DataLock, Service) {
+fn empty_desktop() -> (tempfile::TempDir, teambrew_core::ops::DataLock, Service) {
     let dir = tempfile::tempdir().unwrap();
-    crewline_core::config::prepare_data_dir(dir.path()).unwrap();
-    let lock = crewline_core::ops::DataLock::try_acquire(dir.path()).unwrap();
-    let store = match crewline_core::ops::upgrade::open_desktop(&lock).unwrap() {
-        crewline_core::ops::upgrade::Opened::Ready { store, .. } => store,
+    teambrew_core::config::prepare_data_dir(dir.path()).unwrap();
+    let lock = teambrew_core::ops::DataLock::try_acquire(dir.path()).unwrap();
+    let store = match teambrew_core::ops::upgrade::open_desktop(&lock).unwrap() {
+        teambrew_core::ops::upgrade::Opened::Ready { store, .. } => store,
         _ => panic!("new file should open"),
     };
     (dir, lock, Service::new(std::sync::Arc::new(store)))
@@ -229,7 +229,7 @@ fn the_lock_stops_every_write_and_is_logged() {
 
     let head_before = svc.store().read(query::head).unwrap();
     let expect = "This workspace moved to https://plan.example.com. It is read-only on this computer.";
-    let writes: Vec<(&str, crewline_core::Result<()>)> = vec![
+    let writes: Vec<(&str, teambrew_core::Result<()>)> = vec![
         (
             "edit task",
             svc.command(&ws.owner, None, |w| task::update(w, &t1, json!({"title": "x"}).as_object().unwrap())),
@@ -278,7 +278,7 @@ fn the_lock_stops_every_write_and_is_logged() {
             other => panic!("{name}: expected the moved refusal, got {other:?}"),
         }
     }
-    // Claude, through `crewline mcp`, gets the reconnect wording.
+    // Claude, through `teambrew mcp`, gets the reconnect wording.
     let claude = Actor { user_id: ws.owner.user_id.clone(), via: Via::Mcp, agent: Some("Claude".into()) };
     match svc.command(&claude, None, |w| task::update(w, &t1, json!({"title": "x"}).as_object().unwrap())) {
         Err(Error::Refused(m)) => {

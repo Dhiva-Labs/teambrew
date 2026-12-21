@@ -3,10 +3,11 @@ resolver = "3"
 members = ["crates/core", "crates/cli"]
 
 [workspace.package]
-version = "0.3.0-pre.1"
+version = "0.3.0-pre.2"
 edition = "2024"
 rust-version = "1.90"
 publish = false
+license = "AGPL-3.0-only"
 
 # Key crates are pinned exactly (plan, section 14).
 [workspace.dependencies]

@@ -1,6 +1,6 @@
 ---
 name: triage-my-work
-description: Sort the user's own Crewline work into overdue, due this week, coming up and unscheduled, with suggested next actions.
+description: Sort the user's own Teambrew work into overdue, due this week, coming up and unscheduled, with suggested next actions.
 when_to_use: Use for "what should I work on", "my tasks", "triage my work" or "plan my week". Changes nothing unless the user asks for a specific change.
 ---
 

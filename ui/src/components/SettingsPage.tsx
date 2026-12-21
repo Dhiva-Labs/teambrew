@@ -162,7 +162,7 @@ function AppearanceSection() {
   };
   return (
     <div className="view">
-      <Header title="Appearance" sub="How Crewline looks in this window. The choice stays on this computer." />
+      <Header title="Appearance" sub="How Teambrew looks in this window. The choice stays on this computer." />
       <section className="panel form" aria-labelledby="h-theme">
         <h2 id="h-theme">Theme</h2>
         <div role="radiogroup" aria-labelledby="h-theme" className="theme-choices">
@@ -185,7 +185,7 @@ function AppearanceSection() {
 function NotificationsSection() {
   return (
     <div className="view">
-      <Header title="Notifications" sub="What Crewline tells you about, and when. These are yours alone." />
+      <Header title="Notifications" sub="What Teambrew tells you about, and when. These are yours alone." />
       <section className="panel form" aria-labelledby="h-notif-app">
         <div className="section-head">
           <h2 id="h-notif-app">In the app</h2>
@@ -367,7 +367,7 @@ function SharingCard({ startOpen }: { startOpen: boolean }) {
   return (
     <div ref={ref}>
       <ConnectionCard id="sharing" title="Sharing on my network" icon={icons.share}
-        purpose="This computer hosts the workspace for teammates on the same Wi-Fi or office network while Crewline is open."
+        purpose="This computer hosts the workspace for teammates on the same Wi-Fi or office network while Teambrew is open."
         state={!lan ? 'loading' : hosted ? 'on' : desktopOnly ? 'unavailable' : 'off'} stateLabel={hosted ? 'Sharing' : undefined}
         note={desktopOnly ? 'Sharing runs from the desktop app.' : undefined}
         primary={!lan || desktopOnly ? undefined : hosted
@@ -380,7 +380,7 @@ function SharingCard({ startOpen }: { startOpen: boolean }) {
           <ul className="conn-points">
             <li>Teammates sign in with an email and password you set; you stay the owner.</li>
             <li>Your local file is kept as a backup archive first.</li>
-            <li>When you close Crewline, teammates can't reach the workspace until you open it again.</li>
+            <li>When you close Teambrew, teammates can't reach the workspace until you open it again.</li>
           </ul>
         )}
       </ConnectionCard>
@@ -426,7 +426,7 @@ function ClaudeCard() {
   const on = live > 0 || c > 0;
   return (
     <ConnectionCard id="claude" title="Connect Claude" icon={icons.spark}
-      purpose="Let Claude read and plan in this workspace through Crewline's MCP tools. Every change it makes is logged."
+      purpose="Let Claude read and plan in this workspace through Teambrew's MCP tools. Every change it makes is logged."
       state={!tokens ? 'loading' : on ? 'on' : 'off'}
       account={on ? <>{live} active token{live === 1 ? '' : 's'}{c ? `, ${c} connection${c === 1 ? '' : 's'}` : ''}</> : undefined}
       primary={<a className="btn" {...linkProps('/settings/claude')}>{on ? 'Manage' : 'Set up…'}</a>}
@@ -442,7 +442,7 @@ function ClaudeCard() {
 function ConnectionsSection({ open }: { open?: string }) {
   return (
     <div className="view">
-      <Header title="Connections" sub="Connect Crewline to calendars, storage, teammates and Claude. Each one is optional and can be turned off here." />
+      <Header title="Connections" sub="Connect Teambrew to calendars, storage, teammates and Claude. Each one is optional and can be turned off here." />
       <div className="conn-list">
         <GoogleCalendarCard />
         <DriveCard />
@@ -501,12 +501,12 @@ function BackupsSection() {
       <section className="panel form" aria-labelledby="h-local-backups">
         <div className="section-head">
           <h2 id="h-local-backups">Backups on this computer</h2>
-          <p className="muted small">Crewline backs the workspace up once a day into its data folder, and keeps a copy before anything replaces it.</p>
+          <p className="muted small">Teambrew backs the workspace up once a day into its data folder, and keeps a copy before anything replaces it.</p>
         </div>
         <dl className="facts">
           <dt>Data folder</dt><dd className="mono">{app?.data_dir}</dd>
-          <dt>Back up now</dt><dd><code>crewline backup</code></dd>
-          <dt>Check this install</dt><dd><code>crewline doctor</code></dd>
+          <dt>Back up now</dt><dd><code>teambrew backup</code></dd>
+          <dt>Check this install</dt><dd><code>teambrew doctor</code></dd>
         </dl>
       </section>
       <section className="panel form" aria-labelledby="h-drive-backups-sec">
@@ -537,12 +537,12 @@ function AdvancedSection() {
       <section className="panel form" aria-labelledby="h-install">
         <h2 id="h-install">This install</h2>
         <dl className="facts">
-          <dt>Version</dt><dd className="mono">Crewline {app?.version}, schema {app?.schema}</dd>
+          <dt>Version</dt><dd className="mono">Teambrew {app?.version}, schema {app?.schema}</dd>
           <dt>Kept on</dt><dd>{app?.kept_on}</dd>
           <dt>Data folder</dt><dd className="mono">{app?.data_dir}</dd>
         </dl>
         {admin && <UpdateCheckNote />}
-        <p className="muted small">To check this install, run <code>crewline doctor</code>.</p>
+        <p className="muted small">To check this install, run <code>teambrew doctor</code>.</p>
       </section>
       <section className="panel form" aria-labelledby="h-records">
         <h2 id="h-records">Records</h2>

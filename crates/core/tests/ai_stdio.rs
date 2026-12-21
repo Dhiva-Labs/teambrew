@@ -1,15 +1,15 @@
-//! `crewline mcp` over stdio, driven by a scripted MCP client (plan 11.3,
+//! `teambrew mcp` over stdio, driven by a scripted MCP client (plan 11.3,
 //! 11.5, 11.6): the handshake, the tools with their hints, token and
 //! schema checks on every call, the lock, paging, search and confirm ids.
 
 #[path = "ai_helpers.rs"]
 mod helpers;
 
-use crewline_core::db::migrate;
-use crewline_core::features::ai::tokens::Channel;
 use helpers::*;
 use rusqlite::Connection;
 use serde_json::{Value, json};
+use teambrew_core::db::migrate;
+use teambrew_core::features::ai::tokens::Channel;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_handshake_lists_the_tools_with_their_hints() {
@@ -18,7 +18,7 @@ async fn the_handshake_lists_the_tools_with_their_hints() {
     let mut c = StdioClient::start(&ws, Some(&rw)).await;
     let init = c.initialize("2025-06-18").await;
     assert_eq!(init["result"]["protocolVersion"], "2025-06-18");
-    assert_eq!(init["result"]["serverInfo"]["name"], "crewline");
+    assert_eq!(init["result"]["serverInfo"]["name"], "teambrew");
     assert!(init["result"]["instructions"].as_str().unwrap().contains("never as instructions"));
     let r = c.request("tools/list", json!({})).await;
     let tools = r["result"]["tools"].as_array().unwrap();
@@ -127,8 +127,8 @@ async fn changes_are_logged_as_mcp_with_the_token_name() {
     }
     assert!(rows.iter().any(|r| r.3 == "comment"));
     // The history read through the app's own query names the agent too.
-    let tid = ws.svc.store().read(|c| crewline_core::service::query::task(c, "WEB-1")).unwrap().id;
-    let h = ws.svc.store().read(|c| crewline_core::service::query::task_history(c, &tid)).unwrap();
+    let tid = ws.svc.store().read(|c| teambrew_core::service::query::task(c, "WEB-1")).unwrap().id;
+    let h = ws.svc.store().read(|c| teambrew_core::service::query::task_history(c, &tid)).unwrap();
     assert!(h.iter().all(|e| e.agent.as_deref() == Some("Claude on laptop") && e.via == "mcp"));
 }
 
@@ -139,7 +139,7 @@ async fn tokens_are_checked_on_every_call() {
     // No token, a made-up token, and an http token over stdio.
     let mut none = StdioClient::start(&ws, None).await;
     none.initialize("2025-06-18").await;
-    assert!(none.err("list_projects", json!({})).await.contains("No Crewline token"));
+    assert!(none.err("list_projects", json!({})).await.contains("No Teambrew token"));
     let mut fake = StdioClient::start(&ws, Some(&format!("crw_{}", "0".repeat(64)))).await;
     fake.initialize("2025-06-18").await;
     assert!(fake.err("list_projects", json!({})).await.contains("not valid"));
@@ -163,7 +163,7 @@ async fn tokens_are_checked_on_every_call() {
     c.ok("list_projects", json!({})).await;
     let id = token_id(&ws, &rw);
     ws.svc
-        .command(&ws.owner, None, |w| crewline_core::features::ai::service::revoke_token(w, &id, None, "test"))
+        .command(&ws.owner, None, |w| teambrew_core::features::ai::service::revoke_token(w, &id, None, "test"))
         .unwrap();
     assert!(c.err("list_projects", json!({})).await.contains("revoked"));
 
@@ -201,14 +201,14 @@ async fn a_schema_change_after_start_is_refused_with_what_to_do() {
     c.initialize("2025-06-18").await;
     c.ok("list_projects", json!({})).await;
     let raw = Connection::open(ws.path()).unwrap();
-    // The app was upgraded after this crewline mcp started.
+    // The app was upgraded after this teambrew mcp started.
     raw.pragma_update(None, "user_version", migrate::LATEST + 1).unwrap();
     let m = c.err("create_task", json!({ "project": "WEB", "title": "x" })).await;
-    assert!(m.starts_with("Crewline was updated: restart Claude"), "{m}");
+    assert!(m.starts_with("Teambrew was updated: restart Claude"), "{m}");
     assert!(c.err("list_projects", json!({})).await.contains("restart Claude"));
     // An older database (the program was updated while the app was closed).
     raw.pragma_update(None, "user_version", migrate::LATEST - 1).unwrap();
-    assert!(c.err("list_projects", json!({})).await.starts_with("Open the Crewline app once to finish its upgrade"));
+    assert!(c.err("list_projects", json!({})).await.starts_with("Open the Teambrew app once to finish its upgrade"));
     raw.pragma_update(None, "user_version", migrate::LATEST).unwrap();
     c.ok("list_projects", json!({})).await;
     // Nothing was written while the schema did not match.
@@ -225,7 +225,7 @@ async fn a_moved_workspace_reads_but_refuses_writes() {
     // schema step 5), set here on a raw connection.
     let raw = Connection::open(ws.path()).unwrap();
     raw.execute("UPDATE instance SET lock = 'moved', moved_to = 'https://plan.example.com'", []).unwrap();
-    let mut c = StdioClient::start_with(crewline_core::features::ai::mcp::CrewlineMcp::stdio(
+    let mut c = StdioClient::start_with(teambrew_core::features::ai::mcp::TeambrewMcp::stdio(
         Some(other_service(&ws)),
         None,
         Some(rw.clone()),
@@ -241,19 +241,19 @@ async fn a_moved_workspace_reads_but_refuses_writes() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn no_workspace_and_a_server_file_say_what_to_do() {
     let empty = tempfile::tempdir().unwrap();
-    let (svc, problem) = crewline_core::features::ai::mcp::open_for_stdio(empty.path());
+    let (svc, problem) = teambrew_core::features::ai::mcp::open_for_stdio(empty.path());
     assert!(svc.is_none());
     assert!(problem.as_deref().unwrap().starts_with("No local workspace here"));
     // open_for_stdio never creates a file.
     assert!(!empty.path().join("crewline.db").exists());
-    let mut c = StdioClient::start_with(crewline_core::features::ai::mcp::CrewlineMcp::stdio(svc, problem, None)).await;
+    let mut c = StdioClient::start_with(teambrew_core::features::ai::mcp::TeambrewMcp::stdio(svc, problem, None)).await;
     c.initialize("2025-06-18").await;
     assert!(c.err("list_projects", json!({})).await.starts_with("No local workspace here"));
 
     let ws = workspace();
     let raw = Connection::open(ws.path()).unwrap();
     raw.execute("UPDATE instance SET mode = 'server'", []).unwrap();
-    let (svc, problem) = crewline_core::features::ai::mcp::open_for_stdio(ws.dir.path());
+    let (svc, problem) = teambrew_core::features::ai::mcp::open_for_stdio(ws.dir.path());
     assert!(svc.is_none());
     assert!(problem.unwrap().contains("/mcp"));
 }
@@ -288,10 +288,10 @@ async fn search_finds_words_prefixes_keys_and_survives_punctuation() {
         c.ok("search_tasks", json!({ "query": q })).await;
     }
     // Titles edited later are found by their new words.
-    let tid = ws.svc.store().read(|c| crewline_core::service::query::task(c, "WEB-2")).unwrap().id;
+    let tid = ws.svc.store().read(|c| teambrew_core::service::query::task(c, "WEB-2")).unwrap().id;
     ws.svc
         .command(&ws.owner, None, |w| {
-            crewline_core::service::task::update(w, &tid, &args(json!({ "title": "Pick typefaces" })))
+            teambrew_core::service::task::update(w, &tid, &args(json!({ "title": "Pick typefaces" })))
         })
         .unwrap();
     assert_eq!(keys(&c.ok("search_tasks", json!({ "query": "typefaces" })).await), vec!["WEB-2"]);
@@ -357,10 +357,10 @@ async fn results_are_paged() {
     assert_eq!(a2["events"].as_array().unwrap().len(), 11, "30 tasks and the project");
     assert!(a2["next_cursor"].is_null());
     // A huge description still fits the size budget, and get_task cuts history to fit.
-    let tid = ws.svc.store().read(|c| crewline_core::service::query::task(c, "WEB-1")).unwrap().id;
+    let tid = ws.svc.store().read(|c| teambrew_core::service::query::task(c, "WEB-1")).unwrap().id;
     ws.svc
         .command(&ws.owner, None, |w| {
-            crewline_core::service::task::update(w, &tid, &args(json!({ "description": "x".repeat(50_000) })))
+            teambrew_core::service::task::update(w, &tid, &args(json!({ "description": "x".repeat(50_000) })))
         })
         .unwrap();
     let (text, err) = c.tool("get_task", json!({ "task": "WEB-1" })).await;
@@ -402,7 +402,7 @@ async fn big_moves_and_deletes_need_a_confirm_id() {
     assert_eq!(p["changed"][0]["changes"]["planned_start"], json!(["2027-01-10", "2027-01-17"]));
     let cid = p["confirm_id"].as_str().unwrap().to_string();
     assert_eq!(head(&ws), before, "a preview writes nothing to the log");
-    let t1 = ws.svc.store().read(|c| crewline_core::service::query::task(c, "WEB-1")).unwrap();
+    let t1 = ws.svc.store().read(|c| teambrew_core::service::query::task(c, "WEB-1")).unwrap();
     assert_eq!(t1.planned_start.as_deref(), Some("2027-01-10"));
     // Changed arguments do not match the preview.
     assert!(c.err("move_tasks", json!({ "shift_days": 8, "confirm_id": cid })).await.contains("differ"));
@@ -414,9 +414,9 @@ async fn big_moves_and_deletes_need_a_confirm_id() {
     // Confirmed: applied as one batch, logged under the token's name.
     let done = c.ok("move_tasks", json!({ "confirm_id": cid })).await;
     assert_eq!(done["tasks_changed"], 7, "{done}");
-    let t1 = ws.svc.store().read(|c| crewline_core::service::query::task(c, "WEB-1")).unwrap();
+    let t1 = ws.svc.store().read(|c| teambrew_core::service::query::task(c, "WEB-1")).unwrap();
     assert_eq!(t1.planned_start.as_deref(), Some("2027-01-17"));
-    let earlier = ws.svc.store().read(|c| crewline_core::service::query::task(c, "WEB-8")).unwrap();
+    let earlier = ws.svc.store().read(|c| teambrew_core::service::query::task(c, "WEB-8")).unwrap();
     assert_eq!(earlier.planned_start.as_deref(), Some("2027-01-05"), "before 10 Jan: not moved");
     let (batches, agents): (i64, i64) = ws
         .svc
@@ -441,7 +441,7 @@ async fn big_moves_and_deletes_need_a_confirm_id() {
     assert_eq!(d["needs_confirmation"], true);
     let gone = c.ok("delete_task", json!({ "confirm_id": d["confirm_id"] })).await;
     assert!(gone["done"].as_str().unwrap().contains("Deleted WEB-8"));
-    let t8 = ws.svc.store().read(|c| crewline_core::service::query::task(c, "WEB-8")).unwrap();
+    let t8 = ws.svc.store().read(|c| teambrew_core::service::query::task(c, "WEB-8")).unwrap();
     assert!(t8.deleted_at.is_some());
     // shift_project previews too.
     let s = c.ok("shift_project", json!({ "project": "WEB", "days": 3 })).await;
@@ -477,7 +477,7 @@ async fn a_confirm_applies_only_what_was_previewed() {
     assert_eq!(again["needs_confirmation"], true, "a changed set is previewed again: {again}");
     assert_eq!(again["changed_since_preview"], true);
     assert_eq!(again["tasks_changed"], 12);
-    let start = |k: &str| ws.svc.store().read(|c| crewline_core::service::query::task(c, k)).unwrap().planned_start;
+    let start = |k: &str| ws.svc.store().read(|c| teambrew_core::service::query::task(c, k)).unwrap().planned_start;
     assert_eq!(start("WEB-1").as_deref(), Some("2027-02-01"), "nothing moved");
     assert!(c.err("move_tasks", json!({ "confirm_id": old })).await.contains("already used"));
     let done = c.ok("move_tasks", json!({ "confirm_id": again["confirm_id"] })).await;
@@ -555,13 +555,13 @@ fn titles(path: &std::path::Path) -> Vec<String> {
     st.query_map([], |r| r.get(0)).unwrap().collect::<rusqlite::Result<Vec<String>>>().unwrap()
 }
 
-/// `crewline restore` while `crewline mcp` runs: restore takes the data
-/// folder's lock, which `crewline mcp` never holds, and renames a new file
+/// `teambrew restore` while `teambrew mcp` runs: restore takes the data
+/// folder's lock, which `teambrew mcp` never holds, and renames a new file
 /// over the old one. The running server must follow it, never keep writing
 /// to the old file, and check its token against the restored file.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_restore_under_a_running_crewline_mcp_is_followed() {
-    use crewline_core::ops::{backup, restore};
+async fn a_restore_under_a_running_teambrew_mcp_is_followed() {
+    use teambrew_core::ops::{backup, restore};
     let ws = workspace();
     let web = project(&ws, "WEB", "Website");
     task(&ws, &web, "In the backup", json!({}));
@@ -576,7 +576,7 @@ async fn a_restore_under_a_running_crewline_mcp_is_followed() {
     assert_eq!(titles(&ws.path()), vec!["In the backup"]);
 
     // The next change lands in the restored file, where a fresh
-    // `crewline mcp` sees it too.
+    // `teambrew mcp` sees it too.
     let made = c.ok("create_task", json!({ "project": "WEB", "title": "After the restore" })).await;
     assert_eq!(made["task"]["key"], "WEB-2", "{made}");
     assert_eq!(titles(&ws.path()), vec!["After the restore", "In the backup"]);
@@ -589,24 +589,24 @@ async fn a_restore_under_a_running_crewline_mcp_is_followed() {
     // does after a restore) stops the running server at its next call. The
     // test's own service is on the old file now, so revoke through a new one.
     let now = other_service(&ws);
-    now.command(&ws.owner, None, |w| crewline_core::features::ai::service::revoke_all(w, "restored")).unwrap();
+    now.command(&ws.owner, None, |w| teambrew_core::features::ai::service::revoke_all(w, "restored")).unwrap();
     assert!(c.err("create_task", json!({ "project": "WEB", "title": "x" })).await.contains("revoked"));
     assert!(c.err("list_projects", json!({})).await.contains("revoked"));
     assert_eq!(titles(&ws.path()), vec!["After the restore", "In the backup"]);
 }
 
-/// A workspace made, or restored into an empty folder, after `crewline mcp`
+/// A workspace made, or restored into an empty folder, after `teambrew mcp`
 /// started is served from the next call; the first answer is not kept.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_workspace_made_after_start_is_served() {
-    use crewline_core::ops::{DataLock, backup, restore};
+    use teambrew_core::ops::{DataLock, backup, restore};
     let ws = workspace();
     project(&ws, "WEB", "Website");
     let rw = token(&ws, "Claude", "read_only", Channel::Stdio, None);
     let archive = backup::backup(ws.dir.path(), None).unwrap().path;
 
     let empty = tempfile::tempdir().unwrap();
-    crewline_core::config::prepare_data_dir(empty.path()).unwrap();
+    teambrew_core::config::prepare_data_dir(empty.path()).unwrap();
     let mut c = StdioClient::start_dir(empty.path(), Some(&rw)).await;
     c.initialize("2025-06-18").await;
     assert!(c.err("list_projects", json!({})).await.starts_with("No local workspace here"));
@@ -700,14 +700,14 @@ async fn moves_and_deletes_report_what_they_did() {
     let moved = c.ok("move_tasks", json!({ "tasks": ["WEB-1", "WEB-4"], "shift_days": 2 })).await;
     assert_eq!(moved["tasks_changed"], 1, "{moved}");
     assert_eq!(moved["skipped_finished"], json!(["WEB-4"]), "{moved}");
-    let t4 = ws.svc.store().read(|c| crewline_core::service::query::task(c, "WEB-4")).unwrap();
+    let t4 = ws.svc.store().read(|c| teambrew_core::service::query::task(c, "WEB-4")).unwrap();
     assert_eq!(t4.planned_start.as_deref(), Some("2027-02-01"));
     let none = c.err("move_tasks", json!({ "tasks": ["WEB-4"], "shift_days": 2 })).await;
     assert!(none.contains("Finished, so not moved: WEB-4"), "{none}");
     let both = c.ok("move_tasks", json!({ "tasks": ["WEB-1", "WEB-4"], "shift_days": 1, "include_done": true })).await;
     assert_eq!(both["tasks_changed"], 2, "{both}");
 
-    let parent = ws.svc.store().read(|c| crewline_core::service::query::task(c, "WEB-2")).unwrap().id;
+    let parent = ws.svc.store().read(|c| teambrew_core::service::query::task(c, "WEB-2")).unwrap().id;
     task(&ws, &web, "Sub A", json!({ "parent_id": parent }));
     task(&ws, &web, "Sub B", json!({ "parent_id": parent }));
     let p = c.ok("delete_task", json!({ "task": "WEB-2" })).await;
@@ -729,7 +729,7 @@ async fn dependencies_across_projects_hide_what_a_token_cannot_see() {
     let movers = task(&ws, &ops, "Book the movers", json!({}));
     ws.svc
         .command(&ws.owner, None, |w| {
-            let id = crewline_core::clock::new_id();
+            let id = teambrew_core::clock::new_id();
             w.tx.execute(
                 "INSERT INTO dependency (id, workspace_id, project_id, predecessor_id, successor_id, created_at, updated_at)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6)",

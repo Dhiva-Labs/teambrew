@@ -1,4 +1,4 @@
-//! `crewline restore` on a team server (plan, 9.6, D17 and D19): every file
+//! `teambrew restore` on a team server (plan, 9.6, D17 and D19): every file
 //! is hostile, the current file is kept as a snapshot, the secrets file
 //! comes back with the archive, and the epoch rises above the backup's, the
 //! replaced database's, a restore still waiting for the next start, and
@@ -206,7 +206,7 @@ pub fn commit(lock: &DataLock, planned: Planned, sign_out_everyone: bool) -> Res
 }
 
 /// [`commit`], and with `revoke_tokens` every API token and calendar link
-/// ends at the next start too (`crewline restore --revoke-tokens`, D19).
+/// ends at the next start too (`teambrew restore --revoke-tokens`, D19).
 pub fn commit_with(lock: &DataLock, planned: Planned, sign_out_everyone: bool, revoke_tokens: bool) -> Result<Report> {
     let dir = lock.dir();
     let pending = PendingRestore {

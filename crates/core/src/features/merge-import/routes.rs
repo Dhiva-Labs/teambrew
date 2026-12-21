@@ -167,7 +167,7 @@ async fn stream_to_file(data_dir: &Path, headers: &HeaderMap, body: Body) -> Res
     f.flush().await.map_err(|e| ApiError(e.into()))?;
     f.sync_all().await.map_err(|e| ApiError(e.into()))?;
     if total == 0 {
-        return Err(ApiError(invalid("Choose a Crewline project bundle file.")));
+        return Err(ApiError(invalid("Choose a Teambrew project bundle file.")));
     }
     Ok(temp)
 }
@@ -269,7 +269,7 @@ async fn export_bundle(
         StatusCode::OK,
         [
             (header::CONTENT_TYPE, "application/x-tar".to_string()),
-            (header::CONTENT_DISPOSITION, format!("attachment; filename=\"crewline-projects-{day}.tar\"")),
+            (header::CONTENT_DISPOSITION, format!("attachment; filename=\"teambrew-projects-{day}.tar\"")),
         ],
         Body::from(bytes),
     )

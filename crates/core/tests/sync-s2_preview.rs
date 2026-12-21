@@ -9,11 +9,11 @@ mod common;
 #[path = "sync-s2_support/mod.rs"]
 mod support;
 
-use crewline_core::clock;
-use crewline_core::features::sync_s2::client::CallError;
-use crewline_core::features::sync_s2::hooks::Hooks;
-use crewline_core::features::sync_s2::protocol::{HoldKind, Resolution, ResolveRequest};
 use serde_json::json;
+use teambrew_core::clock;
+use teambrew_core::features::sync_s2::client::CallError;
+use teambrew_core::features::sync_s2::hooks::Hooks;
+use teambrew_core::features::sync_s2::protocol::{HoldKind, Resolution, ResolveRequest};
 
 fn link(auth: &support::Auth, pred: &str, succ: &str) {
     let (p, s) = (pred.to_string(), succ.to_string());
@@ -109,7 +109,7 @@ fn online_bulk_asks_the_authority_for_its_preview() {
         .collect();
     let dev = support::device(&auth, &ravi, "A");
     let s = dev.submit("move_tasks", json!({"ids": ids, "days": 2}));
-    assert!(matches!(s, crewline_core::features::sync_s2::client::Submitted::Applied { .. }), "{s:?}");
+    assert!(matches!(s, teambrew_core::features::sync_s2::client::Submitted::Applied { .. }), "{s:?}");
     for id in &ids {
         assert_eq!(auth.row(id)["planned_start"], "2027-02-03");
     }

@@ -69,7 +69,7 @@ pub fn parse(input: &str) -> Result<Address> {
     };
     if scheme == "http" && !is_loopback(&host) {
         return Err(invalid(
-            "Crewline joins teams only over https://. Plain http:// works only for a server on this computer.",
+            "Teambrew joins teams only over https://. Plain http:// works only for a server on this computer.",
         ));
     }
     let default_port = if scheme == "https" { 443 } else { 80 };

@@ -1,4 +1,4 @@
-//! `crewline doctor`: checks an install, running or not, and says what to
+//! `teambrew doctor`: checks an install, running or not, and says what to
 //! do about each problem.
 
 use std::path::Path;
@@ -107,7 +107,7 @@ pub fn run(dir: &Path) -> Vec<Check> {
                     };
                     let detail = match schema_level {
                         Level::Fail => format!(
-                            "schema {} is newer than this build ({}); run `crewline restore --pre-upgrade` or install the newer build",
+                            "schema {} is newer than this build ({}); run `teambrew restore --pre-upgrade` or install the newer build",
                             info.schema,
                             migrate::LATEST
                         ),
@@ -147,7 +147,7 @@ pub fn run(dir: &Path) -> Vec<Check> {
 
     match backup::last_backup(dir) {
         Some(p) => out.push(check("last backup", Level::Ok, p.display().to_string())),
-        None => out.push(check("last backup", Level::Warn, "none yet; run `crewline backup`")),
+        None => out.push(check("last backup", Level::Warn, "none yet; run `teambrew backup`")),
     }
     // Backup age, rollback, upgrade room, the update check and the scheduler
     // (plan, 9.5 and 9.6).

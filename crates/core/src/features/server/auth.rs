@@ -45,7 +45,7 @@ pub fn session_expiry(now: DateTime<Utc>) -> String {
 
 /// The cookie's name: `__Host-` on https, so no subdomain can set it.
 pub fn cookie_name(cfg: &ServerConfig) -> &'static str {
-    if cfg.https { "__Host-crewline" } else { "crewline" }
+    if cfg.https { "__Host-teambrew" } else { "teambrew" }
 }
 
 pub fn set_cookie(cfg: &ServerConfig, token: &str, max_age_secs: i64) -> String {
@@ -166,13 +166,13 @@ mod tests {
         })
         .unwrap();
         let c = set_cookie(&https, "abc", 60);
-        assert!(c.starts_with("__Host-crewline=abc; Path=/; HttpOnly; SameSite=Strict"));
+        assert!(c.starts_with("__Host-teambrew=abc; Path=/; HttpOnly; SameSite=Strict"));
         assert!(c.ends_with("; Secure"));
         let http = ServerConfig::loopback(8080);
         assert!(!set_cookie(&http, "abc", 60).contains("Secure"));
         let mut h = HeaderMap::new();
         let t = crypto::new_token();
-        h.insert(header::COOKIE, format!("other=1; crewline={t}").parse().unwrap());
+        h.insert(header::COOKIE, format!("other=1; teambrew={t}").parse().unwrap());
         assert_eq!(cookie_token(&http, &h), Some(t));
         assert_eq!(cookie_token(&https, &h), None);
     }

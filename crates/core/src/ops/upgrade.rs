@@ -18,7 +18,7 @@ pub enum Opened {
         store: Store,
         upgraded: Option<(i64, i64)>,
     },
-    /// The file is from a newer Crewline. Nothing was changed; the offer is
+    /// The file is from a newer Teambrew. Nothing was changed; the offer is
     /// to restore one of these (newest first).
     Newer {
         file: i64,
@@ -98,7 +98,7 @@ fn ensure_instance(conn: &rusqlite::Connection, mode: &str) -> Result<()> {
 pub fn check_open_file(conn: &rusqlite::Connection, want_mode: &str) -> Result<()> {
     if !db::integrity_ok(conn, true)? {
         return Err(Error::Refused(
-            "The workspace file failed its integrity check. Restore a backup with `crewline restore`.".into(),
+            "The workspace file failed its integrity check. Restore a backup with `teambrew restore`.".into(),
         ));
     }
     migrate::check_schema(conn)?;

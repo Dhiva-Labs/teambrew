@@ -1,18 +1,18 @@
 //! Google Drive on a person's Google link (docs/GOOGLE.md).
 //!
 //! - Drive joins the link with incremental consent: the `drive.file` scope,
-//!   which sees only the files Crewline makes, never a broader Drive scope.
-//! - Crewline makes a folder "Crewline – <workspace>" with Backups and
+//!   which sees only the files Teambrew makes, never a broader Drive scope.
+//! - Teambrew makes a folder "Teambrew – <workspace>" with Backups and
 //!   Reports in it, once: found again by its stored id, else by the private
-//!   tag Crewline puts on it, before it ever makes another.
+//!   tag Teambrew puts on it, before it ever makes another.
 //! - Backups: after each daily (desktop) or nightly (server) backup, the
 //!   newest archive goes to Drive, encrypted (`crypt`), without the secrets
 //!   file and with every Google token taken out of the database copy. The
 //!   last N stay; older ones go to Drive's trash.
-//! - Reports and exports are saved in Reports. Every file Crewline saves is
+//! - Reports and exports are saved in Reports. Every file Teambrew saves is
 //!   recorded in `drive_file` (a logged drive_file event, never a token);
 //!   "Refresh" marks the ones deleted or trashed in Drive.
-//! - Disconnect Drive keeps the files in Drive. It revokes Crewline's access
+//! - Disconnect Drive keeps the files in Drive. It revokes Teambrew's access
 //!   only when Calendar is off too: Google's grant is one per account and
 //!   client.
 //!
@@ -36,13 +36,13 @@ use crate::features::calendar::service::{self as cal, DRIVE_BACKUP_ROW, NewDrive
 use crate::ops::backup;
 use crate::service::{Actor, CopyMode, Service, Via};
 
-/// The tag on Crewline's folders and backups (an appProperty, private to
-/// Crewline's client).
+/// The tag on Teambrew's folders and backups (an appProperty, private to
+/// Teambrew's client).
 const TAG_FOLDER: &str = "crewline_folder";
 const TAG_BACKUP: &str = "crewline_backup";
 /// After a failed backup upload, the next try waits this long.
 const RETRY_AFTER: chrono::Duration = chrono::Duration::minutes(30);
-/// The largest backup Crewline downloads from Drive.
+/// The largest backup Teambrew downloads from Drive.
 const MAX_DOWNLOAD: u64 = 8 * 1024 * 1024 * 1024;
 pub const BACKUP_SUFFIX: &str = ".tar.crwl";
 
@@ -80,7 +80,7 @@ fn need_link(svc: &Service, user_id: &str) -> Result<Link> {
         .read(|c| drive_link(c, user_id))?
         .ok_or_else(|| Error::Refused("Google Drive is not connected.".into()))?;
     if l.status == "reconnect" {
-        return Err(Error::Refused("Google no longer accepts Crewline's access. Choose Reconnect Google.".into()));
+        return Err(Error::Refused("Google no longer accepts Teambrew's access. Choose Reconnect Google.".into()));
     }
     Ok(l)
 }
@@ -149,7 +149,7 @@ impl<'a> Session<'a> {
         push::gerr(self.svc, self.st, &self.link.id, e)
     }
 
-    /// A folder of Crewline's, still there and not in the trash.
+    /// A folder of Teambrew's, still there and not in the trash.
     fn usable(&self, id: Option<&str>) -> Result<Option<String>> {
         let Some(id) = id else { return Ok(None) };
         match self.g.drive_get(&self.token, id) {
@@ -184,13 +184,13 @@ impl<'a> Session<'a> {
         Ok(f.id)
     }
 
-    /// The folders, made once ("Crewline – <workspace>", Backups, Reports),
+    /// The folders, made once ("Teambrew – <workspace>", Backups, Reports),
     /// and recorded when they change.
     pub fn folders(&self, actor: &Actor) -> Result<Folders> {
         let uid = self.link.user_id.clone();
         let row = self.svc.store().read(|c| drive_row(c, &uid))?;
         let root =
-            self.find_or_make(row.folder_id.as_deref(), "root", &format!("Crewline – {}", self.workspace), None)?;
+            self.find_or_make(row.folder_id.as_deref(), "root", &format!("Teambrew – {}", self.workspace), None)?;
         // A new root (the old one was trashed or deleted) gets subfolders of
         // its own: the old ones went with it.
         let same_root = row.folder_id.as_deref() == Some(root.as_str());
@@ -514,7 +514,7 @@ fn backup_inner(
         "parents": [folders.backups],
         "mimeType": "application/octet-stream",
         "appProperties": { TAG_BACKUP: s.instance_id, "crewline_key": crypt::key_id(&key) },
-        "description": "An encrypted Crewline backup. Restore it from Crewline: Settings, Calendar and Google Drive, Restore from Drive.",
+        "description": "An encrypted Teambrew backup. Restore it from Teambrew: Settings, Calendar and Google Drive, Restore from Drive.",
     });
     let f = s.g.drive_upload_file(&s.token, &meta, "application/octet-stream", &enc).map_err(|e| s.fail(e))?;
     let saved = s.record(&system(), "backup", &f)?;
@@ -532,7 +532,7 @@ fn retention(s: &Session<'_>, folders: &Folders, keep: usize) -> Result<usize> {
         q_lit(&s.instance_id)
     );
     let mut files = s.g.drive_list(&s.token, &q).map_err(|e| s.fail(e))?;
-    files.retain(|f| f.name.starts_with("crewline-backup-") && f.name.ends_with(BACKUP_SUFFIX));
+    files.retain(|f| crate::ops::backup::after_backup_prefix(&f.name).is_some() && f.name.ends_with(BACKUP_SUFFIX));
     files.sort_by(|a, b| b.name.cmp(&a.name));
     let mut n = 0;
     for f in files.into_iter().skip(keep) {
@@ -554,10 +554,19 @@ pub fn list_backups(svc: &Service, st: &GoogleState, kind: AppKind, user_id: &st
     let s = Session::open(svc, st, kind, user_id)?;
     // By name, not by this install's id or folder: a new computer (a new
     // instance id, a new folder) must find the backups another one made.
-    // drive.file shows only files Crewline made; the tag check below keeps
+    // drive.file shows only files Teambrew made; the tag check below keeps
     // only its backups.
-    let q = "name contains 'crewline-backup-' and trashed = false";
-    let mut files = s.g.drive_list(&s.token, q).map_err(|e| s.fail(e))?;
+    // Both names: backups made before the rename to Teambrew start with
+    // crewline-backup-.
+    let mut files = Vec::new();
+    for prefix in [crate::ops::backup::BACKUP_PREFIX, crate::ops::backup::OLD_BACKUP_PREFIX] {
+        let q = format!("name contains '{prefix}' and trashed = false");
+        for f in s.g.drive_list(&s.token, &q).map_err(|e| s.fail(e))? {
+            if !files.iter().any(|x: &DriveFile| x.id == f.id) {
+                files.push(f);
+            }
+        }
+    }
     // And whatever is in this install's own Backups folder.
     let row = svc.store().read(|c| drive_row(c, user_id))?;
     if let Some(folder) = row.backups_folder_id {
@@ -590,7 +599,7 @@ pub fn fetch_backup(
     let s = Session::open(svc, st, kind, user_id)?;
     let f = s.g.drive_get(&s.token, file_id).map_err(|e| s.fail(e))?;
     if f.trashed || !f.name.ends_with(BACKUP_SUFFIX) || !f.app_properties.contains_key(TAG_BACKUP) {
-        return Err(Error::Refused("That is not one of Crewline's backups in Google Drive.".into()));
+        return Err(Error::Refused("That is not one of Teambrew's backups in Google Drive.".into()));
     }
     let key = match key {
         Some(k) => k,
@@ -607,7 +616,7 @@ pub fn fetch_backup(
 
 /// Disconnect Google Drive: Drive turns off; the files and their records
 /// stay. With Calendar off too, the whole link goes, as Disconnect does,
-/// and Crewline's access is revoked at Google. Backups that used this
+/// and Teambrew's access is revoked at Google. Backups that used this
 /// person's Drive stop.
 pub fn disconnect(svc: &Service, st: &GoogleState, kind: AppKind, actor: &Actor, user_id: &str) -> Result<String> {
     let _one = st.drive_busy.lock().unwrap_or_else(|e| e.into_inner());
@@ -622,13 +631,13 @@ pub fn disconnect(svc: &Service, st: &GoogleState, kind: AppKind, actor: &Actor,
     }
     if l.calendar_on {
         svc.command(actor, None, |w| cal::link_drive_off(w, &l.id))?;
-        Ok("Google Drive is disconnected. The files Crewline saved stay in your Google Drive. Crewline keeps its access for Google Calendar.".into())
+        Ok("Google Drive is disconnected. The files Teambrew saved stay in your Google Drive. Teambrew keeps its access for Google Calendar.".into())
     } else {
         let out = push::disconnect(svc, st, kind, actor, &l.id, "disconnected")?;
         if out.pending {
-            return Ok("Crewline couldn't reach Google, so it hasn't revoked its access yet; it does so as soon as Google answers. The files stay in your Google Drive.".into());
+            return Ok("Teambrew couldn't reach Google, so it hasn't revoked its access yet; it does so as soon as Google answers. The files stay in your Google Drive.".into());
         }
-        Ok("Google Drive is disconnected and Crewline's access is revoked. The files Crewline saved stay in your Google Drive.".into())
+        Ok("Google Drive is disconnected and Teambrew's access is revoked. The files Teambrew saved stay in your Google Drive.".into())
     }
 }
 
@@ -655,11 +664,11 @@ pub fn tick(svc: &Service, st: &GoogleState, kind: AppKind, dir: &Path, today: c
             && !waiting
             && let Err(e) = backup_now(svc, st, kind, dir, false)
         {
-            eprintln!("crewline: google drive backup: {e}");
+            eprintln!("teambrew: google drive backup: {e}");
         }
     }
     if let Err(e) = weekly(svc, st, kind, today) {
-        eprintln!("crewline: google drive weekly report: {e}");
+        eprintln!("teambrew: google drive weekly report: {e}");
     }
 }
 
@@ -695,7 +704,7 @@ pub fn weekly(svc: &Service, st: &GoogleState, kind: AppKind, today: chrono::Nai
         })?;
         let html = crate::features::calendar::report::done_html(&report);
         let csv = crate::features::calendar::report::done_csv(&report)?;
-        let base = format!("crewline-done-{from}-to-{to}");
+        let base = format!("teambrew-done-{from}-to-{to}");
         let r = save(svc, st, kind, &actor, "report", &format!("{base}.html"), "text/html", html.as_bytes())
             .and_then(|_| save(svc, st, kind, &actor, "report", &format!("{base}.csv"), "text/csv", csv.as_bytes()));
         let at = monday.to_string();

@@ -5,14 +5,14 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use crewline_core::api::{self, App, Mode};
-use crewline_core::config::Storage;
-use crewline_core::db::Store;
-use crewline_core::ops::{DataLock, upgrade};
-use crewline_core::service::project::{self, NewProject};
-use crewline_core::service::setup::{SetupInput, setup};
-use crewline_core::service::task::{self, NewTask};
-use crewline_core::service::{Actor, Service, Via};
+use teambrew_core::api::{self, App, Mode};
+use teambrew_core::config::Storage;
+use teambrew_core::db::Store;
+use teambrew_core::ops::{DataLock, upgrade};
+use teambrew_core::service::project::{self, NewProject};
+use teambrew_core::service::setup::{SetupInput, setup};
+use teambrew_core::service::task::{self, NewTask};
+use teambrew_core::service::{Actor, Service, Via};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 
@@ -26,7 +26,7 @@ struct Running {
 
 async fn start() -> Running {
     let dir = tempfile::tempdir().unwrap();
-    crewline_core::config::prepare_data_dir(dir.path()).unwrap();
+    teambrew_core::config::prepare_data_dir(dir.path()).unwrap();
     let lock = Arc::new(DataLock::try_acquire(dir.path()).unwrap());
     let store = match upgrade::open_desktop(&lock).unwrap() {
         upgrade::Opened::Ready { store, .. } => store,

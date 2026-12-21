@@ -302,7 +302,7 @@ async fn revoke_device(
 }
 
 /// `GET /api/sync/v1/whoami`: answers which person an `http` API token belongs
-/// to (used by `crewline mcp --team` online checks; never accepts a device or
+/// to (used by `teambrew mcp --team` online checks; never accepts a device or
 /// stdio token).
 async fn whoami(
     State(app): State<Arc<App>>,

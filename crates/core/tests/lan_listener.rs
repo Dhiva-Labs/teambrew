@@ -15,20 +15,20 @@ use axum::http::StatusCode;
 use axum::http::request::Parts;
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
-use crewline_core::features::lan::client::{fetch_hello, parse_response, probe_ca};
-use crewline_core::features::lan::identity::{Epoch, InstanceKey};
-use crewline_core::features::lan::listener::{
+use rustls::pki_types::ServerName;
+use teambrew_core::features::lan::client::{fetch_hello, parse_response, probe_ca};
+use teambrew_core::features::lan::identity::{Epoch, InstanceKey};
+use teambrew_core::features::lan::listener::{
     HostAllowlist, LanHooks, LanLimits, LanListener, MAX_HANDSHAKES, MAX_HANDSHAKES_PER_PEER, RequestGate, STOP_GRACE,
     TokenChannels, check_bind_ip, host_only,
 };
-use crewline_core::features::lan::net::{
+use teambrew_core::features::lan::net::{
     ApprovedNetwork, Gateway, IfAddr, IfaceKind, Interface, NetSource, NetworkSnapshot,
 };
-use crewline_core::features::lan::pin::{CaPin, PinnedVerifier};
-use crewline_core::features::lan::runner::{LanRunner, RunnerConfig, SharingStatus};
-use crewline_core::features::lan::tls::{CaOptions, TlsManager};
-use crewline_core::features::lan::{self, InstanceInfo, LanState};
-use rustls::pki_types::ServerName;
+use teambrew_core::features::lan::pin::{CaPin, PinnedVerifier};
+use teambrew_core::features::lan::runner::{LanRunner, RunnerConfig, SharingStatus};
+use teambrew_core::features::lan::tls::{CaOptions, TlsManager};
+use teambrew_core::features::lan::{self, InstanceInfo, LanState};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio_rustls::TlsConnector;
 
@@ -187,7 +187,7 @@ async fn the_guard_refuses_secret_header_unknown_host_and_stdio_tokens() {
     assert_eq!(s, 421);
     let (s, body) = raw(a, IP, pin, &req("/api/projects", &ok, "Authorization: Bearer stdio-abc\r\n")).await.unwrap();
     assert_eq!(s, 401, "{body}");
-    assert!(body.contains("crewline mcp"));
+    assert!(body.contains("teambrew mcp"));
     // The scheme in any case, with any spaces or tabs, and a second header.
     for auth in [
         "Authorization: bearer stdio-abc\r\n",

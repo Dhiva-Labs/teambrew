@@ -692,7 +692,7 @@ function RestoreWarning({ overview, onChange }: { overview: Overview; onChange: 
         The backup is from {when(n.backup_time)}; it was restored {when(n.restored_at)}
         {n.events_lost ? `, dropping ${n.events_lost} later changes` : ''}. Anything revoked, disabled or used after{' '}
         {when(n.backup_time)} is active again. Review People, Sessions and Invites. People who connected Google after that
-        time should delete the old Crewline calendar.
+        time should delete the old Teambrew calendar.
       </p>
       <div className="row wrap">
         <button type="button" className="btn danger" onClick={async () => {

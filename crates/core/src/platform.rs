@@ -5,7 +5,7 @@
 //! - File modes do not exist. [`set_mode`] and [`OpenModeExt::private_mode`]
 //!   do nothing, and [`mode_of`] and [`uid_of`] answer `None`, so the doctor
 //!   reports "not checked" instead of a failure. The default data folder,
-//!   `%LOCALAPPDATA%\Crewline`, inherits the user profile's ACL (the user,
+//!   `%LOCALAPPDATA%\Teambrew`, inherits the user profile's ACL (the user,
 //!   SYSTEM and Administrators only); a custom `--data-dir` gets whatever ACL
 //!   its parent has (docs/INSTALL-windows.md).
 //! - The program lock is `LockFileEx` through `std::fs::File::try_lock`.
@@ -160,6 +160,8 @@ pub fn free_bytes(dir: &Path) -> Option<u64> {
 
 /// The soft limit on open descriptors. Windows has no such limit on
 /// sockets, so it answers a generous fixed figure.
+// rlim_t is u64 here but not on every Unix.
+#[allow(clippy::unnecessary_cast)]
 pub fn open_files_soft_limit() -> u64 {
     #[cfg(unix)]
     {

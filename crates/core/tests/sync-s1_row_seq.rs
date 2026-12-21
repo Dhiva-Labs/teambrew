@@ -6,14 +6,14 @@
 #[path = "sync-s1_support/mod.rs"]
 mod support;
 
-use crewline_core::db::migrate;
-use crewline_core::features::sync_s1::authority::level;
-use crewline_core::service::fields::CONTENT_TABLES;
-use crewline_core::service::label::{self, NewLabel};
-use crewline_core::service::{project, task};
 use rusqlite::Connection;
 use serde_json::{Map, json};
 use support::Authority;
+use teambrew_core::db::migrate;
+use teambrew_core::features::sync_s1::authority::level;
+use teambrew_core::service::fields::CONTENT_TABLES;
+use teambrew_core::service::label::{self, NewLabel};
+use teambrew_core::service::{project, task};
 
 /// Every content row's row_seq equals the newest seq of an event naming it
 /// (`user_access` counts for `user`), or 0 when none does.
@@ -119,20 +119,20 @@ fn access_version_follows_role_membership_disable() {
             let id = id2.clone();
             let p = web.clone();
             a.run(move |w| {
-                let old = crewline_core::service::fields::read(
+                let old = teambrew_core::service::fields::read(
                     w.tx,
                     "membership",
-                    crewline_core::service::fields::MEMBERSHIP,
+                    teambrew_core::service::fields::MEMBERSHIP,
                     &id,
                 )?
                 .unwrap();
                 let mut new = old.clone();
                 new.insert("role".into(), json!("viewer"));
-                let ch = crewline_core::service::fields::diff(crewline_core::service::fields::MEMBERSHIP, &old, &new);
-                crewline_core::service::fields::apply(
+                let ch = teambrew_core::service::fields::diff(teambrew_core::service::fields::MEMBERSHIP, &old, &new);
+                teambrew_core::service::fields::apply(
                     w.tx,
                     "membership",
-                    crewline_core::service::fields::MEMBERSHIP,
+                    teambrew_core::service::fields::MEMBERSHIP,
                     &id,
                     &ch,
                     &w.at,
@@ -149,20 +149,20 @@ fn access_version_follows_role_membership_disable() {
             let id = mid.clone();
             let p = web.clone();
             a.run(move |w| {
-                let old = crewline_core::service::fields::read(
+                let old = teambrew_core::service::fields::read(
                     w.tx,
                     "membership",
-                    crewline_core::service::fields::MEMBERSHIP,
+                    teambrew_core::service::fields::MEMBERSHIP,
                     &id,
                 )?
                 .unwrap();
                 let mut new: Map<_, _> = old.clone();
                 new.insert("deleted_at".into(), json!(w.at.clone()));
-                let ch = crewline_core::service::fields::diff(crewline_core::service::fields::MEMBERSHIP, &old, &new);
-                crewline_core::service::fields::apply(
+                let ch = teambrew_core::service::fields::diff(teambrew_core::service::fields::MEMBERSHIP, &old, &new);
+                teambrew_core::service::fields::apply(
                     w.tx,
                     "membership",
-                    crewline_core::service::fields::MEMBERSHIP,
+                    teambrew_core::service::fields::MEMBERSHIP,
                     &id,
                     &ch,
                     &w.at,
@@ -207,7 +207,7 @@ fn backfill_matches_log_on_upgrade() {
         c.execute(
             "INSERT INTO activity_event (id, workspace_id, at, via, entity_type, entity_id, action, changes)
              VALUES (?1, 'w', ?2, 'app', ?3, ?4, 'updated', '[]')",
-            rusqlite::params![crewline_core::clock::new_id(), ts, et, id],
+            rusqlite::params![teambrew_core::clock::new_id(), ts, et, id],
         )
         .unwrap()
     };
@@ -244,7 +244,7 @@ fn backfill_matches_log_on_upgrade() {
 /// 6.8).
 #[test]
 fn a_new_task_leaves_its_projects_updated_at_alone() {
-    use crewline_core::features::sync_s1::client::settings::Choice;
+    use teambrew_core::features::sync_s1::client::settings::Choice;
     let a = Authority::start();
     a.add_person("Ravi", "ravi@example.test", "member");
     let web = a.add_project("WEB", "Website");
@@ -258,7 +258,7 @@ fn a_new_task_leaves_its_projects_updated_at_alone() {
     };
     std::thread::sleep(std::time::Duration::from_millis(20));
     a.add_task(&web, "One");
-    assert_eq!(d.step().state, crewline_core::features::sync_s1::client::settings::CopyState::Ready);
+    assert_eq!(d.step().state, teambrew_core::features::sync_s1::client::settings::CopyState::Ready);
     let id = web.clone();
     let (on_authority, number): (String, i64) = a.read(move |c| {
         Ok(c.query_row("SELECT updated_at, next_task_number FROM project WHERE id = ?1", [&id], |r| {

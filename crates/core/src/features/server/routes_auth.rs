@@ -407,7 +407,7 @@ pub async fn two_factor_setup(State(app): State<Arc<App>>, Extension(me): Extens
     let uid = me.user_id.clone();
     let (acct, ws) = read(&app, move |c| Ok((store::account(c, &uid)?, crate::service::query::workspace(c)?))).await?;
     let account = acct.and_then(|a| a.email).unwrap_or_else(|| me.name.clone());
-    let issuer = format!("Crewline {}", ws.map(|w| w.name).unwrap_or_default()).trim().to_string();
+    let issuer = format!("Teambrew {}", ws.map(|w| w.name).unwrap_or_default()).trim().to_string();
     let uid = me.user_id.clone();
     run(&app, Some(me.user_id), move |w| service::start_two_factor(w, &uid, &sealed)).await?;
     Ok(ok(json!({

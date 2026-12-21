@@ -5,13 +5,13 @@
 //! - "Move this team to a server": seals the host, signs a `moved-to` notice
 //!   (`MOVED_TO_CONTEXT`, distinct from `HELLO_CONTEXT`), and writes a sealed
 //!   archive carrying credentials, secrets, CA and instance key.
-//! - "Make this local only again" & `crewline export --to-desktop`: produces
+//! - "Make this local only again" & `teambrew export --to-desktop`: produces
 //!   a clean desktop database with credentials stripped and history kept,
 //!   optionally re-creating the owner's tokens as `stdio` (section 10).
 //! - "Take a separate local copy": forks a new `instance_id` with all
 //!   credentials and tokens stripped.
 //! - Self-fencing & "This computer is the host" (D17).
-//! - `crewline init --lan`: always-on LAN box with built-in TLS and an
+//! - `teambrew init --lan`: always-on LAN box with built-in TLS and an
 //!   IP-address `public_url`.
 
 use std::fs::{self, File};
@@ -38,8 +38,8 @@ use crate::ops::{self, DataLock, backup, db_path, upgrade};
 use crate::service::{Actor, Service, Via};
 
 pub const HOSTED_SUBDIR: &str = "hosted";
-pub const SEALED_PREFIX: &str = "crewline-sealed-";
-pub const FORK_PREFIX: &str = "crewline-copy-";
+pub const SEALED_PREFIX: &str = "teambrew-sealed-";
+pub const FORK_PREFIX: &str = "teambrew-copy-";
 pub const SETTING_LAN_BOX: &str = "lan_box";
 pub const SETTING_RETIRED_NOTICE: &str = "lan_retired_notice";
 
@@ -71,7 +71,7 @@ pub fn is_hosted(data_dir: &Path) -> bool {
         .unwrap_or(false)
 }
 
-/// Resolves which database file a desktop tool (`crewline mcp`, desktop app)
+/// Resolves which database file a desktop tool (`teambrew mcp`, desktop app)
 /// should open for `data_dir`: `<data>/hosted/crewline.db` when actively
 /// hosting, otherwise `<data>/crewline.db`.
 pub fn active_desktop_db(data_dir: &Path) -> PathBuf {
@@ -456,7 +456,7 @@ pub fn seal_for_server_move(
 }
 
 // ---------------------------------------------------------------------------
-// Make this local only again (`crewline export --to-desktop`) & Separate copy
+// Make this local only again (`teambrew export --to-desktop`) & Separate copy
 
 #[derive(Debug, Clone, Serialize)]
 pub struct TeammateImpact {
@@ -488,7 +488,7 @@ pub struct ToDesktopReport {
     pub tokens_preserved: usize,
 }
 
-/// Core exporter for `crewline export --to-desktop`, "Make this local only
+/// Core exporter for `teambrew export --to-desktop`, "Make this local only
 /// again", and "Take a separate local copy":
 /// - Snapshots `src_db` into a clean desktop SQLite file.
 /// - Strips every non-content table (credentials, sessions, invites, reset
@@ -593,7 +593,7 @@ pub fn export_db_to_desktop(
     }
 }
 
-/// `crewline export --to-desktop`: writes a standalone desktop backup/bundle
+/// `teambrew export --to-desktop`: writes a standalone desktop backup/bundle
 /// archive (tar with `manifest.json` + `crewline.db`, mode = desktop, all
 /// credentials stripped, history kept).
 pub fn export_to_desktop_archive(
@@ -812,7 +812,7 @@ pub fn claim_host(svc: &Service, actor: &Actor, confirm_unlock: bool) -> Result<
 }
 
 // ---------------------------------------------------------------------------
-// Always-on LAN box: `crewline init --lan` (plan 2.2, 2.7)
+// Always-on LAN box: `teambrew init --lan` (plan 2.2, 2.7)
 
 #[derive(Debug, Clone, Serialize)]
 pub struct InitLanReport {
@@ -826,7 +826,7 @@ pub struct InitLanReport {
     pub local_name: Option<String>,
 }
 
-/// Initialises an always-on Linux LAN box (`crewline init --lan`):
+/// Initialises an always-on Linux LAN box (`teambrew init --lan`):
 /// - Picks a private IP (given `ip`, or the default interface's private IP).
 /// - Picks a port (given `port`, or `DEFAULT_PORT` / fallback).
 /// - Sets `public_url = https://<ip>:<port>` and `server_setting["lan_box"] = true`.

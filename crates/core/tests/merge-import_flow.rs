@@ -9,18 +9,18 @@ mod support;
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
-use crewline_core::Error;
-use crewline_core::features::merge_import::bundle::{self, Bundle};
-use crewline_core::features::merge_import::history;
-use crewline_core::features::merge_import::service::export::{ExportRequest, export_projects};
-use crewline_core::features::merge_import::service::{self as mi, ImportChoices, ImportReport};
-use crewline_core::service::label::{self, NewLabel};
-use crewline_core::service::project::{self, NewProject};
-use crewline_core::service::task::{self, NewTask};
-use crewline_core::service::{Actor, Via, query};
 use rusqlite::Connection;
 use serde_json::{Map, Value, json};
 use support::{add_baseline, add_comment, add_dependency, add_holiday, add_person, at, checked, on};
+use teambrew_core::Error;
+use teambrew_core::features::merge_import::bundle::{self, Bundle};
+use teambrew_core::features::merge_import::history;
+use teambrew_core::features::merge_import::service::export::{ExportRequest, export_projects};
+use teambrew_core::features::merge_import::service::{self as mi, ImportChoices, ImportReport};
+use teambrew_core::service::label::{self, NewLabel};
+use teambrew_core::service::project::{self, NewProject};
+use teambrew_core::service::task::{self, NewTask};
+use teambrew_core::service::{Actor, Via, query};
 
 fn obj(v: Value) -> Map<String, Value> {
     v.as_object().cloned().unwrap()
@@ -234,7 +234,7 @@ fn a_month_of_history_imports_into_a_busy_workspace() {
     let src = source();
     let tgt = busy_target();
     let tmp = scratch();
-    let file = bundle_path(tmp.path(), "web.crewline-projects");
+    let file = bundle_path(tmp.path(), "web.teambrew-projects");
     let manifest = export(&src, &file);
     let b = open(&file, tmp.path());
 
@@ -865,7 +865,7 @@ fn a_confirmed_match_is_asked_again_for_new_words() {
                VALUES ('{cid}', (SELECT id FROM workspace), (SELECT id FROM project), '{fake_task}', '{ben}',
                        'I approve the budget', '[]', '{t}', '{t}');",
             ben = src.ben,
-            cid = crewline_core::clock::new_id(),
+            cid = teambrew_core::clock::new_id(),
         ),
         |m| m["source"]["instance_id"] = json!(inst),
     );
@@ -1011,7 +1011,7 @@ fn the_server_admin_on_either_side_is_named_for_what_they_are() {
     let src = source();
     let tgt = busy_target();
     let tmp = scratch();
-    let admin = Actor { user_id: Some(crewline_core::service::SERVER_ADMIN.into()), via: Via::Cli, agent: None };
+    let admin = Actor { user_id: Some(teambrew_core::service::SERVER_ADMIN.into()), via: Via::Cli, agent: None };
     on(&src.ws.svc, &admin, &at(31, 9), |w| task::update(w, &src.wireframes, &obj(json!({"priority": "high"}))))
         .unwrap();
     let b = export_again(&src, tmp.path(), "web.bundle");
@@ -1028,7 +1028,7 @@ fn the_server_admin_on_either_side_is_named_for_what_they_are() {
         0,
         "the source's admin is not this server's"
     );
-    let theirs = r.people.iter().find(|p| p.source_user_id == crewline_core::service::SERVER_ADMIN).unwrap();
+    let theirs = r.people.iter().find(|p| p.source_user_id == teambrew_core::service::SERVER_ADMIN).unwrap();
     assert_eq!((theirs.name.as_str(), theirs.status.as_str()), ("Server admin of Northwind Studio", "placeholder"));
 
     let h = tgt.ws.svc.store().read(|c| history::task_history(c, &src.wireframes)).unwrap();

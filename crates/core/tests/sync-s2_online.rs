@@ -10,12 +10,12 @@ use std::sync::mpsc;
 use std::sync::{Arc, OnceLock, Weak};
 use std::time::{Duration, Instant};
 
-use crewline_core::clock;
-use crewline_core::features::sync_s2::client::transport::InProcess;
-use crewline_core::features::sync_s2::client::{CallError, ConfirmedCopy, Paths, Submitted, TeamCopy};
-use crewline_core::features::sync_s2::hooks::{DeviceIdentity, Hooks};
-use crewline_core::features::sync_s2::protocol::Command;
 use serde_json::json;
+use teambrew_core::clock;
+use teambrew_core::features::sync_s2::client::transport::InProcess;
+use teambrew_core::features::sync_s2::client::{CallError, ConfirmedCopy, Paths, Submitted, TeamCopy};
+use teambrew_core::features::sync_s2::hooks::{DeviceIdentity, Hooks};
+use teambrew_core::features::sync_s2::protocol::Command;
 
 #[test]
 fn online_edits_never_make_a_working_copy() {
@@ -132,7 +132,7 @@ fn an_online_edit_pulls_through_the_worker_without_a_deadlock() {
     let title = |copy: &TeamCopy| {
         let id = t.clone();
         copy.read(false, move |c| {
-            Ok(serde_json::to_value(crewline_core::service::query::task(c, &id)?)?["title"].clone())
+            Ok(serde_json::to_value(teambrew_core::service::query::task(c, &id)?)?["title"].clone())
         })
         .unwrap()
     };

@@ -6,12 +6,12 @@
 #[path = "sync-s1_support/mod.rs"]
 mod support;
 
-use crewline_core::features::sync_s1::authority::{device, level};
-use crewline_core::features::sync_s1::client::engine::SignInError;
-use crewline_core::features::sync_s1::client::settings::{Choice, CopyState};
-use crewline_core::features::sync_s1::protocol::{Level, NoCopy, PROTOCOL};
 use serde_json::json;
 use support::{Authority, Device};
+use teambrew_core::features::sync_s1::authority::{device, level};
+use teambrew_core::features::sync_s1::client::engine::SignInError;
+use teambrew_core::features::sync_s1::client::settings::{Choice, CopyState};
+use teambrew_core::features::sync_s1::protocol::{Level, NoCopy, PROTOCOL};
 
 fn synced(a: &Authority, email: &str, choice: Choice) -> Device {
     let mut d = Device::new(a, email.split('@').next().unwrap());
@@ -182,11 +182,11 @@ fn guest_never_gets_the_switch() {
     // A guest's device row planted by hand still gets nothing.
     let token = device::new_token();
     let hash = device::sha256_hex(&token);
-    let now = crewline_core::clock::now();
+    let now = teambrew_core::clock::now();
     a.raw(
         "INSERT INTO device (id, user_id, name, token_hash, epoch_counter, epoch_nonce, app_version, sync_protocol,
            offline_level, created_at, signed_in_at, last_seen_at) VALUES (?1, ?2, 'x', ?3, 0, '', '1', 1, 'read_only', ?4, ?4, ?4)",
-        &[&crewline_core::clock::new_id(), &guest, &hash, &now],
+        &[&teambrew_core::clock::new_id(), &guest, &hash, &now],
     );
     let p = PROTOCOL.to_string();
     for (method, path, body) in [("GET", "/api/sync/v1/snapshot", None), ("POST", "/api/sync/v1/pull", Some("{}"))] {
@@ -248,8 +248,8 @@ fn copy_level_for_each_role_policy_and_state() {
 /// as `revoked`, and the old device row is revoked on the authority too.
 #[test]
 fn a_refused_re_sign_in_deletes_the_copy_kept_through_expiry_or_a_restore() {
-    use crewline_core::features::sync_s1::protocol::Epoch;
     use support::View;
+    use teambrew_core::features::sync_s1::protocol::Epoch;
 
     fn refused_and_wiped(a: &Authority, d: &mut Device, email: &str, device_id: &str, reason: &str, revoked: &str) {
         match d.sign_in(email, Choice::ReadOnly) {

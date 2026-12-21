@@ -56,6 +56,6 @@ if apparmor_status --enabled > /dev/null 2>&1; then
   fi
 fi
 
-# Crewline: put the crewline command on PATH (backup, restore, doctor, and
-# later `crewline mcp`). It is the same program the window starts.
-ln -sf '/opt/${sanitizedProductName}/resources/crewline' /usr/bin/crewline
+# Teambrew: put the teambrew command on PATH (backup, restore, doctor, and
+# later `teambrew mcp`). It is the same program the window starts.
+ln -sf '/opt/${sanitizedProductName}/resources/teambrew' /usr/bin/teambrew

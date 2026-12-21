@@ -58,7 +58,7 @@ function ShownOnce({ made, info, onDone }: { made: Made; info: ConnectInfo | nul
     <div className="ai-once" role="status" aria-live="polite">
       <h3>Copy “{made.token.name}” now</h3>
       <p className="muted small">
-        This is the only time the token is shown. Crewline keeps only a hash of it, so it cannot show it again.
+        This is the only time the token is shown. Teambrew keeps only a hash of it, so it cannot show it again.
       </p>
       <CopyBlock text={made.secret} what="the new token" />
       {info && made.token.channel === 'stdio' && (
@@ -72,13 +72,13 @@ function ShownOnce({ made, info, onDone }: { made: Made; info: ConnectInfo | nul
       {made.token.channel === 'http' && info?.kind === 'server' && (
         <p className="small">
           Use it as the header <span className="mono">Authorization: Bearer &lt;token&gt;</span>, or set{' '}
-          <span className="mono">CREWLINE_TOKEN</span> for the command above.
+          <span className="mono">TEAMBREW_TOKEN</span> for the command above.
         </p>
       )}
       {made.token.channel === 'http' && info?.kind !== 'server' && (
         <p className="small">
           Nothing on this computer takes an <span className="mono">http</span> token:{' '}
-          <span className="mono">crewline mcp</span> refuses it, and the desktop app has no{' '}
+          <span className="mono">teambrew mcp</span> refuses it, and the desktop app has no{' '}
           <span className="mono">/mcp</span>. It works over HTTP once this workspace is shared on your network or moved
           to a team server, as the header <span className="mono">Authorization: Bearer &lt;token&gt;</span>.
         </p>
@@ -204,7 +204,7 @@ export function ApiTokensPanel({ info = null }: { info?: ConnectInfo | null }) {
               <legend>Channel</legend>
               <label className="check ai-radio">
                 <input type="radio" name="tok-channel" checked={chosenChannel === 'stdio'} onChange={() => setChannel('stdio')} />
-                <span>stdio<span className="muted small"> Only through <span className="mono">crewline mcp</span> on this computer</span></span>
+                <span>stdio<span className="muted small"> Only through <span className="mono">teambrew mcp</span> on this computer</span></span>
               </label>
               <label className="check ai-radio">
                 <input type="radio" name="tok-channel" checked={chosenChannel === 'http'} onChange={() => setChannel('http')} />

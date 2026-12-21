@@ -11,7 +11,7 @@ right subtrees) and rustls, OpenSSL and Node honour it
 
 **Fallback decision until it runs:** never offer "Install this team's
 certificate"; browsers and phones get the click-through warning only
-(plan 2.7). To run it: install `crewline tls export-ca` output on an
+(plan 2.7). To run it: install `teambrew tls export-ca` output on an
 Android 12+ phone and an iPhone, open a leaf inside and a leaf outside the
 constraints (`lan_spike serve ... --force example.com`), and note what each
 browser does, then revisit an accepted warning daily for two weeks.

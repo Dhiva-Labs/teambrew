@@ -47,7 +47,7 @@ impl ProtocolRange {
 pub enum Outdated {
     /// "Update this app".
     Device,
-    /// "Ask `<owner>` to update Crewline on `<host>`".
+    /// "Ask `<owner>` to update Teambrew on `<host>`".
     Authority,
 }
 

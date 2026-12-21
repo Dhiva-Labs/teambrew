@@ -3,14 +3,14 @@
 
 mod common;
 
-use crewline_core::Error;
-use crewline_core::features::team::service::{board, comments, people};
-use crewline_core::features::team::{self, RevertOutcome};
-use crewline_core::service::label::{self, NewLabel};
-use crewline_core::service::project::{self, NewProject};
-use crewline_core::service::task::{self, NewTask};
-use crewline_core::service::{Actor, Service, Via, query};
 use serde_json::{Map, json};
+use teambrew_core::Error;
+use teambrew_core::features::team::service::{board, comments, people};
+use teambrew_core::features::team::{self, RevertOutcome};
+use teambrew_core::service::label::{self, NewLabel};
+use teambrew_core::service::project::{self, NewProject};
+use teambrew_core::service::task::{self, NewTask};
+use teambrew_core::service::{Actor, Service, Via, query};
 
 fn proj(svc: &Service, a: &Actor, key: &str) -> String {
     svc.command(a, None, |w| {
@@ -242,16 +242,16 @@ fn a_revert_is_linked_to_what_it_reverted() {
     patch(svc, a, &t, json!({"priority": "high"}));
     let (_, ev) = last_event(svc);
     let out = revert(svc, a, &ev, false, false);
-    let rows = svc.store().read(|c| crewline_core::features::team::query::audit(c, &Default::default())).unwrap();
+    let rows = svc.store().read(|c| teambrew_core::features::team::query::audit(c, &Default::default())).unwrap();
     let r = rows.iter().find(|r| r.event.batch_id == out.batch_id).unwrap();
     assert_eq!(r.reverts_event_id.as_deref(), Some(ev.as_str()));
     let orig = rows.iter().find(|r| r.event.id == ev).unwrap();
     assert_eq!(orig.reverted_by_batch, out.batch_id);
     // Export carries both formats.
-    let all = svc.store().read(|c| crewline_core::features::team::query::export_rows(c, &Default::default())).unwrap();
-    let csv = crewline_core::features::team::query::to_csv(&all);
+    let all = svc.store().read(|c| teambrew_core::features::team::query::export_rows(c, &Default::default())).unwrap();
+    let csv = teambrew_core::features::team::query::to_csv(&all);
     assert!(csv.starts_with("seq,event_id,at,project") && csv.contains("\"reverted\""));
-    let jl = crewline_core::features::team::query::to_json_lines(&all).unwrap();
+    let jl = teambrew_core::features::team::query::to_json_lines(&all).unwrap();
     assert_eq!(jl.lines().count(), all.len());
 }
 
@@ -271,7 +271,7 @@ fn a_revert_that_would_put_the_end_before_the_start_is_refused() {
 
 #[test]
 fn the_board_places_a_card_between_two_cards_that_share_a_key() {
-    use crewline_core::features::team::service::board;
+    use teambrew_core::features::team::service::board;
     let ws = common::workspace();
     let (svc, a) = (&ws.svc, &ws.owner);
     let p = proj(svc, a, "WEB");

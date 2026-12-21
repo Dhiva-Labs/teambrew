@@ -1,10 +1,10 @@
 ---
 name: plan-a-project
-description: Turn a project brief, checklist or goal into a Crewline project with tasks, subtasks, planned dates, estimates, milestones, assignees and dependencies.
-when_to_use: Use when the user says plan this, break this down, set up a project, or pastes a brief or list and wants it in Crewline.
+description: Turn a project brief, checklist or goal into a Teambrew project with tasks, subtasks, planned dates, estimates, milestones, assignees and dependencies.
+when_to_use: Use when the user says plan this, break this down, set up a project, or pastes a brief or list and wants it in Teambrew.
 ---
 
-# Plan a project in Crewline
+# Plan a project in Teambrew
 
 1. Call `list_projects`. If the work belongs in an existing project, call `get_project` for its statuses and labels. Otherwise propose a new project key (2 to 6 capital letters or digits, starting with a letter) and name.
 2. Break the brief into tasks and subtasks. For each, propose a title, an assignee (a person's name, "me" or nobody), `planned_start` and `planned_end`, `estimate_hours`, an optional `deadline`, and whether it is a milestone. Note which tasks must finish before others start.

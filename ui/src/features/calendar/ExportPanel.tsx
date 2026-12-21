@@ -161,7 +161,7 @@ function CsvImport() {
     <div className="cal-block" role="group" aria-labelledby="h-import">
       <h3 id="h-import">Import tasks from CSV</h3>
       <p className="muted small cal-text">
-        The first row names the columns. Crewline matches them to task fields; check the match before importing.
+        The first row names the columns. Teambrew matches them to task fields; check the match before importing.
         Dates are YYYY-MM-DD. The whole file goes in as one change, so it can be undone as one.
       </p>
       <div className="grid">

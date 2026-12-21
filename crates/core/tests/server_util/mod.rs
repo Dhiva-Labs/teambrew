@@ -10,10 +10,10 @@ use axum::Router;
 use axum::body::{Body, to_bytes};
 use axum::extract::ConnectInfo;
 use axum::http::{HeaderMap, Method, Request, StatusCode, header};
-use crewline_core::api::App;
-use crewline_core::features::server::config::ServerConfig;
-use crewline_core::features::server::{crypto, serve};
 use serde_json::{Value, json};
+use teambrew_core::api::App;
+use teambrew_core::features::server::config::ServerConfig;
+use teambrew_core::features::server::{crypto, serve};
 use tower::ServiceExt;
 
 pub const PORT: u16 = 27101;
@@ -38,7 +38,7 @@ impl Reply {
         self.headers.get_all(header::SET_COOKIE).iter().filter_map(|v| v.to_str().ok()).find_map(|v| {
             let first = v.split(';').next()?;
             let (k, t) = first.split_once('=')?;
-            (k.ends_with("crewline") && !t.is_empty()).then(|| t.to_string())
+            (k.ends_with("teambrew") && !t.is_empty()).then(|| t.to_string())
         })
     }
 
@@ -88,7 +88,7 @@ impl Srv {
             b = b.header(header::ORIGIN, org);
         }
         if let Some(c) = &o.cookie {
-            b = b.header(header::COOKIE, format!("crewline={c}"));
+            b = b.header(header::COOKIE, format!("teambrew={c}"));
         }
         for (k, v) in &o.headers {
             b = b.header(k.as_str(), v.as_str());
@@ -112,7 +112,7 @@ impl Srv {
             .header(header::ORIGIN, self.cfg.origin.clone())
             .header(header::CONTENT_TYPE, "application/json");
         if let Some(c) = cookie {
-            b = b.header(header::COOKIE, format!("crewline={c}"));
+            b = b.header(header::COOKIE, format!("teambrew={c}"));
         }
         self.reply(b.body(Body::from(body.to_string())).unwrap(), None).await
     }

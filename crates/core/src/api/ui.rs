@@ -45,7 +45,7 @@ pub async fn serve(method: Method, uri: Uri) -> Response {
         (
             StatusCode::SERVICE_UNAVAILABLE,
             [(header::CONTENT_TYPE, "text/plain; charset=utf-8")],
-            "This build of Crewline has no UI. Build it with: npm --prefix ui run build",
+            "This build of Teambrew has no UI. Build it with: npm --prefix ui run build",
         )
             .into_response()
     })

@@ -21,13 +21,13 @@ use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use crewline_core::api::{self, App, AppKind, Mode};
-use crewline_core::features::calendar::google::{self, Endpoints, Timing, oauth, push};
-use crewline_core::features::calendar::{export, service as cal, util};
-use crewline_core::service::project::{self, NewProject};
-use crewline_core::service::task::{self, NewTask};
-use crewline_core::service::{Actor, Service};
 use serde_json::{Value, json};
+use teambrew_core::api::{self, App, AppKind, Mode};
+use teambrew_core::features::calendar::google::{self, Endpoints, Timing, oauth, push};
+use teambrew_core::features::calendar::{export, service as cal, util};
+use teambrew_core::service::project::{self, NewProject};
+use teambrew_core::service::task::{self, NewTask};
+use teambrew_core::service::{Actor, Service};
 
 const CLIENT_ID: &str = "fake-client.apps.googleusercontent.com";
 const CLIENT_SECRET: &str = "GOCSPX-fake-desktop-secret";
@@ -57,7 +57,7 @@ struct Fake {
     /// Sync tokens from before this counter are gone (410), as Google
     /// forgets old ones.
     sync_floor: u64,
-    /// Event writes Crewline made (insert, update, delete).
+    /// Event writes Teambrew made (insert, update, delete).
     event_writes: u64,
 }
 
@@ -373,7 +373,7 @@ fn start_fake(rt: &tokio::runtime::Runtime, port: u16) -> FakeState {
     f
 }
 
-// ---- The Crewline side ----
+// ---- The Teambrew side ----
 
 struct Env {
     rt: tokio::runtime::Runtime,
@@ -423,7 +423,7 @@ fn env(kind: AppKind, fake_port: u16, listener_port: u16) -> Env {
         })
         .unwrap();
     let svc = Arc::new(Service::new(svc.store_arc()));
-    let storage = crewline_core::config::Storage::inspect(tmp.path());
+    let storage = teambrew_core::config::Storage::inspect(tmp.path());
     let app = Arc::new(App::new(Mode::Normal(svc.clone()), 1, "a".repeat(64), Arc::new(lock), storage).with_kind(kind));
     let st = &app.slices.calendar.google;
     let fake_port = fake.lock().unwrap().port;
@@ -476,7 +476,7 @@ impl Env {
 
     fn connect(&self) -> String {
         let (flow, page) = self.connect_flow("mine", vec![]);
-        assert!(page.contains("Crewline is connected to"), "{page}");
+        assert!(page.contains("Teambrew is connected to"), "{page}");
         self.confirm(&flow)
     }
 
@@ -502,7 +502,7 @@ impl Env {
     }
 
     fn task_id(&self, key: &str) -> String {
-        self.svc.store().read(|c| crewline_core::service::query::task(c, key)).unwrap().id
+        self.svc.store().read(|c| teambrew_core::service::query::task(c, key)).unwrap().id
     }
 
     fn edit(&self, key: &str, patch: Value) {
@@ -523,7 +523,7 @@ fn fetch(url: &str) -> Result<(u16, Option<String>, String), String> {
 }
 
 /// The system browser: Google's page answers a redirect, which lands on
-/// Crewline's listener or callback.
+/// Teambrew's listener or callback.
 fn browse(auth_url: &str) -> String {
     let (status, loc, _) = fetch(auth_url).unwrap();
     assert_eq!(status, 302);
@@ -673,8 +673,8 @@ fn connect_push_check_now_and_disconnect() {
     let r = e.push_full(&link);
     assert_eq!((r.inserted, r.stopped.clone()), (2, None), "{r:?}");
     let cal = e.cal(&link);
-    assert_eq!(cal.summary, "Crewline: Northwind Studio");
-    let instance = e.svc.store().read(crewline_core::ops::file_info).unwrap().instance_id.unwrap();
+    assert_eq!(cal.summary, "Teambrew: Northwind Studio");
+    let instance = e.svc.store().read(teambrew_core::ops::file_info).unwrap().instance_id.unwrap();
     assert!(cal.description.contains(&format!("crewline-fence: instance={instance} epoch=0:")), "{}", cal.description);
     let evs = e.live_events(&link);
     assert_eq!(summaries(&evs), ["Due: WEB-2 Launch", "WEB-1 Content audit"]);
@@ -753,7 +753,7 @@ fn connect_push_check_now_and_disconnect() {
     }
     assert!(!export.contains("asha@example.com"));
 
-    // Disconnect: Crewline's events go, the calendar and the hand-made event
+    // Disconnect: Teambrew's events go, the calendar and the hand-made event
     // stay, the token is revoked, and the link is forgotten.
     let out = push::disconnect(&e.svc, e.st(), e.kind(), &e.owner, &link, "disconnected").unwrap();
     assert_eq!(out.events_removed, 1, "WWW-1; WWW-2 left when it was unassigned");
@@ -979,7 +979,7 @@ fn the_fence_and_a_calendar_deleted_in_google() {
     push::recheck_fences(&e.svc, e.st(), e.kind()).unwrap();
     assert_eq!(e.link(&link).status, "paused");
     // Once the fence is this copy's again (a restore made it the newest), it resumes.
-    let instance = e.svc.store().read(crewline_core::ops::file_info).unwrap().instance_id.unwrap();
+    let instance = e.svc.store().read(teambrew_core::ops::file_info).unwrap().instance_id.unwrap();
     e.fake.lock().unwrap().calendars.get_mut(&cal_id).unwrap().description =
         push::fence_line(&instance, &(0, String::new()));
     push::recheck_fences(&e.svc, e.st(), e.kind()).unwrap();
@@ -1004,7 +1004,7 @@ fn the_fence_and_a_calendar_deleted_in_google() {
         push::fence_line(&instance, &(0, String::new()));
     assert!(e.push_due().is_empty(), "a paused link is not pushed");
     assert_eq!(e.link(&link).status, "paused");
-    crewline_core::features::calendar::after_restore(&e.app).unwrap();
+    teambrew_core::features::calendar::after_restore(&e.app).unwrap();
     let r = e.push_due();
     assert_eq!(e.link(&link).status, "active");
     assert!(r.iter().any(|r| r.link_id == link && r.full && r.stopped.is_none()), "{r:?}");
@@ -1044,7 +1044,7 @@ fn the_fence_and_a_calendar_deleted_in_google() {
 fn a_server_callback_the_policy_and_the_domain() {
     let e = env(AppKind::Server, 27188, 27189);
     // A web client: plain http only on loopback; IPs and local names refused.
-    for bad in ["http://plan.example.com", "https://10.0.0.5", "https://crewline.local"] {
+    for bad in ["http://plan.example.com", "https://10.0.0.5", "https://teambrew.local"] {
         let err = google::set_client(
             &e.svc,
             &e.owner,
@@ -1100,14 +1100,14 @@ fn a_server_callback_the_policy_and_the_domain() {
         f.next_hd = Some("example.com".into());
     }
     let (flow, page) = e.connect_flow("projects", vec![e.web.clone()]);
-    assert!(page.contains("Crewline is connected to"), "{page}");
+    assert!(page.contains("Teambrew is connected to"), "{page}");
     let link = e.confirm(&flow);
     e.push_full(&link);
     assert_eq!(e.live_events(&link).len(), 3, "all tasks in the project");
     // On a server, each event links to its task at the server's address.
     let audit = e.live_events(&link).into_iter().find(|x| x["summary"] == "WEB-1 Content audit").unwrap();
     assert!(
-        audit["description"].as_str().unwrap().ends_with(&format!("Open in Crewline: {address}/t/WEB-1")),
+        audit["description"].as_str().unwrap().ends_with(&format!("Open in Teambrew: {address}/t/WEB-1")),
         "{audit}"
     );
 
@@ -1149,7 +1149,7 @@ fn a_kept_calendar_offboarding_and_moves() {
         .insert("handmade2".into(), json!({"id": "handmade2", "summary": "Team lunch", "status": "confirmed"}));
 
     // Disconnect keeps the calendar, and connecting the same account again
-    // adopts it rather than making a second "Crewline: <workspace>".
+    // adopts it rather than making a second "Teambrew: <workspace>".
     let out = push::disconnect(&e.svc, e.st(), e.kind(), &e.owner, &link, "disconnected").unwrap();
     assert_eq!(out.events_removed, 2);
     assert_eq!(count(&e, "SELECT count(*) FROM google_calendar_kept"), 1);
@@ -1181,7 +1181,7 @@ fn a_kept_calendar_offboarding_and_moves() {
         })
         .unwrap();
     let ended =
-        e.svc.command(&e.owner, None, |w| crewline_core::features::calendar::revoke_person_feeds(w, &me)).unwrap();
+        e.svc.command(&e.owner, None, |w| teambrew_core::features::calendar::revoke_person_feeds(w, &me)).unwrap();
     assert_eq!(ended, 2);
     assert_eq!(count(&e, "SELECT count(*) FROM feed_token WHERE revoked_at IS NULL"), 0);
     assert_eq!(
@@ -1220,13 +1220,13 @@ fn a_kept_calendar_offboarding_and_moves() {
     let link = e.connect();
     e.push_due();
     assert!(e.push_due().is_empty());
-    crewline_core::features::calendar::after_restore(&e.app).unwrap();
+    teambrew_core::features::calendar::after_restore(&e.app).unwrap();
     let r = e.push_due();
     assert!(r[0].full, "{r:?}");
 
     // Before a move off this machine, every link is disconnected while this
     // copy still holds the tokens.
-    let removed = crewline_core::features::calendar::disconnect_all(&e.app, &e.owner, "moved").unwrap();
+    let removed = teambrew_core::features::calendar::disconnect_all(&e.app, &e.owner, "moved").unwrap();
     assert_eq!((removed.disconnected, removed.waiting_for_google), (1, 0));
     assert!(e.svc.store().read(push::links).unwrap().is_empty());
     let reasons: Vec<String> = e
@@ -1245,7 +1245,7 @@ fn a_kept_calendar_offboarding_and_moves() {
     let _ = link;
 }
 
-/// One-click connect: a Desktop app client that came with Crewline (here a
+/// One-click connect: a Desktop app client that came with Teambrew (here a
 /// `google-client.json` in the data folder) is used when the install has
 /// none of its own; the status says so but never shows the secret; an own
 /// client overrides it, but not while someone is connected through it.
@@ -1278,7 +1278,7 @@ fn a_bundled_client_connects_in_one_click() {
         &google::ClientInput { kind: "desktop".into(), json: Some(other.clone()), ..Default::default() },
     )
     .unwrap_err();
-    assert!(err.to_string().contains("came with Crewline"), "{err}");
+    assert!(err.to_string().contains("came with Teambrew"), "{err}");
     push::disconnect(&e.svc, e.st(), e.kind(), &e.owner, &link, "disconnected").unwrap();
     google::set_client(
         &e.svc,
@@ -1294,7 +1294,7 @@ fn a_bundled_client_connects_in_one_click() {
 
 // ---- Two-way dates: changes made in Google come back ----
 
-/// Someone edits one of Crewline's events in Google: `f` changes it, and
+/// Someone edits one of Teambrew's events in Google: `f` changes it, and
 /// the change shows in the next incremental list, as Google's does.
 fn in_google(e: &Env, link: &str, task_key: &str, f: impl FnOnce(&mut Value)) {
     let cal_id = e.link(link).calendar_id.unwrap();
@@ -1315,8 +1315,8 @@ fn move_in_google(e: &Env, link: &str, task_key: &str, start: &str, end: &str) {
     });
 }
 
-fn task_of(e: &Env, key: &str) -> crewline_core::service::query::Task {
-    e.svc.store().read(|c| crewline_core::service::query::task(c, key)).unwrap()
+fn task_of(e: &Env, key: &str) -> teambrew_core::service::query::Task {
+    e.svc.store().read(|c| teambrew_core::service::query::task(c, key)).unwrap()
 }
 
 fn dates(e: &Env, key: &str) -> (Option<String>, Option<String>, Option<String>) {
@@ -1405,7 +1405,7 @@ fn dates_moved_in_google_come_back_logged_without_an_echo() {
     );
     assert_eq!(google_dates(&e, &link, "WEB-1"), ("2026-12-14".into(), "2026-12-19".into()));
 
-    // No echo: Crewline's own push comes back in the next list, and nothing
+    // No echo: Teambrew's own push comes back in the next list, and nothing
     // is written on either side, however often it runs.
     let (n, w) = (task_events(&e, "WEB-1").len(), writes(&e));
     for _ in 0..3 {
@@ -1475,7 +1475,7 @@ fn refused_and_conflicting_date_changes_go_back() {
     let me = e.me.clone();
 
     // Someone who may only view the project: nothing changes, nothing is
-    // logged, and the event goes back to Crewline's dates at once.
+    // logged, and the event goes back to Teambrew's dates at once.
     e.svc
         .store()
         .write(|tx| {
@@ -1495,7 +1495,7 @@ fn refused_and_conflicting_date_changes_go_back() {
     assert_eq!(dates(&e, "WEB-1"), (Some("2026-12-07".into()), Some("2026-12-11".into()), None));
     assert_eq!(task_events(&e, "WEB-1").len(), n);
     assert_eq!(google_dates(&e, &link, "WEB-1"), ("2026-12-07".into(), "2026-12-12".into()));
-    // Crewline's put-back is its own push: no loop.
+    // Teambrew's put-back is its own push: no loop.
     assert!(e.push_due().is_empty());
     e.svc
         .store()
@@ -1506,7 +1506,7 @@ fn refused_and_conflicting_date_changes_go_back() {
         })
         .unwrap();
 
-    // Changed on both sides before a push: Crewline's dates win.
+    // Changed on both sides before a push: Teambrew's dates win.
     move_in_google(&e, &link, "WEB-1", "2026-12-21", "2026-12-24");
     e.edit("WEB-1", json!({"planned_end": "2026-12-15"}));
     let r = e.push_due();
@@ -1552,7 +1552,7 @@ fn a_forgotten_sync_token_events_from_before_and_the_switch() {
     assert!(e.link(&link).sync_token.is_some() && e.link(&link).sync_token != old);
     assert!(e.push_due().is_empty());
 
-    // An event pushed before Crewline kept its dates is never taken.
+    // An event pushed before Teambrew kept its dates is never taken.
     e.svc
         .store()
         .write(|tx| Ok(tx.execute("UPDATE google_event SET pushed_start = NULL, pushed_end = NULL", [])?))

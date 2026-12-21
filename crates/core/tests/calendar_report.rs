@@ -5,10 +5,10 @@
 mod common;
 
 use chrono::NaiveDate;
-use crewline_core::features::calendar::report;
-use crewline_core::service::project::{self, NewProject};
-use crewline_core::service::task::{self, NewTask};
 use serde_json::{Value, json};
+use teambrew_core::features::calendar::report;
+use teambrew_core::service::project::{self, NewProject};
+use teambrew_core::service::task::{self, NewTask};
 
 fn d(s: &str) -> NaiveDate {
     NaiveDate::parse_from_str(s, "%Y-%m-%d").unwrap()
@@ -38,10 +38,10 @@ fn the_done_report_groups_and_measures_against_plan() {
                 w,
                 &NewProject { key: "OPS".into(), name: "Office".into(), colour: None, description: None, status: None },
             )?;
-            let done = |w: &mut crewline_core::service::W<'_>, p: &str, title: &str, rest: Value, fin: &str| {
+            let done = |w: &mut teambrew_core::service::W<'_>, p: &str, title: &str, rest: Value, fin: &str| {
                 let id = task::create(w, p, &t(title, rest))?;
                 task::update(w, &id, json!({"status": "done", "completed_at": fin}).as_object().unwrap())?;
-                Ok::<_, crewline_core::Error>(id)
+                Ok::<_, teambrew_core::Error>(id)
             };
             // On time, early, late by plan; late by deadline; no date.
             done(w, &web, "Audit", json!({"planned_end": "2026-12-09", "assignee_id": me}), "2026-12-09")?;
@@ -103,16 +103,16 @@ fn the_done_report_groups_and_measures_against_plan() {
 /// project filters, the CSV, and the HTML page with its charts.
 #[test]
 fn the_delivered_report_over_a_seeded_year() {
-    use crewline_core::features::calendar::delivered::{self, Filter};
-    use crewline_core::features::schedule::service::{NewBaseline, take_baseline};
-    use crewline_core::features::team::service::{comments, people};
+    use teambrew_core::features::calendar::delivered::{self, Filter};
+    use teambrew_core::features::schedule::service::{NewBaseline, take_baseline};
+    use teambrew_core::features::team::service::{comments, people};
 
     let ws = common::workspace();
     let me = ws.owner.user_id.clone().unwrap();
     let (web, ops, ravi) = ws
         .svc
         .command(&ws.owner, None, |w| {
-            let mk = |w: &mut crewline_core::service::W<'_>, key: &str, name: &str| {
+            let mk = |w: &mut teambrew_core::service::W<'_>, key: &str, name: &str| {
                 project::create(
                     w,
                     &NewProject { key: key.into(), name: name.into(), colour: None, description: None, status: None },

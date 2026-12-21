@@ -1,7 +1,7 @@
 //! SQLite access: one writer connection plus a small read pool, WAL mode.
 //!
 //! Every write is one `BEGIN IMMEDIATE` transaction on the writer, so writes
-//! from this process and from other processes (the CLI, later `crewline
+//! from this process and from other processes (the CLI, later `teambrew
 //! mcp`) are serialised by SQLite, and `activity_event.seq` follows commit
 //! order.
 
@@ -18,7 +18,7 @@ use crate::error::{Error, Result};
 pub const DB_FILE: &str = "crewline.db";
 const READERS: usize = 4;
 
-/// Opens a connection with the pragmas every Crewline connection uses.
+/// Opens a connection with the pragmas every Teambrew connection uses.
 pub fn connect(path: &Path) -> Result<Connection> {
     let conn = Connection::open_with_flags(
         path,

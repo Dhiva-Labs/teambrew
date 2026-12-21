@@ -20,7 +20,7 @@ variable).
 | Bundle of A and B (`cat a.pem b.pem`); hosts A and B | 200 and 200 |
 | Unconstrained CA C; a leaf for 127.0.0.1 (control) | 200 |
 
-How: `crewline tls export-ca --out team.pem` (or `lan_spike serve`, which
+How: `teambrew tls export-ca --out team.pem` (or `lan_spike serve`, which
 writes `ca.pem`), then
 
 ```bash

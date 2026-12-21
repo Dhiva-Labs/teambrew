@@ -1,4 +1,4 @@
-//! `crewline setup-link`'s checks (plan, 9.2 step 6): does the public name
+//! `teambrew setup-link`'s checks (plan, 9.2 step 6): does the public name
 //! resolve, does an HTTPS request to the public address succeed, and what
 //! kind of certificate answers. It cannot tell from inside whether ports 80
 //! and 443 are open to the internet, and does not claim to.
@@ -90,7 +90,7 @@ fn request(u: &url::Url) -> String {
         None => u.host_str().unwrap_or("").to_string(),
     };
     format!(
-        "GET /healthz HTTP/1.1\r\nHost: {authority}\r\nConnection: close\r\nUser-Agent: crewline-setup-link\r\n\r\n"
+        "GET /healthz HTTP/1.1\r\nHost: {authority}\r\nConnection: close\r\nUser-Agent: teambrew-setup-link\r\n\r\n"
     )
 }
 
@@ -100,7 +100,7 @@ fn status_ok(buf: &[u8]) -> Result<(), String> {
     if line.starts_with("HTTP/1.1 200") || line.starts_with("HTTP/1.0 200") {
         Ok(())
     } else {
-        Err(format!("it answered {line:?}, not Crewline's health check"))
+        Err(format!("it answered {line:?}, not Teambrew's health check"))
     }
 }
 

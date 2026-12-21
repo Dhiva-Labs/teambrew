@@ -6,7 +6,7 @@ keywords: history, audit, log, undo, revert, batch, activity, changes, who chang
 ---
 ## Every change is logged
 
-Crewline keeps an append-only log of every change: who made it, when, how (the app, the web, the API, Claude through MCP, admin commands or the system), and each field's old and new value. Nothing in it is ever edited or erased.
+Teambrew keeps an append-only log of every change: who made it, when, how (the app, the web, the API, Claude through MCP, admin commands or the system), and each field's old and new value. Nothing in it is ever edited or erased.
 
 You can read it in three places:
 

@@ -1,4 +1,4 @@
-//! The built-in scheduler and its first job, the nightly `crewline backup`
+//! The built-in scheduler and its first job, the nightly `teambrew backup`
 //! (plan, 9.6 and M1), and the admin page's 48-hour banner. No cron jobs or
 //! scripts: the server runs it itself.
 
@@ -21,7 +21,7 @@ pub const BANNER_HOURS: i64 = 48;
 pub fn last_backup_time(dir: &Path) -> Option<DateTime<Utc>> {
     let p = backup::last_backup(dir)?;
     let name = p.file_name()?.to_string_lossy().to_string();
-    let stamp = name.strip_prefix("crewline-backup-")?.strip_suffix(".tar")?;
+    let stamp = backup::after_backup_prefix(&name)?.strip_suffix(".tar")?;
     super::auth::parse_iso(&stamp_to_iso(stamp))
 }
 
@@ -84,8 +84,8 @@ pub fn run_once(app: &App) -> crate::Result<backup::BackupReport> {
         });
     }
     match &res {
-        Ok(r) => eprintln!("crewline: backup written: {}", r.path.display()),
-        Err(e) => eprintln!("crewline: the backup failed: {e}"),
+        Ok(r) => eprintln!("teambrew: backup written: {}", r.path.display()),
+        Err(e) => eprintln!("teambrew: the backup failed: {e}"),
     }
     res
 }

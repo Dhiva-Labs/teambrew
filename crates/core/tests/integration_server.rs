@@ -1,7 +1,7 @@
 //! The team server with every slice merged (plan, sections 8 to 11):
 //! - setup Step 1's "Import a desktop workspace" runs the moves slice's
 //!   import, the owner claims the imported workspace, and its events undo;
-//! - a workspace `crewline import` staged while the server runs is taken in;
+//! - a workspace `teambrew import` staged while the server runs is taken in;
 //! - API tokens reach /mcp and the REST routes through the server's guard,
 //!   as their person and logged as theirs, and never sign-in or tokens;
 //!   feeds answer only their own token;
@@ -12,10 +12,10 @@ mod server_util;
 
 use axum::body::Body;
 use axum::http::{Method, Request, StatusCode, header};
-use crewline_core::features::moves::{self, bundle, service as mv};
-use crewline_core::service::{query, task};
 use serde_json::{Value, json};
 use server_util::*;
+use teambrew_core::features::moves::{self, bundle, service as mv};
+use teambrew_core::service::{query, task};
 
 /// A desktop workspace with the sample and one rename, exported as the
 /// desktop's "Move to a server" writes it.
@@ -165,7 +165,7 @@ async fn new_dates_on_the_task_page_push_its_successors_in_the_same_batch() {
 async fn a_workspace_staged_while_the_server_runs_is_imported_in_setup() {
     let (_desk, exported, _) = exported_desktop();
     let s = server();
-    // `crewline import` with the server holding the folder stages the file.
+    // `teambrew import` with the server holding the folder stages the file.
     let staged = moves::stage_import(s.dir.path(), &exported.path).unwrap();
     assert!(staged.exists());
     // The setup page polls the status: the server takes the file in.

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Makes Crewline's release signing key (plan, 9.7): an Ed25519 key kept
+# Makes Teambrew's release signing key (plan, 9.7): an Ed25519 key kept
 # offline, separate from the Android and Store keys. Run it once, on an
 # offline machine, and keep the private key there and on an offline backup.
 #

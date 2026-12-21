@@ -28,7 +28,7 @@ function Card({ step, title, intro, children }: { step: number; title: string; i
   return (
     <div className="center-page srv-page">
       <div className="panel setup srv-card wide">
-        <div className="srv-brand" aria-hidden="true">Crewline · set up this server</div>
+        <div className="srv-brand" aria-hidden="true">Teambrew · set up this server</div>
         <Steps at={step} />
         <h1>{title}</h1>
         {intro && <p className="muted">{intro}</p>}
@@ -246,7 +246,7 @@ function StepChecks({ onDone }: { onDone: () => void }) {
     }
   };
   return (
-    <Card step={4} title="Checks" intro={<>What this server sees of itself. <code>crewline doctor</code> runs the same checks from a shell.</>}>
+    <Card step={4} title="Checks" intro={<>What this server sees of itself. <code>teambrew doctor</code> runs the same checks from a shell.</>}>
       {!data && !error && <p className="muted">Checking…</p>}
       {data && (
         <>
@@ -322,7 +322,7 @@ export function ServerSetup() {
         <Card step={1} title="Open the setup link">
           <p>
             Setting up needs the one-time link the server printed when it started. On the server, run{' '}
-            <code>crewline setup-link</code> for a new one (with Docker: <code>docker compose exec crewline crewline setup-link</code>).
+            <code>teambrew setup-link</code> for a new one (with Docker: <code>docker compose exec teambrew teambrew setup-link</code>).
           </p>
         </Card>
       );

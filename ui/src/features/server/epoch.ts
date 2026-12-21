@@ -12,7 +12,7 @@ export function compareEpoch(seen: Epoch | null, now: Epoch): Verdict {
   return 'same';
 }
 
-const key = (instance: string) => `crewline.epoch.${instance}`;
+const key = (instance: string) => `teambrew.epoch.${instance}`;
 
 export function seenEpoch(instance: string): Epoch | null {
   try {

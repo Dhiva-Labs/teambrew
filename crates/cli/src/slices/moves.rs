@@ -1,9 +1,9 @@
-//! The `crewline` subcommands of the moves slice (docs/dev/SLICES.md). Owned by
+//! The `teambrew` subcommands of the moves slice (docs/dev/SLICES.md). Owned by
 //! that slice; main.rs flattens them into the command list.
 //!
-//! - `crewline export --bundle`: "Move to a server" from a shell. Writes the
+//! - `teambrew export --bundle`: "Move to a server" from a shell. Writes the
 //!   workspace file for the server and locks this desktop copy.
-//! - `crewline import <file>`: imports a desktop workspace into a fresh
+//! - `teambrew import <file>`: imports a desktop workspace into a fresh
 //!   server's data folder, only while it has no workspace (plan, 9.3).
 
 use std::path::PathBuf;
@@ -11,10 +11,10 @@ use std::process::ExitCode;
 use std::sync::Arc;
 
 use clap::Subcommand;
-use crewline_core::db::{self, Store, migrate};
-use crewline_core::features::moves::{self, bundle};
-use crewline_core::ops::{self, DataLock, upgrade};
-use crewline_core::service::{Actor, Service, Via, query};
+use teambrew_core::db::{self, Store, migrate};
+use teambrew_core::features::moves::{self, bundle};
+use teambrew_core::ops::{self, DataLock, upgrade};
+use teambrew_core::service::{Actor, Service, Via, query};
 
 #[derive(Subcommand)]
 pub enum Cmd {
@@ -22,7 +22,7 @@ pub enum Cmd {
     /// server"), or `--to-desktop` to export a hosted/server workspace as a
     /// standalone desktop file (credentials stripped, history kept).
     Export {
-        /// Write a workspace bundle, for `crewline import` or the server's setup page.
+        /// Write a workspace bundle, for `teambrew import` or the server's setup page.
         #[arg(long, conflicts_with = "to_desktop")]
         bundle: bool,
         /// Export a hosted or server workspace to a standalone desktop archive (credentials stripped).
@@ -56,12 +56,12 @@ pub fn run(cmd: Cmd) -> anyhow::Result<ExitCode> {
             }
             let d = dir.resolve()?;
             if to_desktop {
-                let r = crewline_core::features::lan::host::export_to_desktop_archive(
+                let r = teambrew_core::features::lan::host::export_to_desktop_archive(
                     &d,
                     out.as_deref(),
                     false,
                     true,
-                    "crewline-desktop-",
+                    "teambrew-desktop-",
                 )?;
                 println!(
                     "Wrote desktop workspace archive {} ({} KB, {} events; credentials stripped, history kept).",
@@ -83,7 +83,7 @@ pub fn run(cmd: Cmd) -> anyhow::Result<ExitCode> {
                 match migrate::plan(&conn)? {
                     migrate::Plan::UpToDate => {}
                     migrate::Plan::Newer { file, .. } => return Err(migrate::newer(file).into()),
-                    _ => anyhow::bail!("open the Crewline app once first, so it upgrades this workspace"),
+                    _ => anyhow::bail!("open the Teambrew app once first, so it upgrades this workspace"),
                 }
                 upgrade::check_open_file(&conn, "desktop")?;
             }
@@ -98,7 +98,7 @@ pub fn run(cmd: Cmd) -> anyhow::Result<ExitCode> {
             } else {
                 println!("This workspace was already locked (moved to {to}); the file was written again.");
             }
-            println!("On the server, choose \"Import a desktop workspace\" in setup, or run: crewline import <file>");
+            println!("On the server, choose \"Import a desktop workspace\" in setup, or run: teambrew import <file>");
             println!("If the move fails, Settings > Where this workspace lives > \"Unlock and keep editing here\".");
             Ok(ExitCode::SUCCESS)
         }
@@ -112,7 +112,7 @@ pub fn run(cmd: Cmd) -> anyhow::Result<ExitCode> {
                     d.display()
                 );
             }
-            crewline_core::config::prepare_data_dir(&d)?;
+            teambrew_core::config::prepare_data_dir(&d)?;
             match DataLock::try_acquire(&d) {
                 Ok(lock) => {
                     let r = moves::import_desktop_as(&lock, &file, &moves::cli_actor())?;
@@ -141,7 +141,7 @@ pub fn run(cmd: Cmd) -> anyhow::Result<ExitCode> {
                     }
                     Ok(ExitCode::SUCCESS)
                 }
-                Err(crewline_core::Error::Refused(_)) => {
+                Err(teambrew_core::Error::Refused(_)) => {
                     // Someone holds the folder: stage only for a running server.
                     let mode = db::connect_untrusted(&ops::db_path(&d))
                         .and_then(|c| ops::file_info(&c))

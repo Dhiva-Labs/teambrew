@@ -1,36 +1,36 @@
 # Behind your existing proxy
 
 Plan: section 9.2. For a host where ports 80 and 443 already belong to a web
-server (nginx, Caddy or Traefik), Crewline runs on a loopback port and your
+server (nginx, Caddy or Traefik), Teambrew runs on a loopback port and your
 proxy sends one name to it. The compose variant of this is
 `compose.proxy.yaml` *(server slice, docker/)*; the package listens on
 `127.0.0.1:8080` by default.
 
 ## The three things every proxy setup needs
 
-1. **The Host header, passed on unchanged.** Crewline answers only requests
-   for the name in `CREWLINE_PUBLIC_URL` (the Host allowlist).
+1. **The Host header, passed on unchanged.** Teambrew answers only requests
+   for the name in `TEAMBREW_PUBLIC_URL` (the Host allowlist).
 2. **Forwarded client addresses, trusted only from the proxy.** The proxy
    must *overwrite* `X-Forwarded-For` with the address it sees (never append
-   to what the client sent), and `CREWLINE_TRUSTED_PROXIES` names the proxy:
+   to what the client sent), and `TEAMBREW_TRUSTED_PROXIES` names the proxy:
    `127.0.0.1` on the same machine, or the compose network's gateway with
-   `compose.proxy.yaml`. Sign-in rate limits depend on this. `crewline
+   `compose.proxy.yaml`. Sign-in rate limits depend on this. `teambrew
    doctor` checks that it sees real client addresses *(server slice)*.
-3. **No buffering on live updates and `/mcp`.** Both stream. Crewline sends
+3. **No buffering on live updates and `/mcp`.** Both stream. Teambrew sends
    `X-Accel-Buffering: no` on them, and the snippets below turn buffering off
    for `/api/events/live`, `/api/live` and `/mcp`.
 
-Set in `/etc/crewline/crewline.env` (package) or `.env` (compose):
+Set in `/etc/teambrew/teambrew.env` (package) or `.env` (compose):
 
 ```bash
-CREWLINE_PUBLIC_URL=https://plan.example.com
-CREWLINE_BIND=127.0.0.1:8080
-CREWLINE_TRUSTED_PROXIES=127.0.0.1
+TEAMBREW_PUBLIC_URL=https://plan.example.com
+TEAMBREW_BIND=127.0.0.1:8080
+TEAMBREW_TRUSTED_PROXIES=127.0.0.1
 ```
 
 ## nginx
 
-Use `packaging/nginx/crewline.conf` as it is: it proxies to
+Use `packaging/nginx/teambrew.conf` as it is: it proxies to
 `127.0.0.1:8080`, overwrites `X-Forwarded-For`, rate-limits sign-in, keeps
 sign-in replies uncompressed and turns buffering off on the live routes.
 Then `sudo certbot --nginx -d plan.example.com`. With `compose.proxy.yaml`,
@@ -78,19 +78,19 @@ replies stay uncompressed.
 ## Traefik
 
 With Traefik v3 and its file provider (for example
-`/etc/traefik/dynamic/crewline.yml`), for Crewline on `127.0.0.1:8080`:
+`/etc/traefik/dynamic/teambrew.yml`), for Teambrew on `127.0.0.1:8080`:
 
 ```yaml
 http:
   routers:
-    crewline:
+    teambrew:
       rule: Host(`plan.example.com`)
       entryPoints: [websecure]
-      service: crewline
+      service: teambrew
       tls:
         certResolver: letsencrypt     # your resolver's name
   services:
-    crewline:
+    teambrew:
       loadBalancer:
         passHostHeader: true
         responseForwarding:
@@ -101,23 +101,23 @@ http:
 
 Traefik replaces incoming `X-Forwarded-*` headers unless the entry point's
 `forwardedHeaders.trustedIPs` names the sender, so a client cannot choose
-its own address; keep it that way for the entry point Crewline uses. It
+its own address; keep it that way for the entry point Teambrew uses. It
 flushes `text/event-stream` replies at once by itself; the `flushInterval`
-covers the rest. (Not yet tried against Crewline: check live updates and
+covers the rest. (Not yet tried against Teambrew: check live updates and
 `/mcp` once, as below.)
 
-With Traefik in Docker and Crewline in the same compose project, use labels
-on the Crewline service instead, and set `CREWLINE_TRUSTED_PROXIES` to
+With Traefik in Docker and Teambrew in the same compose project, use labels
+on the Teambrew service instead, and set `TEAMBREW_TRUSTED_PROXIES` to
 Traefik's address on that network:
 
 ```yaml
 labels:
   - traefik.enable=true
-  - traefik.http.routers.crewline.rule=Host(`plan.example.com`)
-  - traefik.http.routers.crewline.entrypoints=websecure
-  - traefik.http.routers.crewline.tls.certresolver=letsencrypt
-  - traefik.http.services.crewline.loadbalancer.server.port=8080
-  - traefik.http.services.crewline.loadbalancer.responseforwarding.flushinterval=1ms
+  - traefik.http.routers.teambrew.rule=Host(`plan.example.com`)
+  - traefik.http.routers.teambrew.entrypoints=websecure
+  - traefik.http.routers.teambrew.tls.certresolver=letsencrypt
+  - traefik.http.services.teambrew.loadbalancer.server.port=8080
+  - traefik.http.services.teambrew.loadbalancer.responseforwarding.flushinterval=1ms
 ```
 
 ## Check it
@@ -125,7 +125,7 @@ labels:
 ```bash
 curl -sI https://plan.example.com/healthz              # 200
 curl -sN https://plan.example.com/api/events/live      # 401 at once, not after a minute
-sudo -u crewline crewline doctor --data-dir /var/lib/crewline
+sudo -u teambrew teambrew doctor --data-dir /var/lib/teambrew
 ```
 
 Then sign in, open a project in two browsers, and change a task in one: the

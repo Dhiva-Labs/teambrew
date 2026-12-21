@@ -9,15 +9,15 @@ mod common;
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crewline_core::Error;
-use crewline_core::service::fields::{self, BOOKKEEPING, CONTENT_TABLES};
-use crewline_core::service::label::{self, NewLabel};
-use crewline_core::service::project::{self, NewProject};
-use crewline_core::service::task::{self, NewTask};
-use crewline_core::service::workspace::{self, WorkspacePatch};
-use crewline_core::service::{Actor, Service, Via, query};
 use rusqlite::Connection;
 use serde_json::{Map, Value, json};
+use teambrew_core::Error;
+use teambrew_core::service::fields::{self, BOOKKEEPING, CONTENT_TABLES};
+use teambrew_core::service::label::{self, NewLabel};
+use teambrew_core::service::project::{self, NewProject};
+use teambrew_core::service::task::{self, NewTask};
+use teambrew_core::service::workspace::{self, WorkspacePatch};
+use teambrew_core::service::{Actor, Service, Via, query};
 
 type Snapshot = BTreeMap<(String, String), Map<String, Value>>;
 
@@ -33,7 +33,7 @@ fn snapshot(c: &Connection) -> Snapshot {
         .collect();
     let mut out = Snapshot::new();
     // Tables that are not content: written outside commands, or the log itself.
-    let not_content = crewline_core::features::not_content_tables();
+    let not_content = teambrew_core::features::not_content_tables();
     for t in &tables {
         if not_content.contains(&t.as_str()) {
             continue;
@@ -125,7 +125,7 @@ impl Checker<'_> {
     fn run<T>(
         &mut self,
         name: &str,
-        f: impl FnOnce(&mut crewline_core::service::W<'_>) -> crewline_core::Result<T>,
+        f: impl FnOnce(&mut teambrew_core::service::W<'_>) -> teambrew_core::Result<T>,
     ) -> T
     where
         T: serde::Serialize + serde::de::DeserializeOwned,
@@ -299,7 +299,7 @@ fn the_log_writer_rejects_access_fields_in_updates() {
             &owner,
             None,
             "updated",
-            &[crewline_core::service::Change { field: "role".into(), old: json!("member"), new: json!("admin") }],
+            &[teambrew_core::service::Change { field: "role".into(), old: json!("member"), new: json!("admin") }],
         )
     });
 }
@@ -431,7 +431,7 @@ fn a_deleted_subtask_moves_with_its_parent_and_restores_there() {
 #[test]
 fn a_retried_request_is_applied_once() {
     let ws = common::workspace();
-    let make = |w: &mut crewline_core::service::W<'_>| {
+    let make = |w: &mut teambrew_core::service::W<'_>| {
         project::create(
             w,
             &NewProject {

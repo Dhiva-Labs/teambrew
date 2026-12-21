@@ -9,14 +9,14 @@ use std::sync::Arc;
 
 use axum::body::Body;
 use axum::http::{HeaderMap, Request};
-use crewline_core::api::{App, AppKind, Mode};
-use crewline_core::features::sync_s2::client::CallError;
-use crewline_core::features::sync_s2::client::review::changes_to_review;
-use crewline_core::features::sync_s2::error::SyncError;
-use crewline_core::features::sync_s2::hooks::{CallerAuth, DeviceIdentity};
-use crewline_core::features::sync_s2::protocol::{HoldKind, Resolution, ResolveRequest};
-use crewline_core::service::task;
 use serde_json::{Value, json};
+use teambrew_core::api::{App, AppKind, Mode};
+use teambrew_core::features::sync_s2::client::CallError;
+use teambrew_core::features::sync_s2::client::review::changes_to_review;
+use teambrew_core::features::sync_s2::error::SyncError;
+use teambrew_core::features::sync_s2::hooks::{CallerAuth, DeviceIdentity};
+use teambrew_core::features::sync_s2::protocol::{HoldKind, Resolution, ResolveRequest};
+use teambrew_core::service::task;
 use tower::ServiceExt;
 
 fn dated(auth: &support::Auth, web: &str, n: usize) -> Vec<String> {
@@ -305,19 +305,19 @@ async fn resolve_from_a_browser_session() {
         level: "read_edit".into(),
     };
     let lockdir = tempfile::tempdir().unwrap();
-    let lock = Arc::new(crewline_core::ops::DataLock::try_acquire(lockdir.path()).unwrap());
+    let lock = Arc::new(teambrew_core::ops::DataLock::try_acquire(lockdir.path()).unwrap());
     let app = Arc::new(
         App::new(
             Mode::Normal(auth.svc.clone()),
             0,
             "s".into(),
             lock,
-            crewline_core::config::Storage::inspect(lockdir.path()),
+            teambrew_core::config::Storage::inspect(lockdir.path()),
         )
         .with_kind(AppKind::Server),
     );
     *app.slices.sync_s2.auth.write().unwrap() = Some(Arc::new(TestAuth(identity)));
-    let router = crewline_core::features::sync_s2::routes().with_state(app.clone());
+    let router = teambrew_core::features::sync_s2::routes().with_state(app.clone());
     let dev_h = [("authorization", "Bearer crwd_test"), ("crewline-sync-protocol", "2")];
 
     // A push from the device, held because Asha moved the task meanwhile.
@@ -370,15 +370,15 @@ async fn resolve_from_a_browser_session() {
     );
     // Not served by a desktop app.
     let lockdir2 = tempfile::tempdir().unwrap();
-    let lock2 = Arc::new(crewline_core::ops::DataLock::try_acquire(lockdir2.path()).unwrap());
+    let lock2 = Arc::new(teambrew_core::ops::DataLock::try_acquire(lockdir2.path()).unwrap());
     let desk = Arc::new(App::new(
         Mode::Normal(auth.svc.clone()),
         0,
         "s".into(),
         lock2,
-        crewline_core::config::Storage::inspect(lockdir2.path()),
+        teambrew_core::config::Storage::inspect(lockdir2.path()),
     ));
-    let r2 = crewline_core::features::sync_s2::routes().with_state(desk);
+    let r2 = teambrew_core::features::sync_s2::routes().with_state(desk);
     let (s, _) = call(&r2, "GET", "/api/sync/v1/holds", &dev_h, Value::Null).await;
     assert_eq!(s, 404);
 }

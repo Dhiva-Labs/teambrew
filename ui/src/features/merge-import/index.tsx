@@ -198,7 +198,7 @@ function ExportSection() {
       const blob = await res.blob();
       const cd = res.headers.get('content-disposition') ?? '';
       const m = /filename="([^"]+)"/.exec(cd);
-      const name = m ? m[1] : `crewline-projects-${new Date().toISOString().slice(0, 10)}.tar`;
+      const name = m ? m[1] : `teambrew-projects-${new Date().toISOString().slice(0, 10)}.tar`;
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
@@ -220,7 +220,7 @@ function ExportSection() {
       <h2 id="h-mi-export">Export projects</h2>
       <p className="muted small">
         Write chosen projects, with their tasks, labels, comments, baselines, holidays and full history, into a project
-        bundle to merge into another Crewline workspace or server. Passwords, sessions, tokens and calendar links are
+        bundle to merge into another Teambrew workspace or server. Passwords, sessions, tokens and calendar links are
         never included.
       </p>
       {projects.length === 0 ? (

@@ -1,5 +1,5 @@
 //! Workspace files that leave or arrive: the export bundle written by "Move
-//! to a server" (`crewline export --bundle`), the checks an arriving file
+//! to a server" (`teambrew export --bundle`), the checks an arriving file
 //! gets before it is imported or opened (plan, section 10: every file from
 //! outside is hostile), and the server-mode file an import goes into.
 //!
@@ -265,9 +265,9 @@ fn refuse_open_database(file: &Path) -> Result<()> {
         let side = PathBuf::from(format!("{}{suffix}", file.display()));
         if side.exists() {
             return Err(Error::Refused(format!(
-                "{name} is still open in Crewline, or was not closed cleanly ({name}{suffix} is beside it), so \
+                "{name} is still open in Teambrew, or was not closed cleanly ({name}{suffix} is beside it), so \
                  a copy would leave out its latest changes. Use \"Move to a server\" on that computer and import \
-                 the file it writes, or quit Crewline there first."
+                 the file it writes, or quit Teambrew there first."
             )));
         }
     }
@@ -298,8 +298,8 @@ pub fn check_file(dir: &Path, file: &Path, for_import: bool) -> Result<Checked> 
             None
         } else {
             let m = backup::extract(file, &db).map_err(|e| match e {
-                Error::Refused(m) => Error::Refused(format!("This is not a Crewline workspace file: {m}")),
-                other => Error::Refused(format!("This is not a Crewline workspace file: {other}")),
+                Error::Refused(m) => Error::Refused(format!("This is not a Teambrew workspace file: {m}")),
+                other => Error::Refused(format!("This is not a Teambrew workspace file: {other}")),
             })?;
             Some(m.created_at)
         };

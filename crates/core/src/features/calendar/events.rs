@@ -209,7 +209,7 @@ fn to_event(c: &Connection, r: Row, today: NaiveDate, base_url: Option<&str>) ->
         body.push(format!("Deadline: {}", d.format("%-d %b %Y")));
     }
     if let Some(u) = &url {
-        body.push(format!("Open in Crewline: {u}"));
+        body.push(format!("Open in Teambrew: {u}"));
     }
     let changed: Option<(i64, String)> = c
         .query_row(LAST_CHANGE, params![r.id, r.project_id, r.assignee_id], |x| Ok((x.get(0)?, x.get(1)?)))
@@ -275,7 +275,7 @@ fn ics_stamp(at: &str) -> String {
 pub fn to_ics(name: &str, instance_id: &str, events: &[CalEvent]) -> String {
     let mut out = String::new();
     for l in
-        ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Crewline//Crewline//EN", "CALSCALE:GREGORIAN", "METHOD:PUBLISH"]
+        ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Teambrew//Teambrew//EN", "CALSCALE:GREGORIAN", "METHOD:PUBLISH"]
     {
         fold(l, &mut out);
     }
@@ -305,7 +305,7 @@ pub fn to_ics(name: &str, instance_id: &str, events: &[CalEvent]) -> String {
 
 // ---- Google Calendar ----
 
-/// The event body Crewline sends to Google for one task. Its hash is the
+/// The event body Teambrew sends to Google for one task. Its hash is the
 /// task's content_hash, so a change of anything shown (a project's key, an
 /// assignee's name, a status's name) pushes again, and nothing else does.
 pub fn google_body(e: &CalEvent, instance_id: &str) -> Value {

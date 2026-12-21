@@ -10,7 +10,7 @@
 //!
 //! - [`engine::TeamCopy`]: one team's editable copy: submit (online or
 //!   offline), push the outbox, recover, reset, undo, and what the panel
-//!   and `crewline mcp --team` read.
+//!   and `teambrew mcp --team` read.
 //! - [`outbox`], [`working`]: the two files and the write order.
 //! - [`commands`]: the UI's writes as named commands, with their base.
 //! - [`transport`]: how S2's calls reach the authority.

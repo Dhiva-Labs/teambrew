@@ -1,4 +1,4 @@
-//! `crewline migrate --check` (plan, 9.5: "rehearses an upgrade on a
+//! `teambrew migrate --check` (plan, 9.5: "rehearses an upgrade on a
 //! copy"): says what the next start of this build would do to the workspace
 //! file, by doing it to a copy. The file itself is never written, and no
 //! `-wal` or `-shm` is made for it; see [`super::data::open_quietly`]. It
@@ -30,7 +30,7 @@ pub enum Verdict {
     UpToDate,
     /// The next start upgrades it, and the rehearsal passed.
     Upgrade,
-    /// The file is from a newer Crewline; this build will refuse it and offer
+    /// The file is from a newer Teambrew; this build will refuse it and offer
     /// a snapshot instead.
     Newer,
     /// The upgrade, or the checks every start runs, would fail.
@@ -41,7 +41,7 @@ pub enum Verdict {
 }
 
 impl Verdict {
-    /// Will the next start open the file? `crewline migrate --check` exits 0
+    /// Will the next start open the file? `teambrew migrate --check` exits 0
     /// only then.
     pub fn goes_through(self) -> bool {
         matches!(self, Verdict::UpToDate | Verdict::Upgrade)
@@ -84,7 +84,7 @@ pub struct StepInfo {
     pub empty: bool,
 }
 
-/// A snapshot `crewline restore --pre-upgrade` can go back to.
+/// A snapshot `teambrew restore --pre-upgrade` can go back to.
 #[derive(Debug, Serialize)]
 pub struct Offer {
     pub path: PathBuf,
@@ -202,7 +202,7 @@ pub fn rehearse_with(dir: &Path, free: Option<u64>) -> Result<Rehearsal> {
     };
     let restore_hint = r.rollback.iter().find(|o| o.restorable).map(|o| {
         format!(
-            "`crewline restore --pre-upgrade` goes back to {} (schema {}, taken {}).",
+            "`teambrew restore --pre-upgrade` goes back to {} (schema {}, taken {}).",
             o.path.display(),
             o.schema,
             o.taken_at
@@ -212,14 +212,14 @@ pub fn rehearse_with(dir: &Path, free: Option<u64>) -> Result<Rehearsal> {
     if !db::integrity_ok(&conn, false).unwrap_or(false) {
         r.verdict = Verdict::Fails;
         r.error = Some("the file failed its integrity check".into());
-        r.advice.push("The app will not open this file. Restore a backup with `crewline restore <file>`.".into());
+        r.advice.push("The app will not open this file. Restore a backup with `teambrew restore <file>`.".into());
         return Ok(r);
     }
     let snapshot_first = match migrate::plan(&conn)? {
         migrate::Plan::Newer { file, program } => {
             r.verdict = Verdict::Newer;
             r.advice.push(format!(
-                "This file is from a newer Crewline (schema {file}); this build knows schema {program}. \
+                "This file is from a newer Teambrew (schema {file}); this build knows schema {program}. \
                  It will not open it, and offers to restore a snapshot instead. Nothing is upgraded."
             ));
             r.advice.push(
@@ -322,7 +322,7 @@ pub fn rehearse_with(dir: &Path, free: Option<u64>) -> Result<Rehearsal> {
                 r.verdict = Verdict::Fails;
                 r.error = Some("the activity log changed during the rehearsal".into());
             }
-            r.advice.push("After the upgrade, `crewline restore --pre-upgrade` rolls it back to that snapshot.".into());
+            r.advice.push("After the upgrade, `teambrew restore --pre-upgrade` rolls it back to that snapshot.".into());
         }
         Err(e) => {
             r.verdict = Verdict::Fails;

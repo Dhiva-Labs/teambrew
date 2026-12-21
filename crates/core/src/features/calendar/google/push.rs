@@ -1,6 +1,6 @@
 //! The pusher (section 8): keeps each active link's calendar matching the
 //! event rule.
-//! - It makes a calendar named "Crewline: <workspace>" and writes the fence
+//! - It makes a calendar named "Teambrew: <workspace>" and writes the fence
 //!   (this copy's instance_id and epoch) into its description, and reads the
 //!   fence before each batch: another copy's fence pauses the link.
 //! - It reads the log from the link's last seq, kept with the event id at
@@ -13,10 +13,10 @@
 //! - Event ids come from task ids, so a retry never makes a duplicate.
 //! - Before pushing, a link with "Bring date changes back from Google" on
 //!   pulls (`pull`): date changes made in Google become task edits, which
-//!   this push then sends on as Crewline's own. Links with nothing to push
+//!   this push then sends on as Teambrew's own. Links with nothing to push
 //!   still pull at each pass of the worker.
 //! - A full check (daily, after a reconnect, on "Check now") touches only
-//!   Crewline's tagged events: other edits and deletions made in Google are
+//!   Teambrew's tagged events: other edits and deletions made in Google are
 //!   put back, and events the person added stay.
 //!
 //! Pushes are not logged (section 5); link status changes are, as
@@ -170,12 +170,12 @@ pub fn judge_fence(description: &str, instance_id: &str, mine: &(i64, String)) -
 }
 
 pub fn calendar_name(workspace: &str) -> String {
-    format!("Crewline: {workspace}")
+    format!("Teambrew: {workspace}")
 }
 
 pub fn calendar_description(workspace: &str, fence: &str) -> String {
     format!(
-        "Tasks from the Crewline workspace \"{workspace}\". Crewline keeps this calendar up to date. Moving one of its events to other days changes the task's dates in Crewline (unless that is turned off in Crewline's settings); other changes made to its events here are put back, and events you add yourself stay.\n\n{fence}"
+        "Tasks from the Teambrew workspace \"{workspace}\". Teambrew keeps this calendar up to date. Moving one of its events to other days changes the task's dates in Teambrew (unless that is turned off in Teambrew's settings); other changes made to its events here are put back, and events you add yourself stay.\n\n{fence}"
     )
 }
 
@@ -191,8 +191,8 @@ pub struct PushReport {
     pub stopped: Option<String>,
     /// Tasks whose dates came back from Google (two-way).
     pub pulled: usize,
-    /// Date changes made in Google that Crewline did not take (the person
-    /// may not edit the task, or it changed in Crewline too): their events
+    /// Date changes made in Google that Teambrew did not take (the person
+    /// may not edit the task, or it changed in Teambrew too): their events
     /// are put back.
     pub pull_refused: usize,
 }
@@ -290,14 +290,14 @@ pub fn gerr(svc: &Service, st: &GoogleState, link_id: &str, e: GErr) -> Error {
     match e {
         GErr::Auth(_) => {
             st.access.lock().unwrap_or_else(|e| e.into_inner()).remove(link_id);
-            let msg = "Google no longer accepts Crewline's access. Choose Reconnect Google.";
+            let msg = "Google no longer accepts Teambrew's access. Choose Reconnect Google.";
             let _ = set_error(svc, link_id, Some(msg));
             let _ = set_status(svc, link_id, "reconnect", None);
             Error::Refused(msg.into())
         }
         GErr::NotFound => Error::Refused("That file is no longer in Google Drive.".into()),
         e if e.is_unreachable() => {
-            Error::Refused(format!("Crewline couldn't reach Google Drive ({e}). Try again in a moment."))
+            Error::Refused(format!("Teambrew couldn't reach Google Drive ({e}). Try again in a moment."))
         }
         e => Error::Refused(e.to_string()),
     }
@@ -508,12 +508,12 @@ fn push_link_locked(svc: &Service, st: &GoogleState, kind: AppKind, link_id: &st
         }
         Err(GErr::Auth(m)) => {
             st.access.lock().unwrap_or_else(|e| e.into_inner()).remove(link_id);
-            set_error(svc, link_id, Some("Google no longer accepts Crewline's access. Choose Reconnect Google."))?;
+            set_error(svc, link_id, Some("Google no longer accepts Teambrew's access. Choose Reconnect Google."))?;
             set_status(svc, link_id, "reconnect", None)?;
             report.stopped = Some(format!("reconnect: {m}"));
         }
         Err(GErr::NotFound) => {
-            set_error(svc, link_id, Some("The Crewline calendar was deleted in Google."))?;
+            set_error(svc, link_id, Some("The Teambrew calendar was deleted in Google."))?;
             set_status(svc, link_id, "paused", Some("calendar_deleted"))?;
             report.stopped = Some("calendar deleted".into());
         }
@@ -578,7 +578,7 @@ fn run(cx: &Ctx<'_>, l: &Link, force_full: bool, report: &mut PushReport) -> std
         }
     };
     // Date changes made in Google come back first, through the service, so
-    // the push below sends them on as Crewline's own.
+    // the push below sends them on as Teambrew's own.
     let mut force: BTreeSet<String> = BTreeSet::new();
     if ours && l.two_way {
         let p = super::pull::pull(
@@ -774,7 +774,7 @@ pub const DISCONNECTING: &str = "disconnecting";
 #[derive(Debug, Default, Serialize)]
 pub struct Disconnected {
     pub events_removed: usize,
-    /// Crewline's access at Google is gone (revoked now, or already dead).
+    /// Teambrew's access at Google is gone (revoked now, or already dead).
     pub revoked: bool,
     /// Google could not be reached: the link stopped, and keeps its token
     /// until the pusher finishes this Disconnect.
@@ -784,7 +784,7 @@ pub struct Disconnected {
 }
 
 /// Disconnect (section 8): reads the fence; on a link this copy still
-/// updates, deletes Crewline's tagged events, revokes the token at Google
+/// updates, deletes Teambrew's tagged events, revokes the token at Google
 /// and forgets it. The calendar stays, and the message says why. On a link
 /// another copy now updates, it only forgets the token here. Best effort
 /// only where Google answers: if it already refuses the token, the events
@@ -806,7 +806,7 @@ pub fn disconnect(
 /// Does this Disconnect end only the Calendar part, keeping the link for
 /// Drive? Only the panel's Disconnect ("disconnected") and the admin's
 /// policy do; offboarding, a move and "Revoke every ..." end the whole link.
-/// Then Crewline removes its events but keeps the link and its access, and
+/// Then Teambrew removes its events but keeps the link and its access, and
 /// revokes nothing: Google's grant is one per account and client, so a
 /// revoke would end Drive too.
 fn calendar_only(l: &Link, why: &str) -> bool {
@@ -817,13 +817,13 @@ fn calendar_only(l: &Link, why: &str) -> bool {
 struct AtGoogle {
     /// The fence is this copy's (or there is no calendar left).
     ours: bool,
-    /// Google refused the token: Crewline's access was already removed.
+    /// Google refused the token: Teambrew's access was already removed.
     refused: bool,
     /// Another answer from Google that stopped part of it.
     problem: Option<String>,
 }
 
-/// Removes Crewline's tagged events from a calendar this copy updates.
+/// Removes Teambrew's tagged events from a calendar this copy updates.
 fn remove_events(
     cx: &Ctx<'_>,
     token: &str,
@@ -919,24 +919,24 @@ fn disconnect_locked(
                 svc.command(actor, None, |w| cal::link_status(w, link_id, DISCONNECTING, Some(&why)))?;
                 set_error(svc, link_id, Some(&msg))?;
                 out.pending = true;
-                out.message = "Crewline couldn't reach Google, so it isn't disconnected yet. It has stopped sending tasks to your calendar, and will remove its events and revoke its access as soon as Google answers.".into();
+                out.message = "Teambrew couldn't reach Google, so it isn't disconnected yet. It has stopped sending tasks to your calendar, and will remove its events and revoke its access as soon as Google answers.".into();
                 return Ok(out);
             }
             Ok(at) => {
                 other_copy = !at.ours;
                 let removed = format!(
-                    "Removed {} event{} Crewline had added.",
+                    "Removed {} event{} Teambrew had added.",
                     out.events_removed,
                     if out.events_removed == 1 { "" } else { "s" }
                 );
                 out.message = if !at.ours {
-                    "Another copy of this workspace now updates that calendar, so Crewline only forgot its access here."
+                    "Another copy of this workspace now updates that calendar, so Teambrew only forgot its access here."
                         .into()
                 } else if at.refused {
-                    "Google no longer accepts Crewline's access, so its events stay in your Google calendar; remove them there if you like.".into()
+                    "Google no longer accepts Teambrew's access, so its events stay in your Google calendar; remove them there if you like.".into()
                 } else if let Some(p) = at.problem {
                     format!(
-                        "{removed} Google refused part of Disconnect ({p}), so some of Crewline's events may stay in your Google calendar; remove them there if you like."
+                        "{removed} Google refused part of Disconnect ({p}), so some of Teambrew's events may stay in your Google calendar; remove them there if you like."
                     )
                 } else {
                     format!(
@@ -947,10 +947,10 @@ fn disconnect_locked(
             }
         }
     } else if other_copy {
-        out.message = "Crewline forgot its access here. Another copy of this workspace updates that calendar.".into();
+        out.message = "Teambrew forgot its access here. Another copy of this workspace updates that calendar.".into();
     } else {
         out.message =
-            "Crewline forgot its access here. Its events stay in your Google calendar; remove them there if you like."
+            "Teambrew forgot its access here. Its events stay in your Google calendar; remove them there if you like."
                 .into();
     }
     if !only_calendar {
@@ -971,7 +971,7 @@ fn disconnect_locked(
     }
     if only_calendar {
         out.revoked = false;
-        out.message.push_str(" Crewline keeps its access for Google Drive.");
+        out.message.push_str(" Teambrew keeps its access for Google Drive.");
         svc.command(actor, None, |w| cal::link_calendar_off(w, link_id, &why))?;
     } else {
         svc.command(actor, None, |w| cal::link_forget(w, link_id, &why))?;
@@ -1141,7 +1141,7 @@ fn save_confirmed_inner(
             "Google Calendar"
         };
         return Err(Error::Refused(format!(
-            "{other} is connected as {}, and Crewline uses one Google account for both. Choose {} on Google's page, or disconnect {other} first.",
+            "{other} is connected as {}, and Teambrew uses one Google account for both. Choose {} on Google's page, or disconnect {other} first.",
             old.google_email, old.google_email
         )));
     }
@@ -1151,7 +1151,7 @@ fn save_confirmed_inner(
         let out = disconnect(svc, st, kind, actor, &old.id, "account_changed")?;
         if out.pending {
             return Err(Error::Refused(format!(
-                "Crewline couldn't reach Google to disconnect {} first, so it kept nothing for {}. Connect again in a moment.",
+                "Teambrew couldn't reach Google to disconnect {} first, so it kept nothing for {}. Connect again in a moment.",
                 old.google_email, c.email
             )));
         }

@@ -1,5 +1,5 @@
 //! The MCP tools (plan, 11.5 and 11.6), run synchronously against the
-//! service. The same code serves `crewline mcp` (stdio) and `/mcp` (HTTP).
+//! service. The same code serves `teambrew mcp` (stdio) and `/mcp` (HTTP).
 //!
 //! Every call checks the schema version and the token first. Every change
 //! runs in one `Service::command` that checks them again inside the write
@@ -61,7 +61,7 @@ pub fn check_oauth(conn: &Connection, o: &OAuthBearer) -> Result<std::result::Re
     let resource = o.engine.config().mcp_url.clone();
     let grant = match o.engine.verify_access_token(conn, &o.bearer, &resource)? {
         Ok(g) => g,
-        Err(r) => return Ok(Err(format!("{} Connect Claude to Crewline again.", r.message()))),
+        Err(r) => return Ok(Err(format!("{} Connect Claude to Teambrew again.", r.message()))),
     };
     let person_projects = rights::visible_projects(conn, &grant.user_id)?;
     Ok(Ok(TokenInfo {
@@ -92,7 +92,7 @@ pub struct Ctx<'a> {
     pub oauth: Option<OAuthBearer>,
     /// The server's public address, for links; None on the desktop.
     pub base_url: Option<String>,
-    /// `crewline mcp`: the identity of the workspace file the service has
+    /// `teambrew mcp`: the identity of the workspace file the service has
     /// open, checked again inside every write, so a write never lands in a
     /// file that a restore has replaced. None over HTTP.
     pub file: Option<FileId>,
@@ -118,11 +118,11 @@ pub fn file_id(path: &std::path::Path) -> Option<FileId> {
 }
 
 /// Said when the workspace file was replaced while a call ran.
-pub const FILE_REPLACED: &str = "The workspace file was replaced (restored from a backup, or swapped) while this ran, so nothing was changed. Call again: Crewline now opens the new file.";
+pub const FILE_REPLACED: &str = "The workspace file was replaced (restored from a backup, or swapped) while this ran, so nothing was changed. Call again: Teambrew now opens the new file.";
 
 /// Said when the file was replaced just as a change was written: the change
 /// went to the old file only, so the workspace does not have it.
-pub const FILE_REPLACED_AFTER: &str = "The workspace file was replaced (restored from a backup, or swapped) just as this change was written, so the workspace does not have it. Call again: Crewline now opens the new file.";
+pub const FILE_REPLACED_AFTER: &str = "The workspace file was replaced (restored from a backup, or swapped) just as this change was written, so the workspace does not have it. Call again: Teambrew now opens the new file.";
 
 /// Whether the file `ctx` was opened on is still the one at its path.
 fn same_file(ctx: &Ctx<'_>) -> bool {
@@ -147,18 +147,18 @@ impl Outcome {
 
 // ---------------------------------------------------------------- checks
 
-/// The schema version against this program (plan, 11.3). `crewline mcp`
+/// The schema version against this program (plan, 11.3). `teambrew mcp`
 /// never upgrades the database.
 pub fn schema_problem(conn: &Connection) -> Result<Option<String>> {
     let v = migrate::user_version(conn)?;
     Ok(if v > migrate::LATEST {
         Some(
-            "Crewline was updated: restart Claude so it starts the new `crewline mcp`. Nothing was read or changed."
+            "Teambrew was updated: restart Claude so it starts the new `teambrew mcp`. Nothing was read or changed."
                 .into(),
         )
     } else if v < migrate::LATEST {
         Some(
-            "Open the Crewline app once to finish its upgrade. Until then, Claude cannot work with this workspace while the app is closed."
+            "Open the Teambrew app once to finish its upgrade. Until then, Claude cannot work with this workspace while the app is closed."
                 .into(),
         )
     } else {
@@ -209,7 +209,7 @@ pub fn preflight_for(
     match schema_problem(conn) {
         Ok(Some(m)) => return Err(m),
         Ok(None) => {}
-        Err(e) => return Err(format!("Crewline could not read its workspace: {e}")),
+        Err(e) => return Err(format!("Teambrew could not read its workspace: {e}")),
     }
     let checked = match oauth {
         Some(o) => check_oauth(conn, o),
@@ -218,14 +218,14 @@ pub fn preflight_for(
     match checked {
         Ok(Ok(t)) => Ok(t),
         Ok(Err(m)) => Err(m),
-        Err(e) => Err(format!("Crewline could not check its token: {e}")),
+        Err(e) => Err(format!("Teambrew could not check its token: {e}")),
     }
 }
 
 /// What a read-only token or connection is told when it tries to change something.
 fn read_only_message(ctx: &Ctx<'_>) -> &'static str {
     if ctx.oauth.is_some() {
-        "This connection can only read: it cannot change anything. Connect Claude to Crewline again and allow changes."
+        "This connection can only read: it cannot change anything. Connect Claude to Teambrew again and allow changes."
     } else {
         "This token is read-only: it cannot change anything. Make a read-write token to let Claude make changes."
     }
@@ -731,7 +731,7 @@ fn shift(d: &str, days: i64) -> Result<String> {
         .and_then(|x| nd.checked_add_signed(x))
         .filter(|x| (1..=9999).contains(&x.year()))
         .map(|x| x.format("%Y-%m-%d").to_string())
-        .ok_or_else(|| invalid(format!("Moving {d} by {days} days goes past the years Crewline can plan (1 to 9999).")))
+        .ok_or_else(|| invalid(format!("Moving {d} by {days} days goes past the years Teambrew can plan (1 to 9999).")))
 }
 
 fn add_days(days: i64) -> String {
@@ -982,7 +982,7 @@ pub fn call(ctx: &Ctx<'_>, name: &str, args: &Map<String, Value>) -> Outcome {
     match checked {
         Ok(Ok(_)) => {}
         Ok(Err(m)) => return Outcome::err(m),
-        Err(e) => return Outcome::err(format!("Crewline could not read its workspace: {e}")),
+        Err(e) => return Outcome::err(format!("Teambrew could not read its workspace: {e}")),
     }
     if !def.read_only && !ctx.token.can_write() {
         return Outcome::err(read_only_message(ctx));
@@ -990,7 +990,7 @@ pub fn call(ctx: &Ctx<'_>, name: &str, args: &Map<String, Value>) -> Outcome {
     super::service::touch(ctx.svc, &ctx.token.id);
     let r = if def.read_only { read_tool(ctx, name, args) } else { write_tool(ctx, name, args) };
     match r {
-        // `crewline mcp` takes no lock, so a restore can rename a new file
+        // `teambrew mcp` takes no lock, so a restore can rename a new file
         // over this one between the check inside the write and its commit.
         Ok(_) if !def.read_only && !same_file(ctx) => Outcome::err(FILE_REPLACED_AFTER),
         Ok(v) => Outcome::ok(v),
@@ -1000,8 +1000,8 @@ pub fn call(ctx: &Ctx<'_>, name: &str, args: &Map<String, Value>) -> Outcome {
         Err(Error::Forbidden(m)) => Outcome::err(m),
         Err(Error::NotFound(what)) => Outcome::err(format!("That {what} was not found (or this token cannot see it).")),
         Err(e) => {
-            eprintln!("crewline: tool {name} failed: {e}");
-            Outcome::err("Something went wrong in Crewline; nothing was changed.")
+            eprintln!("teambrew: tool {name} failed: {e}");
+            Outcome::err("Something went wrong in Teambrew; nothing was changed.")
         }
     }
 }
@@ -1797,7 +1797,7 @@ where
             let id = ai_service::save_confirmation(w, &ctx.token.id, tool, &Value::Object(run.clone()), &saved)?;
             let why = if promised.is_some() {
                 preview["changed_since_preview"] = json!(true);
-                "The tasks this would change are not the ones previewed: something changed in Crewline since. This is a new preview."
+                "The tasks this would change are not the ones previewed: something changed in Teambrew since. This is a new preview."
                     .to_string()
             } else if all.len() > CONFIRM_ABOVE {
                 format!("This would change {} tasks, more than {CONFIRM_ABOVE}.", all.len())
@@ -2353,7 +2353,7 @@ fn write_tool(ctx: &Ctx<'_>, name: &str, a: &Map<String, Value>) -> Result<Value
             )?;
             if outside > 0 {
                 return Err(Error::Refused(
-                    "That batch also changes people or workspace settings, which an API token cannot undo. Undo it in Crewline instead.".into(),
+                    "That batch also changes people or workspace settings, which an API token cannot undo. Undo it in Teambrew instead.".into(),
                 ));
             }
             let mut st = w.tx.prepare(

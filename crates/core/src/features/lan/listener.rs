@@ -79,7 +79,7 @@ pub trait RequestGate: Send + Sync + 'static {
 }
 
 /// Which channel an API token belongs to (ai slice; D9). The LAN listener
-/// refuses "stdio" tokens, which work only through `crewline mcp`.
+/// refuses "stdio" tokens, which work only through `teambrew mcp`.
 pub trait TokenChannels: Send + Sync + 'static {
     fn is_stdio(&self, bearer_token: &str) -> bool;
 }
@@ -238,7 +238,7 @@ async fn lan_guard(
     {
         return refuse(
             StatusCode::UNAUTHORIZED,
-            "This token works only through crewline mcp on its own computer. Make an \"http\" token for the network.",
+            "This token works only through teambrew mcp on its own computer. Make an \"http\" token for the network.",
         );
     }
     if let Some(gate) = &st.hooks.gate
@@ -412,11 +412,11 @@ async fn serve_conn(
             return;
         };
         slot.handshake_done();
-        if std::env::var_os("CREWLINE_TLS_DEBUG").is_some() {
+        if std::env::var_os("TEAMBREW_TLS_DEBUG").is_some() {
             // Which key exchange this connection used (docs/SECURITY-PQ.md):
             // never keys, only the group's name.
             let group = tls.get_ref().1.negotiated_key_exchange_group().map(|g| format!("{:?}", g.name()));
-            eprintln!("crewline: tls from {peer}: key exchange {}", group.as_deref().unwrap_or("unknown"));
+            eprintln!("teambrew: tls from {peer}: key exchange {}", group.as_deref().unwrap_or("unknown"));
         }
         let svc = hyper::service::service_fn(move |mut req: hyper::Request<Incoming>| {
             req.extensions_mut().insert(ConnectInfo(PeerAddr(peer)));

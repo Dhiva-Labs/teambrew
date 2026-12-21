@@ -1,6 +1,6 @@
 ---
 name: weekly-status-report
-description: Write a weekly status report for one Crewline project or for everything, from the Done report - what was delivered, what is late, and what is next, with task keys.
+description: Write a weekly status report for one Teambrew project or for everything, from the Done report - what was delivered, what is late, and what is next, with task keys.
 when_to_use: Use for status updates, weekly reports, standup summaries, year-end or quarter reviews, or "what happened this week". Reads only; changes nothing.
 ---
 

@@ -1,16 +1,17 @@
 [package]
-name = "crewline"
+name = "teambrew"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
+license.workspace = true
 
 [[bin]]
-name = "crewline"
+name = "teambrew"
 path = "src/main.rs"
 
 [dependencies]
-crewline-core = { path = "../core" }
+teambrew-core = { path = "../core" }
 anyhow.workspace = true
 chrono.workspace = true
 clap.workspace = true

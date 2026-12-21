@@ -74,18 +74,18 @@ export function dataDir(info: ConnectInfo): string {
 /** The Claude Code command for this computer's workspace over stdio. The
  * name comes before --env, whose values run on until the next option. */
 export function stdioCommand(info: ConnectInfo, token: string): string {
-  const program = info.program ?? 'crewline';
-  return `claude mcp add --transport stdio crewline --env CREWLINE_TOKEN=${token} -- ${shq(program)} mcp --data-dir ${shq(dataDir(info))}`;
+  const program = info.program ?? 'teambrew';
+  return `claude mcp add --transport stdio teambrew --env TEAMBREW_TOKEN=${token} -- ${shq(program)} mcp --data-dir ${shq(dataDir(info))}`;
 }
 
 /** The Dhiva Labs plugin marketplace for Claude Code, and the plugin in it. */
 export const PLUGIN_MARKETPLACE = 'Dhiva-Labs/claude-plugins';
 export const PLUGIN_ADD_MARKETPLACE = `claude plugin marketplace add ${PLUGIN_MARKETPLACE}`;
-export const PLUGIN_INSTALL = 'claude plugin install crewline@dhiva-labs';
+export const PLUGIN_INSTALL = 'claude plugin install teambrew@dhiva-labs';
 
-/** The skills the crewline plugin adds, with what to type for each. */
+/** The skills the teambrew plugin adds, with what to type for each. */
 export const PLUGIN_SKILLS: { name: string; what: string; example: string }[] = [
-  { name: 'plan-a-project', what: 'Turns a brief or checklist into a project with tasks, dates, assignees and dependencies, after you approve the plan.', example: 'Plan the office move in Crewline from this list: …' },
+  { name: 'plan-a-project', what: 'Turns a brief or checklist into a project with tasks, dates, assignees and dependencies, after you approve the plan.', example: 'Plan the office move in Teambrew from this list: …' },
   { name: 'weekly-status-report', what: 'Writes a status report from the Done report: what was delivered, what is late and what is next.', example: 'Write this week’s status for WEB' },
   { name: 'reschedule', what: 'Moves tasks or a whole project, pushing what depends on them, after showing the preview.', example: 'Slip everything in WEB after 2027-03-01 by a week' },
   { name: 'whats-slipping', what: 'Finds overdue and at-risk tasks and says why each one is slipping.', example: 'What is slipping in OPS?' },
@@ -93,11 +93,11 @@ export const PLUGIN_SKILLS: { name: string; what: string; example: string }[] = 
 ];
 
 export function httpCommand(url: string): string {
-  return `claude mcp add --transport http crewline ${url} --header "Authorization: Bearer $CREWLINE_TOKEN"`;
+  return `claude mcp add --transport http teambrew ${url} --header "Authorization: Bearer $TEAMBREW_TOKEN"`;
 }
 
 export function httpOAuthCommand(url: string): string {
-  return `claude mcp add --transport http crewline ${url}`;
+  return `claude mcp add --transport http teambrew ${url}`;
 }
 
 /** Claude Desktop's claude_desktop_config.json entry. */
@@ -105,10 +105,10 @@ export function desktopConfig(info: ConnectInfo, token: string): string {
   return JSON.stringify(
     {
       mcpServers: {
-        crewline: {
-          command: info.program ?? 'crewline',
+        teambrew: {
+          command: info.program ?? 'teambrew',
           args: ['mcp', '--data-dir', dataDir(info)],
-          env: { CREWLINE_TOKEN: token },
+          env: { TEAMBREW_TOKEN: token },
         },
       },
     },
@@ -120,12 +120,12 @@ export function desktopConfig(info: ConnectInfo, token: string): string {
 /** A project's shared .mcp.json: the token stays in each person's
  * environment, never in the file. */
 export function mcpJson(info: ConnectInfo): string {
-  const tok = '${CREWLINE_TOKEN}';
+  const tok = '${TEAMBREW_TOKEN}';
   const entry =
     info.kind === 'server'
       ? { type: 'http', url: info.mcp_url ?? 'https://<server>/mcp', headers: { Authorization: `Bearer ${tok}` } }
-      : { type: 'stdio', command: info.program ?? 'crewline', args: ['mcp', '--data-dir', dataDir(info)], env: { CREWLINE_TOKEN: tok } };
-  return JSON.stringify({ mcpServers: { crewline: entry } }, null, 2);
+      : { type: 'stdio', command: info.program ?? 'teambrew', args: ['mcp', '--data-dir', dataDir(info)], env: { TEAMBREW_TOKEN: tok } };
+  return JSON.stringify({ mcpServers: { teambrew: entry } }, null, 2);
 }
 
 async function copyText(text: string): Promise<boolean> {

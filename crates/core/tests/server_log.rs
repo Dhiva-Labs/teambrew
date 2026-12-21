@@ -8,19 +8,19 @@ mod server_util;
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crewline_core::features::server::roles::{ProjectRole, WsRole};
-use crewline_core::features::server::service::{self, NewInvite, NewSession, OwnerInput};
-use crewline_core::features::server::{crypto, serve};
-use crewline_core::service::fields::{self, BOOKKEEPING, CONTENT_TABLES};
-use crewline_core::service::{Actor, Service, Via};
 use rusqlite::Connection;
 use serde_json::{Map, Value};
 use server_util::*;
+use teambrew_core::features::server::roles::{ProjectRole, WsRole};
+use teambrew_core::features::server::service::{self, NewInvite, NewSession, OwnerInput};
+use teambrew_core::features::server::{crypto, serve};
+use teambrew_core::service::fields::{self, BOOKKEEPING, CONTENT_TABLES};
+use teambrew_core::service::{Actor, Service, Via};
 
 type Snapshot = BTreeMap<(String, String), Map<String, Value>>;
 
 fn snapshot(c: &Connection) -> Snapshot {
-    let not_content = crewline_core::features::not_content_tables();
+    let not_content = teambrew_core::features::not_content_tables();
     let tables: Vec<String> = c
         .prepare("SELECT name FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE 'sqlite_%'")
         .unwrap()
@@ -112,7 +112,7 @@ impl Checker<'_> {
     fn run<T: serde::Serialize + serde::de::DeserializeOwned>(
         &self,
         name: &str,
-        f: impl FnOnce(&mut crewline_core::service::W<'_>) -> crewline_core::Result<T>,
+        f: impl FnOnce(&mut teambrew_core::service::W<'_>) -> teambrew_core::Result<T>,
     ) -> T {
         let before = snapshot(&self.conn);
         let out = self.svc.command_outcome(&self.actor, None, f).unwrap_or_else(|e| panic!("{name}: {e}"));
@@ -155,7 +155,7 @@ fn session() -> (String, NewSession) {
 #[test]
 fn every_server_command_is_logged_exactly_and_without_secrets() {
     let dir = tempfile::tempdir().unwrap();
-    let app = serve::open_app(dir.path(), crewline_core::features::server::config::ServerConfig::loopback(PORT), false)
+    let app = serve::open_app(dir.path(), teambrew_core::features::server::config::ServerConfig::loopback(PORT), false)
         .unwrap();
     let svc = app.service().unwrap();
     let conn = Connection::open(dir.path().join("crewline.db")).unwrap();
@@ -183,7 +183,7 @@ fn every_server_command_is_logged_exactly_and_without_secrets() {
     let ck = Checker { actor: Actor { user_id: Some(owner.clone()), via: Via::Web, agent: None }, ..ck };
     ck.run("workspace", |w| service::update_workspace(w, "Northwind", "Europe/London", "1,2,3,4"));
     let project = ck.run("project", |w| {
-        crewline_core::service::project::create(
+        teambrew_core::service::project::create(
             w,
             &serde_json::from_value(serde_json::json!({ "name": "Web", "key": "WEB" })).unwrap(),
         )
@@ -191,7 +191,7 @@ fn every_server_command_is_logged_exactly_and_without_secrets() {
 
     let inv_token = crypto::new_token();
     secrets.extend([inv_token.clone(), crypto::sha256_hex(&inv_token)]);
-    let grants = vec![crewline_core::features::server::store::ProjectGrant {
+    let grants = vec![teambrew_core::features::server::store::ProjectGrant {
         project_id: project.clone(),
         role: "editor".into(),
     }];
@@ -269,7 +269,7 @@ fn every_server_command_is_logged_exactly_and_without_secrets() {
 
 #[test]
 fn the_server_tables_are_not_content() {
-    let nc = crewline_core::features::not_content_tables();
+    let nc = teambrew_core::features::not_content_tables();
     for t in ["credential", "session", "invite", "reset_link", "server_setting"] {
         assert!(nc.contains(&t), "{t}");
     }

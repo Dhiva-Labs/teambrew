@@ -17,14 +17,14 @@ use std::time::Duration;
 use axum::Router;
 use axum::body::Body;
 use axum::http::{HeaderMap, Request, StatusCode, header};
-use crewline_core::clock;
-use crewline_core::features::oauth::{
-    self, ApiTokenLink, FetchPolicy, LinkedGrant, Member, OAuthConfig, OAuthEngine, Session, SignInGate,
-};
-use crewline_core::service::{Actor, Change, Service, W, fields};
 use rcgen::{BasicConstraints, CertificateParams, DnType, IsCa, Issuer, KeyPair, KeyUsagePurpose};
 use rustls::pki_types::{PrivateKeyDer, PrivatePkcs8KeyDer};
 use serde_json::{Value, json};
+use teambrew_core::clock;
+use teambrew_core::features::oauth::{
+    self, ApiTokenLink, FetchPolicy, LinkedGrant, Member, OAuthConfig, OAuthEngine, Session, SignInGate,
+};
+use teambrew_core::service::{Actor, Change, Service, W, fields};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 use tower::ServiceExt;
@@ -47,7 +47,7 @@ pub fn test_tls(names: &[&str]) -> TestTls {
     let root_key = KeyPair::generate().unwrap();
     let mut root = CertificateParams::new(Vec::<String>::new()).unwrap();
     root.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
-    root.distinguished_name.push(DnType::CommonName, "Crewline OAuth test root");
+    root.distinguished_name.push(DnType::CommonName, "Teambrew OAuth test root");
     root.key_usages = vec![KeyUsagePurpose::KeyCertSign, KeyUsagePurpose::CrlSign, KeyUsagePurpose::DigitalSignature];
     let root_cert = root.self_signed(&root_key).unwrap();
     let issuer = Issuer::new(root, root_key);
@@ -277,7 +277,7 @@ pub fn native_client_doc(host: &FakeHost, path: &str) -> Value {
 pub struct FakeGate;
 
 impl SignInGate for FakeGate {
-    fn session(&self, svc: &Service, headers: &HeaderMap) -> crewline_core::Result<Session> {
+    fn session(&self, svc: &Service, headers: &HeaderMap) -> teambrew_core::Result<Session> {
         let sid = headers
             .get_all(header::COOKIE)
             .iter()
@@ -316,12 +316,12 @@ pub struct RecordingLink {
 }
 
 impl ApiTokenLink for RecordingLink {
-    fn grant_made(&self, _w: &mut W<'_>, grant: &LinkedGrant) -> crewline_core::Result<Option<String>> {
+    fn grant_made(&self, _w: &mut W<'_>, grant: &LinkedGrant) -> teambrew_core::Result<Option<String>> {
         self.made.lock().unwrap().push(grant.clone());
         Ok(Some(grant.grant_id.clone()))
     }
 
-    fn grant_revoked(&self, _w: &mut W<'_>, api_token_id: &str, reason: &str) -> crewline_core::Result<()> {
+    fn grant_revoked(&self, _w: &mut W<'_>, api_token_id: &str, reason: &str) -> teambrew_core::Result<()> {
         self.revoked.lock().unwrap().push((api_token_id.into(), reason.into()));
         Ok(())
     }

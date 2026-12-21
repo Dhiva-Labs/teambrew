@@ -2,14 +2,14 @@
 //! so later builds prove they upgrade it (plan, 9.5: "CI keeps a database
 //! from every release and upgrades each one"). Run by hand when a build's
 //! schema is final:
-//!   cargo test -p crewline-core --test fixtures -- --ignored
+//!   cargo test -p teambrew-core --test fixtures -- --ignored
 
 mod common;
 
-use crewline_core::db::migrate;
-use crewline_core::service::project::{self, NewProject};
-use crewline_core::service::task::{self, NewTask};
 use serde_json::{Map, json};
+use teambrew_core::db::migrate;
+use teambrew_core::service::project::{self, NewProject};
+use teambrew_core::service::task::{self, NewTask};
 
 fn obj(v: serde_json::Value) -> Map<String, serde_json::Value> {
     v.as_object().unwrap().clone()
@@ -69,10 +69,10 @@ fn write_fixture_for_this_build() {
         .unwrap();
     let lbl = s
         .command(o, None, |w| {
-            crewline_core::service::label::create(
+            teambrew_core::service::label::create(
                 w,
                 &web,
-                &crewline_core::service::label::NewLabel { name: "Design".into(), colour: Some("#B07A2E".into()) },
+                &teambrew_core::service::label::NewLabel { name: "Design".into(), colour: Some("#B07A2E".into()) },
             )
         })
         .unwrap();
@@ -100,7 +100,7 @@ fn write_fixture_for_this_build() {
         .join("../../tests/fixtures")
         .join(format!("schema{}.db", migrate::LATEST));
     let _ = std::fs::remove_file(&out);
-    let c = crewline_core::db::connect(&ws.path()).unwrap();
+    let c = teambrew_core::db::connect(&ws.path()).unwrap();
     c.execute("VACUUM INTO ?1", [out.to_string_lossy()]).unwrap();
     println!("wrote {}", out.display());
 }

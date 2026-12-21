@@ -197,7 +197,7 @@ mod tests {
             "https://crewbox.local",
             "https://localhost",
             "https://crewbox",
-            "https://plan.example.com/crewline",
+            "https://plan.example.com/teambrew",
             "https://plan.example.com?x=1",
             "plan.example.com",
         ] {

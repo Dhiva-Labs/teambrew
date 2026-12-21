@@ -1,7 +1,7 @@
 ---
 name: reschedule
-description: Move Crewline tasks or a whole project's dates - slip a project by N days, move everything after a date, or move one person's or one label's work - with dependent tasks pushed.
-when_to_use: Use when the user asks to move, slip, delay, pull in or reschedule tasks or a project in Crewline. Always shows the preview and asks before applying a change that moves more than 5 tasks.
+description: Move Teambrew tasks or a whole project's dates - slip a project by N days, move everything after a date, or move one person's or one label's work - with dependent tasks pushed.
+when_to_use: Use when the user asks to move, slip, delay, pull in or reschedule tasks or a project in Teambrew. Always shows the preview and asks before applying a change that moves more than 5 tasks.
 ---
 
 # Reschedule work

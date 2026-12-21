@@ -10,25 +10,25 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use axum::http::HeaderMap;
-use crewline_core::api::{App, AppKind, Mode};
-use crewline_core::clock;
-use crewline_core::config::Storage;
-use crewline_core::db::{self, Store};
-use crewline_core::features::sync_s1::authority::{self, Credentials, device, epoch};
-use crewline_core::features::sync_s1::client::engine::{SignInError, SignInForm, TeamStatus, TeamWorker};
-use crewline_core::features::sync_s1::client::keyring::{SecretStore, SessionStore, TokenStorage};
-use crewline_core::features::sync_s1::client::settings::{Choice, CopySettings};
-use crewline_core::features::sync_s1::client::transport::InProcess;
-use crewline_core::features::sync_s1::client::{Paths, replica};
-use crewline_core::features::sync_s1::error::{SyncError, SyncResult};
-use crewline_core::features::sync_s1::protocol::{Epoch, SignInRequest};
-use crewline_core::ops::{DataLock, upgrade};
-use crewline_core::service::project::{self, NewProject};
-use crewline_core::service::setup::{SetupInput, setup};
-use crewline_core::service::task::{self, NewTask};
-use crewline_core::service::{Actor, Service, Via, W, fields};
 use rusqlite::{Connection, OptionalExtension};
 use serde_json::{Map, Value, json};
+use teambrew_core::api::{App, AppKind, Mode};
+use teambrew_core::clock;
+use teambrew_core::config::Storage;
+use teambrew_core::db::{self, Store};
+use teambrew_core::features::sync_s1::authority::{self, Credentials, device, epoch};
+use teambrew_core::features::sync_s1::client::engine::{SignInError, SignInForm, TeamStatus, TeamWorker};
+use teambrew_core::features::sync_s1::client::keyring::{SecretStore, SessionStore, TokenStorage};
+use teambrew_core::features::sync_s1::client::settings::{Choice, CopySettings};
+use teambrew_core::features::sync_s1::client::transport::InProcess;
+use teambrew_core::features::sync_s1::client::{Paths, replica};
+use teambrew_core::features::sync_s1::error::{SyncError, SyncResult};
+use teambrew_core::features::sync_s1::protocol::{Epoch, SignInRequest};
+use teambrew_core::ops::{DataLock, upgrade};
+use teambrew_core::service::project::{self, NewProject};
+use teambrew_core::service::setup::{SetupInput, setup};
+use teambrew_core::service::task::{self, NewTask};
+use teambrew_core::service::{Actor, Service, Via, W, fields};
 
 pub const PASSWORD: &str = "correct horse battery staple";
 
@@ -65,7 +65,7 @@ impl Authority {
     /// A server-kind authority with its owner able to sign in.
     pub fn start() -> Authority {
         let dir = tempfile::tempdir().unwrap();
-        crewline_core::config::prepare_data_dir(dir.path()).unwrap();
+        teambrew_core::config::prepare_data_dir(dir.path()).unwrap();
         let lock = Arc::new(DataLock::try_acquire(dir.path()).unwrap());
         let store = match upgrade::open_desktop(&lock).unwrap() {
             upgrade::Opened::Ready { store, .. } => store,
@@ -108,12 +108,12 @@ impl Authority {
     /// Runs one command as the owner.
     pub fn run<T: serde::Serialize + serde::de::DeserializeOwned>(
         &self,
-        f: impl FnOnce(&mut W<'_>) -> crewline_core::Result<T>,
+        f: impl FnOnce(&mut W<'_>) -> teambrew_core::Result<T>,
     ) -> T {
         self.svc().command(&self.owner(), None, f).unwrap()
     }
 
-    pub fn read<T>(&self, f: impl FnOnce(&Connection) -> crewline_core::Result<T>) -> T {
+    pub fn read<T>(&self, f: impl FnOnce(&Connection) -> teambrew_core::Result<T>) -> T {
         self.svc().store().read(f).unwrap()
     }
 
@@ -169,7 +169,7 @@ impl Authority {
 
     pub fn set_policy(&self, patch: Value) {
         let patch = obj(patch);
-        self.run(move |w| crewline_core::features::sync_s1::service::set_policy(w, &patch));
+        self.run(move |w| teambrew_core::features::sync_s1::service::set_policy(w, &patch));
     }
 
     pub fn add_project(&self, key: &str, name: &str) -> String {
@@ -227,7 +227,7 @@ impl Authority {
         let dest = self.dir.path().join(name);
         let src = self.svc().store().path().to_path_buf();
         let c = db::connect(&src).unwrap();
-        crewline_core::ops::vacuum_into(&c, &dest).unwrap();
+        teambrew_core::ops::vacuum_into(&c, &dest).unwrap();
         dest
     }
 
@@ -256,7 +256,7 @@ impl Authority {
             Ok(stmt.query_row([&id], |r| {
                 let mut m = Map::new();
                 for (i, n) in names.iter().enumerate() {
-                    m.insert(n.clone(), crewline_core::features::sync_s1::authority::feed::sql_value(r.get_ref(i)?));
+                    m.insert(n.clone(), teambrew_core::features::sync_s1::authority::feed::sql_value(r.get_ref(i)?));
                 }
                 Ok(m)
             })?)
@@ -285,7 +285,7 @@ fn set_epoch_on(file: &Path, e: &Epoch) {
 
 /// Changes one access field (role, can_sign_in, disabled) through a
 /// `user_access` event, as the server slice does.
-pub fn set_access(w: &mut W<'_>, id: &str, field: &str, value: Value) -> crewline_core::Result<()> {
+pub fn set_access(w: &mut W<'_>, id: &str, field: &str, value: Value) -> teambrew_core::Result<()> {
     let old = fields::read(w.tx, "user", fields::USER_ACCESS, id)?.unwrap();
     let mut new = old.clone();
     new.insert(field.to_string(), value);
@@ -295,7 +295,7 @@ pub fn set_access(w: &mut W<'_>, id: &str, field: &str, value: Value) -> crewlin
     Ok(())
 }
 
-pub fn set_user_field(w: &mut W<'_>, id: &str, field: &str, value: Value) -> crewline_core::Result<()> {
+pub fn set_user_field(w: &mut W<'_>, id: &str, field: &str, value: Value) -> teambrew_core::Result<()> {
     let old = fields::read(w.tx, "user", fields::USER, id)?.unwrap();
     let mut new = old.clone();
     new.insert(field.to_string(), value);
@@ -321,7 +321,7 @@ impl Device {
 
     pub fn with_secrets(a: &Authority, name: &str, secrets: Arc<dyn SecretStore>) -> Device {
         let dir = tempfile::tempdir().unwrap();
-        crewline_core::config::prepare_data_dir(dir.path()).unwrap();
+        teambrew_core::config::prepare_data_dir(dir.path()).unwrap();
         let lock = Arc::new(DataLock::try_acquire(dir.path()).unwrap());
         let transport = a.transport(&format!("{name}.example.test"));
         let worker = TeamWorker::open(dir.path(), &a.instance_id(), transport.clone(), secrets.clone()).unwrap();
@@ -403,7 +403,7 @@ pub struct Answer {
 
 impl View {
     pub fn open(dev: &mut Device) -> View {
-        use crewline_core::features::sync_s1::client::view;
+        use teambrew_core::features::sync_s1::client::view;
         let port = 27221;
         let secret = "view-secret-for-tests".to_string();
         let app = view::view_app(dev.lock.clone(), &dev.worker.settings.instance_id, port, secret.clone()).unwrap();

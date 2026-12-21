@@ -173,7 +173,7 @@ impl Scheduler {
                 Err(e) => Ran { job: job.name(), done: 0, note: None, error: Some(e.to_string()) },
             };
             if let Some(e) = &ran.error {
-                eprintln!("crewline: the {} job failed: {e}", ran.job);
+                eprintln!("teambrew: the {} job failed: {e}", ran.job);
             }
             out.push(ran);
         }

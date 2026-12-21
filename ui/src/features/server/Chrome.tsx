@@ -58,7 +58,7 @@ function EpochGuard() {
         <p>
           This browser has already seen a newer copy (epoch {older.seen}); the server now answers with epoch {older.now}.
           Someone may have started an old backup by mistake. Don't make changes here: ask your admin, who can check with{' '}
-          <code>crewline doctor</code>.
+          <code>teambrew doctor</code>.
         </p>
         <button type="button" className="btn" onClick={() => location.reload()}>Check again</button>
       </div>

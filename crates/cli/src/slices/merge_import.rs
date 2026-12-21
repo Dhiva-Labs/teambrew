@@ -1,7 +1,7 @@
-//! The `crewline` subcommands for M7 project export and merge import:
+//! The `teambrew` subcommands for M7 project export and merge import:
 //!
-//! - `crewline export-projects <KEY>... --out FILE`
-//! - `crewline import-projects FILE [--yes]`
+//! - `teambrew export-projects <KEY>... --out FILE`
+//! - `teambrew import-projects FILE [--yes]`
 
 use std::collections::BTreeMap;
 use std::io::{BufRead, Write};
@@ -10,12 +10,12 @@ use std::process::ExitCode;
 use std::sync::Arc;
 
 use clap::Subcommand;
-use crewline_core::db::{self, Store, migrate};
-use crewline_core::features::merge_import::bundle;
-use crewline_core::features::merge_import::service::export::{ExportRequest, export_projects};
-use crewline_core::features::merge_import::service::{self, ImportChoices};
-use crewline_core::ops;
-use crewline_core::service::{Actor, SERVER_ADMIN, Service, Via, query};
+use teambrew_core::db::{self, Store, migrate};
+use teambrew_core::features::merge_import::bundle;
+use teambrew_core::features::merge_import::service::export::{ExportRequest, export_projects};
+use teambrew_core::features::merge_import::service::{self, ImportChoices};
+use teambrew_core::ops;
+use teambrew_core::service::{Actor, SERVER_ADMIN, Service, Via, query};
 
 #[derive(Subcommand)]
 pub enum Cmd {
@@ -32,7 +32,7 @@ pub enum Cmd {
     },
     /// Merge-import a project bundle into an existing workspace or server.
     ImportProjects {
-        /// The project bundle file from `crewline export-projects` or the UI.
+        /// The project bundle file from `teambrew export-projects` or the UI.
         file: PathBuf,
         /// Do not ask for confirmation (and leave people without email as placeholders).
         #[arg(long)]
@@ -60,7 +60,7 @@ fn open_ready(d: &std::path::Path) -> anyhow::Result<PathBuf> {
     match migrate::plan(&conn)? {
         migrate::Plan::UpToDate => {}
         migrate::Plan::Newer { file, .. } => return Err(migrate::newer(file).into()),
-        _ => anyhow::bail!("open Crewline once first so it upgrades this workspace"),
+        _ => anyhow::bail!("open Teambrew once first so it upgrades this workspace"),
     }
     Ok(path)
 }

@@ -11,11 +11,11 @@ mod common;
 mod oauth_support;
 
 use axum::http::StatusCode;
-use crewline_core::features::oauth::{self, ApiTokenLink, TokenRefusal, list_grants};
-use crewline_core::service::project::{self, NewProject};
-use crewline_core::service::{Actor, Via};
 use oauth_support::*;
 use serde_json::Value;
+use teambrew_core::features::oauth::{self, ApiTokenLink, TokenRefusal, list_grants};
+use teambrew_core::service::project::{self, NewProject};
+use teambrew_core::service::{Actor, Via};
 
 fn s(v: &Value, k: &str) -> String {
     v[k].as_str().unwrap_or_else(|| panic!("no {k} in {v}")).to_string()
@@ -694,7 +694,7 @@ async fn revoking_one_member_leaves_everyone_else_connected() {
 
     // A member cannot revoke someone else's connection...
     let e = r.svc.command(&admin(&r), None, |w| oauth::service::revoke_grant(w, link, &bea_grant, Some(&carl), "x"));
-    assert!(matches!(e, Err(crewline_core::Error::NotFound(_))));
+    assert!(matches!(e, Err(teambrew_core::Error::NotFound(_))));
     assert!(check(&r, &s(&bea_t, "access_token")).is_ok());
     // ...an admin can, and only that one connection goes.
     r.svc
@@ -911,7 +911,7 @@ async fn the_oauth_tables_empty_in_their_listed_order_with_foreign_keys_on() {
 
     // And in general: a not-content table comes before every not-content
     // table it points at.
-    let all = crewline_core::features::not_content_tables();
+    let all = teambrew_core::features::not_content_tables();
     for (i, t) in all.iter().enumerate() {
         let mut st = conn.prepare(&format!("PRAGMA foreign_key_list({t})")).unwrap();
         let targets =

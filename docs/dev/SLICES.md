@@ -16,13 +16,13 @@ them, and the contracts between slices. The plan is
 | team | People, assignee, watchers, comments, notifications, My Work, Board, filters, live updates, audit and revert | `0006_team.sql` | 27140 to 27149 |
 | schedule | Timeline (Gantt), dependencies and pushes, baselines, the Calendar view, portfolio, workload, holidays | `0007_schedule.sql` | 27160 to 27169 |
 | calendar | iCal feeds, Google Calendar push, the Done report, CSV and JSON export, CSV import | `0008_calendar.sql` | 27180 to 27189 |
-| ai | API tokens, `crewline mcp` over stdio, `/mcp` over HTTP, the tools, full-text search, the Connect Claude screen | `0009_ai.sql` | 27200 to 27209 |
+| ai | API tokens, `teambrew mcp` over stdio, `/mcp` over HTTP, the tools, full-text search, the Connect Claude screen | `0009_ai.sql` | 27200 to 27209 |
 
 A reviewer of a slice adds 10 to its ports (team's reviewer uses 27150 to
-27159). Playwright takes its port from `CREWLINE_E2E_PORT`:
+27159). Playwright takes its port from `TEAMBREW_E2E_PORT`:
 
 ```bash
-CREWLINE_E2E_PORT=27140 npx playwright test e2e/team.spec.ts --project=chromium
+TEAMBREW_E2E_PORT=27140 npx playwright test e2e/team.spec.ts --project=chromium
 ```
 
 ## What each slice owns
@@ -32,8 +32,8 @@ Every slice owns, and is the only one to edit:
 - `crates/core/src/features/<slice>/` (its routes, service code and handlers)
 - `ui/src/features/<slice>/` (its screens; `index.tsx` keeps the export
   names below, and imports the slice's own `styles.css`)
-- `crates/cli/src/slices/<slice>.rs`, its `crewline` subcommands (its
-  `Cmd` enum is flattened into the command list, so `crewline mcp` is a
+- `crates/cli/src/slices/<slice>.rs`, its `teambrew` subcommands (its
+  `Cmd` enum is flattened into the command list, so `teambrew mcp` is a
   variant of `slices::ai::Cmd`)
 - `crates/core/migrations/000N_<slice>.sql`, its reserved schema step
 - `crates/core/tests/<slice>_*.rs`
@@ -43,7 +43,7 @@ And besides:
 
 | Slice | Also owns |
 |---|---|
-| server | `docker/`, `docs/INSTALL-server.md`, and the non-desktop branch of `Serve` in `crates/cli/src/main.rs` (standalone `crewline serve`) |
+| server | `docker/`, `docs/INSTALL-server.md`, and the non-desktop branch of `Serve` in `crates/cli/src/main.rs` (standalone `teambrew serve`) |
 | moves | `desktop/src/`, `desktop/test/` |
 | team | `ui/src/components/ListView.tsx`, `TaskPage.tsx`, `EventList.tsx`, `ActivityView.tsx` |
 | schedule | nothing else |
@@ -120,7 +120,7 @@ Use these rather than editing shared code:
 - **Styles.** Put CSS in `ui/src/features/<slice>/styles.css`, never in
   `ui/src/styles.css`. Use the existing variables (`--ink-2`, `--panel`,
   `--border` ...).
-- **Commands.** Add `crewline` subcommands as variants of your own
+- **Commands.** Add `teambrew` subcommands as variants of your own
   `crates/cli/src/slices/<slice>.rs` `Cmd`, handled by its `run`.
 - **Tables that are not content** (sessions, tokens, notifications, Google
   push state): list them in your slice's `NOT_CONTENT`. The completeness
@@ -197,8 +197,8 @@ every write to them.
   successor's project.
 - Use fresh data folders (`mktemp -d`, or the scratch area) for every run.
   A database this build upgraded to schema 9 fails the schema check once a
-  slice fills its step. Never use `~/.local/share/crewline` or
-  `~/.config/Crewline`.
+  slice fills its step. Never use `~/.local/share/teambrew` or
+  `~/.config/Teambrew`.
 - Don't write the schema-9 fixture (`tests/fixtures/`) until all six slices
   are merged.
 
@@ -223,8 +223,8 @@ export CARGO_BUILD_JOBS=6
 cargo test --workspace
 cargo clippy --workspace --all-targets          # no warnings
 cd ui && npx tsc --noEmit && npm run build && cd ..
-cargo build -p crewline                          # embeds the new ui/dist
-cd ui && CREWLINE_E2E_PORT=<your port> npx playwright test --project=chromium
+cargo build -p teambrew                          # embeds the new ui/dist
+cd ui && TEAMBREW_E2E_PORT=<your port> npx playwright test --project=chromium
 ```
 
 The M0 spec (`e2e/m0.spec.ts`) must keep passing.

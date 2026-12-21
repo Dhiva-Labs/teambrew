@@ -1,6 +1,6 @@
 {
-  "name": "Crewline",
-  "short_name": "Crewline",
+  "name": "Teambrew",
+  "short_name": "Teambrew",
   "description": "Plan your team's projects: tasks with planned, deadline and finish dates, and every change in the activity log.",
   "id": "/",
   "start_url": "/",
@@ -9,7 +9,7 @@
   "background_color": "#f6f4ef",
   "theme_color": "#f6f4ef",
   "icons": [
-    { "src": "/icons/crewline-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
-    { "src": "/icons/crewline-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" }
+    { "src": "/icons/teambrew-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/icons/teambrew-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" }
   ]
 }

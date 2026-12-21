@@ -1,14 +1,14 @@
-# Crewline office server (docs/OFFICE-SERVER.md): an office LAN box made with
-# `crewline init --lan`, running as the person who set it up, data in their
+# Teambrew office server (docs/OFFICE-SERVER.md): an office LAN box made with
+# `teambrew init --lan`, running as the person who set it up, data in their
 # home. scripts/install-server.sh --systemd fills in the @...@ values; then:
-#   sudo cp crewline-office.service /etc/systemd/system/
-#   sudo systemctl daemon-reload && sudo systemctl enable --now crewline-office
+#   sudo cp teambrew-office.service /etc/systemd/system/
+#   sudo systemctl daemon-reload && sudo systemctl enable --now teambrew-office
 #
 # Key rotation from the admin panel ends the process with code 75 so it
 # restarts with the new keys: Restart=on-failure starts it again.
 
 [Unit]
-Description=Crewline office server
+Description=Teambrew office server
 Documentation=https://github.com/Dhiva-Labs/crewline/blob/main/docs/OFFICE-SERVER.md
 After=network-online.target
 Wants=network-online.target

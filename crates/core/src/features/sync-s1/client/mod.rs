@@ -21,7 +21,7 @@
 //! - [`keyring`]: where the device token lives.
 //! - [`view`]: the read-only copy view, served on its own loopback listener.
 //! - [`archive`]: archives and "Export what the server lost".
-//! - [`bridge`]: offline reads for `crewline mcp --team`.
+//! - [`bridge`]: offline reads for `teambrew mcp --team`.
 //! - [`pending`]: "Export pending changes" (empty in S1: no outbox yet).
 
 pub mod archive;

@@ -372,7 +372,7 @@ pub fn done_html(r: &DoneReport) -> String {
     );
     h.push_str(&format!("<h1>Done report: {}</h1>\n", e(&r.workspace)));
     h.push_str(&format!(
-        "<p class=\"meta\">Finished from {} to {}. Made by Crewline on {}.</p>\n",
+        "<p class=\"meta\">Finished from {} to {}. Made by Teambrew on {}.</p>\n",
         e(&r.from),
         e(&r.to),
         e(&r.today)

@@ -54,7 +54,7 @@ pub enum Plan {
         from: i64,
         to: i64,
     },
-    /// Written by a newer Crewline; this program must not touch it.
+    /// Written by a newer Teambrew; this program must not touch it.
     Newer {
         file: i64,
         program: i64,
@@ -107,7 +107,7 @@ pub fn apply(conn: &mut Connection, to: i64) -> Result<()> {
 
 pub fn newer(file: i64) -> Error {
     Error::Refused(format!(
-        "This workspace was saved by a newer Crewline (schema {file}); this build knows schema {LATEST}."
+        "This workspace was saved by a newer Teambrew (schema {file}); this build knows schema {LATEST}."
     ))
 }
 

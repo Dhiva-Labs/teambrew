@@ -2,15 +2,15 @@ import { expect, test, type Page } from '@playwright/test';
 
 // The Audit page: the activity timeline (a day's bar filters the log, and
 // its count matches the list), filter chips, Undone, grouped rows with the
-// side panel's Revert, and saved filters. With CREWLINE_SHOTS set, saves
+// side panel's Revert, and saved filters. With TEAMBREW_SHOTS set, saves
 // screenshots of Audit, light and dark, at 1440x900.
 
 const B = (name: string) => ({ chromium: 'C', firefox: 'F', webkit: 'K' })[name] ?? 'X';
-const SHOTS = process.env.CREWLINE_SHOTS;
+const SHOTS = process.env.TEAMBREW_SHOTS;
 
 async function ensureSetup(page: Page) {
   await page.goto('/');
-  const setup = page.getByRole('heading', { name: 'Welcome to Crewline' });
+  const setup = page.getByRole('heading', { name: 'Welcome to Teambrew' });
   const shell = page.getByRole('navigation', { name: 'Workspace' });
   await expect(setup.or(shell)).toBeVisible();
   if (await setup.isVisible()) {

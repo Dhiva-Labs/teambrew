@@ -6,15 +6,15 @@
 mod common;
 
 use chrono::NaiveDate;
-use crewline_core::features::schedule::{query, service};
-use crewline_core::service::project::{self, NewProject};
-use crewline_core::service::task::{self, NewTask};
 use serde_json::{Map, Value, json};
+use teambrew_core::features::schedule::{query, service};
+use teambrew_core::service::project::{self, NewProject};
+use teambrew_core::service::task::{self, NewTask};
 
 /// Zones with no daylight saving, so the offset check is exact.
 const ZONES: &[(&str, i32)] =
     &[("Pacific/Kiritimati", 14 * 3600), ("Pacific/Pago_Pago", -11 * 3600), ("Asia/Kolkata", 19_800)];
-const CHILD: &str = "CREWLINE_TZ_CHILD";
+const CHILD: &str = "TEAMBREW_TZ_CHILD";
 const MARK: &str = "SCHEDULE-DIGEST ";
 
 fn obj(v: Value) -> Map<String, Value> {
@@ -30,7 +30,7 @@ fn d(s: &str) -> NaiveDate {
 fn scenario() -> Value {
     let ws = common::workspace();
     let me = ws.owner.user_id.clone().unwrap();
-    let run = |f: &dyn Fn(&mut crewline_core::service::W<'_>) -> crewline_core::Result<Value>| {
+    let run = |f: &dyn Fn(&mut teambrew_core::service::W<'_>) -> teambrew_core::Result<Value>| {
         ws.svc.command(&ws.owner, None, |w| f(w)).unwrap()
     };
     let web = run(&|w| {
@@ -84,7 +84,7 @@ fn scenario() -> Value {
     let aa = a.clone();
     run(&move |w| {
         task::update(w, &aa, &obj(json!({"planned_end": "2026-12-31"})))?;
-        Ok(serde_json::to_value(crewline_core::features::schedule::push_from(w, &aa)?)?)
+        Ok(serde_json::to_value(teambrew_core::features::schedule::push_from(w, &aa)?)?)
     });
     // A is finished on Saturday 2 Jan: two days late against its planned end.
     let aa = a.clone();
@@ -100,7 +100,7 @@ fn scenario() -> Value {
     assert_eq!(shifted, serde_json::to_value(&preview.moved).unwrap());
 
     let read =
-        |f: &dyn Fn(&rusqlite::Connection) -> crewline_core::Result<Value>| ws.svc.store().read(|cn| f(cn)).unwrap();
+        |f: &dyn Fn(&rusqlite::Connection) -> teambrew_core::Result<Value>| ws.svc.store().read(|cn| f(cn)).unwrap();
     let tasks = read(&|cn| {
         let mut st = cn.prepare("SELECT title, planned_start, planned_end, completed_at FROM task ORDER BY number")?;
         let rows = st.query_map([], |r| {
@@ -145,7 +145,7 @@ fn scenario() -> Value {
 #[test]
 fn scenario_in_this_timezone() {
     let Ok(zone) = std::env::var(CHILD) else { return };
-    let want: i32 = std::env::var("CREWLINE_TZ_OFFSET").unwrap().parse().unwrap();
+    let want: i32 = std::env::var("TEAMBREW_TZ_OFFSET").unwrap().parse().unwrap();
     let got = chrono::Local::now().offset().local_minus_utc();
     assert_eq!(got, want, "TZ={zone} did not take effect");
     println!("{MARK}{}", scenario());
@@ -181,7 +181,7 @@ fn the_rules_give_the_same_dates_in_every_timezone() {
             .args(["--exact", "scenario_in_this_timezone", "--nocapture", "--test-threads=1"])
             .env("TZ", zone)
             .env(CHILD, zone)
-            .env("CREWLINE_TZ_OFFSET", offset.to_string())
+            .env("TEAMBREW_TZ_OFFSET", offset.to_string())
             .output()
             .unwrap();
         let stdout = String::from_utf8_lossy(&out.stdout);

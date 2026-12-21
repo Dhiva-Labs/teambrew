@@ -125,7 +125,7 @@ def check_plugin(plugin, label):
             fail(f"{rel}: description and when_to_use are over 1,536 characters")
         for used in set(re.findall(r"`([a-z]+(?:_[a-z]+)+)`", body)):
             if used not in tools and used not in {"confirm_id", "next_cursor", "needs_confirmation", "planned_start", "planned_end", "estimate_hours", "shift_days", "shift_deadlines", "shift_deadline", "starts_after", "due_before", "waits_on"}:
-                fail(f"{rel}: names `{used}`, which is not a Crewline tool")
+                fail(f"{rel}: names `{used}`, which is not a Teambrew tool")
 
 
 def check_market():
@@ -144,7 +144,7 @@ def check_market():
             target = MARKET / src
             if target.exists():
                 check_plugin(target, f"marketplace {p.get('name')}")
-            elif src != "./plugins/crewline":
+            elif src != "./plugins/teambrew":
                 fail(f"marketplace.json: source {src!r} does not exist")
 
 
@@ -155,7 +155,7 @@ def check_secrets():
             if path.is_file() and path.suffix != ".png":
                 text = path.read_text(encoding="utf-8", errors="replace")
                 if re.search(r"crw_[0-9a-f]{8}", text):
-                    fail(f"{path.relative_to(ROOT)}: holds what looks like a Crewline token")
+                    fail(f"{path.relative_to(ROOT)}: holds what looks like a Teambrew token")
                 if co in text:
                     fail(f"{path.relative_to(ROOT)}: holds a co-author line")
 

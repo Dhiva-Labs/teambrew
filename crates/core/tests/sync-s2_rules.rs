@@ -5,11 +5,11 @@ mod common;
 #[path = "sync-s2_support/mod.rs"]
 mod support;
 
-use crewline_core::clock;
-use crewline_core::features::sync_s2::client::Submitted;
-use crewline_core::features::sync_s2::client::mcp;
-use crewline_core::service::label::{self, NewLabel};
 use serde_json::{Value, json};
+use teambrew_core::clock;
+use teambrew_core::features::sync_s2::client::Submitted;
+use teambrew_core::features::sync_s2::client::mcp;
+use teambrew_core::service::label::{self, NewLabel};
 
 #[test]
 fn labels_and_watchers_merge_as_sets() {
@@ -233,7 +233,7 @@ fn reset_keeps_outbox_and_resubmits_under_new_client() {
     let row = auth.row(&t);
     assert_eq!((row["title"].clone(), row["progress"].clone()), (json!("One"), json!(30)));
     let dir = tempfile::tempdir().unwrap();
-    let (j, txt) = crewline_core::features::sync_s2::client::pending::write_export(dir.path(), &dev.copy).unwrap();
+    let (j, txt) = teambrew_core::features::sync_s2::client::pending::write_export(dir.path(), &dev.copy).unwrap();
     assert!(j.exists() && txt.exists());
 }
 
@@ -250,7 +250,7 @@ fn narrowed_to_read_only_still_pushes_queued_and_blocks_new() {
     dev.copy.set_level("read_only");
     let e = dev
         .copy
-        .submit(crewline_core::features::sync_s2::protocol::Command::new(
+        .submit(teambrew_core::features::sync_s2::protocol::Command::new(
             "update_task",
             json!({"id": t, "patch": {"title": "New"}}),
         ))
@@ -287,7 +287,7 @@ fn a_locked_authority_answers_locked_and_keeps_the_outbox() {
     // New edits stop on the device too.
     assert!(
         dev.copy
-            .submit(crewline_core::features::sync_s2::protocol::Command::new(
+            .submit(teambrew_core::features::sync_s2::protocol::Command::new(
                 "update_task",
                 json!({"id": t, "patch": {"title": "x"}})
             ))
@@ -327,7 +327,7 @@ fn an_online_edit_a_locked_authority_refuses_leaves_nothing_queued() {
     lock_authority(&auth);
     let e = dev
         .copy
-        .submit(crewline_core::features::sync_s2::protocol::Command::new(
+        .submit(teambrew_core::features::sync_s2::protocol::Command::new(
             "update_task",
             json!({"id": t, "patch": {"title": "While moving"}}),
         ))
@@ -354,8 +354,8 @@ fn an_online_edit_a_locked_authority_refuses_leaves_nothing_queued() {
 
 #[test]
 fn commands_from_an_older_build_are_rejected_and_the_queue_moves_on() {
-    use crewline_core::features::sync_s2::client::outbox::NewRow;
-    use crewline_core::features::sync_s2::protocol::Command;
+    use teambrew_core::features::sync_s2::client::outbox::NewRow;
+    use teambrew_core::features::sync_s2::protocol::Command;
     let auth = support::authority();
     let ravi = auth.add_person("Ravi");
     let web = auth.project("WEB", false);
@@ -376,7 +376,7 @@ fn commands_from_an_older_build_are_rejected_and_the_queue_moves_on() {
     assert_eq!((r.rejected, r.applied, r.retry), (2, 1, 0), "{r:?}");
     let failed = dev.copy.outbox.failed(false).unwrap();
     assert_eq!(failed.len(), 2);
-    assert!(failed.iter().all(|f| f.reason.starts_with("This change was made by an older Crewline")), "{failed:?}");
+    assert!(failed.iter().all(|f| f.reason.starts_with("This change was made by an older Teambrew")), "{failed:?}");
     let row = auth.row(&t);
     assert_eq!((row["title"].clone(), row["progress"].clone()), (json!("Draft"), json!(40)));
 }
@@ -394,7 +394,7 @@ fn revoking_a_device_drops_its_receipts_and_keeps_its_clients() {
     let n = auth
         .svc
         .store()
-        .write(|tx| crewline_core::features::sync_s2::authority::on_device_revoked(tx, &device_id))
+        .write(|tx| teambrew_core::features::sync_s2::authority::on_device_revoked(tx, &device_id))
         .unwrap();
     assert_eq!(n, 1);
     assert_eq!(auth.count("SELECT count(*) FROM op_receipt"), 0);

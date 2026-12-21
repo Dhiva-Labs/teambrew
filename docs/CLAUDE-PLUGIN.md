@@ -1,18 +1,18 @@
-# Crewline for Claude: the Claude Code plugin and the Claude Desktop extension
+# Teambrew for Claude: the Claude Code plugin and the Claude Desktop extension
 
-There are four ways to connect Claude to Crewline. Pick one by the Claude app
+There are four ways to connect Claude to Teambrew. Pick one by the Claude app
 you use and where your workspace is kept.
 
 | Form | Who it is for | What you get |
 |---|---|---|
-| **Claude Code plugin `crewline`** | Claude Code users | The Crewline MCP server plus five skills, installed in two commands |
+| **Claude Code plugin `teambrew`** | Claude Code users | The Teambrew MCP server plus five skills, installed in two commands |
 | **Claude Desktop extension (`.mcpb`)** | Claude Desktop users with the workspace on this computer | One file to open in Claude Desktop |
 | **Manual `claude mcp add` or `claude_desktop_config.json`** | Anyone who wants to set it up by hand | The MCP server only. See [MCP.md](MCP.md) |
 | **claude.ai custom connector** | claude.ai (web and mobile) and Claude Desktop, with a team server on public HTTPS | The MCP server with OAuth sign-in. See [MCP.md](MCP.md) and [OAUTH.md](OAUTH.md) |
 
 The Connect Claude screen in the app (Settings, Connect Claude) shows the
 exact commands for your install, with your paths filled in, and a short
-"How to use Crewline from Claude" guide with the skills and what to ask.
+"How to use Teambrew from Claude" guide with the skills and what to ask.
 
 ## The Claude Code plugin
 
@@ -20,11 +20,11 @@ exact commands for your install, with your paths filled in, and a short
 
 | Skill | What it does | Tools it uses |
 |---|---|---|
-| `/crewline:plan-a-project` | Turns a brief or checklist into a project with tasks, subtasks, dates, estimates, milestones, assignees and dependencies, after you approve the plan | `list_projects`, `get_project`, `get_workload`, `create_project`, `create_task`, `link_tasks`, `get_timeline` |
-| `/crewline:weekly-status-report` | Writes a status report for a week, a quarter or a year: delivered, late, next and the on-time rate. Reads only | `done_report`, `get_project`, `get_activity`, `get_timeline` |
-| `/crewline:reschedule` | Moves one task, many tasks or a whole project, with dependent tasks pushed, after showing the preview | `get_timeline`, `search_tasks`, `move_task`, `move_tasks`, `shift_project` |
-| `/crewline:whats-slipping` | Finds overdue and at-risk tasks and says why each one is slipping. Reads only | `get_project`, `search_tasks`, `get_task`, `get_workload` |
-| `/crewline:triage-my-work` | Sorts your own tasks into overdue, this week, coming up and unscheduled, with a next action for each | `my_work`, `get_task`, and on request `set_status`, `move_task`, `assign_task`, `add_comment` |
+| `/teambrew:plan-a-project` | Turns a brief or checklist into a project with tasks, subtasks, dates, estimates, milestones, assignees and dependencies, after you approve the plan | `list_projects`, `get_project`, `get_workload`, `create_project`, `create_task`, `link_tasks`, `get_timeline` |
+| `/teambrew:weekly-status-report` | Writes a status report for a week, a quarter or a year: delivered, late, next and the on-time rate. Reads only | `done_report`, `get_project`, `get_activity`, `get_timeline` |
+| `/teambrew:reschedule` | Moves one task, many tasks or a whole project, with dependent tasks pushed, after showing the preview | `get_timeline`, `search_tasks`, `move_task`, `move_tasks`, `shift_project` |
+| `/teambrew:whats-slipping` | Finds overdue and at-risk tasks and says why each one is slipping. Reads only | `get_project`, `search_tasks`, `get_task`, `get_workload` |
+| `/teambrew:triage-my-work` | Sorts your own tasks into overdue, this week, coming up and unscheduled, with a next action for each | `my_work`, `get_task`, and on request `set_status`, `move_task`, `assign_task`, `add_comment` |
 
 You don't have to type the skill names: asking "what's slipping in WEB?" or
 "write this week's status" is enough for Claude to pick the skill.
@@ -43,76 +43,76 @@ Every skill keeps to the same rules:
 
 ### Install it (workspace on this computer)
 
-1. In Crewline, open Settings, Connect Claude, and under Personal tokens make
+1. In Teambrew, open Settings, Connect Claude, and under Personal tokens make
    a `stdio` token. Choose read-only if you only want reports. Copy it: it is
    shown once.
 2. In a terminal:
 
    ```bash
    claude plugin marketplace add Dhiva-Labs/claude-plugins
-   claude plugin install crewline@dhiva-labs
+   claude plugin install teambrew@dhiva-labs
    ```
 
    Inside a Claude Code session the same is
-   `/plugin install crewline --marketplace Dhiva-Labs/claude-plugins`.
+   `/plugin install teambrew --marketplace Dhiva-Labs/claude-plugins`.
 3. Claude Code asks for three values:
-   - **Crewline token**: paste the token. Claude Code keeps it in its
+   - **Teambrew token**: paste the token. Claude Code keeps it in its
      credential store, not in `settings.json`, and the skills never see it.
-   - **crewline program**: `crewline` when it is on your PATH, or the full
-     path the Connect Claude screen shows (the .deb installs `/usr/bin/crewline`).
-   - **Crewline data folder**: the full path the Connect Claude screen shows,
-     usually `/home/<you>/.local/share/crewline`.
-4. Start Claude Code and try `/crewline:whats-slipping`.
+   - **teambrew program**: `teambrew` when it is on your PATH, or the full
+     path the Connect Claude screen shows (the .deb installs `/usr/bin/teambrew`).
+   - **Teambrew data folder**: the full path the Connect Claude screen shows,
+     usually `/home/<you>/.local/share/teambrew`.
+4. Start Claude Code and try `/teambrew:whats-slipping`.
 
-The plugin starts `crewline mcp --data-dir <folder>` with the token in the
-`CREWLINE_TOKEN` environment variable. It works with the app open or closed.
-After Crewline updates, restart Claude Code.
+The plugin starts `teambrew mcp --data-dir <folder>` with the token in the
+`TEAMBREW_TOKEN` environment variable. It works with the app open or closed.
+After Teambrew updates, restart Claude Code.
 
 ### With a team server
 
-The plugin's own server runs `crewline mcp` on your computer. For a team
+The plugin's own server runs `teambrew mcp` on your computer. For a team
 server, keep the plugin for its skills and point Claude Code at the server:
 
 1. Install the plugin as above. Its server is turned off next, so the token
    it asks for is never used: enter any text there. The data folder must be a
    folder that exists, such as your home folder.
-2. In Claude Code run `/mcp`, pick `crewline` and choose Disable.
+2. In Claude Code run `/mcp`, pick `teambrew` and choose Disable.
 3. Add the server, then sign in:
 
    ```bash
-   claude mcp add --transport http crewline https://<server>/mcp
+   claude mcp add --transport http teambrew https://<server>/mcp
    ```
 
-   Run `/mcp`, pick `crewline` and sign in with your Crewline account in the
+   Run `/mcp`, pick `teambrew` and sign in with your Teambrew account in the
    browser (OAuth). Without OAuth, use a personal `http` token instead:
-   `claude mcp add --transport http crewline https://<server>/mcp --header "Authorization: Bearer $CREWLINE_TOKEN"`.
+   `claude mcp add --transport http teambrew https://<server>/mcp --header "Authorization: Bearer $TEAMBREW_TOKEN"`.
 
 `packaging/claude/plugin/mcp-team.example.json` shows the same server entry as
 a file. The plugin doesn't load it.
 
 ### Revoke access
 
-In Crewline: Settings, Connect Claude, Personal tokens, then Revoke on the
+In Teambrew: Settings, Connect Claude, Personal tokens, then Revoke on the
 token. Claude is cut off at its next call. To remove the plugin as well, run
-`claude plugin uninstall crewline@dhiva-labs`.
+`claude plugin uninstall teambrew@dhiva-labs`.
 
 ## The Claude Desktop extension (`.mcpb`)
 
 In Settings, Connect Claude, choose read-write or read-only and press
-**Install in Claude Desktop**. Crewline:
+**Install in Claude Desktop**. Teambrew:
 
 1. makes a fresh `stdio` token named "Claude Desktop";
-2. downloads `crewline-claude-desktop.mcpb`, which wraps this computer's
-   `crewline` program and has **no token inside**;
+2. downloads `teambrew-claude-desktop.mcpb`, which wraps this computer's
+   `teambrew` program and has **no token inside**;
 3. shows the token once, with a copy button.
 
 Open the file in Claude Desktop. In its install dialog, paste the token into
-**Crewline API token**, and check the data folder. Claude Desktop keeps the
-token in your OS keychain. Crewline can't fill the token in for you: an
+**Teambrew API token**, and check the data folder. Claude Desktop keeps the
+token in your OS keychain. Teambrew can't fill the token in for you: an
 extension's secret fields are only filled in through Claude Desktop's own
 dialog.
 
-Releases also carry `dist/crewline-<version>-linux-x86_64.mcpb`, built by
+Releases also carry `dist/teambrew-<version>-linux-x86_64.mcpb`, built by
 `scripts/build-mcpb.sh`. Only Linux x86_64 is built so far.
 
 ## For maintainers
@@ -121,7 +121,7 @@ Releases also carry `dist/crewline-<version>-linux-x86_64.mcpb`, built by
 
 ```
 packaging/claude/
-  plugin/                          the plugin "crewline"
+  plugin/                          the plugin "teambrew"
     .claude-plugin/plugin.json     manifest, userConfig, icon
     .mcp.json                      the stdio server
     mcp-team.example.json          the team-server entry (documented, not loaded)
@@ -129,7 +129,7 @@ packaging/claude/
     README.md
   marketplace/                     the marketplace root (the public repo's contents)
     .claude-plugin/marketplace.json
-    plugins/crewline/              copied in by scripts/build-claude-plugin.sh (ignored by git)
+    plugins/teambrew/              copied in by scripts/build-claude-plugin.sh (ignored by git)
 scripts/build-claude-plugin.sh     stamps the version, copies, validates
 scripts/check-claude-plugin.py     offline schema check (CI)
 scripts/build-mcpb.sh              the .mcpb, validated and packed with the mcpb CLI
@@ -137,7 +137,7 @@ scripts/build-mcpb.sh              the .mcpb, validated and packed with the mcpb
 
 The `.mcpb` manifest has one source: `features/ai/mcpb.rs`, which both the
 app's download and `scripts/build-mcpb.sh` (through the hidden
-`crewline mcpb-manifest` command) use.
+`teambrew mcpb-manifest` command) use.
 
 ### Build and check
 
@@ -165,8 +165,8 @@ Claude config you want to keep.
 
 Two choices were made because they can't be checked without an install:
 
-- `crewline_program` is a `string`, not a `file`, so the bare default
-  `crewline` is accepted.
+- `teambrew_program` is a `string`, not a `file`, so the bare default
+  `teambrew` is accepted.
 - `data_dir` has no default: the documentation doesn't say that `${HOME}` is
   expanded in a `userConfig` default, so Claude Code asks for the full path,
   which the Connect Claude screen shows.
@@ -180,20 +180,20 @@ Two choices were made because they can't be checked without an install:
 
    ```bash
    cd packaging/claude/marketplace
-   git init && git add . && git commit -m "Crewline plugin <version>"
+   git init && git add . && git commit -m "Teambrew plugin <version>"
    gh repo create Dhiva-Labs/claude-plugins --public --source . --push
    ```
 
 3. On a clean machine: `claude plugin marketplace add Dhiva-Labs/claude-plugins`,
-   `claude plugin install crewline@dhiva-labs`, enter a stdio token and the
-   data folder, then run `/crewline:whats-slipping`. If it works, set the
+   `claude plugin install teambrew@dhiva-labs`, enter a stdio token and the
+   data folder, then run `/teambrew:whats-slipping`. If it works, set the
    Claude Code cell in `ui/src/features/ai/reach.ts` and the Reach table in
    [MCP.md](MCP.md) to verified, with the date.
-4. Claude Desktop: open `dist/crewline-<version>-linux-x86_64.mcpb`, paste the
-   token, and ask "list my Crewline projects". This needs macOS or Windows
-   builds of `crewline` until Claude Desktop is available on Linux.
+4. Claude Desktop: open `dist/teambrew-<version>-linux-x86_64.mcpb`, paste the
+   token, and ask "list my Teambrew projects". This needs macOS or Windows
+   builds of `teambrew` until Claude Desktop is available on Linux.
 5. Optional: sign the bundle with
-   `npx @anthropic-ai/mcpb sign dist/crewline-<version>-linux-x86_64.mcpb --cert … --key …`.
+   `npx @anthropic-ai/mcpb sign dist/teambrew-<version>-linux-x86_64.mcpb --cert … --key …`.
 6. Directory submission of the plugin: see
    https://code.claude.com/docs/en/plugins/publish.md. Add `documentationUrl`,
    `supportUrl`, `privacyPolicyUrl` and `termsOfServiceUrl` (all `https://`) to
@@ -201,12 +201,12 @@ Two choices were made because they can't be checked without an install:
 
 ### Draft listing fields
 
-- **Name:** Crewline
+- **Name:** Teambrew
 - **Short description:** Plan projects, report status and reschedule work in
-  Crewline, a self-hosted team planner.
+  Teambrew, a self-hosted team planner.
 - **Category:** Productivity / project management
 - **Author:** Dhiva Labs
-- **Data handling:** Runs locally (stdio) against the user's own Crewline
+- **Data handling:** Runs locally (stdio) against the user's own Teambrew
   data, or against their team's server. No data goes to Dhiva Labs.
 - **Tool safety:** every tool is marked read-only or destructive in
   `tools/list`. Moves of more than 5 tasks, and deletes, need confirming.

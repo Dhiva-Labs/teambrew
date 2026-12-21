@@ -7,10 +7,10 @@ mod support;
 
 use std::sync::atomic::Ordering;
 
-use crewline_core::features::sync_s2::client::Submitted;
-use crewline_core::features::sync_s2::client::review::changes_to_review;
-use crewline_core::features::sync_s2::protocol::HoldKind;
 use serde_json::json;
+use teambrew_core::features::sync_s2::client::Submitted;
+use teambrew_core::features::sync_s2::client::review::changes_to_review;
+use teambrew_core::features::sync_s2::protocol::HoldKind;
 
 #[test]
 fn two_reschedules_while_host_sleeps_one_applies_one_held() {
@@ -88,8 +88,8 @@ fn two_reschedules_while_host_sleeps_one_applies_one_held() {
         .copy
         .resolve(
             &hold.id,
-            &crewline_core::features::sync_s2::protocol::ResolveRequest {
-                resolution: crewline_core::features::sync_s2::protocol::Resolution::KeepTheirs,
+            &teambrew_core::features::sync_s2::protocol::ResolveRequest {
+                resolution: teambrew_core::features::sync_s2::protocol::Resolution::KeepTheirs,
                 confirm: None,
             },
         )
@@ -112,8 +112,8 @@ fn cycle_from_two_offline_edits_is_rejected() {
     a.offline(true);
     b.offline(true);
     // Each is safe on its own copy.
-    let l1 = crewline_core::clock::new_id();
-    let l2 = crewline_core::clock::new_id();
+    let l1 = teambrew_core::clock::new_id();
+    let l2 = teambrew_core::clock::new_id();
     a.submit("add_dependency", json!({"id": l1, "predecessor_id": x, "successor_id": y, "lag_days": 0}));
     b.submit("add_dependency", json!({"id": l2, "predecessor_id": y, "successor_id": x, "lag_days": 0}));
     a.offline(false);

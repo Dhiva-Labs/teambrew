@@ -35,7 +35,7 @@ function Page({ title, children, intro }: { title: string; intro?: React.ReactNo
   return (
     <div className="center-page srv-page">
       <div className="panel setup srv-card">
-        <div className="srv-brand" aria-hidden="true">Crewline</div>
+        <div className="srv-brand" aria-hidden="true">Teambrew</div>
         <h1>{title}</h1>
         {intro && <p className="muted">{intro}</p>}
         {children}
@@ -69,7 +69,7 @@ function Password({ label, value, onChange, autoComplete, autoFocus }: {
 }
 
 function SignInForm({ status }: { status: ServerStatus }) {
-  const [email, setEmail] = useState(() => sessionStorage.getItem('crewline.signin.email') ?? '');
+  const [email, setEmail] = useState(() => sessionStorage.getItem('teambrew.signin.email') ?? '');
   const [password, setPassword] = useState('');
   const [code, setCode] = useState('');
   const [step, setStep] = useState<'password' | 'code'>('password');
@@ -82,7 +82,7 @@ function SignInForm({ status }: { status: ServerStatus }) {
     try {
       if (step === 'password') {
         const r = await raw<{ two_factor_required: boolean }>('POST', '/api/auth/signin', { email, password });
-        sessionStorage.setItem('crewline.signin.email', email);
+        sessionStorage.setItem('teambrew.signin.email', email);
         if (r.two_factor_required) {
           setStep('code');
           setBusy(false);
@@ -178,7 +178,7 @@ function InviteForm({ token }: { token: string }) {
     try {
       await raw('POST', '/api/auth/invite/accept', { token, name, email, password: pw });
       history.replaceState(null, '', '/signin');
-      sessionStorage.setItem('crewline.signin.email', email);
+      sessionStorage.setItem('teambrew.signin.email', email);
       // Plan 2.3: a new teammate lands on My Work; an admin first sees two-factor.
       location.assign(info.role === 'admin' ? '/admin#account' : '/my-work');
     } catch (err) {
@@ -298,7 +298,7 @@ export function SignIn() {
         <p role="alert">
           This browser has already seen a newer copy (epoch {older.seen}); the server now answers with epoch {older.now}.
           Someone may have started an old backup by mistake. Don't sign in here: ask your admin, who can check with{' '}
-          <code>crewline doctor</code>.
+          <code>teambrew doctor</code>.
         </p>
       </Page>
     );
@@ -306,7 +306,7 @@ export function SignIn() {
   if (notServer) {
     return (
       <Page title="Nothing to sign in to here">
-        <p>This Crewline keeps its workspace on this computer, so there is no account to sign in to.</p>
+        <p>This Teambrew keeps its workspace on this computer, so there is no account to sign in to.</p>
         <a className="btn" href="/">Open the workspace</a>
       </Page>
     );
@@ -316,8 +316,8 @@ export function SignIn() {
     return (
       <Page title="This server isn't set up yet">
         <p>
-          Open the setup link the server printed when it started. On the server, <code>crewline setup-link</code> prints
-          a new one (with Docker: <code>docker compose exec crewline crewline setup-link</code>).
+          Open the setup link the server printed when it started. On the server, <code>teambrew setup-link</code> prints
+          a new one (with Docker: <code>docker compose exec teambrew teambrew setup-link</code>).
         </p>
       </Page>
     );
@@ -329,7 +329,7 @@ export function SignIn() {
         token={reset}
         onDone={(email) => {
           history.replaceState(null, '', '/signin');
-          if (email) sessionStorage.setItem('crewline.signin.email', email);
+          if (email) sessionStorage.setItem('teambrew.signin.email', email);
           setResetDone(hashReset);
           setNotice('Your password is set. Sign in with it.');
         }}
@@ -337,7 +337,7 @@ export function SignIn() {
     );
   }
   return (
-    <Page title={`Sign in to ${status.workspace ?? 'Crewline'}`}>
+    <Page title={`Sign in to ${status.workspace ?? 'Teambrew'}`}>
       {notice && <p className="srv-note" role="status">{notice}</p>}
       {status.insecure_http && (
         <p className="srv-note warn">This server uses plain http: your password crosses the network unencrypted.</p>

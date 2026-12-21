@@ -1,20 +1,20 @@
-# Crewline office server in Docker: reached by IP, Crewline's own TLS, no
+# Teambrew office server in Docker: reached by IP, Teambrew's own TLS, no
 # domain, no Caddy (docs/OFFICE-SERVER.md, "Docker instead").
 #
-#   ./docker/build-image.sh crewline:local          # or use a released image
-#   export CREWLINE_IMAGE=crewline:local
-#   docker compose -f docker/compose.lan.yaml run --rm crewline init --lan --ip 192.168.1.20
+#   ./docker/build-image.sh teambrew:local          # or use a released image
+#   export TEAMBREW_IMAGE=teambrew:local
+#   docker compose -f docker/compose.lan.yaml run --rm teambrew init --lan --ip 192.168.1.20
 #   docker compose -f docker/compose.lan.yaml up -d
-#   docker compose -f docker/compose.lan.yaml logs crewline     # the admin key, if it made a new one
+#   docker compose -f docker/compose.lan.yaml logs teambrew     # the admin key, if it made a new one
 #
 # Host networking: the box binds its private address on this machine and
 # names it in its certificate, as it would without Docker. The data, the
 # team CA and the admin key's hash live in the named volume.
-name: crewline-office
+name: teambrew-office
 
 services:
-  crewline:
-    image: ${CREWLINE_IMAGE:-ghcr.io/dhiva-labs/crewline:1}
+  teambrew:
+    image: ${TEAMBREW_IMAGE:-ghcr.io/dhiva-labs/teambrew:1}
     restart: unless-stopped
     network_mode: host
     read_only: true
@@ -23,7 +23,7 @@ services:
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     volumes:
-      - crewline-office-data:/data
+      - teambrew-office-data:/data
     # The image's health check calls plain http on 127.0.0.1:8080, which an
     # office box does not serve.
     healthcheck:
@@ -31,4 +31,4 @@ services:
     command: ["serve"]
 
 volumes:
-  crewline-office-data:
+  teambrew-office-data:

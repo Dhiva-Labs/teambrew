@@ -1,6 +1,6 @@
 ---
 title: Privacy and security
-summary: Where your data is, what leaves your computer, and how Crewline keeps sign-ins and tokens safe.
+summary: Where your data is, what leaves your computer, and how Teambrew keeps sign-ins and tokens safe.
 group: Your data
 keywords: privacy, security, data, encryption, password, token, google, telemetry, tracking, who can see, secure, two-factor, update
 ---
@@ -8,7 +8,7 @@ keywords: privacy, security, data, encryption, password, token, google, telemetr
 
 - On your own computer, the workspace is a file in your data folder, readable only by you. The app listens only on this computer's own address, and nothing leaves it unless you share it, move it, or connect Google or Claude.
 - On a team server, the data is on that server, run by you or your organisation. Dhiva Labs never receives it.
-- No telemetry: Crewline sends nothing about you or your install. The only connection it makes by itself is the update check (below).
+- No telemetry: Teambrew sends nothing about you or your install. The only connection it makes by itself is the update check (below).
 - The workspace file isn't encrypted on disk. Use your computer's full-disk encryption to protect a lost laptop.
 
 ## What can leave, and only when you choose
@@ -19,7 +19,7 @@ keywords: privacy, security, data, encryption, password, token, google, telemetr
 | Google Drive | The reports you save, and (if an admin turns it on) encrypted backups. |
 | Connect Claude | What Claude asks for through your token, and nothing beyond what that token's person may see. |
 | Calendar feeds | Task dates and titles, to anyone holding the subscribe link. |
-| The daily update check (servers and the downloaded package) | One request for a small signed file that names the latest version. Nothing about your install is sent. Turn it off with `crewline update-check --off`. |
+| The daily update check (servers and the downloaded package) | One request for a small signed file that names the latest version. Nothing about your install is sent. Turn it off with `teambrew update-check --off`. |
 
 ## Sign-in and tokens
 

@@ -10,11 +10,11 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
-use crewline_core::clock;
-use crewline_core::service::fields::{self, BOOKKEEPING, CONTENT_TABLES, Col};
-use crewline_core::service::{Actor, Service, W};
 use rusqlite::Connection;
 use serde_json::{Map, Value, json};
+use teambrew_core::clock;
+use teambrew_core::service::fields::{self, BOOKKEEPING, CONTENT_TABLES, Col};
+use teambrew_core::service::{Actor, Service, W};
 
 use super::common::Ws;
 
@@ -32,8 +32,8 @@ pub fn on<T>(
     svc: &Service,
     actor: &Actor,
     when: &str,
-    f: impl FnOnce(&mut W<'_>) -> crewline_core::Result<T>,
-) -> crewline_core::Result<T>
+    f: impl FnOnce(&mut W<'_>) -> teambrew_core::Result<T>,
+) -> teambrew_core::Result<T>
 where
     T: serde::Serialize + serde::de::DeserializeOwned,
 {
@@ -57,7 +57,7 @@ pub fn insert(
     row: Value,
     project_id: Option<&str>,
     action: &str,
-) -> crewline_core::Result<String> {
+) -> teambrew_core::Result<String> {
     let id = id.map(str::to_string).unwrap_or_else(clock::new_id);
     let row = object(row);
     fields::insert(
@@ -112,7 +112,7 @@ pub fn add_comment(
     author: &str,
     body: &str,
     mentions: &[&str],
-) -> crewline_core::Result<String> {
+) -> teambrew_core::Result<String> {
     insert(
         w,
         "comment",
@@ -124,7 +124,7 @@ pub fn add_comment(
     )
 }
 
-pub fn add_dependency(w: &mut W<'_>, project: &str, pred: &str, succ: &str) -> crewline_core::Result<String> {
+pub fn add_dependency(w: &mut W<'_>, project: &str, pred: &str, succ: &str) -> teambrew_core::Result<String> {
     insert(
         w,
         "dependency",
@@ -136,7 +136,7 @@ pub fn add_dependency(w: &mut W<'_>, project: &str, pred: &str, succ: &str) -> c
     )
 }
 
-pub fn add_baseline(w: &mut W<'_>, project: &str, name: &str, tasks: Value) -> crewline_core::Result<String> {
+pub fn add_baseline(w: &mut W<'_>, project: &str, name: &str, tasks: Value) -> teambrew_core::Result<String> {
     let taken = w.at.clone();
     insert(
         w,
@@ -149,7 +149,7 @@ pub fn add_baseline(w: &mut W<'_>, project: &str, name: &str, tasks: Value) -> c
     )
 }
 
-pub fn add_holiday(w: &mut W<'_>, date: &str, name: &str) -> crewline_core::Result<String> {
+pub fn add_holiday(w: &mut W<'_>, date: &str, name: &str) -> teambrew_core::Result<String> {
     insert(w, "holiday", fields::HOLIDAY, None, json!({"date": date, "name": name}), None, "created")
 }
 
@@ -168,7 +168,7 @@ pub fn snapshot(c: &Connection) -> Snapshot {
         .unwrap()
         .map(Result::unwrap)
         .collect();
-    let not_content = crewline_core::features::not_content_tables();
+    let not_content = teambrew_core::features::not_content_tables();
     let mut out = Snapshot::new();
     for t in &tables {
         if not_content.contains(&t.as_str()) {
@@ -250,8 +250,8 @@ pub fn checked<T>(
     db: &Path,
     actor: &Actor,
     name: &str,
-    f: impl FnOnce(&mut W<'_>) -> crewline_core::Result<T>,
-) -> crewline_core::Result<T>
+    f: impl FnOnce(&mut W<'_>) -> teambrew_core::Result<T>,
+) -> teambrew_core::Result<T>
 where
     T: serde::Serialize + serde::de::DeserializeOwned,
 {

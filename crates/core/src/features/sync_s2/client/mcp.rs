@@ -1,11 +1,11 @@
-//! `include_pending` for `crewline mcp --team` reads from a copy
+//! `include_pending` for `teambrew mcp --team` reads from a copy
 //! (docs/dev/SYNC.md, 11; plan 11.5). `false`, the default, reads the
 //! confirmed copy. `true` reads the working copy when there is one: rows a
 //! pending command touched carry `"pending_sync": true`, and tasks made
 //! offline come back with `"key": null`, so Claude cites titles, not
 //! provisional keys.
 //!
-//! Hook for the integration wave: ai's `CrewlineMcp::copy` calls
+//! Hook for the integration wave: ai's `TeambrewMcp::copy` calls
 //! [`read_for_tool`] (or the two helpers below) for `search_tasks`,
 //! `get_task`, `my_work`, `get_timeline` and `list_projects`, and drops the
 //! argument before forwarding online.

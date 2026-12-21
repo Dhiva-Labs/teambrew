@@ -6,10 +6,10 @@ use std::os::unix::fs::PermissionsExt;
 use std::sync::Arc;
 
 use chrono::{Duration, Utc};
-use crewline_core::features::lan::pin::{CaPin, PinnedVerifier, ProbeVerifier};
-use crewline_core::features::lan::tls::{CaOptions, TlsManager, pem_decode};
 use rustls::client::danger::ServerCertVerifier;
 use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
+use teambrew_core::features::lan::pin::{CaPin, PinnedVerifier, ProbeVerifier};
+use teambrew_core::features::lan::tls::{CaOptions, TlsManager, pem_decode};
 
 fn opts() -> CaOptions {
     CaOptions { local_name: Some("asha-laptop.local".into()), name_constraints: true }

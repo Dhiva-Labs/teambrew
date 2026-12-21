@@ -1,4 +1,4 @@
-//! `crewline serve --desktop` as the window runs it (plan, D7 and section
+//! `teambrew serve --desktop` as the window runs it (plan, D7 and section
 //! 10): the secret arrives on stdin, the listener refuses anything without
 //! it, checks Host and Origin, and the program exits when stdin closes.
 
@@ -25,7 +25,7 @@ fn get(port: u16, method: &str, path: &str, headers: &[(&str, String)]) -> u16 {
 #[test]
 fn the_desktop_listener_answers_only_its_window_and_stops_with_it() {
     let dir = tempfile::tempdir().unwrap();
-    let mut child = Command::new(env!("CARGO_BIN_EXE_crewline"))
+    let mut child = Command::new(env!("CARGO_BIN_EXE_teambrew"))
         .args(["serve", "--desktop", "--data-dir"])
         .arg(dir.path())
         .stdin(Stdio::piped())
@@ -86,7 +86,7 @@ fn the_desktop_listener_answers_only_its_window_and_stops_with_it() {
 fn a_second_copy_on_the_same_data_folder_is_refused() {
     let dir = tempfile::tempdir().unwrap();
     let start = || {
-        let mut c = Command::new(env!("CARGO_BIN_EXE_crewline"))
+        let mut c = Command::new(env!("CARGO_BIN_EXE_teambrew"))
             .args(["serve", "--desktop", "--data-dir"])
             .arg(dir.path())
             .stdin(Stdio::piped())

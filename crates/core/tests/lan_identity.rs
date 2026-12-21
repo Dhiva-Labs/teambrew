@@ -4,7 +4,7 @@
 
 use std::os::unix::fs::PermissionsExt;
 
-use crewline_core::features::lan::identity::{
+use teambrew_core::features::lan::identity::{
     Binding, Epoch, EpochOrder, HELLO_CONTEXT, HelloCheck, IdentityError, InstanceKey, MOVED_TO_CONTEXT, MovedToNotice,
     ProofOutcome, SignedHello, b64, check_proof, new_nonce, verify_hello, verify_moved_to,
 };

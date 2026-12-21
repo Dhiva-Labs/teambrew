@@ -4,10 +4,10 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use crewline_core::db::Store;
-use crewline_core::ops::{DataLock, upgrade};
-use crewline_core::service::setup::{SetupInput, setup};
-use crewline_core::service::{Actor, Service, Via};
+use teambrew_core::db::Store;
+use teambrew_core::ops::{DataLock, upgrade};
+use teambrew_core::service::setup::{SetupInput, setup};
+use teambrew_core::service::{Actor, Service, Via};
 
 pub struct Ws {
     pub dir: tempfile::TempDir,
@@ -25,7 +25,7 @@ impl Ws {
 /// A fresh desktop workspace, set up, with its owner as the actor.
 pub fn workspace() -> Ws {
     let dir = tempfile::tempdir().unwrap();
-    crewline_core::config::prepare_data_dir(dir.path()).unwrap();
+    teambrew_core::config::prepare_data_dir(dir.path()).unwrap();
     let lock = DataLock::try_acquire(dir.path()).unwrap();
     let store = match upgrade::open_desktop(&lock).unwrap() {
         upgrade::Opened::Ready { store, .. } => store,

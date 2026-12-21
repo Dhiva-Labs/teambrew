@@ -1,9 +1,9 @@
-# The Crewline desktop app as a strict snap (plan, 9.1 and M5). Not built
+# The Teambrew desktop app as a strict snap (plan, 9.1 and M5). Not built
 # yet: building it needs snapcraft with LXD or Multipass, and this file is
 # checked only with `snapcraft expand-extensions` so far.
 #
 # Build, from the repository root:
-#   ./scripts/build-static.sh                       # desktop/resources/crewline
+#   ./scripts/build-static.sh                       # desktop/resources/teambrew
 #   npm --prefix desktop ci
 #   (cd desktop && npx electron-builder --config ../packaging/electron-builder.yml --linux dir)
 #   cd packaging && snapcraft pack                  # finds snap/snapcraft.yaml
@@ -11,27 +11,27 @@
 # What the snap does differently from the .deb:
 #   - the workspace lives in $SNAP_USER_COMMON (plan, 9.1), kept across
 #     revisions and refreshes, so the database is never copied per revision
-#   - no update check: the snap updates itself (plan, 9.5); `crewline` sees
+#   - no update check: the snap updates itself (plan, 9.5); `teambrew` sees
 #     $SNAP and switches the check off for good
-#   - `crewline.cli` is the crewline program, for `crewline.cli doctor` and,
-#     once M5's spike passes, for a Claude-started `crewline.cli mcp`
+#   - `teambrew.cli` is the teambrew program, for `teambrew.cli doctor` and,
+#     once M5's spike passes, for a Claude-started `teambrew.cli mcp`
 #     (until then the Connect Claude screen points AI users to the .deb)
-name: crewline
-title: Crewline
+name: teambrew
+title: Teambrew
 summary: A team project planner that logs every change
 description: |
-  Crewline plans projects with planned, deadline and finish dates, subtasks,
+  Teambrew plans projects with planned, deadline and finish dates, subtasks,
   labels and a timeline, and keeps an append-only log of every change, so
   History shows who changed what, when, and from what to what.
 
-  The snap keeps the workspace on this computer. Teams can join a Crewline
+  The snap keeps the workspace on this computer. Teams can join a Teambrew
   server from the app.
 # The version is set by the release build (sed, or adopt-info from a part).
 version: '0.0.1'
 base: core24
 grade: devel
 confinement: strict
-# No licence has been chosen yet (plan, D10). Set `license:` when it is.
+license: AGPL-3.0-only
 icon: icons/512x512.png
 
 platforms:
@@ -39,11 +39,11 @@ platforms:
   arm64:
 
 apps:
-  crewline:
-    command: crewline-desktop
+  teambrew:
+    command: teambrew-desktop
     extensions: [gnome]
     environment:
-      CREWLINE_DATA_DIR: $SNAP_USER_COMMON
+      TEAMBREW_DATA_DIR: $SNAP_USER_COMMON
     plugs:
       # Joining a team server, and Google Calendar (M6).
       - network
@@ -54,20 +54,20 @@ apps:
       # No `home`: the window opens backups and saves exports through the
       # desktop portal's file chooser (from the gnome extension).
       # Chromium's own sandbox for the window, as the Chromium snap has it
-      # (unverified for Crewline; needs the store's approval).
+      # (unverified for Teambrew; needs the store's approval).
       - browser-sandbox
       # The keyring for offline copies' device tokens (S1 spike): the Secret
       # Service. Not connected automatically; the app offers the no-keyring
       # choices without it (plan, section 8).
       - password-manager-service
   cli:
-    command: resources/crewline
+    command: resources/teambrew
     environment:
-      CREWLINE_DATA_DIR: $SNAP_USER_COMMON
+      TEAMBREW_DATA_DIR: $SNAP_USER_COMMON
     plugs:
       - network
       - network-bind
-      # `crewline.cli restore ~/backup.tar` and `backup --out ~/...`: a
+      # `teambrew.cli restore ~/backup.tar` and `backup --out ~/...`: a
       # command line has no portal.
       - home
 
@@ -77,13 +77,13 @@ plugs:
     allow-sandbox: true
 
 parts:
-  crewline:
+  teambrew:
     # The Electron app from `electron-builder --linux dir`, with the static
-    # crewline binary already in resources/ (extraResources).
+    # teambrew binary already in resources/ (extraResources).
     plugin: dump
     source: ../desktop/dist/linux-unpacked
     override-build: |
-      test -x resources/crewline || { echo "build desktop/resources/crewline first (scripts/build-static.sh)"; exit 1; }
+      test -x resources/teambrew || { echo "build desktop/resources/teambrew first (scripts/build-static.sh)"; exit 1; }
       craftctl default
     prime:
       - -chrome-sandbox

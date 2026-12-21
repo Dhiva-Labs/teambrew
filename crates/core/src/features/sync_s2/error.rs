@@ -84,7 +84,7 @@ impl From<Error> for SyncError {
             Error::NotFound(_) => SyncError::not_found(),
             Error::Conflict(m) | Error::Refused(m) => SyncError::new(409, "conflict", m),
             other => {
-                eprintln!("crewline: sync error: {other}");
+                eprintln!("teambrew: sync error: {other}");
                 SyncError::new(503, "unavailable", "The host is busy; try again shortly.")
                     .with("retry_after_s", json!(5))
             }

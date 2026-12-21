@@ -1,4 +1,4 @@
-# Releasing Crewline
+# Releasing Teambrew
 
 Plan: section 9.7. Every binary, package and image comes with a checksum
 file, signed with a dedicated release key kept offline, and with GitHub
@@ -41,13 +41,13 @@ signing keys, and it never touches GitHub, CI or a build machine.
    `desktop/package.json`, `packaging/snap/snapcraft.yaml`), and the release
    notes. Mark security fixes in the notes.
 2. **Fixture.** When the schema changed, write this release's database
-   fixture: `cargo test -p crewline-core --test fixtures -- --ignored`, and
+   fixture: `cargo test -p teambrew-core --test fixtures -- --ignored`, and
    commit `tests/fixtures/schema<N>.db`. CI upgrades every fixture there
    (`crates/core/tests/release-ops_migrate_check.rs`).
 3. **Tag.** `git tag -s v1.2.3 && git push origin v1.2.3`. The release
    workflow (`.github/workflows/release.yml`) builds the static binaries and
    the desktop `.deb` on x86_64 and arm64 as release builds
-   (`CREWLINE_CHANNEL=release`), writes `SHA256SUMS`, attests every file, and
+   (`TEAMBREW_CHANNEL=release`), writes `SHA256SUMS`, attests every file, and
    makes a **draft** release.
 4. **Sign, offline.** Download the draft's files into a folder on the
    offline machine and run:
@@ -71,7 +71,7 @@ signing keys, and it never touches GitHub, CI or a build machine.
 
    ```bash
    openssl pkeyutl -verify -pubin -inkey crewline-release.pub.pem -rawin -in SHA256SUMS -sigfile SHA256SUMS.sig
-   crewline update-check --verify-file crewline-release.json --public-key <hex>
+   teambrew update-check --verify-file crewline-release.json --public-key <hex>
    ```
 
 6. **Publish.** Upload `SHA256SUMS` (if it changed), `SHA256SUMS.sig` and

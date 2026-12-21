@@ -1,5 +1,5 @@
 // Screenshots of the main M0 screens, in light and dark, with sample data.
-// Usage: node scripts/shots.mjs <out-dir>   (needs target/debug/crewline)
+// Usage: node scripts/shots.mjs <out-dir>   (needs target/debug/teambrew)
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { mkdtempSync, mkdirSync } from 'node:fs';
@@ -11,8 +11,8 @@ import { chromium } from '@playwright/test';
 const out = resolve(process.argv[2] ?? 'shots');
 mkdirSync(out, { recursive: true });
 const secret = randomBytes(32).toString('hex');
-const dataDir = mkdtempSync(join(tmpdir(), 'crewline-shots-'));
-const bin = process.env.CREWLINE_BIN ?? resolve('../target/debug/crewline');
+const dataDir = mkdtempSync(join(tmpdir(), 'teambrew-shots-'));
+const bin = process.env.TEAMBREW_BIN ?? resolve('../target/debug/teambrew');
 const core = spawn(bin, ['serve', '--desktop', '--data-dir', dataDir], { stdio: ['pipe', 'pipe', 'inherit'] });
 core.stdin.write(`${secret}\n`);
 const ready = await new Promise((ok, fail) => {

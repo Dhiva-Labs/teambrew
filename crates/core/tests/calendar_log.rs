@@ -7,12 +7,12 @@ mod common;
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crewline_core::features::calendar::{export, service as cal};
-use crewline_core::service::fields::{self, BOOKKEEPING, CONTENT_TABLES};
-use crewline_core::service::project::{self, NewProject};
-use crewline_core::service::{Actor, Service};
 use rusqlite::Connection;
 use serde_json::{Map, Value};
+use teambrew_core::features::calendar::{export, service as cal};
+use teambrew_core::service::fields::{self, BOOKKEEPING, CONTENT_TABLES};
+use teambrew_core::service::project::{self, NewProject};
+use teambrew_core::service::{Actor, Service};
 
 type Snapshot = BTreeMap<(String, String), Map<String, Value>>;
 
@@ -24,7 +24,7 @@ fn snapshot(c: &Connection) -> Snapshot {
         .unwrap()
         .map(Result::unwrap)
         .collect();
-    let not_content = crewline_core::features::not_content_tables();
+    let not_content = teambrew_core::features::not_content_tables();
     let mut out = Snapshot::new();
     for t in &tables {
         if not_content.contains(&t.as_str()) {
@@ -115,7 +115,7 @@ impl Checker<'_> {
     fn run<T>(
         &mut self,
         name: &str,
-        f: impl FnOnce(&mut crewline_core::service::W<'_>) -> crewline_core::Result<T>,
+        f: impl FnOnce(&mut teambrew_core::service::W<'_>) -> teambrew_core::Result<T>,
     ) -> T
     where
         T: serde::Serialize + serde::de::DeserializeOwned,
@@ -150,7 +150,7 @@ impl Checker<'_> {
 
 #[test]
 fn the_slice_tables_are_not_content_and_the_policy_is_logged() {
-    let nc = crewline_core::features::not_content_tables();
+    let nc = teambrew_core::features::not_content_tables();
     for t in ["feed_token", "google_client", "google_link", "google_event"] {
         assert!(nc.contains(&t), "{t} should be listed as not content");
     }
@@ -301,7 +301,7 @@ fn a_bad_import_writes_nothing() {
             )
         })
         .unwrap();
-    let head = |svc: &Service| svc.store().read(crewline_core::service::query::head).unwrap();
+    let head = |svc: &Service| svc.store().read(teambrew_core::service::query::head).unwrap();
     let before = head(&ws.svc);
     let parsed = export::parse_csv("Title,Status\nOne,Nonsense\n").unwrap();
     let mapping = export::suggest_mapping(&parsed.headers);

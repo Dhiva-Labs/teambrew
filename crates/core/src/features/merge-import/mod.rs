@@ -67,8 +67,8 @@
 //!   file). History and Activity: serve [`history::task_history`] and
 //!   [`history::project_activity`] (or call [`history::attach`] on the
 //!   team slice's own event lists).
-//! - CLI: `crewline export-projects <KEY>... --out FILE` and
-//!   `crewline import-projects FILE [--yes]` for headless servers, calling
+//! - CLI: `teambrew export-projects <KEY>... --out FILE` and
+//!   `teambrew import-projects FILE [--yes]` for headless servers, calling
 //!   [`service::export::export_projects`] and [`bundle::open`] then
 //!   [`service::import`] as the server admin.
 //! - Who may import or export: the server slice's role check, once it lands.

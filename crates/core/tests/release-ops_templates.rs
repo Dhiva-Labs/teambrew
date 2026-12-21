@@ -28,14 +28,14 @@ fn have(cmd: &str) -> bool {
 
 #[test]
 fn the_systemd_unit_is_hardened() {
-    let unit = read("packaging/systemd/crewline.service");
+    let unit = read("packaging/systemd/teambrew.service");
     let d = directives(&unit);
     let has = |k: &str, v: &str| d.iter().any(|(a, b)| a == k && b == v);
     for (k, v) in [
-        ("User", "crewline"),
-        ("Group", "crewline"),
-        ("ExecStart", "/usr/bin/crewline serve --data-dir /var/lib/crewline"),
-        ("StateDirectory", "crewline"),
+        ("User", "teambrew"),
+        ("Group", "teambrew"),
+        ("ExecStart", "/usr/bin/teambrew serve --data-dir /var/lib/teambrew"),
+        ("StateDirectory", "teambrew"),
         ("StateDirectoryMode", "0700"),
         ("UMask", "0077"),
         ("NoNewPrivileges", "yes"),
@@ -57,17 +57,17 @@ fn the_systemd_unit_is_hardened() {
         ("SystemCallArchitectures", "native"),
         ("Restart", "on-failure"),
     ] {
-        assert!(has(k, v), "crewline.service lacks {k}={v}");
+        assert!(has(k, v), "teambrew.service lacks {k}={v}");
     }
     // A fixed user, not DynamicUser: admin commands run as it (`sudo -u
-    // crewline crewline ...`), and doctor checks the folder is its own.
+    // teambrew teambrew ...`), and doctor checks the folder is its own.
     assert!(!d.iter().any(|(k, _)| k == "DynamicUser"));
     // The only writable place is the state directory.
     assert!(!d.iter().any(|(k, _)| k == "ReadWritePaths"));
     // The environment file names exactly the server's settings.
-    let env = read("packaging/systemd/crewline.env.example");
-    for k in ["CREWLINE_PUBLIC_URL=", "CREWLINE_BIND=127.0.0.1:8080", "CREWLINE_TRUSTED_PROXIES=127.0.0.1"] {
-        assert!(env.contains(k), "crewline.env.example lacks {k}");
+    let env = read("packaging/systemd/teambrew.env.example");
+    for k in ["TEAMBREW_PUBLIC_URL=", "TEAMBREW_BIND=127.0.0.1:8080", "TEAMBREW_TRUSTED_PROXIES=127.0.0.1"] {
+        assert!(env.contains(k), "teambrew.env.example lacks {k}");
     }
 }
 
@@ -80,18 +80,18 @@ fn systemd_analyze_accepts_the_unit() {
     // verify needs the program and the environment file to exist: point
     // them at stand-ins, nothing else changes.
     let t = tempfile::tempdir().unwrap();
-    let envfile = t.path().join("crewline.env");
-    std::fs::write(&envfile, "CREWLINE_PUBLIC_URL=https://plan.example.com\n").unwrap();
-    let unit = read("packaging/systemd/crewline.service")
-        .replace("/usr/bin/crewline", "/bin/true")
-        .replace("/etc/crewline/crewline.env", &envfile.to_string_lossy());
-    let path = t.path().join("crewline.service");
+    let envfile = t.path().join("teambrew.env");
+    std::fs::write(&envfile, "TEAMBREW_PUBLIC_URL=https://plan.example.com\n").unwrap();
+    let unit = read("packaging/systemd/teambrew.service")
+        .replace("/usr/bin/teambrew", "/bin/true")
+        .replace("/etc/teambrew/teambrew.env", &envfile.to_string_lossy());
+    let path = t.path().join("teambrew.service");
     std::fs::write(&path, unit).unwrap();
 
     let out = Command::new("systemd-analyze").arg("verify").arg(&path).output().unwrap();
     let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
     assert!(out.status.success(), "systemd-analyze verify: {text}");
-    assert!(!text.contains("crewline.service:"), "warnings about the unit: {text}");
+    assert!(!text.contains("teambrew.service:"), "warnings about the unit: {text}");
 
     // The exposure score (0 is locked down, 10 is wide open). Offline mode
     // came with systemd 252; older versions skip this part.
@@ -112,7 +112,7 @@ fn systemd_analyze_accepts_the_unit() {
 
 #[test]
 fn the_proxy_snippets_pass_live_updates_through_unbuffered() {
-    let nginx = read("packaging/nginx/crewline.conf");
+    let nginx = read("packaging/nginx/teambrew.conf");
     assert!(nginx.contains("server 127.0.0.1:8080;"));
     assert!(nginx.contains("proxy_set_header X-Forwarded-For $remote_addr;"), "overwrite, never append");
     assert!(nginx.contains("proxy_set_header Host $host;"));
@@ -123,7 +123,7 @@ fn the_proxy_snippets_pass_live_updates_through_unbuffered() {
     }
     let signin = nginx.split("location ~ ^/api/auth/(signin|two-factor)$ {").nth(1).expect("a sign-in location");
     let signin = &signin[..signin.find('}').unwrap()];
-    assert!(signin.contains("limit_req zone=crewline_signin") && signin.contains("gzip off;"));
+    assert!(signin.contains("limit_req zone=teambrew_signin") && signin.contains("gzip off;"));
 
     let caddy = read("packaging/caddy/Caddyfile");
     assert!(caddy.contains("reverse_proxy 127.0.0.1:8080"));
@@ -133,14 +133,14 @@ fn the_proxy_snippets_pass_live_updates_through_unbuffered() {
 
 #[test]
 fn fail2ban_never_bans_anthropics_connector_addresses() {
-    let jail = read("packaging/fail2ban/jail.d/crewline.local");
+    let jail = read("packaging/fail2ban/jail.d/teambrew.local");
     let ignore = jail.lines().find(|l| l.trim_start().starts_with("ignoreip")).expect("an ignoreip line");
     for range in ["160.79.104.0/21", "153.61.208.0/20", "127.0.0.1/8", "::1"] {
         assert!(ignore.split_whitespace().any(|w| w == range), "ignoreip lacks {range}: {ignore}");
     }
     assert!(jail.contains("https://platform.claude.com/docs/en/api/ip-addresses"), "cite the source");
-    assert!(jail.contains("filter   = crewline"));
-    let filter = read("packaging/fail2ban/filter.d/crewline.conf");
+    assert!(jail.contains("filter   = teambrew"));
+    let filter = read("packaging/fail2ban/filter.d/teambrew.conf");
     assert!(filter.contains("POST /api/auth/(?:signin|two-factor)"));
     assert!(filter.contains("/mcp"));
     assert_eq!(filter.matches("<HOST>").count(), 2);
@@ -154,7 +154,7 @@ fn fail2ban_counts_sign_in_failures_with_or_without_a_query() {
         eprintln!("skipped: python3 is not installed");
         return;
     }
-    let filter = read("packaging/fail2ban/filter.d/crewline.conf");
+    let filter = read("packaging/fail2ban/filter.d/teambrew.conf");
     let mut regexes = Vec::new();
     let mut inside = false;
     for l in filter.lines() {
@@ -224,19 +224,19 @@ print(json.dumps(out))
 fn the_snap_is_strict_and_keeps_data_in_snap_user_common() {
     let snap = read("packaging/snap/snapcraft.yaml");
     for want in [
-        "name: crewline",
+        "name: teambrew",
         "base: core24",
         "confinement: strict",
-        "CREWLINE_DATA_DIR: $SNAP_USER_COMMON",
+        "TEAMBREW_DATA_DIR: $SNAP_USER_COMMON",
         "- network\n",
         "- network-bind\n",
         "interface: browser-support",
-        "command: resources/crewline",
+        "command: resources/teambrew",
     ] {
         assert!(snap.contains(want), "snapcraft.yaml lacks {want:?}");
     }
     assert!(!snap.contains("confinement: classic") && !snap.contains("devmode"));
-    assert!(root().join("packaging/snap/gui/crewline.desktop").exists());
+    assert!(root().join("packaging/snap/gui/teambrew.desktop").exists());
     assert!(root().join("packaging/icons/512x512.png").exists());
 }
 
@@ -245,7 +245,7 @@ fn the_release_workflow_attests_and_never_holds_the_key() {
     let wf = read(".github/workflows/release.yml");
     assert!(wf.contains("actions/attest-build-provenance@"));
     assert!(wf.contains("./scripts/release-checksums.sh dist"));
-    assert!(wf.contains("CREWLINE_CHANNEL: release"));
+    assert!(wf.contains("TEAMBREW_CHANNEL: release"));
     let code: Vec<&str> = wf.lines().filter(|l| !l.trim_start().starts_with('#')).collect();
     assert!(!code.iter().any(|l| l.contains("--key")), "signing happens offline");
     let secrets: Vec<&&str> = code.iter().filter(|l| l.contains("secrets.")).collect();

@@ -11,13 +11,13 @@ mod common;
 use std::sync::Arc;
 
 use chrono::NaiveDate;
-use crewline_core::api::{self, App, AppKind, Mode};
-use crewline_core::features::calendar::events::{self, Set};
-use crewline_core::features::calendar::{service as cal, util};
-use crewline_core::service::project::{self, NewProject};
-use crewline_core::service::task::{self, NewTask};
-use crewline_core::service::{Service, query};
 use serde_json::{Map, json};
+use teambrew_core::api::{self, App, AppKind, Mode};
+use teambrew_core::features::calendar::events::{self, Set};
+use teambrew_core::features::calendar::{service as cal, util};
+use teambrew_core::service::project::{self, NewProject};
+use teambrew_core::service::task::{self, NewTask};
+use teambrew_core::service::{Service, query};
 
 fn d(s: &str) -> NaiveDate {
     NaiveDate::parse_from_str(s, "%Y-%m-%d").unwrap()
@@ -126,8 +126,8 @@ fn tasks_become_all_day_events_by_section_8s_rule() {
     assert_eq!(mine.len(), 2);
 
     // The .ics text.
-    let instance = f.ws.svc.store().read(crewline_core::ops::file_info).unwrap().instance_id.unwrap();
-    let ics = events::to_ics("Crewline: Northwind", &instance, &evs);
+    let instance = f.ws.svc.store().read(teambrew_core::ops::file_info).unwrap().instance_id.unwrap();
+    let ics = events::to_ics("Teambrew: Northwind", &instance, &evs);
     assert!(ics.starts_with("BEGIN:VCALENDAR\r\n"));
     assert!(ics.contains("DTSTART;VALUE=DATE:20261207\r\n"));
     assert!(ics.contains("DTEND;VALUE=DATE:20261212\r\n"));
@@ -179,7 +179,7 @@ fn sequence_rises_on_changes_that_show_whichever_row_changed() {
                 &me,
                 None,
                 "updated",
-                &[crewline_core::service::Change {
+                &[teambrew_core::service::Change {
                     field: "name".into(),
                     old: json!("Asha Rao"),
                     new: json!("Asha R. Rao"),
@@ -213,7 +213,7 @@ fn bind_port(port: u16) -> std::net::TcpListener {
 /// answers the app and the port it got.
 fn serve(
     svc: Service,
-    lock: crewline_core::ops::DataLock,
+    lock: teambrew_core::ops::DataLock,
     dir: &std::path::Path,
     kind: AppKind,
     port: u16,
@@ -221,7 +221,7 @@ fn serve(
     let l = bind_port(port);
     l.set_nonblocking(true).unwrap();
     let port = l.local_addr().unwrap().port();
-    let storage = crewline_core::config::Storage::inspect(dir);
+    let storage = teambrew_core::config::Storage::inspect(dir);
     let app =
         Arc::new(App::new(Mode::Normal(Arc::new(svc)), port, "a".repeat(64), Arc::new(lock), storage).with_kind(kind));
     let app2 = app.clone();
@@ -269,7 +269,7 @@ fn the_feed_answers_any_get_and_reset_ends_the_old_link() {
     let (status, ct, body) = get(port, &format!("/feed/{token}.ics"), None);
     assert_eq!(status, 200);
     assert!(ct.starts_with("text/calendar"), "{ct}");
-    assert!(body.contains("X-WR-CALNAME:Crewline: Asha Rao's tasks (Northwind Studio)"), "{body}");
+    assert!(body.contains("X-WR-CALNAME:Teambrew: Asha Rao's tasks (Northwind Studio)"), "{body}");
     assert!(body.contains("SUMMARY:WEB-1 Content audit"));
     assert!(body.contains("SUMMARY:OPS-1 Pack boxes"));
     assert!(!body.contains("Launch"), "not mine");
@@ -338,7 +338,7 @@ fn the_desktop_keeps_feeds_closed_and_exports_ics() {
     assert_eq!(res.status().as_u16(), 409);
 }
 
-fn common_owner(svc: &Service) -> crewline_core::service::Actor {
+fn common_owner(svc: &Service) -> teambrew_core::service::Actor {
     let owner = svc.store().read(query::owner).unwrap().unwrap();
-    crewline_core::service::Actor { user_id: Some(owner.id), via: crewline_core::service::Via::App, agent: None }
+    teambrew_core::service::Actor { user_id: Some(owner.id), via: teambrew_core::service::Via::App, agent: None }
 }

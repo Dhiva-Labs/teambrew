@@ -1,4 +1,4 @@
-//! The parts of `crewline doctor` that plan 9.5 and 9.6 still asked for:
+//! The parts of `teambrew doctor` that plan 9.5 and 9.6 still asked for:
 //! the backup's age (the admin page's 48-hour rule), whether the backups
 //! folder is usable, how to roll back an upgrade (`restore --pre-upgrade`),
 //! room for the next upgrade, the update check, and the scheduler's last
@@ -84,7 +84,7 @@ pub fn checks_at(dir: &Path, now: DateTime<Utc>) -> Vec<Check> {
             check(
                 "backup age",
                 Level::Warn,
-                format!("the newest backup is from {}; run `crewline backup`, or open the app", ago(last, now)),
+                format!("the newest backup is from {}; run `teambrew backup`, or open the app", ago(last, now)),
             )
         } else {
             check("backup age", Level::Ok, format!("the newest backup is from {}", ago(last, now)))
@@ -98,7 +98,7 @@ pub fn checks_at(dir: &Path, now: DateTime<Utc>) -> Vec<Check> {
     let Ok(conn) = data::open_quietly(&path) else { return out };
     let Ok(info) = file_info(&conn) else { return out };
 
-    // Rolling back an upgrade (plan, 9.5: "`crewline restore --pre-upgrade`
+    // Rolling back an upgrade (plan, 9.5: "`teambrew restore --pre-upgrade`
     // rolls one back").
     let snaps: Vec<_> = list_snapshots(dir).into_iter().filter(|s| s.kind == "pre-upgrade").collect();
     let usable = snaps.iter().find(|s| s.info.schema >= 1 && s.info.schema <= migrate::LATEST);
@@ -107,7 +107,7 @@ pub fn checks_at(dir: &Path, now: DateTime<Utc>) -> Vec<Check> {
             "rollback",
             if newer { Level::Fail } else { Level::Ok },
             format!(
-                "`crewline restore --pre-upgrade` restores {} (schema {}, taken {}); the app must be closed",
+                "`teambrew restore --pre-upgrade` restores {} (schema {}, taken {}); the app must be closed",
                 s.path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default(),
                 s.info.schema,
                 s.taken_at
@@ -116,7 +116,7 @@ pub fn checks_at(dir: &Path, now: DateTime<Utc>) -> Vec<Check> {
         (None, true) => check(
             "rollback",
             Level::Fail,
-            "no snapshot this build can open; install the newer Crewline, or restore a backup with `crewline restore <file>`",
+            "no snapshot this build can open; install the newer Teambrew, or restore a backup with `teambrew restore <file>`",
         ),
         (None, false) => check("rollback", Level::Ok, "no pre-upgrade snapshot yet; every upgrade writes one first (3 kept)"),
     });
@@ -141,7 +141,7 @@ pub fn checks_at(dir: &Path, now: DateTime<Utc>) -> Vec<Check> {
                 "upgrade space",
                 Level::Ok,
                 format!(
-                    "enough room to upgrade schema {} to {}; rehearse it with `crewline migrate --check`",
+                    "enough room to upgrade schema {} to {}; rehearse it with `teambrew migrate --check`",
                     info.schema,
                     migrate::LATEST
                 ),
@@ -158,12 +158,12 @@ pub fn checks_at(dir: &Path, now: DateTime<Utc>) -> Vec<Check> {
     if let Ok(st) = update::status(&conn, &policy) {
         out.push(match (&st.reason, st.enabled, &st.update) {
             (Some(why), _, _) => check("update check", Level::Ok, why.clone()),
-            (None, false, _) => check("update check", Level::Ok, "off; turn it on with `crewline update-check --on`"),
+            (None, false, _) => check("update check", Level::Ok, "off; turn it on with `teambrew update-check --on`"),
             (None, true, Some(u)) => check(
                 "update check",
                 Level::Warn,
                 format!(
-                    "Crewline {} is out (this is {}){}{}",
+                    "Teambrew {} is out (this is {}){}{}",
                     u.version,
                     st.running,
                     if u.security { "; it fixes a security problem" } else { "" },
@@ -184,7 +184,7 @@ pub fn checks_at(dir: &Path, now: DateTime<Utc>) -> Vec<Check> {
             "daily backup",
             Level::Warn,
             format!(
-                "the backup at {} failed: {}; it is tried again {} hours later, or run `crewline backup`",
+                "the backup at {} failed: {}; it is tried again {} hours later, or run `teambrew backup`",
                 v["at"].as_str().unwrap_or("?"),
                 v["error"].as_str().unwrap_or("?"),
                 desktop::BACKUP_RETRY.num_hours()

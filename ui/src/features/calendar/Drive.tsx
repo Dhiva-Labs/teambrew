@@ -360,7 +360,7 @@ function RestoreFromDrive({ mode }: { mode: DriveStatus['mode'] }) {
         <h3 id="h-drive-restore">Replace this workspace with the backup?</h3>
         <p className="muted cal-text">
           {picked.file_name}: {picked.workspace_name ?? 'a workspace'}, written {when(picked.written_at)}, {picked.events}{' '}
-          logged changes. It passed Crewline's checks. The workspace here is kept as a backup archive first, then the
+          logged changes. It passed Teambrew's checks. The workspace here is kept as a backup archive first, then the
           backup opens. Google connections in it need Reconnect: backups never carry Google's tokens.
         </p>
         <div className="row">
@@ -385,7 +385,7 @@ function RestoreFromDrive({ mode }: { mode: DriveStatus['mode'] }) {
   if (server)
     return (
       <div className="cal-done" role="status">
-        <p>The backup passed Crewline's checks and is saved on the server as <code className="mono">{server.saved_as}</code>. {server.summary}</p>
+        <p>The backup passed Teambrew's checks and is saved on the server as <code className="mono">{server.saved_as}</code>. {server.summary}</p>
         <p className="small">Stop the server, then restore it with:</p>
         <code className="mono cal-url">{server.command}</code>
         <div className="row"><button type="button" className="btn small" onClick={() => setServer(null)}>OK</button></div>
@@ -396,7 +396,7 @@ function RestoreFromDrive({ mode }: { mode: DriveStatus['mode'] }) {
       <summary>Restore from Drive</summary>
       <div className="cal-block">
         {mode === 'server' && (
-          <p className="muted small cal-text">On a team server Crewline checks the backup and keeps it in the data folder; the restore itself runs with the server stopped.</p>
+          <p className="muted small cal-text">On a team server Teambrew checks the backup and keeps it in the data folder; the restore itself runs with the server stopped.</p>
         )}
         {busy === 'list' && <p className="muted small">Loading…</p>}
         {list && list.length === 0 && <p className="muted small cal-empty">No backups of this workspace in Google Drive yet.</p>}
@@ -464,7 +464,7 @@ function Backups({ status }: { status: DriveStatus }) {
       <p className="muted small cal-text">
         {others
           ? `Backups go to ${b.by ?? 'another person'}'s Google Drive (${b.google_email ?? ''}). Only they can change it here.`
-          : 'After each daily backup, Crewline puts an encrypted copy in Crewline › Backups in your Drive. It never uploads the secrets file or any Google token.'}
+          : 'After each daily backup, Teambrew puts an encrypted copy in Teambrew › Backups in your Drive. It never uploads the secrets file or any Google token.'}
       </p>
       {b.on && (
         <>
@@ -537,10 +537,10 @@ export function DriveCard() {
     note = <span className="error-text">{error}</span>;
   } else if (status && !status.client) {
     state = 'unavailable';
-    note = "Google connection isn't available in this build of Crewline.";
+    note = "Google connection isn't available in this build of Teambrew.";
   } else if (status && !connected) {
     state = status.connected ? 'attention' : 'off';
-    if (status.connected) note = "Google no longer accepts Crewline's access. Reconnect to carry on with the same folder.";
+    if (status.connected) note = "Google no longer accepts Teambrew's access. Reconnect to carry on with the same folder.";
     else if (status.writable) note = status.writable;
     else if (status.link?.calendar_on) note = `Uses the same Google account as Google Calendar (${status.link.google_email}).`;
     primary = (
@@ -553,7 +553,7 @@ export function DriveCard() {
     if (status.writable) note = status.writable;
     if (status.folder_url)
       primary = (
-        <a className="btn" href={status.folder_url} target="_blank" rel="noreferrer" aria-label="Open the Crewline folder in Drive">
+        <a className="btn" href={status.folder_url} target="_blank" rel="noreferrer" aria-label="Open the Teambrew folder in Drive">
           Open folder
         </a>
       );
@@ -562,7 +562,7 @@ export function DriveCard() {
 
   return (
     <ConnectionCard id="drive" title="Google Drive" icon={DRIVE_ICON}
-      purpose="Encrypted backups and saved reports in a Crewline folder. Crewline sees only the files it makes."
+      purpose="Encrypted backups and saved reports in a Teambrew folder. Teambrew sees only the files it makes."
       state={state} account={connected ? <>Connected as <strong>{status?.link?.google_email}</strong></> : undefined}
       note={note} primary={primary} menu={menu} open={shown} onToggle={() => setOpen(!shown)}>
       {done ? (
@@ -576,7 +576,7 @@ export function DriveCard() {
         <div className="cal-connected">
           <dl className="facts">
             <dt>Folder</dt>
-            <dd>{status.folder_url ? <a href={status.folder_url} target="_blank" rel="noreferrer">Open the Crewline folder in Drive</a> : 'Made at the first save'}</dd>
+            <dd>{status.folder_url ? <a href={status.folder_url} target="_blank" rel="noreferrer">Open the Teambrew folder in Drive</a> : 'Made at the first save'}</dd>
             {status.last_error && (<><dt>Problem</dt><dd className="error-text">{status.last_error}</dd></>)}
           </dl>
           <label className="check">
@@ -593,7 +593,7 @@ export function DriveCard() {
             <div className="cal-confirm" role="alertdialog" aria-labelledby="h-drive-disconnect">
               <h3 id="h-drive-disconnect">Disconnect Google Drive?</h3>
               <p className="muted cal-text">
-                Crewline stops saving to Google Drive. The files it saved stay in your Drive.
+                Teambrew stops saving to Google Drive. The files it saved stay in your Drive.
                 {status.backup?.mine && status.backup.on ? ' Backups to Drive stop too.' : ''}
               </p>
               <div className="row">
@@ -620,7 +620,7 @@ export function DriveCard() {
         </div>
       ) : (
         <p className="muted small cal-text">
-          Crewline makes a folder "Crewline – …" in your Google Drive for backups and reports, and sees only the files it
+          Teambrew makes a folder "Teambrew – …" in your Google Drive for backups and reports, and sees only the files it
           makes there, never your other files.
         </p>
       )}
@@ -638,7 +638,7 @@ export function DriveBackupsBlock({ onConnect }: { onConnect: () => void }) {
     <div className="row wrap">
       <p className="muted small grow">
         {!status.client
-          ? "Google connection isn't available in this build of Crewline."
+          ? "Google connection isn't available in this build of Teambrew."
           : status.connected && !status.can_back_up
             ? 'Only owners and admins can keep workspace backups in Google Drive.'
             : 'Connect Google Drive to keep an encrypted copy of each daily backup there.'}

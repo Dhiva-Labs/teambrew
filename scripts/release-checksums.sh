@@ -92,4 +92,4 @@ openssl pkeyutl -verify -pubin -inkey "$work/pub.pem" -rawin -in "$work/tosign" 
 sig=$(hex "$work/sig")
 [ ${#sig} -eq 128 ] || { echo "release-checksums: unexpected signature length" >&2; exit 1; }
 printf '{"payload":"%s","signature":"%s"}\n' "${payload//\"/\\\"}" "$sig" > crewline-release.json
-echo "Wrote SHA256SUMS.sig and crewline-release.json for Crewline $version (public key $(hex <(openssl pkey -in "$key" -pubout -outform DER) | tail -c 64))"
+echo "Wrote SHA256SUMS.sig and crewline-release.json for Teambrew $version (public key $(hex <(openssl pkey -in "$key" -pubout -outform DER) | tail -c 64))"

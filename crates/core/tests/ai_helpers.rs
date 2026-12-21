@@ -9,13 +9,13 @@ mod common;
 use std::sync::Arc;
 
 pub use common::{Ws, workspace};
-use crewline_core::features::ai::mcp::{CrewlineMcp, serve_stdio};
-use crewline_core::features::ai::service::{self as ai_service, NewToken};
-use crewline_core::features::ai::tokens::{self, Channel};
-use crewline_core::service::project::{self, NewProject};
-use crewline_core::service::task::{self, NewTask};
-use crewline_core::service::{Actor, Service, Via};
 use serde_json::{Map, Value, json};
+use teambrew_core::features::ai::mcp::{TeambrewMcp, serve_stdio};
+use teambrew_core::features::ai::service::{self as ai_service, NewToken};
+use teambrew_core::features::ai::tokens::{self, Channel};
+use teambrew_core::service::project::{self, NewProject};
+use teambrew_core::service::task::{self, NewTask};
+use teambrew_core::service::{Actor, Service, Via};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
 pub fn project(ws: &Ws, key: &str, name: &str) -> String {
@@ -51,7 +51,7 @@ pub fn token(ws: &Ws, name: &str, access: &str, channel: Channel, projects: Opti
 /// their id. Raw SQL for test set-up, logged as the team and server slices
 /// log it.
 pub fn person_with_role(ws: &Ws, name: &str, role: &str) -> String {
-    let id = crewline_core::clock::new_id();
+    let id = teambrew_core::clock::new_id();
     ws.svc
         .command(&ws.owner, None, |w| {
             w.tx.execute(
@@ -65,7 +65,7 @@ pub fn person_with_role(ws: &Ws, name: &str, role: &str) -> String {
                 &id,
                 None,
                 "updated",
-                &[crewline_core::service::Change { field: "role".into(), old: Value::Null, new: json!(role) }],
+                &[teambrew_core::service::Change { field: "role".into(), old: Value::Null, new: json!(role) }],
             )?;
             Ok(())
         })
@@ -75,7 +75,7 @@ pub fn person_with_role(ws: &Ws, name: &str, role: &str) -> String {
 
 /// A project membership (`lead`, `editor`, `commenter`, `viewer`).
 pub fn member_of(ws: &Ws, project_id: &str, user_id: &str, role: &str) {
-    let id = crewline_core::clock::new_id();
+    let id = teambrew_core::clock::new_id();
     ws.svc
         .command(&ws.owner, None, |w| {
             w.tx.execute(
@@ -88,7 +88,7 @@ pub fn member_of(ws: &Ws, project_id: &str, user_id: &str, role: &str) {
                 &id,
                 Some(project_id),
                 "created",
-                &[crewline_core::service::Change { field: "role".into(), old: Value::Null, new: json!(role) }],
+                &[teambrew_core::service::Change { field: "role".into(), old: Value::Null, new: json!(role) }],
             )?;
             Ok(())
         })
@@ -141,7 +141,7 @@ pub fn disable_owner(ws: &Ws) {
                 &uid,
                 None,
                 "updated",
-                &[crewline_core::service::Change { field: "disabled".into(), old: json!(false), new: json!(true) }],
+                &[teambrew_core::service::Change { field: "disabled".into(), old: json!(false), new: json!(true) }],
             )?;
             Ok(())
         })
@@ -153,8 +153,8 @@ pub fn system() -> Actor {
 }
 
 /// A scripted MCP client talking to `serve_stdio` over in-memory pipes, as
-/// Claude talks to `crewline mcp` over stdin and stdout. The server opens
-/// the workspace file on its own, like the separate `crewline mcp` process.
+/// Claude talks to `teambrew mcp` over stdin and stdout. The server opens
+/// the workspace file on its own, like the separate `teambrew mcp` process.
 pub struct StdioClient {
     write: tokio::io::WriteHalf<tokio::io::DuplexStream>,
     read: BufReader<tokio::io::ReadHalf<tokio::io::DuplexStream>>,
@@ -166,12 +166,12 @@ impl StdioClient {
         Self::start_dir(ws.dir.path(), secret).await
     }
 
-    /// The server `crewline mcp --data-dir <dir>` runs.
+    /// The server `teambrew mcp --data-dir <dir>` runs.
     pub async fn start_dir(dir: &std::path::Path, secret: Option<&str>) -> StdioClient {
-        Self::start_with(CrewlineMcp::stdio_dir(dir, secret.map(str::to_string))).await
+        Self::start_with(TeambrewMcp::stdio_dir(dir, secret.map(str::to_string))).await
     }
 
-    pub async fn start_with(handler: CrewlineMcp) -> StdioClient {
+    pub async fn start_with(handler: TeambrewMcp) -> StdioClient {
         let (client, server) = tokio::io::duplex(1 << 20);
         let (sr, sw) = tokio::io::split(server);
         tokio::spawn(async move {
@@ -248,7 +248,7 @@ impl StdioClient {
 
 /// A second Service on the same file (another process's view).
 pub fn other_service(ws: &Ws) -> Arc<Service> {
-    Arc::new(Service::new(Arc::new(crewline_core::db::Store::open(&ws.path()).unwrap())))
+    Arc::new(Service::new(Arc::new(teambrew_core::db::Store::open(&ws.path()).unwrap())))
 }
 
 pub fn args(v: Value) -> Map<String, Value> {

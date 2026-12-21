@@ -85,7 +85,7 @@ impl Advert {
     /// The service instance name: unique per host and instance.
     pub fn instance_name(&self) -> String {
         let h = self.host.trim_end_matches('.').trim_end_matches(".local");
-        format!("crewline-{}-{}", self.short_id, h)
+        format!("teambrew-{}-{}", self.short_id, h)
     }
 }
 

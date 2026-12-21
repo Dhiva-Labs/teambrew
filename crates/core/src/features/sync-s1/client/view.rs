@@ -147,7 +147,7 @@ pub async fn start_view_with_copy(
     let r = router(app.clone());
     let task = tokio::spawn(async move {
         if let Err(e) = axum::serve(listener, r).await {
-            eprintln!("crewline: the offline copy view stopped: {e}");
+            eprintln!("teambrew: the offline copy view stopped: {e}");
         }
     });
     Ok(ViewHandle { port, secret, app, task })
@@ -166,7 +166,7 @@ fn settings_of(app: &App) -> Option<(Paths, CopySettings)> {
 
 /// Is the courtesy lock on for the copy `c`? `workspace.offline_max_days`
 /// (as the copy holds it) days without contact. The copy view and
-/// `crewline mcp --team` both ask this, so the lock covers every reader of
+/// `teambrew mcp --team` both ask this, so the lock covers every reader of
 /// the copy, not only the window.
 pub fn courtesy_locked(c: &Connection, s: &CopySettings) -> bool {
     let days: Option<i64> =

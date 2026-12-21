@@ -1,4 +1,4 @@
-//! Crewline's core: storage, the one write path and its activity log,
+//! Teambrew's core: storage, the one write path and its activity log,
 //! upgrades, backups, and the HTTP API the desktop window and (from M1)
 //! browsers use.
 

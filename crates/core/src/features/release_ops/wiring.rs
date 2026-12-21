@@ -12,8 +12,8 @@
 //! - [`SmtpMailer`]: the server slice's SMTP settings and password, read
 //!   again on every tick, so settings saved in Admin count from the next
 //!   tick, and a server without email sends none.
-//! - [`start_server`]: `crewline serve` runs it beside the nightly backup.
-//!   [`start_desktop`]: `crewline serve --desktop` runs it from launch (the
+//! - [`start_server`]: `teambrew serve` runs it beside the nightly backup.
+//!   [`start_desktop`]: `teambrew serve --desktop` runs it from launch (the
 //!   daily backup and the reminders' catch-up first). No cron job either way.
 
 use std::sync::Arc;
@@ -150,7 +150,7 @@ pub fn server_tick(app: &App, now: DateTime<Utc>) -> Option<Vec<Ran>> {
     // The digest lists the bell's notifications: bring them up to date
     // first, as the live pump would if a window were open.
     if let Err(e) = team::service::notify::process(store) {
-        eprintln!("crewline: notifications: {e}");
+        eprintln!("teambrew: notifications: {e}");
     }
     let mailer: Option<Arc<dyn Mailer>> =
         smtp.map(|settings| Arc::new(SmtpMailer { settings, password: rt.secrets().smtp_password }) as Arc<dyn Mailer>);
@@ -227,7 +227,7 @@ pub fn first_run_line(ran: &[Ran]) -> String {
     if ran.iter().any(|r| r.job == "digest") {
         parts.push(format!("{} digest emails", done("digest")));
     }
-    format!("crewline: scheduler started: {}", parts.join(", "))
+    format!("teambrew: scheduler started: {}", parts.join(", "))
 }
 
 fn run_every(

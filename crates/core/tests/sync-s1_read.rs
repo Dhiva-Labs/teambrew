@@ -4,11 +4,11 @@
 #[path = "sync-s1_support/mod.rs"]
 mod support;
 
-use crewline_core::features::sync_s1::client::bridge;
-use crewline_core::features::sync_s1::client::settings::{Choice, CopyState};
-use crewline_core::features::sync_s1::client::view::AS_OF_HEADER;
 use serde_json::json;
 use support::{Authority, Device, View};
+use teambrew_core::features::sync_s1::client::bridge;
+use teambrew_core::features::sync_s1::client::settings::{Choice, CopyState};
+use teambrew_core::features::sync_s1::client::view::AS_OF_HEADER;
 
 #[test]
 fn offline_for_a_day_reads_searches_and_history() {
@@ -83,7 +83,7 @@ fn offline_for_a_day_reads_searches_and_history() {
     assert_eq!(activity.status, 200);
     assert!(activity.json.as_array().unwrap().len() >= 4);
 
-    // Search, as `crewline mcp --team` and the copy's search use it.
+    // Search, as `teambrew mcp --team` and the copy's search use it.
     let (conn, _) = d.copy();
     let hits = bridge::search(&conn, "pricing", 10).unwrap();
     assert_eq!(hits.len(), 1);

@@ -26,7 +26,7 @@ const FETCHES_AT_ONCE: usize = 4;
 /// How many client documents are kept in memory.
 const CACHE_ENTRIES: usize = 256;
 
-/// The OAuth 2.1 authorization server for one Crewline server.
+/// The OAuth 2.1 authorization server for one Teambrew server.
 pub struct OAuthEngine {
     cfg: OAuthConfig,
     services: ServiceFn,
@@ -127,7 +127,7 @@ impl OAuthEngine {
             "authorization_servers": [self.cfg.issuer],
             "scopes_supported": ["read", "write"],
             "bearer_methods_supported": ["header"],
-            "resource_name": "Crewline",
+            "resource_name": "Teambrew",
         })
     }
 
@@ -288,7 +288,7 @@ impl OAuthEngine {
         let system = Actor { user_id: None, via: Via::System, agent: None };
         let id = grant_id.to_string();
         if let Err(e) = svc.command(&system, None, |w| service::note_used(w, &id)) {
-            eprintln!("crewline: could not note a connection's last use: {e}");
+            eprintln!("teambrew: could not note a connection's last use: {e}");
         }
     }
 }
@@ -304,7 +304,7 @@ impl OAuthEngine {
 fn fetch_error_text(host: &str, url: &WebUrl, e: &FetchError) -> String {
     match e {
         FetchError::Redirect(_) | FetchError::Status(_) | FetchError::ContentType(_) | FetchError::TooLarge => {
-            format!("Crewline could not read the app's description at {host}: {e}.")
+            format!("Teambrew could not read the app's description at {host}: {e}.")
         }
         FetchError::NotHttps
         | FetchError::PrivateName(_)
@@ -314,8 +314,8 @@ fn fetch_error_text(host: &str, url: &WebUrl, e: &FetchError) -> String {
         | FetchError::Tls(_)
         | FetchError::Http(_)
         | FetchError::Timeout => {
-            eprintln!("crewline: oauth: could not fetch the client metadata document {}: {e}", url.as_str());
-            format!("Crewline could not reach the app's description at {host}.")
+            eprintln!("teambrew: oauth: could not fetch the client metadata document {}: {e}", url.as_str());
+            format!("Teambrew could not reach the app's description at {host}.")
         }
     }
 }
@@ -423,7 +423,7 @@ mod tests {
     #[test]
     fn the_error_page_says_one_thing_for_whatever_happened_below_http() {
         let url = WebUrl::parse("https://db.example.com:5432/x.json").unwrap();
-        let plain = "Crewline could not reach the app's description at db.example.com.";
+        let plain = "Teambrew could not reach the app's description at db.example.com.";
         for e in [
             FetchError::NotHttps,
             FetchError::PrivateName("db.corp".into()),
@@ -445,7 +445,7 @@ mod tests {
         ] {
             let text = fetch_error_text("db.example.com", &url, &e);
             assert!(text.contains(shown), "{text}");
-            assert!(text.starts_with("Crewline could not read the app's description at db.example.com: "), "{text}");
+            assert!(text.starts_with("Teambrew could not read the app's description at db.example.com: "), "{text}");
         }
     }
 }

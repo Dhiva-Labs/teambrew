@@ -6,7 +6,7 @@ keywords: first launch, welcome, sample, start, setup, new workspace, tour, begi
 ---
 ## The first launch
 
-The first time Crewline opens, it asks **How will you use Crewline?** and offers three choices:
+The first time Teambrew opens, it asks **How will you use Teambrew?** and offers three choices:
 
 - **Just me, on this computer.** The usual start. You give your name and a workspace name, and the workspace is kept on this computer only. Nothing leaves it.
 - **My team, on our network.** Join a teammate who shares a workspace from their computer, or start one and share it later. See [Where your workspace lives](help:where-your-workspace-lives).

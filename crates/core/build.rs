@@ -7,6 +7,15 @@ fn main() {
     }
     println!("cargo:rerun-if-changed=../../ui/dist");
     // A release build may embed the bundled Google client (docs/GOOGLE.md).
-    println!("cargo:rerun-if-env-changed=CREWLINE_GOOGLE_CLIENT_ID");
-    println!("cargo:rerun-if-env-changed=CREWLINE_GOOGLE_CLIENT_SECRET");
+    // Each build-time value may still be given by its old CREWLINE_ name.
+    for name in ["GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "GOOGLE_RELAY_URL", "CHANNEL"] {
+        let (new, old) = (format!("TEAMBREW_{name}"), format!("CREWLINE_{name}"));
+        println!("cargo:rerun-if-env-changed={new}");
+        println!("cargo:rerun-if-env-changed={old}");
+        if std::env::var_os(&new).is_none()
+            && let Ok(v) = std::env::var(&old)
+        {
+            println!("cargo:rustc-env={new}={v}");
+        }
+    }
 }

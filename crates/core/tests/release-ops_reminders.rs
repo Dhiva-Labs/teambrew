@@ -12,17 +12,17 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use chrono::{DateTime, Utc};
-use crewline_core::db::Store;
-use crewline_core::error::{Error, Result};
-use crewline_core::features::release_ops::data::{self, Marker};
-use crewline_core::features::release_ops::jobs::{
-    DigestItem, DigestSource, Hooks, Mailer, Notifier, Reminder, Scheduler,
-};
-use crewline_core::features::release_ops::reminders::{DigestJob, ReminderJob};
-use crewline_core::service::project::{self, NewProject};
-use crewline_core::service::task::{self, NewTask};
 use rusqlite::{Connection, Transaction};
 use serde_json::json;
+use teambrew_core::db::Store;
+use teambrew_core::error::{Error, Result};
+use teambrew_core::features::release_ops::data::{self, Marker};
+use teambrew_core::features::release_ops::jobs::{
+    DigestItem, DigestSource, Hooks, Mailer, Notifier, Reminder, Scheduler,
+};
+use teambrew_core::features::release_ops::reminders::{DigestJob, ReminderJob};
+use teambrew_core::service::project::{self, NewProject};
+use teambrew_core::service::task::{self, NewTask};
 
 fn utc(s: &str) -> DateTime<Utc> {
     DateTime::parse_from_rfc3339(s).unwrap().with_timezone(&Utc)
@@ -102,7 +102,7 @@ impl DigestSource for FakeSource {
 fn add_person(path: &Path, name: &str, tz: &str, email: Option<&str>) -> String {
     let c = Connection::open(path).unwrap();
     let ws: String = c.query_row("SELECT id FROM workspace", [], |r| r.get(0)).unwrap();
-    let id = crewline_core::clock::new_id();
+    let id = teambrew_core::clock::new_id();
     c.execute(
         "INSERT INTO user (id, workspace_id, name, colour, timezone, email, role, can_sign_in, disabled, created_at, updated_at)
          VALUES (?1, ?2, ?3, '#CFE0D8', ?4, ?5, 'member', ?6, 0, '2026-12-01T00:00:00.000Z', '2026-12-01T00:00:00.000Z')",
@@ -428,8 +428,8 @@ fn the_digest_goes_once_a_day_and_retries_a_failing_server() {
     assert_eq!(sent.len(), 1, "{sent:?}");
     let (to, subject, body) = &sent[0];
     assert_eq!(to, "asha@example.com");
-    assert_eq!(subject, "Crewline (Northwind Studio): 1 overdue, 1 due tomorrow, 1 update");
-    assert!(body.contains("Your Crewline digest for Friday 18 December 2026."), "{body}");
+    assert_eq!(subject, "Teambrew (Northwind Studio): 1 overdue, 1 due tomorrow, 1 update");
+    assert!(body.contains("Your Teambrew digest for Friday 18 December 2026."), "{body}");
     assert!(body.contains("WEB-2  Content audit (due Tue 15 Dec)  https://plan.example.com/t/WEB-2"), "{body}");
     assert!(body.contains("WEB-1  Sign the lease  https://plan.example.com/t/WEB-1"), "{body}");
     assert!(body.contains("Maya assigned you WEB-9 Fix the footer (since ever)"), "{body}");

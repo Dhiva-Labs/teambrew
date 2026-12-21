@@ -2,8 +2,8 @@
 // at all, and which ones were already seen.
 import { useSyncExternalStore } from 'react';
 
-const OFF_KEY = 'crewline.help.tipsOff';
-const SEEN_KEY = 'crewline.help.tipsSeen';
+const OFF_KEY = 'teambrew.help.tipsOff';
+const SEEN_KEY = 'teambrew.help.tipsSeen';
 
 type Prefs = { off: boolean; seen: string[] };
 

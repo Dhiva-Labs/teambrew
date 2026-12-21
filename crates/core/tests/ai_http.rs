@@ -10,12 +10,12 @@ mod helpers;
 use std::net::SocketAddr;
 use std::sync::Arc;
 
-use crewline_core::api::{self, App, AppKind, Mode};
-use crewline_core::config::Storage;
-use crewline_core::features::ai::tokens::Channel;
-use crewline_core::service::Service;
 use helpers::*;
 use serde_json::{Value, json};
+use teambrew_core::api::{self, App, AppKind, Mode};
+use teambrew_core::config::Storage;
+use teambrew_core::features::ai::tokens::Channel;
+use teambrew_core::service::Service;
 
 struct Server {
     addr: String,
@@ -29,7 +29,7 @@ struct Server {
 async fn serve(ws: Ws, kind: AppKind, public: Option<&str>) -> Server {
     let Ws { dir, lock, svc: _, owner: _ } = ws;
     let svc =
-        Arc::new(Service::new(Arc::new(crewline_core::db::Store::open(&dir.path().join("crewline.db")).unwrap())));
+        Arc::new(Service::new(Arc::new(teambrew_core::db::Store::open(&dir.path().join("crewline.db")).unwrap())));
     // The tests run side by side on nine ports, so wait for one to free up.
     let mut listener = None;
     for _ in 0..200 {
@@ -51,7 +51,7 @@ async fn serve(ws: Ws, kind: AppKind, public: Option<&str>) -> Server {
             .with_kind(kind),
     );
     if let Some(p) = public {
-        crewline_core::features::ai::set_public_url(&app, p);
+        teambrew_core::features::ai::set_public_url(&app, p);
     }
     let router = api::routes().with_state(app.clone());
     tokio::spawn(async move {
@@ -150,7 +150,7 @@ async fn mcp_over_http_speaks_both_revisions_and_logs_as_ai() {
     // Revoked: the next call gets 401.
     let id: String = s.svc.store().read(|c| Ok(c.query_row("SELECT id FROM api_token", [], |r| r.get(0))?)).unwrap();
     s.svc
-        .command(&system(), None, |w| crewline_core::features::ai::service::revoke_token(w, &id, None, "test"))
+        .command(&system(), None, |w| teambrew_core::features::ai::service::revoke_token(w, &id, None, "test"))
         .unwrap();
     let r = post(&s, &legacy, json!({ "jsonrpc": "2.0", "id": 4, "method": "tools/list" })).await;
     assert_eq!(r.status, 401);
@@ -235,7 +235,7 @@ async fn repeated_bad_tokens_trip_the_failed_token_limit() {
             http(&addr, "POST", "/mcp", &refs, Some(&b.to_string())).await
         }
     };
-    for _ in 0..crewline_core::features::ai::limits::FAIL_PER_ADDR {
+    for _ in 0..teambrew_core::features::ai::limits::FAIL_PER_ADDR {
         assert_eq!(send(bad.clone()).await.status, 401);
     }
     let r = send(bad.clone()).await;
@@ -254,7 +254,7 @@ async fn each_token_has_a_rate_limit() {
     let h = [("Authorization", auth.as_str()), ("MCP-Protocol-Version", "2026-07-28"), ("Mcp-Method", "tools/list")];
     let ping = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": { "_meta": meta() } });
     let mut limited = 0;
-    for _ in 0..(crewline_core::features::ai::limits::TOKEN_BURST as usize + 5) {
+    for _ in 0..(teambrew_core::features::ai::limits::TOKEN_BURST as usize + 5) {
         let r = post(&s, &h, ping.clone()).await;
         if r.status == 429 {
             limited += 1;
@@ -272,9 +272,9 @@ async fn the_desktop_listener_has_no_http_mcp() {
     let s = serve(ws, AppKind::Desktop, None).await;
     let r = post(&s, &[("Authorization", &bearer(&tok))], json!({ "jsonrpc": "2.0", "id": 1, "method": "ping" })).await;
     assert_eq!(r.status, 404);
-    assert!(r.body.contains("crewline mcp"));
+    assert!(r.body.contains("teambrew mcp"));
     // The desktop listener itself still needs the launch secret (desktop guard).
-    assert!(!crewline_core::features::is_open(&axum::http::Method::POST, "/mcp"));
+    assert!(!teambrew_core::features::is_open(&axum::http::Method::POST, "/mcp"));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -350,11 +350,11 @@ async fn the_rest_bearer_hook_maps_a_token_to_its_person() {
         }
         b.body(()).unwrap().into_parts().0
     };
-    use crewline_core::features::ai::http::rest_actor;
+    use teambrew_core::features::ai::http::rest_actor;
     assert!(rest_actor(&s.app, &parts("GET", "/api/projects", None)).await.is_none());
     let a = rest_actor(&s.app, &parts("POST", "/api/projects", Some(&rw))).await.unwrap().unwrap();
     assert_eq!(a.user_id, owner);
-    assert_eq!(a.via, crewline_core::service::Via::Api);
+    assert_eq!(a.via, teambrew_core::service::Via::Api);
     assert_eq!(a.agent.as_deref(), Some("Script"));
     assert!(rest_actor(&s.app, &parts("GET", "/api/projects", Some(&ro))).await.unwrap().is_ok());
     let r = rest_actor(&s.app, &parts("POST", "/api/projects", Some(&ro))).await.unwrap().unwrap_err();
@@ -416,14 +416,14 @@ async fn the_rest_bearer_hook_maps_a_token_to_its_person() {
     // Behind a proxy the server slice supplies the caller's address. Anthropic's
     // connector addresses are never banned: past the failure cap their bad
     // tokens get 429, and a valid token still works.
-    use crewline_core::features::ai::http::ClientAddr;
+    use teambrew_core::features::ai::http::ClientAddr;
     let from = |method: &str, t: &str, ip: &str| {
         let mut p = parts(method, "/api/projects", Some(t));
         p.extensions.insert(ClientAddr(ip.parse().unwrap()));
         p
     };
     let bad = format!("crw_{}", "2".repeat(64));
-    let cap = crewline_core::features::ai::limits::FAIL_PER_ADDR as usize;
+    let cap = teambrew_core::features::ai::limits::FAIL_PER_ADDR as usize;
     for _ in 0..cap + 5 {
         rest_actor(&s.app, &from("GET", &bad, "160.79.104.7")).await.unwrap().unwrap_err();
     }
@@ -458,7 +458,7 @@ async fn any_authenticated_http_call_notes_last_used() {
         .unwrap()
         .into_parts()
         .0;
-    crewline_core::features::ai::http::rest_actor(&s.app, &p).await.unwrap().unwrap();
+    teambrew_core::features::ai::http::rest_actor(&s.app, &p).await.unwrap().unwrap();
     assert!(last(&rest_id).is_some(), "a REST call counts as a use");
     // An /mcp request that is not a tool call.
     let auth = bearer(&over_mcp);
@@ -489,7 +489,7 @@ async fn disabling_the_person_stops_the_next_http_call() {
                 &uid,
                 None,
                 "updated",
-                &[crewline_core::service::Change { field: "disabled".into(), old: json!(false), new: json!(true) }],
+                &[teambrew_core::service::Change { field: "disabled".into(), old: json!(false), new: json!(true) }],
             )?;
             Ok(())
         })
@@ -506,7 +506,7 @@ async fn disabling_the_person_stops_the_next_http_call() {
         .unwrap()
         .into_parts()
         .0;
-    let refused = crewline_core::features::ai::http::rest_actor(&s.app, &p).await.unwrap().unwrap_err();
+    let refused = teambrew_core::features::ai::http::rest_actor(&s.app, &p).await.unwrap().unwrap_err();
     assert_eq!(refused.status(), 401);
 }
 
@@ -516,7 +516,7 @@ async fn disabling_the_person_stops_the_next_http_call() {
 /// sign-in, so both are checked through the functions the routes call.)
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_server_keeps_its_paths_and_search_keeps_to_the_persons_projects() {
-    use crewline_core::features::ai::http::{SearchQuery, connect_facts, search_as};
+    use teambrew_core::features::ai::http::{SearchQuery, connect_facts, search_as};
     let ws = workspace();
     let web = project(&ws, "WEB", "Website");
     let ops = project(&ws, "OPS", "Office move");
@@ -545,5 +545,5 @@ async fn a_server_keeps_its_paths_and_search_keeps_to_the_persons_projects() {
     let mine = s.svc.store().read(|c| search_as(c, &guest, &q("homepage", None))).unwrap();
     assert_eq!(keys(&mine), vec!["WEB-1"], "{mine}");
     let other = s.svc.store().read(|c| search_as(c, &guest, &q("homepage", Some("OPS"))));
-    assert!(matches!(other, Err(crewline_core::Error::NotFound("project"))), "{other:?}");
+    assert!(matches!(other, Err(teambrew_core::Error::NotFound("project"))), "{other:?}");
 }

@@ -18,7 +18,7 @@ use crate::service::{Actor, Via, query};
 /// What kind of program is serving the API.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AppKind {
-    /// `crewline serve --desktop`: one window, the owner acts.
+    /// `teambrew serve --desktop`: one window, the owner acts.
     Desktop,
     /// A team server: people sign in.
     Server,

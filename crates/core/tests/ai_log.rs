@@ -8,13 +8,13 @@ mod helpers;
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crewline_core::features::ai::tokens::{self, Channel};
-use crewline_core::features::ai::tools::{self, Ctx};
-use crewline_core::service::fields::{self, BOOKKEEPING, CONTENT_TABLES};
-use crewline_core::service::label::{self, NewLabel};
 use helpers::*;
 use rusqlite::Connection;
 use serde_json::{Map, Value, json};
+use teambrew_core::features::ai::tokens::{self, Channel};
+use teambrew_core::features::ai::tools::{self, Ctx};
+use teambrew_core::service::fields::{self, BOOKKEEPING, CONTENT_TABLES};
+use teambrew_core::service::label::{self, NewLabel};
 
 type Snapshot = BTreeMap<(String, String), Map<String, Value>>;
 
@@ -26,7 +26,7 @@ fn snapshot(c: &Connection) -> Snapshot {
         .unwrap()
         .map(Result::unwrap)
         .collect();
-    let not_content = crewline_core::features::not_content_tables();
+    let not_content = teambrew_core::features::not_content_tables();
     let mut out = Snapshot::new();
     for t in &tables {
         if not_content.contains(&t.as_str()) {
@@ -207,7 +207,7 @@ fn token_events_hold_no_secret_and_no_hash() {
     let secret = token(&ws, "Claude", "read_write", Channel::Stdio, None);
     let id = token_id(&ws, &secret);
     ws.svc
-        .command(&ws.owner, None, |w| crewline_core::features::ai::service::revoke_token(w, &id, None, "test"))
+        .command(&ws.owner, None, |w| teambrew_core::features::ai::service::revoke_token(w, &id, None, "test"))
         .unwrap();
     let hash = tokens::hash(&secret);
     let conn = Connection::open(ws.path()).unwrap();
@@ -247,13 +247,13 @@ fn revoking_for_a_person_and_for_everyone() {
     let uid = ws.owner.user_id.clone().unwrap();
     let n = ws
         .svc
-        .command(&ws.owner, None, |w| crewline_core::features::ai::revoke_for_user(w, &uid, "person disabled"))
+        .command(&ws.owner, None, |w| teambrew_core::features::ai::revoke_for_user(w, &uid, "person disabled"))
         .unwrap();
     assert_eq!(n, 2);
     let c = ws.svc.store().read(|c| tokens::check_secret(c, Some(&a), Channel::Stdio)).unwrap();
     assert_eq!(c.unwrap_err(), tokens::Refusal::Revoked);
     token(&ws, "C", "read_write", Channel::Stdio, None);
-    let n = ws.svc.command(&ws.owner, None, |w| crewline_core::features::ai::revoke_all(w, "after a restore")).unwrap();
+    let n = ws.svc.command(&ws.owner, None, |w| teambrew_core::features::ai::revoke_all(w, "after a restore")).unwrap();
     assert_eq!(n, 1);
     let list = ws.svc.store().read(|c| tokens::list_for_user(c, &uid)).unwrap();
     assert!(list.iter().all(|t| t.revoked_at.is_some()));

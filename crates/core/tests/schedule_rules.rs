@@ -5,11 +5,11 @@
 mod common;
 
 use chrono::NaiveDate;
-use crewline_core::Error;
-use crewline_core::features::schedule::{query, service};
-use crewline_core::service::project::{self, NewProject};
-use crewline_core::service::task::{self, NewTask};
 use serde_json::{Map, Value, json};
+use teambrew_core::Error;
+use teambrew_core::features::schedule::{query, service};
+use teambrew_core::service::project::{self, NewProject};
+use teambrew_core::service::task::{self, NewTask};
 
 fn obj(v: Value) -> Map<String, Value> {
     v.as_object().unwrap().clone()
@@ -55,7 +55,7 @@ impl Fx {
             .unwrap()
     }
 
-    fn link(&self, p: &str, s: &str, lag: i64) -> crewline_core::Result<service::DependencyOutcome> {
+    fn link(&self, p: &str, s: &str, lag: i64) -> teambrew_core::Result<service::DependencyOutcome> {
         let input = service::NewDependency {
             predecessor_id: p.into(),
             successor_id: s.into(),
@@ -71,7 +71,7 @@ impl Fx {
     }
 
     fn dates(&self, id: &str) -> (String, String) {
-        let t = self.ws.svc.store().read(|c| crewline_core::service::query::task(c, id)).unwrap();
+        let t = self.ws.svc.store().read(|c| teambrew_core::service::query::task(c, id)).unwrap();
         (t.planned_start.unwrap_or_default(), t.planned_end.unwrap_or_default())
     }
 

@@ -93,7 +93,7 @@ fn is_loopback_host(host: &str) -> bool {
 pub fn parse_public_url(raw: Option<&str>, allow_insecure_http: bool) -> Result<(String, bool, String, String)> {
     let raw = raw.map(str::trim).filter(|s| !s.is_empty()).ok_or_else(|| {
         Error::Refused(
-            "A team server needs its public address. Set CREWLINE_PUBLIC_URL (or --public-url), \
+            "A team server needs its public address. Set TEAMBREW_PUBLIC_URL (or --public-url), \
              for example https://plan.example.com"
                 .into(),
         )
@@ -115,7 +115,7 @@ pub fn parse_public_url(raw: Option<&str>, allow_insecure_http: bool) -> Result<
         return Err(Error::Refused(format!(
             "The public address {raw} is plain http. Passwords and cookies would cross the network \
              unencrypted. Use https://, or http on 127.0.0.1 or localhost for one person on this machine, \
-             or set CREWLINE_ALLOW_INSECURE_HTTP=true for a LAN you trust."
+             or set TEAMBREW_ALLOW_INSECURE_HTTP=true for a LAN you trust."
         )));
     }
     let authority = match u.port() {
@@ -230,7 +230,7 @@ mod tests {
         assert!(!cfg("http://127.0.0.1:8080", false, "").unwrap().insecure());
         assert!(cfg("http://localhost:8080", false, "").is_ok());
         assert!(cfg("http://[::1]:8080", false, "").is_ok());
-        assert!(cfg("https://plan.example.com/crewline", false, "").is_err());
+        assert!(cfg("https://plan.example.com/teambrew", false, "").is_err());
         assert!(cfg("ftp://plan.example.com", false, "").is_err());
     }
 

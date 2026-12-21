@@ -159,7 +159,7 @@ pub const EXPORTED_EVENT_TYPES: &[&str] =
 
 /// The whole workspace as JSON. Built only from `fields::CONTENT_TABLES`,
 /// their logged columns and the content events, so a table another part of
-/// Crewline adds for sessions, tokens or links can never slip in.
+/// Teambrew adds for sessions, tokens or links can never slip in.
 pub fn workspace_json(c: &Connection) -> Result<Value> {
     let info = crate::ops::file_info(c)?;
     let mut tables = Map::new();
@@ -208,7 +208,7 @@ pub fn workspace_json(c: &Connection) -> Result<Value> {
         })?
         .collect::<rusqlite::Result<_>>()?;
     Ok(json!({
-        "format": "crewline-workspace-export",
+        "format": "teambrew-workspace-export",
         "format_version": 1,
         "exported_at": crate::clock::now(),
         "crewline_version": crate::ops::upgrade::VERSION,
@@ -238,7 +238,7 @@ pub fn parse_csv(text: &str) -> Result<Parsed> {
         csv::ReaderBuilder::new().delimiter(delim).flexible(true).has_headers(false).from_reader(text.as_bytes());
     let mut all = Vec::new();
     for rec in rdr.records() {
-        let rec = rec.map_err(|e| invalid(format!("This file is not CSV that Crewline can read: {e}")))?;
+        let rec = rec.map_err(|e| invalid(format!("This file is not CSV that Teambrew can read: {e}")))?;
         all.push(rec.iter().map(str::to_string).collect::<Vec<_>>());
     }
     if all.is_empty() {

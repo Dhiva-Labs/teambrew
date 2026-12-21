@@ -5,9 +5,9 @@ mod common;
 #[path = "sync-s2_support/mod.rs"]
 mod support;
 
-use crewline_core::features::sync_s2::client::Submitted;
-use crewline_core::features::sync_s2::client::outbox::MAX_TRIES;
 use serde_json::json;
+use teambrew_core::features::sync_s2::client::Submitted;
+use teambrew_core::features::sync_s2::client::outbox::MAX_TRIES;
 
 fn op(s: &Submitted) -> String {
     match s {

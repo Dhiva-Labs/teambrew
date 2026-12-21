@@ -1,4 +1,4 @@
-//! The `crewline` subcommands of the team slice (docs/dev/SLICES.md). Owned by
+//! The `teambrew` subcommands of the team slice (docs/dev/SLICES.md). Owned by
 //! that slice; main.rs flattens them into the command list.
 
 use std::process::ExitCode;

@@ -43,7 +43,7 @@ const META: &str = "tls.json";
 
 /// A leaf lasts 397 days, the shortest limit any client applies.
 pub const LEAF_DAYS: i64 = 397;
-/// The CA lasts ten years; `crewline tls rotate-ca` replaces it sooner.
+/// The CA lasts ten years; `teambrew tls rotate-ca` replaces it sooner.
 pub const CA_DAYS: i64 = 3650;
 /// A leaf this close to its end is reissued at the next check.
 pub const RENEW_BEFORE_DAYS: i64 = 30;
@@ -173,7 +173,7 @@ fn random_hex(n: usize) -> String {
 fn ca_params(cn: &str, not_before: NaiveDate, not_after: NaiveDate, nc: Option<NameConstraints>) -> CertificateParams {
     let mut p = CertificateParams::default();
     let mut dn = DistinguishedName::new();
-    dn.push(DnType::OrganizationName, "Crewline");
+    dn.push(DnType::OrganizationName, "Teambrew");
     dn.push(DnType::CommonName, cn);
     p.distinguished_name = dn;
     p.is_ca = IsCa::Ca(BasicConstraints::Constrained(0));
@@ -294,7 +294,7 @@ impl TlsManager {
     pub fn create(data_dir: &Path, opts: &CaOptions) -> Result<TlsManager> {
         let dir = lan_dir(data_dir)?;
         let ca_key = KeyPair::generate().map_err(rcgen_err)?;
-        let cn = format!("Crewline team CA {}", random_hex(4));
+        let cn = format!("Teambrew team CA {}", random_hex(4));
         let nb = today() - Duration::days(1);
         let na = today() + Duration::days(CA_DAYS);
         let local = opts.local_name.as_deref().map(|s| s.to_ascii_lowercase());
@@ -382,7 +382,7 @@ impl TlsManager {
         &self.ca_der
     }
 
-    /// The CA certificate, PEM (`crewline tls export-ca`, NODE_EXTRA_CA_CERTS).
+    /// The CA certificate, PEM (`teambrew tls export-ca`, NODE_EXTRA_CA_CERTS).
     pub fn ca_pem(&self) -> String {
         pem_cert(&self.ca_der)
     }
@@ -491,7 +491,7 @@ impl TlsManager {
         let mut p = CertificateParams::default();
         let mut dn = DistinguishedName::new();
         // Not a DNS name, so no client reads it as one.
-        dn.push(DnType::CommonName, "Crewline LAN host");
+        dn.push(DnType::CommonName, "Teambrew LAN host");
         p.distinguished_name = dn;
         p.subject_alt_names = names
             .iter()

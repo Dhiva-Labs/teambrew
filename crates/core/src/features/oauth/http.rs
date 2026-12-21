@@ -5,7 +5,7 @@
 //! | GET /.well-known/oauth-protected-resource/mcp (and without /mcp) | protected resource metadata (RFC 9728) |
 //! | GET /.well-known/oauth-authorization-server | authorization server metadata (RFC 8414) |
 //! | GET /oauth/authorize | the authorization endpoint; hands over to /oauth/consent |
-//! | GET /oauth/consent | the consent page (after Crewline sign-in) |
+//! | GET /oauth/consent | the consent page (after Teambrew sign-in) |
 //! | POST /oauth/consent | the member's answer |
 //! | POST /oauth/token | authorization_code and refresh_token grants |
 //! | POST /oauth/revoke | token revocation (RFC 7009) |
@@ -281,9 +281,9 @@ fn form_action_source(redirect: &WebUrl) -> String {
 fn error_page(status: StatusCode, msg: &str) -> Response {
     page(
         status,
-        "Crewline could not connect this app",
+        "Teambrew could not connect this app",
         &format!(
-            "<h1>Crewline could not connect this app</h1><p>{}</p><p class=\"small\">Close this page and start again from the app.</p>",
+            "<h1>Teambrew could not connect this app</h1><p>{}</p><p class=\"small\">Close this page and start again from the app.</p>",
             esc(msg)
         ),
         None,
@@ -332,8 +332,8 @@ async fn consent(State(e): State<Arc<OAuthEngine>>, headers: HeaderMap, RawQuery
 fn hand_over(raw: &str) -> Response {
     let next = format!("/oauth/consent?{raw}");
     let body =
-        format!("<h1>Continuing to Crewline</h1><p><a href=\"{0}\">Continue</a> if nothing happens.</p>", esc(&next));
-    let mut r = page(StatusCode::OK, "Crewline", &body, None);
+        format!("<h1>Continuing to Teambrew</h1><p><a href=\"{0}\">Continue</a> if nothing happens.</p>", esc(&next));
+    let mut r = page(StatusCode::OK, "Teambrew", &body, None);
     if let Ok(v) = HeaderValue::from_str(&format!("0;url={next}")) {
         r.headers_mut().insert(header::REFRESH, v);
     }
@@ -366,15 +366,15 @@ async fn show(e: Arc<OAuthEngine>, headers: HeaderMap, raw: String, first_hop: b
         Err(m) => return error_page(StatusCode::BAD_REQUEST, &format!("The app's redirect_uri is not usable: {m}.")),
     };
     let Some(svc) = e.service() else {
-        return error_page(StatusCode::SERVICE_UNAVAILABLE, "This Crewline server is being restored. Try again later.");
+        return error_page(StatusCode::SERVICE_UNAVAILABLE, "This Teambrew server is being restored. Try again later.");
     };
     let member = match session_of(&e, &svc, &headers).await {
         Ok(Session::SignedIn(m)) => m,
         Ok(_) if first_hop => return hand_over(&raw),
         Ok(_) => return see_other(&e.gate.sign_in_url(&format!("/oauth/consent?{raw}"))),
         Err(err) => {
-            eprintln!("crewline: oauth: session check failed: {err}");
-            return error_page(StatusCode::INTERNAL_SERVER_ERROR, "Crewline could not check your sign-in.");
+            eprintln!("teambrew: oauth: session check failed: {err}");
+            return error_page(StatusCode::INTERNAL_SERVER_ERROR, "Teambrew could not check your sign-in.");
         }
     };
     let meta = match e.client(&client_url).await {
@@ -451,8 +451,8 @@ async fn show(e: Arc<OAuthEngine>, headers: HeaderMap, raw: String, first_hop: b
         Ok(ws) => ws,
         Err(crate::Error::Refused(m)) => return error_page(StatusCode::FORBIDDEN, &m),
         Err(err) => {
-            eprintln!("crewline: oauth: could not save a consent request: {err}");
-            return error_page(StatusCode::INTERNAL_SERVER_ERROR, "Crewline could not show the consent page.");
+            eprintln!("teambrew: oauth: could not save a consent request: {err}");
+            return error_page(StatusCode::INTERNAL_SERVER_ERROR, "Teambrew could not show the consent page.");
         }
     };
     consent_page(
@@ -503,9 +503,9 @@ fn consent_page(
         Level::Read => "<p>It asks to read your plan only.</p>".to_string(),
     };
     let body = format!(
-        "<h1>Connect {app_title} to Crewline?</h1>\
+        "<h1>Connect {app_title} to Teambrew?</h1>\
          <p class=\"who\">Signed in as <b>{name}</b> on <b>{server}</b>{ws}</p>\
-         <p>{app} asks to use your Crewline plan as you. What it changes is logged under your name, marked as made by AI, and can be undone from History.</p>\
+         <p>{app} asks to use your Teambrew plan as you. What it changes is logged under your name, marked as made by AI, and can be undone from History.</p>\
          {back}\
          <form method=\"post\" action=\"/oauth/consent\">\
          <input type=\"hidden\" name=\"request\" value=\"{secret}\">{access}\
@@ -517,7 +517,7 @@ fn consent_page(
         server = esc(server_host),
         secret = esc(request_secret),
     );
-    page(StatusCode::OK, "Connect an app to Crewline", &body, Some(&form_action_source(redirect)))
+    page(StatusCode::OK, "Connect an app to Teambrew", &body, Some(&form_action_source(redirect)))
 }
 
 /// Does this POST come from one of our own pages? Browsers send Origin on
@@ -539,7 +539,7 @@ fn same_origin(headers: &HeaderMap, issuer: &str) -> bool {
 async fn decide(State(e): State<Arc<OAuthEngine>>, headers: HeaderMap, body: Bytes) -> Response {
     let cfg = e.config().clone();
     if !same_origin(&headers, &cfg.issuer) {
-        return error_page(StatusCode::FORBIDDEN, "This answer did not come from Crewline's own page.");
+        return error_page(StatusCode::FORBIDDEN, "This answer did not come from Teambrew's own page.");
     }
     if !is_form(&headers) {
         return error_page(StatusCode::BAD_REQUEST, "The answer was not a form.");
@@ -559,7 +559,7 @@ async fn decide(State(e): State<Arc<OAuthEngine>>, headers: HeaderMap, body: Byt
     };
     let wants_write = p.get("write").map(String::as_str) == Some("yes");
     let Some(svc) = e.service() else {
-        return error_page(StatusCode::SERVICE_UNAVAILABLE, "This Crewline server is being restored. Try again later.");
+        return error_page(StatusCode::SERVICE_UNAVAILABLE, "This Teambrew server is being restored. Try again later.");
     };
     let member = match session_of(&e, &svc, &headers).await {
         Ok(Session::SignedIn(m)) => m,
@@ -570,8 +570,8 @@ async fn decide(State(e): State<Arc<OAuthEngine>>, headers: HeaderMap, body: Byt
             );
         }
         Err(err) => {
-            eprintln!("crewline: oauth: session check failed: {err}");
-            return error_page(StatusCode::INTERNAL_SERVER_ERROR, "Crewline could not check your sign-in.");
+            eprintln!("teambrew: oauth: session check failed: {err}");
+            return error_page(StatusCode::INTERNAL_SERVER_ERROR, "Teambrew could not check your sign-in.");
         }
     };
     let code = secrets::new_secret(CODE_PREFIX);
@@ -601,8 +601,8 @@ async fn decide(State(e): State<Arc<OAuthEngine>>, headers: HeaderMap, body: Byt
             );
         }
         Err(err) => {
-            eprintln!("crewline: oauth: could not record an answer: {err}");
-            return error_page(StatusCode::INTERNAL_SERVER_ERROR, "Crewline could not record your answer.");
+            eprintln!("teambrew: oauth: could not record an answer: {err}");
+            return error_page(StatusCode::INTERNAL_SERVER_ERROR, "Teambrew could not record your answer.");
         }
     };
     if !allow {
@@ -746,7 +746,7 @@ async fn token(State(e): State<Arc<OAuthEngine>>, headers: HeaderMap, body: Byte
         ),
         Ok(Exchange::Refused { error, description }) => token_error(StatusCode::BAD_REQUEST, &error, &description),
         Err(err) => {
-            eprintln!("crewline: oauth: token request failed: {err}");
+            eprintln!("teambrew: oauth: token request failed: {err}");
             token_error(StatusCode::INTERNAL_SERVER_ERROR, "server_error", "The server could not complete the request.")
         }
     }
@@ -785,7 +785,7 @@ async fn revoke(State(e): State<Arc<OAuthEngine>>, headers: HeaderMap, body: Byt
             if found { CredentialCheck::Passed } else { CredentialCheck::Failed },
         ),
         Err(err) => {
-            eprintln!("crewline: oauth: revocation failed: {err}");
+            eprintln!("teambrew: oauth: revocation failed: {err}");
             token_error(StatusCode::INTERNAL_SERVER_ERROR, "server_error", "The server could not complete the request.")
         }
     }

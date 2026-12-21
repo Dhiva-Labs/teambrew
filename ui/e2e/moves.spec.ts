@@ -12,21 +12,21 @@ import { expect, test, type Browser, type BrowserContext, type Page } from '@pla
 // server with its lock, the import, the fork warning, and Join a team.
 // These tests start their own desktop programs on fresh data folders (a
 // first launch needs one, and a lock must never reach the shared one), on
-// the ports after CREWLINE_E2E_PORT.
+// the ports after TEAMBREW_E2E_PORT.
 
-const BIN = process.env.CREWLINE_BIN ?? resolve(dirname(fileURLToPath(import.meta.url)), '../../target/debug/crewline');
-const BASE = Number(process.env.CREWLINE_E2E_PORT ?? 27120);
+const BIN = process.env.TEAMBREW_BIN ?? resolve(dirname(fileURLToPath(import.meta.url)), '../../target/debug/teambrew');
+const BASE = Number(process.env.TEAMBREW_E2E_PORT ?? 27120);
 
 type Desktop = { url: string; secret: string; dir: string; child: ChildProcess };
 
 async function startDesktop(port: number): Promise<Desktop> {
-  const dir = mkdtempSync(join(tmpdir(), 'crewline-moves-'));
+  const dir = mkdtempSync(join(tmpdir(), 'teambrew-moves-'));
   const secret = randomBytes(32).toString('hex');
   const child = spawn(BIN, ['serve', '--desktop', '--data-dir', dir, '--port', String(port)], { stdio: ['pipe', 'pipe', 'inherit'] });
   child.stdin!.write(`${secret}\n`);
   const lines = createInterface({ input: child.stdout! });
   await new Promise<void>((ok, fail) => {
-    const timer = setTimeout(() => fail(new Error('crewline did not get ready')), 15_000);
+    const timer = setTimeout(() => fail(new Error('teambrew did not get ready')), 15_000);
     lines.on('line', (l) => {
       const m = JSON.parse(l);
       if (m.event === 'ready') {
@@ -34,7 +34,7 @@ async function startDesktop(port: number): Promise<Desktop> {
         ok();
       } else if (m.event === 'error') fail(new Error(m.message));
     });
-    child.on('exit', (code) => fail(new Error(`crewline exited (${code})`)));
+    child.on('exit', (code) => fail(new Error(`teambrew exited (${code})`)));
   });
   return { url: `http://127.0.0.1:${port}`, secret, dir, child };
 }
@@ -77,10 +77,10 @@ test.afterAll(async () => {
   await new Promise((r) => team?.close(r));
 });
 
-test('first launch asks how you will use Crewline, and starts from the sample', async () => {
+test('first launch asks how you will use Teambrew, and starts from the sample', async () => {
   await page.goto('/');
-  await expect(page.getByRole('heading', { name: 'Welcome to Crewline' })).toBeVisible();
-  await expect(page.getByRole('heading', { name: 'How will you use Crewline?' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Welcome to Teambrew' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'How will you use Teambrew?' })).toBeVisible();
   for (const card of ['Just me, on this computer', 'My team, on our network', 'My team, through a server']) {
     await expect(page.getByRole('heading', { level: 2, name: card })).toBeVisible();
   }
@@ -111,7 +111,7 @@ test('the server UI can be installed: manifest and icons, no service worker', as
   const res = await page.request.get('/manifest.webmanifest');
   expect(res.ok()).toBeTruthy();
   const m = await res.json();
-  expect(m.name).toBe('Crewline');
+  expect(m.name).toBe('Teambrew');
   expect(m.display).toBe('standalone');
   for (const icon of m.icons) {
     const r = await page.request.get(icon.src);
@@ -127,7 +127,7 @@ test('a picked file larger than the usual request limit is checked, not cut off'
     data: Buffer.alloc(2 * 1024 * 1024, 7),
   });
   expect(res.status()).toBe(409);
-  expect((await res.json()).error).toContain('not a Crewline workspace file');
+  expect((await res.json()).error).toContain('not a Teambrew workspace file');
 });
 
 test('Join a team keeps the team under Teams and opens it on its own address', async () => {
@@ -179,14 +179,14 @@ test('Move to a server: the conditions, missing emails, the file, and the lock',
   await page.getByRole('navigation', { name: 'Settings' }).getByRole('link', { name: /Where it lives/ }).click();
   await expect(page.getByRole('heading', { level: 1, name: 'Where this workspace lives' })).toBeVisible();
   const chooser = page.getByRole('region', { name: 'Change where this workspace lives' });
-  await expect(chooser.getByRole('region', { name: 'Share on my network' })).toContainText('hosts the team while Crewline is open');
+  await expect(chooser.getByRole('region', { name: 'Share on my network' })).toContainText('hosts the team while Teambrew is open');
   await expect(chooser.getByRole('region', { name: 'Replace with a backup or a new workspace' })).toContainText('backup archive');
   await chooser.getByRole('button', { name: 'Move to a server…' }).click();
 
   const move = page.getByRole('form', { name: 'Move to a server' });
   const write = move.getByRole('button', { name: 'Write the file and lock this copy' });
   await expect(write).toBeDisabled();
-  await move.getByLabel(/runs Crewline .* or newer/).check();
+  await move.getByLabel(/runs Teambrew .* or newer/).check();
   await move.getByLabel(/has no workspace yet/).check();
   await expect(write).toBeEnabled();
   for (const name of ['Mei Chen', 'Ravi Kumar', 'Tomás Ortiz']) await expect(move.getByLabel(`Email for ${name}`)).toBeVisible();
@@ -204,7 +204,7 @@ test('Move to a server: the conditions, missing emails, the file, and the lock',
   const res = await page.request.get((await link.getAttribute('href'))!);
   expect(res.ok()).toBeTruthy();
   expect(res.headers()['content-disposition']).toBe(`attachment; filename="${name}"`);
-  bundlePath = join(mkdtempSync(join(tmpdir(), 'crewline-bundle-')), name!);
+  bundlePath = join(mkdtempSync(join(tmpdir(), 'teambrew-bundle-')), name!);
   writeFileSync(bundlePath, await res.body());
 
   // Locked: the banner, the sidebar, the status bar, and every edit refused.
@@ -223,7 +223,7 @@ test('Move to a server: the conditions, missing emails, the file, and the lock',
 
 test('the file imports into a fresh server once, every event in its log marked imported', async () => {
   expect(bundlePath).not.toBe('');
-  const server = mkdtempSync(join(tmpdir(), 'crewline-server-'));
+  const server = mkdtempSync(join(tmpdir(), 'teambrew-server-'));
   const out = execFileSync(BIN, ['import', bundlePath, '--data-dir', server], { encoding: 'utf8' });
   expect(out).toContain('Imported "Northwind Studio": 4 people, 1 project, 12 tasks');
   expect(out).toContain('Asha Rao is the owner');

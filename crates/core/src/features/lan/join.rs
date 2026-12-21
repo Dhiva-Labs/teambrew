@@ -170,7 +170,7 @@ pub fn qr_svg(text: &str) -> Result<String> {
 }
 
 /// The typed-address check: after the person compares the fingerprint the
-/// app shows with the host's Sharing panel (or `crewline tls show-ca` on a
+/// app shows with the host's Sharing panel (or `teambrew tls show-ca` on a
 /// LAN box), they confirm, or type what the host shows. The app pins the
 /// full hash only on a match.
 pub fn confirm_typed_fingerprint(probed: CaPin, typed: Option<&str>, confirmed: bool) -> Result<CaPin> {

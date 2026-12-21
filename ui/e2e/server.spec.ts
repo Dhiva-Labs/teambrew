@@ -9,13 +9,13 @@ import { expect, test, type Browser, type BrowserContext, type Page } from '@pla
 // The team server's main flows in a browser: setup with the one-time link
 // (and resuming after a closed browser), invites, roles refused by the API,
 // two-factor sign-in, reset links and disabling. The spec starts its own
-// `crewline serve` (server mode) on the next port after the desktop one.
+// `teambrew serve` (server mode) on the next port after the desktop one.
 
-const PORT = Number(process.env.CREWLINE_E2E_PORT ?? 27100) + 1;
+const PORT = Number(process.env.TEAMBREW_E2E_PORT ?? 27100) + 1;
 const BASE = `http://127.0.0.1:${PORT}`;
 const PASSWORD = 'correct horse battery';
 
-const BIN = process.env.CREWLINE_BIN ?? resolve(dirname(fileURLToPath(import.meta.url)), '../../target/debug/crewline');
+const BIN = process.env.TEAMBREW_BIN ?? resolve(dirname(fileURLToPath(import.meta.url)), '../../target/debug/teambrew');
 
 let child: ChildProcess;
 let dataDir: string;
@@ -46,7 +46,7 @@ async function stopServer() {
 }
 
 test.beforeAll(async () => {
-  dataDir = mkdtempSync(join(tmpdir(), 'crewline-e2e-server-'));
+  dataDir = mkdtempSync(join(tmpdir(), 'teambrew-e2e-server-'));
   await startServer();
 });
 
@@ -321,10 +321,10 @@ test('a link clicked on another site (webmail, say) opens the sign-in page', asy
   const ctx = await fresh(browser);
   const p = await ctx.newPage();
   await p.route(elsewhere, (r) =>
-    r.fulfill({ contentType: 'text/html', body: `<a href="${BASE}/signin">Sign in to Crewline</a>` }));
+    r.fulfill({ contentType: 'text/html', body: `<a href="${BASE}/signin">Sign in to Teambrew</a>` }));
   await p.goto(elsewhere);
   const res = p.waitForResponse((r) => r.url() === `${BASE}/signin`);
-  await p.getByRole('link', { name: 'Sign in to Crewline' }).click();
+  await p.getByRole('link', { name: 'Sign in to Teambrew' }).click();
   expect((await res).status()).toBe(200);
   await expect(p.getByLabel('Password', { exact: true })).toBeVisible();
   await ctx.close();
@@ -337,7 +337,7 @@ test('a window refuses an older copy of the workspace (a lower epoch)', async ()
   const status = await (await page.request.get('/api/server/status')).json();
   // This browser has "seen" a much newer epoch: the server now looks older.
   await page.evaluate(
-    ([id, n]) => localStorage.setItem(`crewline.epoch.${id}`, JSON.stringify({ counter: n, nonce: 'seen-elsewhere' })),
+    ([id, n]) => localStorage.setItem(`teambrew.epoch.${id}`, JSON.stringify({ counter: n, nonce: 'seen-elsewhere' })),
     [status.instance_id, status.epoch.counter + 5] as const,
   );
   await page.reload();
@@ -345,13 +345,13 @@ test('a window refuses an older copy of the workspace (a lower epoch)', async ()
   const signin = await (await fresh(owner.browser()!)).newPage();
   await signin.goto('/');
   await signin.evaluate(
-    ([id, n]) => localStorage.setItem(`crewline.epoch.${id}`, JSON.stringify({ counter: n, nonce: 'seen-elsewhere' })),
+    ([id, n]) => localStorage.setItem(`teambrew.epoch.${id}`, JSON.stringify({ counter: n, nonce: 'seen-elsewhere' })),
     [status.instance_id, status.epoch.counter + 5] as const,
   );
   await signin.goto('/signin');
   await expect(signin.getByRole('heading', { name: 'This is an older copy of the workspace' })).toBeVisible();
   await expect(signin.getByLabel('Password', { exact: true })).toHaveCount(0);
-  await page.evaluate((id) => localStorage.removeItem(`crewline.epoch.${id}`), status.instance_id);
+  await page.evaluate((id) => localStorage.removeItem(`teambrew.epoch.${id}`), status.instance_id);
 });
 
 test('a restore reloads open windows, warns the admin, and "Sign everyone out now" ends every session', async () => {
@@ -362,13 +362,13 @@ test('a restore reloads open windows, warns the admin, and "Sign everyone out no
   const before = await (await page.request.get('/api/server/status')).json();
   // The window remembers the epoch it has seen.
   await expect
-    .poll(() => page.evaluate((id) => localStorage.getItem(`crewline.epoch.${id}`), before.instance_id))
+    .poll(() => page.evaluate((id) => localStorage.getItem(`teambrew.epoch.${id}`), before.instance_id))
     .toContain(before.epoch.nonce);
   const m = await only(member);
   await m.goto('/p/WEB');
   await expect(shell(m)).toBeVisible();
   const backup = await (await page.request.post('/api/admin/backups/run', { headers: { Origin: BASE } })).json();
-  expect(backup.path).toContain('crewline-backup-');
+  expect(backup.path).toContain('teambrew-backup-');
 
   // The admin restores it from the shell, with the server stopped.
   await stopServer();

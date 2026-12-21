@@ -7,14 +7,14 @@ mod common;
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crewline_core::Error;
-use crewline_core::features::schedule::{self, service};
-use crewline_core::service::fields::{self, BOOKKEEPING, CONTENT_TABLES};
-use crewline_core::service::project::{self, NewProject};
-use crewline_core::service::task::{self, NewTask};
-use crewline_core::service::{Actor, Service, W};
 use rusqlite::Connection;
 use serde_json::{Map, Value, json};
+use teambrew_core::Error;
+use teambrew_core::features::schedule::{self, service};
+use teambrew_core::service::fields::{self, BOOKKEEPING, CONTENT_TABLES};
+use teambrew_core::service::project::{self, NewProject};
+use teambrew_core::service::task::{self, NewTask};
+use teambrew_core::service::{Actor, Service, W};
 
 type Snapshot = BTreeMap<(String, String), Map<String, Value>>;
 
@@ -26,7 +26,7 @@ fn snapshot(c: &Connection) -> Snapshot {
         .unwrap()
         .map(Result::unwrap)
         .collect();
-    let not_content = crewline_core::features::not_content_tables();
+    let not_content = teambrew_core::features::not_content_tables();
     let mut out = Snapshot::new();
     for t in &tables {
         if not_content.contains(&t.as_str()) {
@@ -109,7 +109,7 @@ struct Checker<'a> {
 impl Checker<'_> {
     /// Runs one command, checks its events describe the change exactly and
     /// share one batch, and returns its value and events' seqs.
-    fn run<T>(&mut self, name: &str, f: impl FnOnce(&mut W<'_>) -> crewline_core::Result<T>) -> (T, Vec<i64>)
+    fn run<T>(&mut self, name: &str, f: impl FnOnce(&mut W<'_>) -> teambrew_core::Result<T>) -> (T, Vec<i64>)
     where
         T: serde::Serialize + serde::de::DeserializeOwned,
     {

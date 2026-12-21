@@ -3,7 +3,7 @@
 //! the rebuild after a pull while commands are pending, on a workspace of a
 //! few thousand tasks. Ignored by default; run it in release:
 //!
-//!     cargo test --release -p crewline-core --test sync-s2_spike -- --ignored --nocapture
+//!     cargo test --release -p teambrew-core --test sync-s2_spike -- --ignored --nocapture
 //!
 //! Results and the decision: docs/spikes/S2-working-copy.md.
 
@@ -13,9 +13,9 @@ mod support;
 
 use std::time::Instant;
 
-use crewline_core::clock;
-use crewline_core::service::task::{self, NewTask};
 use serde_json::json;
+use teambrew_core::clock;
+use teambrew_core::service::task::{self, NewTask};
 
 fn ms(t: Instant) -> f64 {
     t.elapsed().as_secs_f64() * 1000.0

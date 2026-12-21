@@ -1,11 +1,11 @@
-//! The `crewline` subcommands of the server slice (docs/dev/SLICES.md). Owned by
+//! The `teambrew` subcommands of the server slice (docs/dev/SLICES.md). Owned by
 //! that slice; main.rs flattens them into the command list.
 //!
-//! - `crewline serve` (without --desktop): the team server; its options are
+//! - `teambrew serve` (without --desktop): the team server; its options are
 //!   [`ServeArgs`], flattened into main.rs's `serve`
-//! - `crewline setup-link`: a new setup link, with the DNS and certificate checks
-//! - `crewline admin ...`: the owner's way back in, from the shell
-//! - `crewline restore` on a server data folder: [`restore`], with
+//! - `teambrew setup-link`: a new setup link, with the DNS and certificate checks
+//! - `teambrew admin ...`: the owner's way back in, from the shell
+//! - `teambrew restore` on a server data folder: [`restore`], with
 //!   [`RestoreArgs`] flattened into main.rs's `restore`
 
 use std::io::{BufRead, Read, Write};
@@ -15,43 +15,43 @@ use std::sync::Arc;
 
 use chrono::{Duration, Utc};
 use clap::{Args, Subcommand};
-use crewline_core::db::{Store, migrate};
-use crewline_core::features::server::config::{Input, ServerConfig};
-use crewline_core::features::server::{auth, crypto, restore as srestore, serve as sserve, service, setup_link, store};
-use crewline_core::ops::{self, DataLock};
-use crewline_core::service::{Actor, SERVER_ADMIN, Service, Via};
+use teambrew_core::db::{Store, migrate};
+use teambrew_core::features::server::config::{Input, ServerConfig};
+use teambrew_core::features::server::{auth, crypto, restore as srestore, serve as sserve, service, setup_link, store};
+use teambrew_core::ops::{self, DataLock};
+use teambrew_core::service::{Actor, SERVER_ADMIN, Service, Via};
 
-/// `crewline serve`'s team-server options. Each can come from the
+/// `teambrew serve`'s team-server options. Each can come from the
 /// environment (plan, 9.4: the environment wins over files).
 #[derive(Args, Clone, Debug, Default)]
 pub struct ServeArgs {
     /// The public address people open, e.g. https://plan.example.com (required).
-    #[arg(long, env = "CREWLINE_PUBLIC_URL")]
+    #[arg(long, env = "TEAMBREW_PUBLIC_URL")]
     pub public_url: Option<String>,
     /// Where the server listens. Default: 127.0.0.1:8080.
-    #[arg(long, env = "CREWLINE_BIND")]
+    #[arg(long, env = "TEAMBREW_BIND")]
     pub bind: Option<String>,
     /// Proxies whose X-Forwarded-For is believed: addresses or ranges, comma-separated.
-    #[arg(long, env = "CREWLINE_TRUSTED_PROXIES")]
+    #[arg(long, env = "TEAMBREW_TRUSTED_PROXIES")]
     pub trusted_proxies: Option<String>,
     /// Allow a plain-http public address beyond this machine (a LAN you trust).
-    #[arg(long, env = "CREWLINE_ALLOW_INSECURE_HTTP")]
+    #[arg(long, env = "TEAMBREW_ALLOW_INSECURE_HTTP")]
     pub allow_insecure_http: bool,
     /// Create the owner at start with this email (unattended installs).
-    #[arg(long, env = "CREWLINE_OWNER_EMAIL")]
+    #[arg(long, env = "TEAMBREW_OWNER_EMAIL")]
     pub owner_email: Option<String>,
     /// The unattended owner's name (default: from the email).
-    #[arg(long, env = "CREWLINE_OWNER_NAME")]
+    #[arg(long, env = "TEAMBREW_OWNER_NAME")]
     pub owner_name: Option<String>,
     /// A file holding the unattended owner's password (a Docker secret).
-    #[arg(long, env = "CREWLINE_OWNER_PASSWORD_FILE")]
+    #[arg(long, env = "TEAMBREW_OWNER_PASSWORD_FILE")]
     pub owner_password_file: Option<PathBuf>,
     /// The hour (UTC) of the nightly backup. Default: 3.
-    #[arg(long, env = "CREWLINE_BACKUP_HOUR")]
+    #[arg(long, env = "TEAMBREW_BACKUP_HOUR")]
     pub backup_hour: Option<u32>,
 }
 
-/// `crewline restore`'s team-server options.
+/// `teambrew restore`'s team-server options.
 #[derive(Args, Clone, Debug, Default)]
 pub struct RestoreArgs {
     /// Raise the epoch above this too: the highest any window has seen.
@@ -67,8 +67,8 @@ pub struct RestoreArgs {
 
 #[derive(Args, Clone, Debug)]
 pub struct DataDirArg {
-    /// The data folder. Default: ~/.local/share/crewline
-    #[arg(long, env = "CREWLINE_DATA_DIR")]
+    /// The data folder. Default: ~/.local/share/teambrew
+    #[arg(long, env = "TEAMBREW_DATA_DIR")]
     pub data_dir: Option<PathBuf>,
 }
 
@@ -76,7 +76,7 @@ impl DataDirArg {
     fn resolve(&self) -> anyhow::Result<PathBuf> {
         Ok(match &self.data_dir {
             Some(d) => d.clone(),
-            None => crewline_core::config::default_data_dir()?,
+            None => teambrew_core::config::default_data_dir()?,
         })
     }
 }
@@ -87,14 +87,14 @@ pub enum Cmd {
     SetupLink {
         #[command(flatten)]
         dir: DataDirArg,
-        /// The public address (default: CREWLINE_PUBLIC_URL, or the one the server last served).
-        #[arg(long, env = "CREWLINE_PUBLIC_URL")]
+        /// The public address (default: TEAMBREW_PUBLIC_URL, or the one the server last served).
+        #[arg(long, env = "TEAMBREW_PUBLIC_URL")]
         public_url: Option<String>,
         /// Skip the DNS and HTTPS checks.
         #[arg(long)]
         no_check: bool,
         /// An office LAN box: print a new admin key and setup string instead
-        /// (the default on a box made with `crewline init --lan`).
+        /// (the default on a box made with `teambrew init --lan`).
         #[arg(long)]
         lan: bool,
     },
@@ -129,7 +129,7 @@ pub enum AdminCmd {
         /// The link also clears two-factor sign-in.
         #[arg(long)]
         clear_two_factor: bool,
-        #[arg(long, env = "CREWLINE_PUBLIC_URL")]
+        #[arg(long, env = "TEAMBREW_PUBLIC_URL")]
         public_url: Option<String>,
         #[command(flatten)]
         dir: DataDirArg,
@@ -181,19 +181,19 @@ pub enum AdminCmd {
     },
     /// Revoke one device's offline-copy access (S1).
     RevokeDevice {
-        /// Device ID from `crewline admin list-devices`.
+        /// Device ID from `teambrew admin list-devices`.
         id: String,
         #[command(flatten)]
         dir: DataDirArg,
     },
 }
 
-/// `crewline serve` without --desktop.
+/// `teambrew serve` without --desktop.
 pub fn serve(data_dir: PathBuf, port: Option<u16>, allow_network_fs: bool, a: ServeArgs) -> anyhow::Result<ExitCode> {
     // If `--public-url` was omitted, check whether `init --lan` (or a prior
     // `set-public-url`) stored one in `server_setting`.
     let stored_url = if a.public_url.is_none() && ops::db_path(&data_dir).is_file() {
-        crewline_core::db::connect_untrusted(&ops::db_path(&data_dir))
+        teambrew_core::db::connect_untrusted(&ops::db_path(&data_dir))
             .ok()
             .and_then(|c| store::setting(&c, "public_url").ok().flatten())
             .and_then(|v| v.as_str().map(str::to_string))
@@ -211,7 +211,7 @@ pub fn serve(data_dir: PathBuf, port: Option<u16>, allow_network_fs: bool, a: Se
     }) {
         Ok(c) => c,
         Err(e) => {
-            eprintln!("crewline: {e}");
+            eprintln!("teambrew: {e}");
             return Ok(ExitCode::from(2));
         }
     };
@@ -227,7 +227,7 @@ pub fn serve(data_dir: PathBuf, port: Option<u16>, allow_network_fs: bool, a: Se
     match rt.block_on(sserve::run(opts)) {
         Ok(()) => Ok(ExitCode::SUCCESS),
         Err(e) => {
-            eprintln!("crewline: {e}");
+            eprintln!("teambrew: {e}");
             Ok(ExitCode::from(2))
         }
     }
@@ -247,19 +247,19 @@ struct Opened {
 fn open_dir(dir: &Path) -> anyhow::Result<Opened> {
     let resolved = if ops::db_path(dir).is_file() {
         dir.to_path_buf()
-    } else if ops::db_path(&crewline_core::features::lan::host::hosted_dir(dir)).is_file() {
-        crewline_core::features::lan::host::hosted_dir(dir)
+    } else if ops::db_path(&teambrew_core::features::lan::host::hosted_dir(dir)).is_file() {
+        teambrew_core::features::lan::host::hosted_dir(dir)
     } else {
         anyhow::bail!(
             "{} holds no team server or desktop host workspace. Pass the data folder with --data-dir \
-             (or CREWLINE_DATA_DIR); a new server starts with `crewline serve`.",
+             (or TEAMBREW_DATA_DIR); a new server starts with `teambrew serve`.",
             dir.display()
         );
     };
     let path = ops::db_path(&resolved);
-    crewline_core::config::prepare_data_dir(&resolved)?;
+    teambrew_core::config::prepare_data_dir(&resolved)?;
     let lock = DataLock::try_acquire(&resolved).ok();
-    let conn = crewline_core::db::connect_untrusted(&path)?;
+    let conn = teambrew_core::db::connect_untrusted(&path)?;
     match migrate::plan(&conn)? {
         migrate::Plan::UpToDate => {}
         migrate::Plan::Newer { file, .. } => anyhow::bail!("{}", migrate::newer(file)),
@@ -269,7 +269,7 @@ fn open_dir(dir: &Path) -> anyhow::Result<Opened> {
             path.display()
         ),
     }
-    crewline_core::ops::upgrade::check_open_file(&conn, "server")?;
+    teambrew_core::ops::upgrade::check_open_file(&conn, "server")?;
     drop(conn);
     let store = Store::open(&path)?;
     store.set_synchronous_full()?;
@@ -284,7 +284,7 @@ fn public_url(svc: &Service, given: Option<String>) -> anyhow::Result<ServerConf
             .read(|c| store::setting(c, "public_url"))?
             .and_then(|v| v.as_str().map(str::to_string))
             .ok_or_else(|| {
-                anyhow::anyhow!("pass --public-url (or set CREWLINE_PUBLIC_URL): the server has not run yet")
+                anyhow::anyhow!("pass --public-url (or set TEAMBREW_PUBLIC_URL): the server has not run yet")
             })?,
     };
     Ok(ServerConfig::from_input(&Input {
@@ -325,8 +325,8 @@ pub fn run(cmd: Cmd) -> anyhow::Result<ExitCode> {
         Cmd::SetupLink { dir, public_url: given, no_check, lan } => {
             let d = dir.resolve()?;
             let is_box = ops::db_path(&d).is_file()
-                && crewline_core::db::connect_untrusted(&ops::db_path(&d))
-                    .map(|c| crewline_core::features::lan::host::is_lan_box(&c))
+                && teambrew_core::db::connect_untrusted(&ops::db_path(&d))
+                    .map(|c| teambrew_core::features::lan::host::is_lan_box(&c))
                     .unwrap_or(false);
             if lan || is_box {
                 return super::lan::admin_key(&d);
@@ -343,7 +343,7 @@ pub fn run(cmd: Cmd) -> anyhow::Result<ExitCode> {
                         cfg.public_url, state.step
                     );
                 }
-                println!("Lost the owner's password? Run: crewline admin reset-password <email>");
+                println!("Lost the owner's password? Run: teambrew admin reset-password <email>");
                 return Ok(ExitCode::SUCCESS);
             }
             let token = sserve::setup_token(&o.dir, true)?;
@@ -353,8 +353,8 @@ pub fn run(cmd: Cmd) -> anyhow::Result<ExitCode> {
             println!();
             println!("  {}", sserve::setup_link(&cfg, &token));
             println!();
-            if crewline_core::features::lan::tls::TlsManager::exists(&o.dir)
-                && let Ok(m) = crewline_core::features::lan::tls::TlsManager::open(&o.dir)
+            if teambrew_core::features::lan::tls::TlsManager::exists(&o.dir)
+                && let Ok(m) = teambrew_core::features::lan::tls::TlsManager::open(&o.dir)
             {
                 let pin = m.ca_pin();
                 println!("Team CA fingerprint: {}", pin.display());
@@ -397,7 +397,7 @@ fn admin(cmd: AdminCmd) -> anyhow::Result<ExitCode> {
                 println!("Created the owner {email}. Sign in, then finish setup (workspace, email, checks).");
                 Ok(ExitCode::SUCCESS)
             } else {
-                eprintln!("crewline: this server already has an owner; nothing was changed");
+                eprintln!("teambrew: this server already has an owner; nothing was changed");
                 Ok(ExitCode::from(1))
             }
         }
@@ -498,7 +498,7 @@ fn admin(cmd: AdminCmd) -> anyhow::Result<ExitCode> {
                     &iid,
                     None,
                     "updated",
-                    &[crewline_core::service::Change {
+                    &[teambrew_core::service::Change {
                         field: "public_url".into(),
                         old: serde_json::json!(old_u),
                         new: serde_json::json!(new_u),
@@ -510,23 +510,23 @@ fn admin(cmd: AdminCmd) -> anyhow::Result<ExitCode> {
             // update lan_box_ip / lan_box and reissue the leaf if still on LAN.
             let host_clean = cfg.host.trim_start_matches('[').trim_end_matches(']');
             if let Ok(ip) = host_clean.parse::<std::net::IpAddr>()
-                && crewline_core::features::lan::net::is_private(ip, true)
+                && teambrew_core::features::lan::net::is_private(ip, true)
             {
                 let port = cfg
                     .authority
                     .rsplit_once(':')
                     .filter(|(_, p)| !p.contains(']'))
                     .and_then(|(_, p)| p.parse::<u16>().ok())
-                    .unwrap_or(crewline_core::features::lan::DEFAULT_PORT);
+                    .unwrap_or(teambrew_core::features::lan::DEFAULT_PORT);
                 o.svc.store().write(|tx| {
                     store::set_setting(tx, "lan_box_ip", &serde_json::json!(ip.to_string()))?;
-                    crewline_core::features::lan::service::set_port(tx, port)
+                    teambrew_core::features::lan::service::set_port(tx, port)
                 })?;
-                if crewline_core::features::lan::tls::TlsManager::exists(&o.dir)
-                    && let Ok(tls) = crewline_core::features::lan::tls::TlsManager::open(&o.dir)
+                if teambrew_core::features::lan::tls::TlsManager::exists(&o.dir)
+                    && let Ok(tls) = teambrew_core::features::lan::tls::TlsManager::open(&o.dir)
                 {
                     let mut names = vec![ip.to_string()];
-                    if let Some(n) = crewline_core::features::lan::tls::local_hostname() {
+                    if let Some(n) = teambrew_core::features::lan::tls::local_hostname() {
                         names.push(n);
                     }
                     let _ = tls.ensure_leaf(&names);
@@ -535,7 +535,7 @@ fn admin(cmd: AdminCmd) -> anyhow::Result<ExitCode> {
                 o.svc.store().write(|tx| {
                     store::set_setting(
                         tx,
-                        crewline_core::features::lan::host::SETTING_LAN_BOX,
+                        teambrew_core::features::lan::host::SETTING_LAN_BOX,
                         &serde_json::json!(false),
                     )
                 })?;
@@ -548,7 +548,7 @@ fn admin(cmd: AdminCmd) -> anyhow::Result<ExitCode> {
         }
         AdminCmd::ListDevices { json, dir } => {
             let o = open_dir(&dir.resolve()?)?;
-            let list = o.svc.store().read(|c| crewline_core::features::sync_s1::authority::device::list(c, None))?;
+            let list = o.svc.store().read(|c| teambrew_core::features::sync_s1::authority::device::list(c, None))?;
             if json {
                 println!("{}", serde_json::to_string_pretty(&list)?);
             } else if list.is_empty() {
@@ -565,7 +565,7 @@ fn admin(cmd: AdminCmd) -> anyhow::Result<ExitCode> {
             let o = open_dir(&dir.resolve()?)?;
             let id2 = id.clone();
             let done = o.svc.command(&shell_admin(), None, move |w| {
-                crewline_core::features::sync_s1::authority::device::revoke(w, &id2, Some(SERVER_ADMIN), "revoked")
+                teambrew_core::features::sync_s1::authority::device::revoke(w, &id2, Some(SERVER_ADMIN), "revoked")
             })?;
             if done {
                 println!("Revoked device {id}.");
@@ -602,14 +602,14 @@ fn set_disabled(dir: &DataDirArg, email: &str, disabled: bool) -> anyhow::Result
     Ok(ExitCode::SUCCESS)
 }
 
-/// Should `crewline restore` take the team-server route?
+/// Should `teambrew restore` take the team-server route?
 pub fn is_server_restore(dir: &Path, file: Option<&Path>) -> bool {
     srestore::is_server(dir, file)
 }
 
-/// `crewline restore` on a team server (plan, 9.6). The server must be
-/// stopped: in compose, `docker compose stop crewline`, then `docker compose
-/// run --rm crewline restore ...`, then start it again.
+/// `teambrew restore` on a team server (plan, 9.6). The server must be
+/// stopped: in compose, `docker compose stop teambrew`, then `docker compose
+/// run --rm teambrew restore ...`, then start it again.
 pub fn restore(
     dir: &Path,
     file: Option<PathBuf>,
@@ -619,13 +619,13 @@ pub fn restore(
 ) -> anyhow::Result<ExitCode> {
     let lock = DataLock::try_acquire(dir).map_err(|_| {
         anyhow::anyhow!(
-            "the server is running with this data folder. Stop it first (compose: `docker compose stop crewline`, \
-             then `docker compose run --rm crewline restore ...`)"
+            "the server is running with this data folder. Stop it first (compose: `docker compose stop teambrew`, \
+             then `docker compose run --rm teambrew restore ...`)"
         )
     })?;
     let source = match (file, pre_upgrade) {
-        (Some(f), false) => crewline_core::ops::restore::Source::File(f),
-        (None, true) => crewline_core::ops::restore::Source::PreUpgrade,
+        (Some(f), false) => teambrew_core::ops::restore::Source::File(f),
+        (None, true) => teambrew_core::ops::restore::Source::PreUpgrade,
         _ => anyhow::bail!("name a backup file, or pass --pre-upgrade"),
     };
     let planned = srestore::plan(dir, source, a.epoch_above)?;

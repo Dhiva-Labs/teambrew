@@ -55,13 +55,13 @@ jobs:
           node-version: 24
       - name: musl toolchain for the bundled SQLite
         run: sudo apt-get update && sudo apt-get install -y musl-tools
-      - name: Static crewline (spike 3)
+      - name: Static teambrew (spike 3)
         run: ./scripts/build-static.sh
       - name: The static binary opens a WAL database
         run: |
           d=$(mktemp -d)
-          echo "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef" | timeout 5 desktop/resources/crewline serve --desktop --data-dir "$d" | head -1 | grep '"ready"'
-          desktop/resources/crewline doctor --data-dir "$d"
+          echo "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef" | timeout 5 desktop/resources/teambrew serve --desktop --data-dir "$d" | head -1 | grep '"ready"'
+          desktop/resources/teambrew doctor --data-dir "$d"
       - name: Desktop .deb
         run: npm --prefix desktop ci && npm --prefix desktop test && npm --prefix desktop run dist
       - name: Claude Desktop extension (.mcpb)
@@ -69,9 +69,9 @@ jobs:
         run: ./scripts/build-mcpb.sh
       - uses: actions/upload-artifact@v4
         with:
-          name: crewline-${{ matrix.arch }}
+          name: teambrew-${{ matrix.arch }}
           path: |
-            desktop/resources/crewline
+            desktop/resources/teambrew
             desktop/dist/*.deb
             dist/*.mcpb
 
@@ -85,7 +85,7 @@ jobs:
         with:
           node-version: 24
       - run: npm --prefix ui ci && npm --prefix ui run build
-      - run: cargo build --locked -p crewline
+      - run: cargo build --locked -p teambrew
       - run: npx --prefix ui playwright install --with-deps chromium firefox webkit
       - run: npm --prefix ui run test:e2e
 
@@ -103,7 +103,7 @@ jobs:
         run: |
           rm -rf packaging/claude/marketplace/plugins
           mkdir -p packaging/claude/marketplace/plugins
-          cp -R packaging/claude/plugin packaging/claude/marketplace/plugins/crewline
+          cp -R packaging/claude/plugin packaging/claude/marketplace/plugins/teambrew
           python3 scripts/check-claude-plugin.py
       - name: claude plugin validate --strict
         continue-on-error: true

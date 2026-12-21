@@ -11,9 +11,9 @@ mod server_util;
 use std::path::{Path, PathBuf};
 
 use axum::http::{Method, StatusCode};
-use crewline_core::features::server::roles;
 use serde_json::{Value, json};
 use server_util::*;
+use teambrew_core::features::server::roles;
 
 fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
     for e in std::fs::read_dir(dir).unwrap().flatten() {
@@ -275,8 +275,8 @@ async fn a_viewer_is_refused_every_write_route() {
         // A person's own account and inbox are theirs to change, and open /
         // device-token routes take no browser session at all.
         if roles::is_personal(p)
-            || crewline_core::features::is_open(m, p)
-            || crewline_core::features::sync_s1::server_open(m, p)
+            || teambrew_core::features::is_open(m, p)
+            || teambrew_core::features::sync_s1::server_open(m, p)
         {
             continue;
         }
@@ -392,8 +392,8 @@ async fn the_owner_is_not_refused_the_same_routes() {
         // Routes outside /api and open / device-token routes take their own tokens.
         if never.contains(&p.as_str())
             || !p.starts_with("/api/")
-            || crewline_core::features::is_open(&m, &p)
-            || crewline_core::features::sync_s1::server_open(&m, &p)
+            || teambrew_core::features::is_open(&m, &p)
+            || teambrew_core::features::sync_s1::server_open(&m, &p)
         {
             continue;
         }
@@ -492,8 +492,8 @@ async fn guests_see_only_their_projects() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn other_slices_check_roles_from_an_actor() {
-    use crewline_core::features::server::roles::{ProjectRole, WsRole, require_project_role, require_workspace_role};
-    use crewline_core::service::{Actor, Via};
+    use teambrew_core::features::server::roles::{ProjectRole, WsRole, require_project_role, require_workspace_role};
+    use teambrew_core::service::{Actor, Via};
     let s = server();
     let (owner, ids) = world(&s).await;
     let viewer =
@@ -686,7 +686,7 @@ async fn a_guest_reads_nothing_of_a_project_they_are_not_in() {
         .method(Method::GET)
         .uri("/api/events/live")
         .header(header::HOST, s.cfg.authority.clone())
-        .header(header::COOKIE, format!("crewline={guest}"))
+        .header(header::COOKIE, format!("teambrew={guest}"))
         .body(Body::empty())
         .unwrap();
     req.extensions_mut().insert(ConnectInfo("127.0.0.1:50001".parse::<std::net::SocketAddr>().unwrap()));

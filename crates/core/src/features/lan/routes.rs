@@ -101,7 +101,7 @@ async fn download_ca(State(app): State<Arc<App>>) -> Result<Response, ApiError> 
         StatusCode::OK,
         [
             (header::CONTENT_TYPE, "application/x-pem-file".to_string()),
-            (header::CONTENT_DISPOSITION, "attachment; filename=\"crewline-team-ca.pem\"".to_string()),
+            (header::CONTENT_DISPOSITION, "attachment; filename=\"teambrew-team-ca.pem\"".to_string()),
             (header::CACHE_CONTROL, "no-store".to_string()),
         ],
         pem,
@@ -219,7 +219,7 @@ async fn status(State(app): State<Arc<App>>) -> ApiResult {
         "checklist": [
             "Guest Wi-Fi or client isolation (some access points pass discovery but block connections)",
             "A Windows network set to Public (switch it to Private in Windows Settings)",
-            "A firewall block rule (non-admin Windows users need an administrator to allow Crewline on Private networks)",
+            "A firewall block rule (non-admin Windows users need an administrator to allow Teambrew on Private networks)",
             "A VPN intercepting local traffic",
             "A different subnet or VLAN"
         ],

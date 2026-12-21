@@ -8,9 +8,9 @@ mod common;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use crewline_core::db::{self, migrate};
-use crewline_core::ops::{self, DataLock, backup, restore, upgrade};
-use crewline_core::service::{Service, query};
+use teambrew_core::db::{self, migrate};
+use teambrew_core::ops::{self, DataLock, backup, restore, upgrade};
+use teambrew_core::service::{Service, query};
 
 fn fixture(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures").join(name)
@@ -18,7 +18,7 @@ fn fixture(name: &str) -> PathBuf {
 
 fn dir_with(file: &Path) -> tempfile::TempDir {
     let d = tempfile::tempdir().unwrap();
-    crewline_core::config::prepare_data_dir(d.path()).unwrap();
+    teambrew_core::config::prepare_data_dir(d.path()).unwrap();
     fs::copy(file, d.path().join("crewline.db")).unwrap();
     d
 }
@@ -67,14 +67,14 @@ fn the_previous_builds_database_upgrades_and_leaves_a_snapshot() {
     let svc = Service::new(std::sync::Arc::new(store));
     let owner = svc.store().read(|c| Ok(query::owner(c)?.unwrap().id)).unwrap();
     let actor =
-        crewline_core::service::Actor { user_id: Some(owner), via: crewline_core::service::Via::App, agent: None };
+        teambrew_core::service::Actor { user_id: Some(owner), via: teambrew_core::service::Via::App, agent: None };
     let web = svc.store().read(|c| Ok(query::project(c, "WEB")?.id)).unwrap();
     let out = svc
         .command_outcome(&actor, None, |w| {
-            crewline_core::service::label::create(
+            teambrew_core::service::label::create(
                 w,
                 &web,
-                &crewline_core::service::label::NewLabel { name: "Launch".into(), colour: None },
+                &teambrew_core::service::label::NewLabel { name: "Launch".into(), colour: None },
             )
         })
         .unwrap();
@@ -130,9 +130,9 @@ fn a_backup_restores_and_says_what_is_lost() {
     // Two more changes after the backup.
     ws.svc
         .command(&ws.owner, None, |w| {
-            crewline_core::service::project::create(
+            teambrew_core::service::project::create(
                 w,
-                &crewline_core::service::project::NewProject {
+                &teambrew_core::service::project::NewProject {
                     key: "LATE".into(),
                     name: "After the backup".into(),
                     colour: None,
@@ -265,7 +265,7 @@ fn every_releases_database_upgrades_to_the_latest_with_a_snapshot() {
                 // blocked, no review required, default permissions.
                 assert!(tasks.iter().all(|t| t.reviewer_id.is_none() && t.blocked_reason.is_none()));
                 assert!(!query::project(c, "WEB")?.require_review);
-                let perms = crewline_core::features::server::roles::permissions(c)?;
+                let perms = teambrew_core::features::server::roles::permissions(c)?;
                 assert!(
                     perms.iter().all(|(a, who)| who.iter().map(String::as_str).eq(a.default_who().iter().copied()))
                 );
@@ -285,9 +285,9 @@ fn every_releases_database_upgrades_to_the_latest_with_a_snapshot() {
                     assert_eq!(n, 1, "{table}.{col} after upgrading {}", file.display());
                 }
                 // The search index was filled from the tasks already there.
-                let hits = crewline_core::features::ai::search::search(
+                let hits = teambrew_core::features::ai::search::search(
                     c,
-                    &crewline_core::features::ai::search::Filter {
+                    &teambrew_core::features::ai::search::Filter {
                         text: Some("wireframes".into()),
                         ..Default::default()
                     },
@@ -308,14 +308,14 @@ fn every_releases_database_upgrades_to_the_latest_with_a_snapshot() {
         let svc = Service::new(std::sync::Arc::new(store));
         let owner = svc.store().read(|c| Ok(query::owner(c)?.unwrap().id)).unwrap();
         let actor =
-            crewline_core::service::Actor { user_id: Some(owner), via: crewline_core::service::Via::App, agent: None };
+            teambrew_core::service::Actor { user_id: Some(owner), via: teambrew_core::service::Via::App, agent: None };
         let wire = svc
             .store()
             .read(|c| Ok(c.query_row("SELECT id FROM task WHERE title = 'Wireframes'", [], |r| r.get::<_, String>(0))?))
             .unwrap();
         let out = svc
             .command_outcome(&actor, None, |w| {
-                crewline_core::features::team::service::comments::add(w, &wire, "Upgraded and still here")
+                teambrew_core::features::team::service::comments::add(w, &wire, "Upgraded and still here")
             })
             .unwrap();
         assert!(out.events[0] > before.last().unwrap().0);

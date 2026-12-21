@@ -1,5 +1,5 @@
-//! The two-listener desktop host runtime (`crewline serve --hosted`, and
-//! `crewline serve --desktop` when `<data>/hosted/` is active; plan 2.1, 2.7,
+//! The two-listener desktop host runtime (`teambrew serve --hosted`, and
+//! `teambrew serve --desktop` when `<data>/hosted/` is active; plan 2.1, 2.7,
 //! section 10).
 //!
 //! Listener 1 (localhost desktop): `http://127.0.0.1:<port>`, guarded by the
@@ -50,7 +50,7 @@ use crate::features::server::{
 use crate::ops::{self, DataLock, RunInfo, db_path, upgrade};
 use crate::service::Service;
 
-/// Options for `crewline serve --hosted`.
+/// Options for `teambrew serve --hosted`.
 pub struct HostedOptions {
     pub data_dir: PathBuf,
     pub port: Option<u16>,
@@ -155,7 +155,7 @@ pub fn open_desktop_host(lock: &DataLock) -> Result<Store> {
         migrate::Plan::Upgrade { from, to } => {
             upgrade::snapshot_before_upgrade(dir, &conn, from, to)?;
             migrate::apply(&mut conn, to)?;
-            eprintln!("crewline: upgraded hosted workspace from schema {from} to {to}");
+            eprintln!("teambrew: upgraded hosted workspace from schema {from} to {to}");
         }
         migrate::Plan::UpToDate => {}
     }
@@ -387,7 +387,7 @@ impl HostRuntime {
                         let ep = sstore::epoch(c)?;
                         let ws: String = c
                             .query_row("SELECT name FROM workspace LIMIT 1", [], |r| r.get(0))
-                            .unwrap_or_else(|_| "Crewline".into());
+                            .unwrap_or_else(|_| "Teambrew".into());
                         Ok((iid, Epoch { counter: ep.counter.max(0) as u64, nonce: ep.nonce }, ws))
                     }) else {
                         continue;
@@ -462,7 +462,7 @@ pub fn open_hosted_pair(
     let store = open_desktop_host(&hosted_lock)?;
     let svc = Arc::new(Service::new(Arc::new(store)));
     if let Err(e) = svc.prune_receipts() {
-        eprintln!("crewline: could not prune op receipts: {e}");
+        eprintln!("teambrew: could not prune op receipts: {e}");
     }
     let secrets = ssecrets::load_or_create(&hdir)?;
     let tls = Arc::new(TlsManager::open_or_create(&hdir, &CaOptions::default())?);
@@ -582,11 +582,11 @@ async fn retired_fallback(State(app): State<Arc<App>>, req: axum::extract::Reque
     let (headline, detail) = match ret.as_ref().map(|r| (r.reason.as_str(), r.moved_to.as_deref())) {
         Some(("moved", Some(url))) => (
             format!("This team moved to {url}"),
-            format!("Open Crewline at {url} and sign in there. No sign-ins or tokens are accepted here."),
+            format!("Open Teambrew at {url} and sign in there. No sign-ins or tokens are accepted here."),
         ),
         Some(("moved", None)) => (
             "This team moved to a server".to_string(),
-            "Ask your team owner for the new address, or use \"Reach team at a new address\" in the Crewline app."
+            "Ask your team owner for the new address, or use \"Reach team at a new address\" in the Teambrew app."
                 .to_string(),
         ),
         _ => (
@@ -626,7 +626,7 @@ pub fn retired_router(app: Arc<App>) -> Router {
 }
 
 // ---------------------------------------------------------------------------
-// Running `crewline serve --hosted`
+// Running `teambrew serve --hosted`
 
 fn read_secret() -> Result<String> {
     let mut line = String::new();
@@ -711,7 +711,7 @@ pub async fn run(opts: HostedOptions) -> Result<()> {
         let svc_launch = svc.clone();
         tokio::task::spawn_blocking(move || {
             if let Err(e) = run_host_backup(&hdir, &svc_launch, BackupTrigger::Launch) {
-                eprintln!("crewline: launch host backup failed: {e}");
+                eprintln!("teambrew: launch host backup failed: {e}");
             }
         });
         let hdir_daily = pair.host_rt.hosted_dir.clone();
@@ -723,7 +723,7 @@ pub async fn run(opts: HostedOptions) -> Result<()> {
                 let s = svc_daily.clone();
                 let _ = tokio::task::spawn_blocking(move || {
                     if let Err(e) = run_host_backup(&hd, &s, BackupTrigger::Daily) {
-                        eprintln!("crewline: daily host backup failed: {e}");
+                        eprintln!("teambrew: daily host backup failed: {e}");
                     }
                 })
                 .await;

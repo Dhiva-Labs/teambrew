@@ -14,21 +14,21 @@ use std::sync::{Arc, Mutex};
 
 use axum::body::{Body, to_bytes};
 use axum::http::{Method, Request, StatusCode, header};
-use crewline_core::features::moves::teams::Team;
-use crewline_core::features::server::config::ServerConfig;
-use crewline_core::features::sync_s1::client::engine::{SignInForm, TeamWorker};
-use crewline_core::features::sync_s1::client::keyring::{self, TokenStorage};
-use crewline_core::features::sync_s1::client::settings::{Choice, CopyState};
-use crewline_core::features::sync_s1::client::transport::Transport;
-use crewline_core::features::sync_s1::client::view;
-use crewline_core::features::sync_s1::wiring::HttpsTransport;
-use crewline_core::features::sync_s2::client::{CallError, ConfirmedCopy, Paths as S2Paths, TeamCopy};
-use crewline_core::features::sync_s2::hooks::DeviceIdentity;
-use crewline_core::features::sync_s2::protocol::ResolveRequest;
-use crewline_core::features::sync_s2::wiring::{HttpPushTransport, real_hooks};
-use crewline_core::ops::DataLock;
 use serde_json::{Value, json};
 use server_util::{PASSWORD, server_with};
+use teambrew_core::features::moves::teams::Team;
+use teambrew_core::features::server::config::ServerConfig;
+use teambrew_core::features::sync_s1::client::engine::{SignInForm, TeamWorker};
+use teambrew_core::features::sync_s1::client::keyring::{self, TokenStorage};
+use teambrew_core::features::sync_s1::client::settings::{Choice, CopyState};
+use teambrew_core::features::sync_s1::client::transport::Transport;
+use teambrew_core::features::sync_s1::client::view;
+use teambrew_core::features::sync_s1::wiring::HttpsTransport;
+use teambrew_core::features::sync_s2::client::{CallError, ConfirmedCopy, Paths as S2Paths, TeamCopy};
+use teambrew_core::features::sync_s2::hooks::DeviceIdentity;
+use teambrew_core::features::sync_s2::protocol::ResolveRequest;
+use teambrew_core::features::sync_s2::wiring::{HttpPushTransport, real_hooks};
+use teambrew_core::ops::DataLock;
 use tower::ServiceExt;
 
 fn free_low_port(start: u16) -> u16 {
@@ -142,7 +142,7 @@ async fn s2_end_to_end_offline_edit_push_conflict_hold_and_copy_view() {
                 .uri(format!("/api/tasks/{task_id}/comments"))
                 .header(header::HOST, &host_hdr)
                 .header(header::ORIGIN, &origin_hdr)
-                .header(crewline_core::api::guard::SECRET_HEADER, &vh.secret)
+                .header(teambrew_core::api::guard::SECRET_HEADER, &vh.secret)
                 .header(header::CONTENT_TYPE, "application/json")
                 .body(Body::from(json!({ "body": "Written offline!" }).to_string()))
                 .unwrap(),
@@ -161,7 +161,7 @@ async fn s2_end_to_end_offline_edit_push_conflict_hold_and_copy_view() {
                 .uri(format!("/api/tasks/{task_id}"))
                 .header(header::HOST, &host_hdr)
                 .header(header::ORIGIN, &origin_hdr)
-                .header(crewline_core::api::guard::SECRET_HEADER, &vh.secret)
+                .header(teambrew_core::api::guard::SECRET_HEADER, &vh.secret)
                 .header(header::CONTENT_TYPE, "application/json")
                 .body(Body::from(json!({ "status": "in_progress" }).to_string()))
                 .unwrap(),
@@ -177,7 +177,7 @@ async fn s2_end_to_end_offline_edit_push_conflict_hold_and_copy_view() {
                 .method(Method::GET)
                 .uri("/api/sync/view/status")
                 .header(header::HOST, &host_hdr)
-                .header(crewline_core::api::guard::SECRET_HEADER, &vh.secret)
+                .header(teambrew_core::api::guard::SECRET_HEADER, &vh.secret)
                 .body(Body::empty())
                 .unwrap(),
         )
@@ -211,7 +211,7 @@ async fn s2_end_to_end_offline_edit_push_conflict_hold_and_copy_view() {
                 .uri(format!("/api/tasks/{task_id}"))
                 .header(header::HOST, &host_hdr)
                 .header(header::ORIGIN, &origin_hdr)
-                .header(crewline_core::api::guard::SECRET_HEADER, &vh.secret)
+                .header(teambrew_core::api::guard::SECRET_HEADER, &vh.secret)
                 .header(header::CONTENT_TYPE, "application/json")
                 .body(Body::from(json!({ "status": "done" }).to_string()))
                 .unwrap(),
@@ -240,7 +240,7 @@ async fn s2_end_to_end_offline_edit_push_conflict_hold_and_copy_view() {
                 .method(Method::GET)
                 .uri("/api/sync/view/review")
                 .header(header::HOST, &host_hdr)
-                .header(crewline_core::api::guard::SECRET_HEADER, &vh.secret)
+                .header(teambrew_core::api::guard::SECRET_HEADER, &vh.secret)
                 .body(Body::empty())
                 .unwrap(),
         )
@@ -256,7 +256,7 @@ async fn s2_end_to_end_offline_edit_push_conflict_hold_and_copy_view() {
             .resolve(
                 &hid2,
                 &ResolveRequest {
-                    resolution: crewline_core::features::sync_s2::protocol::Resolution::ApplyMine,
+                    resolution: teambrew_core::features::sync_s2::protocol::Resolution::ApplyMine,
                     confirm: None,
                 },
             )

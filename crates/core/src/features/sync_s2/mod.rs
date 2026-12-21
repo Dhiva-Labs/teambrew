@@ -73,7 +73,7 @@
 //!   receipts with a `client_id`.
 //! - **Moves and L1**: push answers 409 `locked` while `instance.lock` or
 //!   `sealed_at` is set; nothing to wire.
-//! - **AI**: `crewline mcp --team` reads through [`client::mcp`] for
+//! - **AI**: `teambrew mcp --team` reads through [`client::mcp`] for
 //!   `include_pending`.
 //! - **UI**: `ui/src/features/sync_s2` exports `<ChangesToReview />`,
 //!   `<SyncHeader />` and `<PendingBadge />` for the copy view's routes

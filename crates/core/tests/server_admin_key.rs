@@ -7,9 +7,9 @@ mod server_util;
 
 use axum::http::{Method, StatusCode};
 use chrono::{Duration, Utc};
-use crewline_core::features::server::{serve, setup_key};
 use serde_json::json;
 use server_util::{Opts, PASSWORD, server};
+use teambrew_core::features::server::{serve, setup_key};
 
 fn owner(token: &str, email: &str) -> serde_json::Value {
     json!({ "token": token, "name": "Asha Rao", "email": email, "password": PASSWORD })

@@ -12,14 +12,14 @@ import { expect, test, type APIRequestContext, type Page } from '@playwright/tes
 // Done report (print and CSV), CSV and JSON export, CSV import, and the
 // Google Calendar settings, connect flow and Disconnect against a fake Google.
 
-const PORT = Number(process.env.CREWLINE_E2E_PORT);
+const PORT = Number(process.env.TEAMBREW_E2E_PORT);
 const BASE = `http://127.0.0.1:${PORT}`;
 // Each browser makes its own projects on the shared server, as m0.spec.ts does.
 const B = (name: string) => ({ chromium: 'C', firefox: 'F', webkit: 'K' })[name] ?? 'X';
 
 async function ensureSetup(page: Page) {
   await page.goto('/');
-  const setup = page.getByRole('heading', { name: 'Welcome to Crewline' });
+  const setup = page.getByRole('heading', { name: 'Welcome to Teambrew' });
   const shell = page.getByRole('navigation', { name: 'Workspace' });
   await expect(setup.or(shell)).toBeVisible();
   if (await setup.isVisible()) {
@@ -96,7 +96,7 @@ test('Export .ics, and subscribe links are server only on the desktop', async ({
   await ics.getByLabel('Which tasks').selectOption({ label: `All of ${K} Calendar check` });
   [download] = await Promise.all([page.waitForEvent('download'), ics.getByRole('button', { name: 'Export .ics' }).click()]);
   text = readFileSync(await download.path(), 'utf8');
-  expect(download.suggestedFilename()).toBe(`crewline-${K.toLowerCase()}.ics`);
+  expect(download.suggestedFilename()).toBe(`teambrew-${K.toLowerCase()}.ics`);
   expect(text).toContain(`SUMMARY:Due: ${K}-2 Hand in the report`);
 
   // Google: a build without a bundled client says so, with no setup wall; an
@@ -191,7 +191,7 @@ test('CSV and JSON export, and CSV import with a preview', async ({ page, reques
   await tasks.getByLabel('Project').selectOption({ label: `${E} Export check` });
   let [download] = await Promise.all([page.waitForEvent('download'), tasks.getByRole('button', { name: 'Download tasks CSV' }).click()]);
   let text = readFileSync(await download.path(), 'utf8');
-  expect(download.suggestedFilename()).toBe(`crewline-tasks-${E.toLowerCase()}.csv`);
+  expect(download.suggestedFilename()).toBe(`teambrew-tasks-${E.toLowerCase()}.csv`);
   expect(text.split('\n')).toHaveLength(4);
   expect(text).toContain("'=cmd|calc");
   expect(text).toContain('"Write, then ""check"""');
@@ -199,7 +199,7 @@ test('CSV and JSON export, and CSV import with a preview', async ({ page, reques
   [download] = await Promise.all([page.waitForEvent('download'), panel.getByRole('button', { name: 'Download JSON' }).click()]);
   text = readFileSync(await download.path(), 'utf8');
   const json = JSON.parse(text);
-  expect(json.format).toBe('crewline-workspace-export');
+  expect(json.format).toBe('teambrew-workspace-export');
   expect(json.tables.task.some((t: { title: string }) => t.title === '=cmd|calc')).toBeTruthy();
   expect(text).not.toContain('token_hash');
   expect(text).not.toContain('refresh_token');
@@ -228,7 +228,7 @@ test('CSV and JSON export, and CSV import with a preview', async ({ page, reques
   await expect(page.getByRole('textbox', { name: 'Description' })).toHaveValue('Six of them');
 });
 
-// ---- Google Calendar against a fake Google, on a second Crewline ----
+// ---- Google Calendar against a fake Google, on a second Teambrew ----
 
 type Ev = Record<string, unknown> & { id: string; status?: string; summary?: string };
 // changed: when each event last changed, by the fake's counter, for sync tokens.
@@ -297,7 +297,7 @@ function fakeGoogle(port: number) {
     }
     const token = (req.headers.authorization ?? '').replace('Bearer ', '');
     if (refresh.get(access.get(token) ?? '') !== false) return send(401, { error: { message: 'Invalid Credentials' } });
-    // Google Drive: folders, multipart uploads, lists with Crewline's queries, trash.
+    // Google Drive: folders, multipart uploads, lists with Teambrew's queries, trash.
     const fileJson = (f: FakeFile) => ({
       id: f.id, name: f.name, mimeType: f.mimeType, parents: f.parents, appProperties: f.appProperties, trashed: f.trashed,
       size: String(f.data.length), webViewLink: `https://drive.google.com/file/d/${f.id}/view`, createdTime: '2026-12-20T10:00:00.000Z',
@@ -399,34 +399,34 @@ function fakeGoogle(port: number) {
   return { server, calendars, refresh, state, files, authScopes, touch };
 }
 
-/** The environment for a test Crewline: the fake Google, and a bundled client only when asked for. */
-function crewlineEnv(googleBase: string, bundled?: { id: string; secret: string }): NodeJS.ProcessEnv {
-  const env: NodeJS.ProcessEnv = { ...process.env, CREWLINE_GOOGLE_BASE: googleBase };
-  delete env.CREWLINE_GOOGLE_CLIENT_ID;
-  delete env.CREWLINE_GOOGLE_CLIENT_SECRET;
+/** The environment for a test Teambrew: the fake Google, and a bundled client only when asked for. */
+function teambrewEnv(googleBase: string, bundled?: { id: string; secret: string }): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { ...process.env, TEAMBREW_GOOGLE_BASE: googleBase };
+  delete env.TEAMBREW_GOOGLE_CLIENT_ID;
+  delete env.TEAMBREW_GOOGLE_CLIENT_SECRET;
   if (bundled) {
-    env.CREWLINE_GOOGLE_CLIENT_ID = bundled.id;
-    env.CREWLINE_GOOGLE_CLIENT_SECRET = bundled.secret;
+    env.TEAMBREW_GOOGLE_CLIENT_ID = bundled.id;
+    env.TEAMBREW_GOOGLE_CLIENT_SECRET = bundled.secret;
   }
   return env;
 }
 
-async function startCrewline(
+async function startTeambrew(
   port: number,
   googleBase: string,
   bundled?: { id: string; secret: string },
 ): Promise<{ child: ChildProcess; secret: string }> {
-  const bin = process.env.CREWLINE_BIN ?? resolve(dirname(fileURLToPath(import.meta.url)), '../../target/debug/crewline');
-  const dataDir = mkdtempSync(join(tmpdir(), 'crewline-e2e-google-'));
+  const bin = process.env.TEAMBREW_BIN ?? resolve(dirname(fileURLToPath(import.meta.url)), '../../target/debug/teambrew');
+  const dataDir = mkdtempSync(join(tmpdir(), 'teambrew-e2e-google-'));
   const secret = randomBytes(32).toString('hex');
   const child = spawn(bin, ['serve', '--desktop', '--data-dir', dataDir, '--port', String(port)], {
     stdio: ['pipe', 'pipe', 'inherit'],
-    env: crewlineEnv(googleBase, bundled),
+    env: teambrewEnv(googleBase, bundled),
   });
   child.stdin!.write(`${secret}\n`);
   const lines = createInterface({ input: child.stdout! });
   await new Promise<void>((ok, fail) => {
-    const timer = setTimeout(() => fail(new Error('crewline did not get ready')), 15_000);
+    const timer = setTimeout(() => fail(new Error('teambrew did not get ready')), 15_000);
     lines.on('line', (l) => {
       if (JSON.parse(l).event === 'ready') {
         clearTimeout(timer);
@@ -442,7 +442,7 @@ test('Google Calendar: set up, connect, check now and disconnect', async ({ brow
   const googlePort = PORT + 1;
   const appPort = PORT + 2;
   const fake = fakeGoogle(googlePort);
-  const { child, secret } = await startCrewline(appPort, `http://127.0.0.1:${googlePort}`);
+  const { child, secret } = await startTeambrew(appPort, `http://127.0.0.1:${googlePort}`);
   const base = `http://127.0.0.1:${appPort}`;
   const context = await browser.newContext({ baseURL: base, extraHTTPHeaders: { 'x-crewline-launch': secret } });
   try {
@@ -478,14 +478,14 @@ test('Google Calendar: set up, connect, check now and disconnect', async ({ brow
       context.waitForEvent('page'),
       google.getByRole('button', { name: 'Connect Google Calendar' }).click(),
     ]);
-    await expect(popup.locator('body')).toContainText('Crewline is connected to asha@example.com');
+    await expect(popup.locator('body')).toContainText('Teambrew is connected to asha@example.com');
     await popup.close();
     await expect(google).toContainText('Connected as');
     await expect(google).toContainText('asha@example.com');
-    await expect(google).toContainText('Crewline: Northwind Studio');
+    await expect(google).toContainText('Teambrew: Northwind Studio');
 
     const cal = [...fake.calendars.values()][0];
-    expect(cal.summary).toBe('Crewline: Northwind Studio');
+    expect(cal.summary).toBe('Teambrew: Northwind Studio');
     expect(cal.description).toContain('crewline-fence: instance=');
     const live = () => [...cal.events.values()].filter((e) => e.status !== 'cancelled');
     expect(live().map((e) => e.summary)).toEqual(['WEB-1 Content audit']);
@@ -514,7 +514,7 @@ test('Google Calendar: set up, connect, check now and disconnect', async ({ brow
     // Turned off: moved in Google, put back by Check now.
     await twoWay.uncheck();
     await expect(twoWay).not.toBeChecked();
-    await expect(google).toContainText('Off: Crewline only sends tasks to Google.');
+    await expect(google).toContainText('Off: Teambrew only sends tasks to Google.');
     (live()[0].start as { date: string }).date = '2026-12-01';
     fake.touch(cal, live()[0].id);
     await google.getByRole('button', { name: 'Check now' }).click();
@@ -535,20 +535,20 @@ test('Google Calendar: set up, connect, check now and disconnect', async ({ brow
     await expect.poll(() => live().length).toBe(2);
 
     // Disconnect while Google can't be reached: nothing is forgotten, the
-    // link stops, and Crewline finishes once Google answers.
+    // link stops, and Teambrew finishes once Google answers.
     fake.state.offline = true;
     await google.getByRole('button', { name: 'More actions for Google Calendar' }).click();
     await google.getByRole('menuitem', { name: 'Disconnect' }).click();
     await expect(google.getByRole('heading', { name: 'Disconnect Google Calendar?' })).toBeVisible();
     await google.getByRole('alertdialog').getByRole('button', { name: 'Disconnect' }).click();
-    await expect(google).toContainText("Crewline couldn't reach Google, so it isn't disconnected yet.");
+    await expect(google).toContainText("Teambrew couldn't reach Google, so it isn't disconnected yet.");
     await google.getByRole('button', { name: 'OK' }).click();
     await expect(google.getByRole('status').filter({ hasText: 'Disconnecting.' })).toBeVisible();
     expect(live()).toHaveLength(2);
     expect([...fake.refresh.values()].filter((revoked) => !revoked)).toHaveLength(1);
     fake.state.offline = false;
     await google.getByRole('button', { name: 'Try again now' }).click();
-    await expect(google).toContainText('Google Calendar is disconnected. Removed 2 events Crewline had added.');
+    await expect(google).toContainText('Google Calendar is disconnected. Removed 2 events Teambrew had added.');
     expect([...fake.refresh.values()].filter((revoked) => !revoked)).toHaveLength(0);
     await expect(google).toContainText('stays in your Google account');
     expect(live()).toHaveLength(0);
@@ -563,17 +563,17 @@ test('Google Calendar: set up, connect, check now and disconnect', async ({ brow
   }
 });
 
-test('One-click Google Calendar and Google Drive with the client that comes with Crewline', async ({ browser }) => {
+test('One-click Google Calendar and Google Drive with the client that comes with Teambrew', async ({ browser }) => {
   const googlePort = PORT + 3;
   const appPort = PORT + 4;
   const fake = fakeGoogle(googlePort);
-  const { child, secret } = await startCrewline(appPort, `http://127.0.0.1:${googlePort}`, {
+  const { child, secret } = await startTeambrew(appPort, `http://127.0.0.1:${googlePort}`, {
     id: 'bundled.apps.googleusercontent.com',
     secret: 'GOCSPX-bundled',
   });
   const base = `http://127.0.0.1:${appPort}`;
   const context = await browser.newContext({ baseURL: base, extraHTTPHeaders: { 'x-crewline-launch': secret } });
-  const shots = process.env.CREWLINE_E2E_SHOTS;
+  const shots = process.env.TEAMBREW_E2E_SHOTS;
   try {
     const page = await context.newPage();
     await ensureSetup(page);
@@ -588,7 +588,7 @@ test('One-click Google Calendar and Google Drive with the client that comes with
     const drive = page.getByRole('region', { name: 'Google Drive' });
     // One button, no Google Cloud steps anywhere.
     await expect(google.getByRole('button', { name: 'Connect Google Calendar' })).toBeVisible();
-    await expect(google).toContainText('Uses the Google connection that comes with Crewline.');
+    await expect(google).toContainText('Uses the Google connection that comes with Teambrew.');
     await expect(page.getByText("Open Google's setup page")).toBeHidden();
     await expect(drive.getByRole('button', { name: 'Connect Google Drive' })).toBeVisible();
     if (shots) await page.screenshot({ path: `${shots}/cards-not-connected.png`, fullPage: true });
@@ -601,12 +601,12 @@ test('One-click Google Calendar and Google Drive with the client that comes with
     [popup] = await Promise.all([context.waitForEvent('page'), drive.getByRole('button', { name: 'Connect Google Drive' }).click()]);
     await popup.close();
     await expect(drive).toContainText('Connected as');
-    await expect(drive.getByRole('link', { name: 'Open the Crewline folder in Drive' })).toBeVisible();
+    await expect(drive.getByRole('link', { name: 'Open the Teambrew folder in Drive' })).toBeVisible();
     await expect(drive.getByText('Connected', { exact: true })).toBeVisible();
     const lastScopes = fake.authScopes[fake.authScopes.length - 1].split(' ');
     expect(lastScopes).toContain('https://www.googleapis.com/auth/drive.file');
     expect(lastScopes.filter((s) => s.includes('/auth/drive') && !s.endsWith('drive.file'))).toEqual([]);
-    expect([...fake.files.values()].map((f) => f.name).sort()).toEqual(['Backups', 'Crewline – Northwind Studio', 'Reports']);
+    expect([...fake.files.values()].map((f) => f.name).sort()).toEqual(['Backups', 'Teambrew – Northwind Studio', 'Reports']);
 
     // Backups: on, then one now; encrypted in Drive.
     await drive.getByRole('button', { name: 'Show details for Google Drive' }).click();
@@ -614,7 +614,7 @@ test('One-click Google Calendar and Google Drive with the client that comes with
     await expect(drive.getByLabel('Also keep backups in Google Drive')).toBeChecked();
     await drive.getByRole('button', { name: 'Back up to Drive now' }).click();
     await expect(drive).toContainText('Last backup in Drive');
-    await expect(drive.getByRole('status').filter({ hasText: 'Uploaded crewline-backup-' })).toBeVisible();
+    await expect(drive.getByRole('status').filter({ hasText: 'Uploaded teambrew-backup-' })).toBeVisible();
     const backup = [...fake.files.values()].find((f) => f.name.endsWith('.tar.crwl'))!;
     expect(backup.data.subarray(0, 8).toString()).toBe('CRWLBAK1');
     expect(backup.data.includes(Buffer.from('SQLite format 3'))).toBe(false);
@@ -626,14 +626,14 @@ test('One-click Google Calendar and Google Drive with the client that comes with
     await page.goto('/reports');
     const save = page.getByRole('button', { name: 'Save page to Google Drive' });
     await save.click();
-    await expect(page.getByRole('status').filter({ hasText: 'Saved crewline-done-' })).toBeVisible();
+    await expect(page.getByRole('status').filter({ hasText: 'Saved teambrew-done-' })).toBeVisible();
     const html = [...fake.files.values()].find((f) => f.name.endsWith('.html'))!;
     expect(html.mimeType).toBe('text/html');
     expect(html.data.toString()).not.toContain('<script');
     // What we delivered, saved as a page with its charts.
     await page.getByRole('button', { name: 'Save report to Google Drive' }).click();
-    await expect(page.getByRole('status').filter({ hasText: 'Saved crewline-delivered-' })).toBeVisible();
-    const delivered = [...fake.files.values()].find((f) => f.name.startsWith('crewline-delivered-'))!;
+    await expect(page.getByRole('status').filter({ hasText: 'Saved teambrew-delivered-' })).toBeVisible();
+    const delivered = [...fake.files.values()].find((f) => f.name.startsWith('teambrew-delivered-'))!;
     expect(delivered.mimeType).toBe('text/html');
     expect(delivered.data.toString()).toContain('<svg ');
     expect(delivered.data.toString()).not.toContain('<script');
@@ -651,7 +651,7 @@ test('One-click Google Calendar and Google Drive with the client that comes with
     await drive.getByRole('button', { name: 'More actions for Google Drive' }).click();
     await drive.getByRole('menuitem', { name: 'Disconnect Google Drive' }).click();
     await drive.getByRole('alertdialog').getByRole('button', { name: 'Disconnect' }).click();
-    await expect(drive).toContainText('The files Crewline saved stay in your Google Drive');
+    await expect(drive).toContainText('The files Teambrew saved stay in your Google Drive');
     expect(fake.files.has(backup.id)).toBe(true);
     expect([...fake.refresh.values()].filter((revoked) => !revoked).length).toBeGreaterThan(0);
     await drive.getByRole('button', { name: 'OK' }).click();

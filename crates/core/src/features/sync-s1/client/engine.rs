@@ -1,5 +1,5 @@
 //! The copy engine: keeps one team's offline copy current (SYNC.md, 7.3, 9.2
-//! to 9.5). It runs inside the desktop app's own `crewline serve --desktop`,
+//! to 9.5). It runs inside the desktop app's own `teambrew serve --desktop`,
 //! with or without a workspace of the app's own.
 //!
 //! [`TeamWorker::step`] is one turn of the loop:
@@ -203,7 +203,7 @@ impl TeamWorker {
     }
 
     /// Saves the settings. The bridge's token check is written by another
-    /// process (`crewline mcp --team`), so the file's copy of it is kept.
+    /// process (`teambrew mcp --team`), so the file's copy of it is kept.
     fn save(&mut self) -> Result<()> {
         if let Ok(Some(disk)) = CopySettings::load(&self.paths) {
             self.settings.bridge = disk.bridge;
@@ -280,7 +280,7 @@ impl TeamWorker {
                 self.settings.message = Some(match who {
                     protocol::Outdated::Device => "Update this app to keep the offline copy current.".into(),
                     protocol::Outdated::Authority => {
-                        format!("Ask the owner to update Crewline on {}.", self.settings.kept_on)
+                        format!("Ask the owner to update Teambrew on {}.", self.settings.kept_on)
                     }
                 });
                 Err(StepError::Local(Error::Refused("no shared sync protocol".into())))
@@ -439,7 +439,7 @@ impl TeamWorker {
         if self.settings.choice != Choice::Off
             && let Err(e) = self.save()
         {
-            eprintln!("crewline: could not save the offline copy's settings: {e}");
+            eprintln!("teambrew: could not save the offline copy's settings: {e}");
         }
         self.emit();
         self.status()
@@ -657,7 +657,7 @@ impl TeamWorker {
                 PullResponse::Rows(page) => {
                     if let Err(e) = puller.apply(&page, after.seq) {
                         drop(puller);
-                        eprintln!("crewline: rebuilding the offline copy: {e}");
+                        eprintln!("teambrew: rebuilding the offline copy: {e}");
                         self.snapshot(token, protocol)?;
                         return Ok(());
                     }
@@ -758,7 +758,7 @@ impl TeamWorker {
                 self.settings.lost =
                     Some(LostSummary { archive: file, events: report.events.len(), rows: report.rows.len() });
             }
-            Err(e) => eprintln!("crewline: could not compare the archived offline copy: {e}"),
+            Err(e) => eprintln!("teambrew: could not compare the archived offline copy: {e}"),
         }
         for a in &mut self.settings.archives {
             a.compare_pending = false;
@@ -878,7 +878,7 @@ pub fn reopen_view(app: &App, replica_path: &Path) {
             set_mode(app, Mode::Normal(Arc::new(Service::new(Arc::new(store)))));
             let _ = app.live.send(0);
         }
-        Err(e) => eprintln!("crewline: could not reopen the offline copy: {e}"),
+        Err(e) => eprintln!("teambrew: could not reopen the offline copy: {e}"),
     }
 }
 

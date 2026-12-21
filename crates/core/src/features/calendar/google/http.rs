@@ -38,7 +38,7 @@ impl std::fmt::Display for GErr {
             GErr::Auth(m) => write!(f, "Google refused the connection ({m})"),
             GErr::NotFound => write!(f, "not found at Google"),
             GErr::Conflict => write!(f, "already at Google"),
-            GErr::RateLimited => write!(f, "Google is slowing Crewline down; it will try again"),
+            GErr::RateLimited => write!(f, "Google is slowing Teambrew down; it will try again"),
             GErr::Unreachable(m) => write!(f, "could not reach Google: {m}"),
             GErr::Other(m) => write!(f, "{m}"),
         }
@@ -95,7 +95,7 @@ impl Google {
             .http_status_as_error(false)
             .timeout_global(Some(Duration::from_secs(30)))
             .max_redirects(0)
-            .user_agent("Crewline")
+            .user_agent("Teambrew")
             .build()
             .into();
         Google { ep, timing, agent }
@@ -294,7 +294,7 @@ impl Google {
 
     // ---- Events ----
 
-    /// Every event Crewline tagged in the calendar (with this instance id).
+    /// Every event Teambrew tagged in the calendar (with this instance id).
     pub fn list_tagged(&self, token: &str, cal: &str, instance_id: &str) -> GResult<Vec<Value>> {
         let mut out = Vec::new();
         let mut page: Option<String> = None;
@@ -398,9 +398,9 @@ pub fn id_claims(id_token: &str) -> Option<Value> {
     serde_json::from_slice(&bytes).ok()
 }
 
-// ---- Google Drive (only the files Crewline made: the drive.file scope) ----
+// ---- Google Drive (only the files Teambrew made: the drive.file scope) ----
 
-/// One file as Drive answers it (the fields Crewline asks for).
+/// One file as Drive answers it (the fields Teambrew asks for).
 #[derive(Debug, Clone, Default, serde::Serialize)]
 pub struct DriveFile {
     pub id: String,
@@ -544,7 +544,7 @@ impl Google {
         Ok(DriveFile::of(&v))
     }
 
-    /// Every file matching a Drive query (Crewline's own files only, by the
+    /// Every file matching a Drive query (Teambrew's own files only, by the
     /// scope), newest name first is the caller's to sort.
     pub fn drive_list(&self, token: &str, q: &str) -> GResult<Vec<DriveFile>> {
         let mut out = Vec::new();
@@ -585,7 +585,7 @@ impl Google {
 
     /// Uploads a small file in one request (multipart).
     pub fn drive_upload_small(&self, token: &str, meta: &Value, mime: &str, data: &[u8]) -> GResult<DriveFile> {
-        let boundary = format!("crewline-{}", super::util::new_secret().map_err(|e| GErr::Other(e.to_string()))?);
+        let boundary = format!("teambrew-{}", super::util::new_secret().map_err(|e| GErr::Other(e.to_string()))?);
         let mut body = Vec::with_capacity(data.len() + 512);
         body.extend_from_slice(
             format!("--{boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n{meta}\r\n--{boundary}\r\nContent-Type: {mime}\r\n\r\n")

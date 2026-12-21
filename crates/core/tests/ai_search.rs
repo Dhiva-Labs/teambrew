@@ -6,11 +6,11 @@
 #[path = "ai_helpers.rs"]
 mod helpers;
 
-use crewline_core::db::migrate;
-use crewline_core::features::ai::search::{self, Filter};
-use crewline_core::service::{query, task};
 use helpers::*;
 use serde_json::json;
+use teambrew_core::db::migrate;
+use teambrew_core::features::ai::search::{self, Filter};
+use teambrew_core::service::{query, task};
 
 fn find(ws: &Ws, text: &str) -> Vec<String> {
     let f = Filter { text: Some(text.into()), include_done: true, ..Filter::default() };
@@ -48,8 +48,8 @@ fn step_nine_indexes_the_tasks_a_workspace_already_has() {
     migrate::check_schema(&conn).unwrap();
     migrate::apply(&mut conn, migrate::LATEST).unwrap();
     drop(conn);
-    let store = crewline_core::db::Store::open(&path).unwrap();
-    let ws_svc = crewline_core::service::Service::new(std::sync::Arc::new(store));
+    let store = teambrew_core::db::Store::open(&path).unwrap();
+    let ws_svc = teambrew_core::service::Service::new(std::sync::Arc::new(store));
     let search = |q: &str| -> Vec<String> {
         let f = Filter { text: Some(q.into()), include_done: true, ..Filter::default() };
         ws_svc.store().read(|c| search::search(c, &f, None, 0, 50)).unwrap().into_iter().map(|r| r.key).collect()

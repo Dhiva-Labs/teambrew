@@ -1,5 +1,5 @@
 //! The release and operations commands refuse a data folder that belongs to
-//! another user (docs/SECURITY.md), so a plain `sudo crewline backup` can't
+//! another user (docs/SECURITY.md), so a plain `sudo teambrew backup` can't
 //! leave root-owned files the service can't read.
 
 use std::os::unix::fs::MetadataExt;
@@ -21,7 +21,7 @@ fn commands_refuse_a_data_folder_of_another_user() {
         vec!["reminders"],
     ] {
         let out =
-            Command::new(env!("CARGO_BIN_EXE_crewline")).args(&args).arg("--data-dir").arg(other).output().unwrap();
+            Command::new(env!("CARGO_BIN_EXE_teambrew")).args(&args).arg("--data-dir").arg(other).output().unwrap();
         let err = String::from_utf8_lossy(&out.stderr);
         assert_eq!(out.status.code(), Some(1), "{args:?}: {err}");
         assert!(err.contains("belongs to another user"), "{args:?}: {err}");

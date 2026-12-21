@@ -7,9 +7,9 @@ use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::sync::Arc;
 
-use crewline_core::api::{self, App, Mode};
-use crewline_core::config::Storage;
 use serde_json::{Value, json};
+use teambrew_core::api::{self, App, Mode};
+use teambrew_core::config::Storage;
 
 const SECRET: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
@@ -25,8 +25,8 @@ fn serve(ws: common::Ws) -> (Server, tempfile::TempDir) {
 
 fn serve_parts(
     dir: tempfile::TempDir,
-    lock: crewline_core::ops::DataLock,
-    svc: crewline_core::service::Service,
+    lock: teambrew_core::ops::DataLock,
+    svc: teambrew_core::service::Service,
 ) -> (Server, tempfile::TempDir) {
     let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
     let listener = rt.block_on(tokio::net::TcpListener::bind("127.0.0.1:0")).unwrap();
@@ -108,13 +108,13 @@ fn the_update_check_and_reminder_switches_over_http() {
 #[test]
 fn the_switch_answers_before_setup() {
     let dir = tempfile::tempdir().unwrap();
-    crewline_core::config::prepare_data_dir(dir.path()).unwrap();
-    let lock = crewline_core::ops::DataLock::try_acquire(dir.path()).unwrap();
-    let store = match crewline_core::ops::upgrade::open_desktop(&lock).unwrap() {
-        crewline_core::ops::upgrade::Opened::Ready { store, .. } => store,
+    teambrew_core::config::prepare_data_dir(dir.path()).unwrap();
+    let lock = teambrew_core::ops::DataLock::try_acquire(dir.path()).unwrap();
+    let store = match teambrew_core::ops::upgrade::open_desktop(&lock).unwrap() {
+        teambrew_core::ops::upgrade::Opened::Ready { store, .. } => store,
         _ => panic!("a new file opens"),
     };
-    let svc = crewline_core::service::Service::new(Arc::new(store));
+    let svc = teambrew_core::service::Service::new(Arc::new(store));
     let (s, _dir) = serve_parts(dir, lock, svc);
 
     let (code, st) = call(&s, "GET", "/api/ops/update-check", None, true);

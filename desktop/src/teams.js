@@ -17,7 +17,7 @@ const ID = /^[a-z0-9-]{1,64}$/;
 const CA_PIN = /^[A-Za-z0-9_-]{43}$/;
 const LOOPBACK = new Set(['127.0.0.1', 'localhost', '[::1]']);
 
-/** Extracts a Crewline LAN/server invite URL from CLI argv, if any. */
+/** Extracts a Teambrew LAN/server invite URL from CLI argv, if any. */
 function inviteLinkFromArgv(argv) {
   if (!Array.isArray(argv)) return null;
   for (const raw of argv) {

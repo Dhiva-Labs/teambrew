@@ -11,12 +11,12 @@ use std::process::Command;
 use std::sync::{Arc, Mutex};
 
 use chrono::{DateTime, Duration, Utc};
-use crewline_core::api::AppKind;
-use crewline_core::error::{Error, Result};
-use crewline_core::features::release_ops::jobs::{Hooks, Scheduler};
-use crewline_core::features::release_ops::release_key::{self, hex_decode, hex_encode};
-use crewline_core::features::release_ops::update::{self, CONTEXT, Channel, Fetcher, Policy, UpdateCheckJob, Verdict};
 use ring::signature::{Ed25519KeyPair, KeyPair};
+use teambrew_core::api::AppKind;
+use teambrew_core::error::{Error, Result};
+use teambrew_core::features::release_ops::jobs::{Hooks, Scheduler};
+use teambrew_core::features::release_ops::release_key::{self, hex_decode, hex_encode};
+use teambrew_core::features::release_ops::update::{self, CONTEXT, Channel, Fetcher, Policy, UpdateCheckJob, Verdict};
 
 fn data_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/release-dev")
@@ -114,7 +114,7 @@ fn a_bad_signature_is_refused() {
     let raw = pair.sign(payload("1.4.2").as_bytes());
     assert!(refused(&envelope(&payload("1.4.2"), &hex_encode(raw.as_ref()))).contains("does not match"));
     // Signed, but not a release, or with a link that is not https.
-    let other = r#"{"kind":"crewline-something","version":"1.4.2"}"#;
+    let other = r#"{"kind":"teambrew-something","version":"1.4.2"}"#;
     assert!(refused(&signed(&pair, other)).contains("not a \"crewline-release\""));
     let http = payload("1.4.2").replace("https://", "http://");
     assert!(refused(&signed(&pair, &http)).contains("not under https://github.com/Dhiva-Labs/crewline/"));
@@ -303,12 +303,12 @@ fn a_file_that_keeps_failing_backs_off_to_one_request_a_day() {
 
 /// A workspace file before setup: what the desktop's first-launch screen
 /// sees.
-fn before_setup() -> (tempfile::TempDir, crewline_core::db::Store) {
+fn before_setup() -> (tempfile::TempDir, teambrew_core::db::Store) {
     let d = tempfile::tempdir().unwrap();
-    crewline_core::config::prepare_data_dir(d.path()).unwrap();
-    let lock = crewline_core::ops::DataLock::try_acquire(d.path()).unwrap();
-    let store = match crewline_core::ops::upgrade::open_desktop(&lock).unwrap() {
-        crewline_core::ops::upgrade::Opened::Ready { store, .. } => store,
+    teambrew_core::config::prepare_data_dir(d.path()).unwrap();
+    let lock = teambrew_core::ops::DataLock::try_acquire(d.path()).unwrap();
+    let store = match teambrew_core::ops::upgrade::open_desktop(&lock).unwrap() {
+        teambrew_core::ops::upgrade::Opened::Ready { store, .. } => store,
         _ => panic!("a new file opens"),
     };
     (d, store)
@@ -416,8 +416,8 @@ fn the_release_script_signs_what_the_app_verifies() {
     let t = tempfile::tempdir().unwrap();
     let rel = t.path().join("release");
     std::fs::create_dir(&rel).unwrap();
-    std::fs::write(rel.join("crewline_1.2.3_amd64.deb"), b"a package").unwrap();
-    std::fs::write(rel.join("crewline-x86_64-linux"), b"a binary").unwrap();
+    std::fs::write(rel.join("teambrew_1.2.3_amd64.deb"), b"a package").unwrap();
+    std::fs::write(rel.join("teambrew-x86_64-linux"), b"a binary").unwrap();
     let out = Command::new("bash")
         .arg(root.join("scripts/release-checksums.sh"))
         .arg(&rel)
@@ -438,7 +438,7 @@ fn the_release_script_signs_what_the_app_verifies() {
     let sums = std::fs::read(rel.join("SHA256SUMS")).unwrap();
     let text = String::from_utf8(sums.clone()).unwrap();
     assert_eq!(text.lines().count(), 2, "{text}");
-    assert!(text.contains("  crewline_1.2.3_amd64.deb"));
+    assert!(text.contains("  teambrew_1.2.3_amd64.deb"));
     let sig = std::fs::read(rel.join("SHA256SUMS.sig")).unwrap();
     assert_eq!(sig.len(), 64);
     ring::signature::UnparsedPublicKey::new(&ring::signature::ED25519, dev_pub()).verify(&sums, &sig).unwrap();

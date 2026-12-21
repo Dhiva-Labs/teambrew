@@ -35,7 +35,7 @@ pub fn provider() -> Arc<CryptoProvider> {
 }
 
 /// The key exchange groups the LAN listener and clients offer, by name, in
-/// order (for `crewline tls show-ca` and the tests).
+/// order (for `teambrew tls show-ca` and the tests).
 pub fn kx_names() -> Vec<String> {
     provider().kx_groups.iter().map(|g| format!("{:?}", g.name())).collect()
 }
@@ -70,7 +70,7 @@ impl CaPin {
         Ok(CaPin(arr))
     }
 
-    /// Hex of all 32 bytes (for `crewline tls show-ca`).
+    /// Hex of all 32 bytes (for `teambrew tls show-ca`).
     pub fn to_hex(&self) -> String {
         HEXLOWER.encode(&self.0)
     }

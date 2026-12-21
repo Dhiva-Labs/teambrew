@@ -1,10 +1,10 @@
 import { chromium, expect, test, type Page } from '@playwright/test';
 
 // The office server across machines (docs/OFFICE-SERVER.md, "Tested"): a
-// box someone set up elsewhere with `crewline init --lan` and `crewline
+// box someone set up elsewhere with `teambrew init --lan` and `teambrew
 // serve`, given here by the setup string it printed. Skipped without one.
 //
-//   CREWLINE_OFFICE_SETUP='https://192.168.0.133:47300/setup-server#token=…&ca=…&id=…' \
+//   TEAMBREW_OFFICE_SETUP='https://192.168.0.133:47300/setup-server#token=…&ca=…&id=…' \
 //     npx playwright test e2e/office-remote.spec.ts --project=chromium
 //
 // The owner claims it from the desktop app (the desktop core checks the
@@ -12,11 +12,11 @@ import { chromium, expect, test, type Page } from '@playwright/test';
 // CA key, invites a teammate, who joins in another such window; an edit by
 // each shows up for the other without a reload.
 
-const SETUP = process.env.CREWLINE_OFFICE_SETUP ?? '';
+const SETUP = process.env.TEAMBREW_OFFICE_SETUP ?? '';
 const PASSWORD = 'correct horse battery';
 
 test.describe.configure({ mode: 'serial' });
-test.skip(!SETUP, 'set CREWLINE_OFFICE_SETUP to a remote box setup string');
+test.skip(!SETUP, 'set TEAMBREW_OFFICE_SETUP to a remote box setup string');
 
 function spkiB64(): string {
   const ca = new URLSearchParams(new URL(SETUP).hash.slice(1)).get('ca')!;

@@ -7,8 +7,8 @@ mod oauth_support;
 use std::sync::Arc;
 
 use axum::http::{Method, StatusCode};
-use crewline_core::features::oauth::{self, FetchPolicy, NoLink, OAuthConfig, OAuthEngine, TokenRefusal};
 use oauth_support::{FakeGate, ISSUER, MCP, get, rig};
+use teambrew_core::features::oauth::{self, FetchPolicy, NoLink, OAuthConfig, OAuthEngine, TokenRefusal};
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn protected_resource_metadata() {
@@ -80,7 +80,7 @@ fn the_engine_runs_only_on_public_https() {
         "https://localhost:8443",
         "https://crewbox.local",
         "https://crewbox",
-        "https://plan.example.com/crewline",
+        "https://plan.example.com/teambrew",
         "ftp://plan.example.com",
     ] {
         let e = OAuthConfig::new(bad).unwrap_err().to_string();
@@ -92,7 +92,7 @@ fn the_engine_runs_only_on_public_https() {
     // A config built by hand cannot slip a LAN or plain-http address past
     // the engine either.
     let ws = common::workspace();
-    let svc = Arc::new(crewline_core::service::Service::new(ws.svc.store_arc()));
+    let svc = Arc::new(teambrew_core::service::Service::new(ws.svc.store_arc()));
     for (issuer, mcp) in [
         ("http://plan.example.com", "http://plan.example.com/mcp"),
         ("https://192.168.1.20:47100", "https://192.168.1.20:47100/mcp"),

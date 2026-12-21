@@ -26,7 +26,7 @@ use serde::Deserialize;
 use serde_json::json;
 
 use super::limits;
-use super::mcp::{Authed, CrewlineMcp};
+use super::mcp::{Authed, TeambrewMcp};
 use super::search::{self, Filter};
 use super::service::{self as ai_service, NewToken};
 use super::tokens::{self, Channel, Refusal, TokenInfo};
@@ -37,7 +37,7 @@ use crate::error::{Error, invalid};
 use crate::features::oauth::{self, OAuthEngine, TokenRefusal};
 use crate::service::{Actor, Via};
 
-pub type McpService = StreamableHttpService<CrewlineMcp, LocalSessionManager>;
+pub type McpService = StreamableHttpService<TeambrewMcp, LocalSessionManager>;
 
 /// The caller's real address, for the failed-token limits. Hook for the
 /// server slice: behind a reverse proxy it sets this request extension from
@@ -83,7 +83,7 @@ fn unauthorized(msg: &str) -> Response {
     let mut r = plain(StatusCode::UNAUTHORIZED, msg);
     r.headers_mut().insert(
         header::WWW_AUTHENTICATE,
-        HeaderValue::from_static("Bearer realm=\"crewline\", error=\"invalid_token\""),
+        HeaderValue::from_static("Bearer realm=\"teambrew\", error=\"invalid_token\""),
     );
     r
 }
@@ -163,7 +163,10 @@ fn url_has_token(q: Option<&str>) -> bool {
     q.is_some_and(|q| {
         q.split('&').any(|kv| {
             let k = kv.split('=').next().unwrap_or("").to_ascii_lowercase();
-            matches!(k.as_str(), "token" | "access_token" | "api_key" | "apikey" | "key" | "crewline_token")
+            matches!(
+                k.as_str(),
+                "token" | "access_token" | "api_key" | "apikey" | "key" | "teambrew_token" | "crewline_token"
+            )
         })
     })
 }
@@ -191,7 +194,7 @@ async fn check_http_token_why(
         return Err((too_many(retry, "Too many failed token checks from this address. Try again later."), None));
     }
     let Some(svc) = app.service() else {
-        return Err((plain(StatusCode::SERVICE_UNAVAILABLE, "Crewline is in recovery; restore first."), None));
+        return Err((plain(StatusCode::SERVICE_UNAVAILABLE, "Teambrew is in recovery; restore first."), None));
     };
     let secret = bearer(headers);
     let hash = secret.as_deref().map(tokens::hash).unwrap_or_default();
@@ -264,7 +267,7 @@ async fn check_oauth_bearer(
         return Err(too_many(retry, "Too many failed token checks from this address. Try again later."));
     }
     let Some(svc) = app.service() else {
-        return Err(plain(StatusCode::SERVICE_UNAVAILABLE, "Crewline is in recovery; restore first."));
+        return Err(plain(StatusCode::SERVICE_UNAVAILABLE, "Teambrew is in recovery; restore first."));
     };
     let (e2, b2) = (engine.clone(), bearer.bearer.clone());
     let resource = engine.config().mcp_url.clone();
@@ -341,7 +344,7 @@ fn build_mcp(app: &Arc<App>) -> McpService {
         config = config.with_allowed_hosts(hosts).with_allowed_origins(allowed_origins(app));
     }
     StreamableHttpService::new(
-        move || Ok(CrewlineMcp::http(weak.clone())),
+        move || Ok(TeambrewMcp::http(weak.clone())),
         Arc::new(LocalSessionManager::default()),
         config,
     )
@@ -360,7 +363,7 @@ async fn mcp_gate(app: &Arc<App>, mut req: Request) -> Response {
     if app.kind == AppKind::Desktop {
         return plain(
             StatusCode::NOT_FOUND,
-            "On the desktop, Claude connects through `crewline mcp` (stdio). See Settings, Connect Claude.",
+            "On the desktop, Claude connects through `teambrew mcp` (stdio). See Settings, Connect Claude.",
         );
     }
     if url_has_token(req.uri().query()) {
@@ -400,7 +403,7 @@ async fn mcp_gate(app: &Arc<App>, mut req: Request) -> Response {
             if asks_to_write(&bytes) {
                 let mut r = plain(
                     StatusCode::FORBIDDEN,
-                    "This connection can only read. Connect Claude to Crewline again and allow changes.",
+                    "This connection can only read. Connect Claude to Teambrew again and allow changes.",
                 );
                 if let Ok(v) = HeaderValue::from_str(&engine.insufficient_scope()) {
                     r.headers_mut().insert(header::WWW_AUTHENTICATE, v);
@@ -620,7 +623,7 @@ pub fn connect_facts(app: &App, workspace: Option<String>) -> serde_json::Value 
         let program = std::env::current_exe().ok().map(|p| p.canonicalize().unwrap_or(p));
         let program_s = program.as_ref().map(|p| p.display().to_string());
         let package = match program_s.as_deref() {
-            Some(p) if p.starts_with("/opt/Crewline/") => "deb",
+            Some(p) if p.starts_with("/opt/Teambrew/") => "deb",
             Some(p) if p.starts_with("/snap/") => "snap",
             Some(p) if p.contains("/target/debug/") || p.contains("/target/release/") => "dev",
             _ => "other",
@@ -672,7 +675,7 @@ async fn connect_info(State(app): State<Arc<App>>, CurrentActor(actor): CurrentA
 }
 
 /// GET /api/ai/claude-desktop.mcpb: builds a `.mcpb` bundle around this
-/// desktop build's `crewline` executable (never embedding any token).
+/// desktop build's `teambrew` executable (never embedding any token).
 /// Refused on a team server, where Claude connects over HTTPS OAuth.
 async fn download_mcpb(State(app): State<Arc<App>>, CurrentActor(actor): CurrentActor) -> Result<Response, ApiError> {
     person(&actor)?;
@@ -682,7 +685,7 @@ async fn download_mcpb(State(app): State<Arc<App>>, CurrentActor(actor): Current
     let data_dir = app.dir.canonicalize().unwrap_or_else(|_| app.dir.clone()).display().to_string();
     let bytes = blocking(move || {
         let exe = std::env::current_exe()
-            .map_err(|e| Error::Refused(format!("Could not locate the Crewline executable: {e}")))?;
+            .map_err(|e| Error::Refused(format!("Could not locate the Teambrew executable: {e}")))?;
         let exe = exe.canonicalize().unwrap_or(exe);
         super::mcpb::build_bundle(&exe, Some(&data_dir))
     })
@@ -692,7 +695,7 @@ async fn download_mcpb(State(app): State<Arc<App>>, CurrentActor(actor): Current
     h.insert(header::CONTENT_TYPE, HeaderValue::from_static("application/octet-stream"));
     h.insert(
         header::CONTENT_DISPOSITION,
-        HeaderValue::from_static("attachment; filename=\"crewline-claude-desktop.mcpb\""),
+        HeaderValue::from_static("attachment; filename=\"teambrew-claude-desktop.mcpb\""),
     );
     h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     Ok(res)

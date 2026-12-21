@@ -6,14 +6,14 @@ mod support;
 
 use std::collections::BTreeSet;
 
-use crewline_core::features::sync_s1::authority::feed::{self, FEED_EVENT_TYPES, FEED_TABLES};
-use crewline_core::features::sync_s1::authority::{self, epoch};
-use crewline_core::features::sync_s1::client::settings::Choice;
-use crewline_core::features::sync_s1::protocol::{
-    At, Cursor, Epoch, PROTOCOL, PullRequest, PullResponse, ResetWhy, SnapshotLine,
-};
 use serde_json::{Value, json};
 use support::{Authority, Device};
+use teambrew_core::features::sync_s1::authority::feed::{self, FEED_EVENT_TYPES, FEED_TABLES};
+use teambrew_core::features::sync_s1::authority::{self, epoch};
+use teambrew_core::features::sync_s1::client::settings::Choice;
+use teambrew_core::features::sync_s1::protocol::{
+    At, Cursor, Epoch, PROTOCOL, PullRequest, PullResponse, ResetWhy, SnapshotLine,
+};
 
 fn call(d: &Device, method: &str, path: &str, token: &str, body: Option<Value>) -> (u16, Vec<u8>) {
     let mut b = axum::http::Request::builder()
@@ -79,7 +79,7 @@ fn snapshot_holds_no_credential_rows_or_events() {
                 types.insert(event["entity_type"].as_str().unwrap().to_string());
                 assert!(!event.contains_key("client_op_id"));
                 let want: BTreeSet<&str> =
-                    feed::event_fields(crewline_core::features::sync_s1::protocol::PROTOCOL).into_iter().collect();
+                    feed::event_fields(teambrew_core::features::sync_s1::protocol::PROTOCOL).into_iter().collect();
                 assert_eq!(event.keys().map(String::as_str).collect::<BTreeSet<_>>(), want);
                 if event["entity_type"] == "user" {
                     for ch in event["changes"].as_array().unwrap() {
@@ -193,7 +193,7 @@ fn pages_end_on_seq_boundaries_with_at_most_page_size_rows() {
     // The engine applies all four pages in one transaction.
     let st = d.step();
     assert_eq!(d.copy_count("SELECT count(*) FROM task"), 10);
-    assert_eq!(st.state, crewline_core::features::sync_s1::client::settings::CopyState::Ready);
+    assert_eq!(st.state, teambrew_core::features::sync_s1::client::settings::CopyState::Ready);
     let (c, m) = d.copy();
     let title: String = c.query_row("SELECT title FROM task WHERE id = ?1", [&ids[0]], |r| r.get(0)).unwrap();
     assert_eq!(title, "Task 0 again");
@@ -228,13 +228,13 @@ fn cursor_checks_give_each_reset_why() {
         _ => None,
     };
     assert!(matches!(pull(good.clone(), meta.access_version), PullResponse::Rows(_)));
-    let other = Cursor { instance_id: crewline_core::clock::new_id(), ..good.clone() };
+    let other = Cursor { instance_id: teambrew_core::clock::new_id(), ..good.clone() };
     assert_eq!(why(pull(other, meta.access_version)), Some(ResetWhy::Instance));
     let epoch = Cursor { epoch: Epoch { counter: 9, nonce: "zz".into() }, ..good.clone() };
     assert_eq!(why(pull(epoch, meta.access_version)), Some(ResetWhy::Epoch));
     let past = Cursor { seq: good.seq + 100, ..good.clone() };
     assert_eq!(why(pull(past, meta.access_version)), Some(ResetWhy::PastHead));
-    let mismatch = Cursor { event_id: Some(crewline_core::clock::new_id()), ..good.clone() };
+    let mismatch = Cursor { event_id: Some(teambrew_core::clock::new_id()), ..good.clone() };
     assert_eq!(why(pull(mismatch, meta.access_version)), Some(ResetWhy::EventMismatch));
     assert!(matches!(pull(good, meta.access_version + 1), PullResponse::Rebuild { .. }));
 }
@@ -259,7 +259,7 @@ fn no_token_and_bad_tokens_are_refused() {
 /// left with no changes is dropped; one with others keeps only those.
 #[test]
 fn event_changes_to_columns_the_feed_leaves_out_never_travel() {
-    use crewline_core::service::Change;
+    use teambrew_core::service::Change;
     fn workspace_event(a: &Authority, domain: &str, name: Option<&str>) {
         let (domain, name) = (domain.to_string(), name.map(str::to_string));
         a.run(move |w| {
@@ -299,7 +299,7 @@ fn event_changes_to_columns_the_feed_leaves_out_never_travel() {
     // By pull.
     workspace_event(&a, "third.corp.example", None);
     workspace_event(&a, "fourth.corp.example", Some("Northwind Group"));
-    assert_eq!(d.step().state, crewline_core::features::sync_s1::client::settings::CopyState::Ready);
+    assert_eq!(d.step().state, teambrew_core::features::sync_s1::client::settings::CopyState::Ready);
     assert_eq!(leaks(&d), 0);
     assert_eq!(d.copy_count(renamed), 2);
     let kept: String = d

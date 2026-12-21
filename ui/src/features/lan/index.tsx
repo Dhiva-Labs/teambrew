@@ -145,7 +145,7 @@ export function ShareOnNetworkForm({ onDone, onCancel }: { onDone: () => void; o
     <form className="panel form" onSubmit={submit} aria-labelledby="h-share-start">
       <h2 id="h-share-start">Share on my network</h2>
       <p className="muted">
-        This computer becomes the team host while Crewline is open. Your current local file is kept as a backup archive,
+        This computer becomes the team host while Teambrew is open. Your current local file is kept as a backup archive,
         your stdio tokens stay working on this computer, and teammates sign in over your local network using this team's
         built-in certificate.
       </p>
@@ -166,7 +166,7 @@ export function ShareOnNetworkForm({ onDone, onCancel }: { onDone: () => void; o
         <div className="form" style={{ marginTop: 10 }}>
           <label className="field">
             <span>Backup folder path</span>
-            <input value={backupFolder} onChange={(e) => setBackupFolder(e.target.value)} placeholder="/mnt/backup/crewline" />
+            <input value={backupFolder} onChange={(e) => setBackupFolder(e.target.value)} placeholder="/mnt/backup/teambrew" />
           </label>
           <label className="field">
             <span>Backup passphrase (encrypts secrets in off-machine backups)</span>
@@ -406,7 +406,7 @@ export function SharingPage() {
           <h2>Not shared on your network</h2>
           <p className="muted">
             This workspace is currently kept only on this computer. To let teammates on your local network join while
-            Crewline is open, start sharing from <a {...linkProps('/where')}>Where this workspace lives</a>.
+            Teambrew is open, start sharing from <a {...linkProps('/where')}>Where this workspace lives</a>.
           </p>
         </section>
       ) : (
@@ -432,7 +432,7 @@ export function SharingPage() {
                 <button
                   type="button"
                   className="btn"
-                  onClick={() => downloadWithAuth('/api/lan/ca.pem', 'crewline-team-ca.pem').catch((e) => setErr(String(e)))}
+                  onClick={() => downloadWithAuth('/api/lan/ca.pem', 'teambrew-team-ca.pem').catch((e) => setErr(String(e)))}
                 >
                   Download team CA
                 </button>
@@ -516,7 +516,7 @@ export function SharingPage() {
             <section className="panel form" aria-labelledby="h-lan-nets">
               <h2 id="h-lan-nets">Approved networks</h2>
               <p className="muted small">
-                Crewline shares only on approved private networks and pauses automatically on any other network.
+                Teambrew shares only on approved private networks and pauses automatically on any other network.
               </p>
               {status.approved_networks && status.approved_networks.length > 0 ? (
                 <ul className="lan-net-list">
@@ -583,7 +583,7 @@ export function SharingPage() {
               </div>
               <label className="field">
                 <span>Off-machine backup folder (USB drive or NAS; not a cloud-sync folder)</span>
-                <input value={offFolder} onChange={(e) => setOffFolder(e.target.value)} placeholder="/mnt/backup/crewline" />
+                <input value={offFolder} onChange={(e) => setOffFolder(e.target.value)} placeholder="/mnt/backup/teambrew" />
               </label>
               <label className="field">
                 <span>Passphrase</span>

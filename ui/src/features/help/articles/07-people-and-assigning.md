@@ -17,7 +17,7 @@ The [People](/people) page lists everyone in the workspace. **Add person** takes
 
 Open a task and pick an **Assignee**. One person does each task; for shared work, split it into subtasks.
 
-Anyone who can edit a task can take an unassigned one, or let go of their own. Giving a task to someone else, or taking it from them, is for the project's lead and admins by default. Whoever creates a task still picks its assignee. If you can't, Crewline offers **Ask the lead**: the lead gets a request on [My team](/my-team) and approves it in one click. Unassigned tasks are easy to find with the **Unassigned** filter on the List and Board.
+Anyone who can edit a task can take an unassigned one, or let go of their own. Giving a task to someone else, or taking it from them, is for the project's lead and admins by default. Whoever creates a task still picks its assignee. If you can't, Teambrew offers **Ask the lead**: the lead gets a request on [My team](/my-team) and approves it in one click. Unassigned tasks are easy to find with the **Unassigned** filter on the List and Board.
 
 The person you assign gets a notification (if they have one turned on), and the task shows in their [My Work](/my-work).
 
@@ -40,4 +40,4 @@ Each task has one **assignee**, any number of **watchers**, and optionally a **R
 
 See [Roles and permissions](help:roles-and-permissions).
 
-> **Tip:** Add people early, even if they never open Crewline. Workload and the reports then show who did what.
+> **Tip:** Add people early, even if they never open Teambrew. Workload and the reports then show who did what.

@@ -8,12 +8,12 @@ mod support;
 use std::sync::Arc;
 use std::time::Duration;
 
-use crewline_core::api::{App, Mode};
-use crewline_core::features::sync_s1::authority::{self, epoch};
-use crewline_core::features::sync_s1::client::settings::Choice;
-use crewline_core::features::sync_s1::protocol::PROTOCOL;
 use futures_util::StreamExt;
 use support::{Authority, Device};
+use teambrew_core::api::{App, Mode};
+use teambrew_core::features::sync_s1::authority::{self, epoch};
+use teambrew_core::features::sync_s1::client::settings::Choice;
+use teambrew_core::features::sync_s1::protocol::PROTOCOL;
 use tower::ServiceExt;
 
 async fn next_text(
@@ -59,10 +59,10 @@ fn poke_says_head_and_moves_with_the_log() {
         let pid = web.clone();
         tokio::task::spawn_blocking(move || {
             svc.command(&owner, None, |w| {
-                crewline_core::service::task::create(
+                teambrew_core::service::task::create(
                     w,
                     &pid,
-                    &crewline_core::service::task::NewTask { title: "New".into(), rest: Default::default() },
+                    &teambrew_core::service::task::NewTask { title: "New".into(), rest: Default::default() },
                 )
             })
             .unwrap()
@@ -97,8 +97,8 @@ fn sync_routes_answer_only_on_an_authority() {
         Mode::Normal(a.svc()),
         0,
         "x".into(),
-        Arc::new(crewline_core::ops::DataLock::try_acquire(tempfile::tempdir().unwrap().path()).unwrap()),
-        crewline_core::config::Storage::inspect(a.dir.path()),
+        Arc::new(teambrew_core::ops::DataLock::try_acquire(tempfile::tempdir().unwrap().path()).unwrap()),
+        teambrew_core::config::Storage::inspect(a.dir.path()),
     ));
     let router = axum::Router::new().merge(authority::routes()).with_state(desktop);
     let rt = tokio::runtime::Runtime::new().unwrap();

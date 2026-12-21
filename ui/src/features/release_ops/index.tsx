@@ -1,6 +1,6 @@
 // Release and operations (crates/core/src/features/release_ops): the update
 // check's one-line note with its switch (desktop first-launch, server setup
-// checklist, and Settings), the notice in the shell when a newer Crewline is
+// checklist, and Settings), the notice in the shell when a newer Teambrew is
 // out, and each person's reminder and daily digest switches in Settings.
 import './styles.css';
 import { useEffect, useState } from 'react';
@@ -61,13 +61,13 @@ export function UpdateCheckNote({ onChange }: { onChange?: (s: UpdateStatus) => 
         />
         <span>Check for updates. {st.what_it_does}</span>
       </label>
-      {st.set_by_environment && <span> Set by CREWLINE_UPDATE_CHECK.</span>}
+      {st.set_by_environment && <span> Set by TEAMBREW_UPDATE_CHECK.</span>}
       {error && <span className="error"> {error}</span>}
     </p>
   );
 }
 
-/** "Crewline 1.2.3 is out", when it is. It only tells: nothing installs. */
+/** "Teambrew 1.2.3 is out", when it is. It only tells: nothing installs. */
 export function UpdateNotice() {
   const [st] = useUpdateStatus();
   const u = st?.update;
@@ -75,7 +75,7 @@ export function UpdateNotice() {
   return (
     <div className={u.security ? 'update-notice security' : 'update-notice'} role="status">
       <span>
-        Crewline {u.version} is out{u.security ? ' and fixes a security problem' : ''}. This is {st.running}.
+        Teambrew {u.version} is out{u.security ? ' and fixes a security problem' : ''}. This is {st.running}.
       </span>
       {u.notes_url && (
         <a href={u.notes_url} target="_blank" rel="noreferrer">

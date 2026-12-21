@@ -10,13 +10,13 @@ Run on 2026-12-17, Electron 45.7.0, Linux x86_64 under Xvfb.
 ## How it was tested
 
 `desktop/test/spike-driver.js` runs inside an unpackaged app started with
-`CREWLINE_SPIKE_OUT=<file>` and `CREWLINE_LOG_REQUESTS=1`, so crewline logs
+`TEAMBREW_SPIKE_OUT=<file>` and `TEAMBREW_LOG_REQUESTS=1`, so teambrew logs
 every request it serves with whether the secret came with it. The page and
 a second window then make each kind of request, and the driver counts what
 the server saw. Command:
 
 ```
-CREWLINE_SPIKE_OUT=out.json CREWLINE_LOG_REQUESTS=1 env -u WAYLAND_DISPLAY \
+TEAMBREW_SPIKE_OUT=out.json TEAMBREW_LOG_REQUESTS=1 env -u WAYLAND_DISPLAY \
   xvfb-run -a desktop/node_modules/.bin/electron desktop --ozone-platform=x11 \
   --data-dir=/tmp/spike/data --profile-dir=/tmp/spike/profile
 ```
@@ -48,12 +48,12 @@ were both blocked before leaving the window.
 ## Related checks done with the spike
 
 - **`kill -9` of the window stops the program.** Electron's main process
-  was killed with SIGKILL; crewline exited within 0.1 s, because its stdin
+  was killed with SIGKILL; teambrew exited within 0.1 s, because its stdin
   (a socket pair from Node) was held by no other process. Repeated with the
-  packaged `.deb` build: crewline and every Electron helper were gone.
+  packaged `.deb` build: teambrew and every Electron helper were gone.
 - **The secret is not visible to `ps`.** With the packaged app running, no
   64-hex string appeared in the arguments or environment of any of its
-  processes; crewline's command line is `crewline serve --desktop`.
+  processes; teambrew's command line is `teambrew serve --desktop`.
 - The renderer ran with Chromium's sandbox on (no `--no-sandbox`).
 
 ## Not covered

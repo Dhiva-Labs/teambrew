@@ -2,7 +2,7 @@
 //! stream carrying every committed event, from this process or any other.
 //!
 //! One pump per process polls `PRAGMA data_version` on its own connection
-//! (it changes whenever another connection commits, the CLI and `crewline
+//! (it changes whenever another connection commits, the CLI and `teambrew
 //! mcp` included), reads the log past its cursor and broadcasts each event.
 //! Before broadcasting it brings notifications up to date, so a window that
 //! refetches its bell on an event sees the new ones. Reminders are not
@@ -101,7 +101,7 @@ impl Hub {
         if !self.running.swap(true, Ordering::SeqCst) {
             let weak = Arc::downgrade(app);
             let from = Cursor { seq, id: id.clone(), epoch: ep.clone() };
-            let started = std::thread::Builder::new().name("crewline-live".into()).spawn(move || pump(weak, from));
+            let started = std::thread::Builder::new().name("teambrew-live".into()).spawn(move || pump(weak, from));
             if started.is_err() {
                 self.running.store(false, Ordering::SeqCst);
             }
@@ -266,7 +266,7 @@ fn pump(weak: Weak<App>, from: Cursor) {
         let failed = match step(&app, &mut p, &tx, remind) {
             Ok(()) => false,
             Err(e) => {
-                eprintln!("crewline: live updates: {e}");
+                eprintln!("teambrew: live updates: {e}");
                 // Read again on a fresh connection, from the same cursor.
                 p.conn = None;
                 true

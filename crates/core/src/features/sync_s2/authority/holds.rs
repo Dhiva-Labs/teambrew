@@ -322,7 +322,7 @@ impl Authority {
     pub fn preview(&self, user_id: &str, cmd: &str, cmd_v: u32, args: &Value) -> Result<Preview, SyncError> {
         if !protocol::accepts(cmd, cmd_v) {
             return Err(SyncError::invalid(
-                "This change was made by an older Crewline that this team no longer accepts",
+                "This change was made by an older Teambrew that this team no longer accepts",
             ));
         }
         let actor = Actor { user_id: Some(user_id.to_string()), via: Via::App, agent: None };

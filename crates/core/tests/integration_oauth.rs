@@ -12,12 +12,12 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::atomic::{AtomicU16, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
-use crewline_core::api::App;
-use crewline_core::features::oauth::{self, FetchPolicy};
-use crewline_core::features::server::config::{Input, ServerConfig};
-use crewline_core::features::server::{crypto, serve};
 use oauth_support::{HOST, Reply, pkce, test_tls};
 use serde_json::{Value, json};
+use teambrew_core::api::App;
+use teambrew_core::features::oauth::{self, FetchPolicy};
+use teambrew_core::features::server::config::{Input, ServerConfig};
+use teambrew_core::features::server::{crypto, serve};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
@@ -151,7 +151,7 @@ impl HttpRes {
         self.headers.iter().filter(|(k, _)| k.eq_ignore_ascii_case("set-cookie")).find_map(|(_, v)| {
             let first = v.split(';').next()?;
             let (k, t) = first.split_once('=')?;
-            (k.ends_with("crewline") && !t.is_empty()).then(|| t.to_string())
+            (k.ends_with("teambrew") && !t.is_empty()).then(|| t.to_string())
         })
     }
 }
@@ -256,7 +256,7 @@ impl LiveServer {
             addr,
             host: cfg.authority,
             origin: cfg.origin,
-            cookie_name: "__Host-crewline".into(),
+            cookie_name: "__Host-teambrew".into(),
             setup_token,
             cimd,
         }
@@ -835,7 +835,7 @@ async fn no_oauth_on_plain_http_or_lan_host() {
     for (url, insecure) in [
         ("http://127.0.0.1:24101", false),
         ("https://192.168.1.25", false),
-        ("https://crewline.local", false),
+        ("https://teambrew.local", false),
         ("http://plan.example.com", true),
     ] {
         let dir = tempfile::tempdir().unwrap();

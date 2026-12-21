@@ -127,7 +127,7 @@ function IcsPanel() {
       <h3 id="h-ics">Export .ics</h3>
       <p className="muted cal-text">
         A one-time file of the same events, for any calendar app. Imported events never update, so import the file
-        into a calendar of its own named "Crewline": then you can delete that calendar and import again later. Google
+        into a calendar of its own named "Teambrew": then you can delete that calendar and import again later. Google
         Calendar takes files up to 1 MB.
       </p>
       <div className="row cal-wrap">
@@ -218,9 +218,9 @@ function ClientSetup({ status, onDone }: { status: GoogleStatus; onDone: () => v
       <h3 id="h-client">Use your own Google client</h3>
       <p className="muted cal-text">
         {kind === 'desktop'
-          ? "Make a Desktop app client in your company's Google Cloud project, then drop its JSON file here. It replaces the connection that comes with Crewline on this computer."
+          ? "Make a Desktop app client in your company's Google Cloud project, then drop its JSON file here. It replaces the connection that comes with Teambrew on this computer."
           : "Make a Web application client in your company's Google Cloud project. It replaces Dhiva Labs' relay on this server."}{' '}
-        Crewline asks Google only for its own calendars and the files it makes, never your other calendars, events or files.
+        Teambrew asks Google only for its own calendars and the files it makes, never your other calendars, events or files.
       </p>
       {!desktop && (
         <div role="radiogroup" aria-label="Who will connect" className="seg">
@@ -372,7 +372,7 @@ function Connected({ status, onDisconnected, changing, setChanging, asking, setA
       <div className="cal-connected">
         <div className="banner warn cal-banner" role="status">
           <span className="grow">
-            Disconnecting. Crewline couldn't reach Google, so it has stopped sending tasks to your calendar, and it
+            Disconnecting. Teambrew couldn't reach Google, so it has stopped sending tasks to your calendar, and it
             removes its events and revokes its access as soon as Google answers.
           </span>
           <button type="button" className="btn small" disabled={busy} onClick={disconnect}>Try again now</button>
@@ -388,12 +388,12 @@ function Connected({ status, onDisconnected, changing, setChanging, asking, setA
     <div className="cal-connected">
       {link.status === 'reconnect' && (
         <div className="banner warn cal-banner" role="status">
-          <span className="grow">Google no longer accepts Crewline's access, so changes aren't reaching your calendar. Reconnect to carry on with the same calendar.</span>
+          <span className="grow">Google no longer accepts Teambrew's access, so changes aren't reaching your calendar. Reconnect to carry on with the same calendar.</span>
         </div>
       )}
       {link.status === 'paused' && link.paused_reason === 'calendar_deleted' && (
         <div className="banner warn cal-banner" role="status">
-          <span className="grow">The Crewline calendar was deleted in Google.</span>
+          <span className="grow">The Teambrew calendar was deleted in Google.</span>
           <button type="button" className="btn small" disabled={busy} onClick={() => run(() => api.post('/api/calendar/google/recreate'))}>
             Make the calendar again
           </button>
@@ -434,8 +434,8 @@ function Connected({ status, onDisconnected, changing, setChanging, asking, setA
       </label>
       <p id="cal-two-way-help" className="muted small cal-text">
         {twoWay
-          ? "Move a task's event to other days in Google Calendar and the task's dates change here too, as your edit. Only dates come back: a title or description changed in Google is put back, and deleting an event there never deletes the task. If the task's dates changed here as well, or you can't edit it, Crewline's dates stay."
-          : 'Off: Crewline only sends tasks to Google. Dates changed there are put back at the next full check.'}
+          ? "Move a task's event to other days in Google Calendar and the task's dates change here too, as your edit. Only dates come back: a title or description changed in Google is put back, and deleting an event there never deletes the task. If the task's dates changed here as well, or you can't edit it, Teambrew's dates stay."
+          : 'Off: Teambrew only sends tasks to Google. Dates changed there are put back at the next full check.'}
       </p>
       {changing ? (
         <div className="cal-connect">
@@ -458,7 +458,7 @@ function Connected({ status, onDisconnected, changing, setChanging, asking, setA
         <div className="cal-confirm" role="alertdialog" aria-labelledby="h-disconnect">
           <h3 id="h-disconnect">Disconnect Google Calendar?</h3>
           <p className="muted cal-text">
-            Crewline removes the events it added and forgets its access. The calendar itself stays in your Google
+            Teambrew removes the events it added and forgets its access. The calendar itself stays in your Google
             account, with any events you added to it yourself.
           </p>
           <div className="row">
@@ -525,7 +525,7 @@ function Advanced({ status, onDone }: { status: GoogleStatus; onDone: () => void
             <p className="muted small cal-text">
               {own
                 ? `This ${status.mode === 'server' ? 'server' : 'install'} uses its own Google client: ${own.client_id} (${own.kind === 'desktop' ? 'Desktop app' : 'Web application'}).`
-                : 'Optional. A company whose policy needs its own Google Cloud client can use it here instead of the one that comes with Crewline. Most people never need this.'}
+                : 'Optional. A company whose policy needs its own Google Cloud client can use it here instead of the one that comes with Teambrew. Most people never need this.'}
             </p>
             <div className="row cal-wrap">
               <button type="button" className="btn small" disabled={connected} onClick={() => setEditing(true)}>
@@ -547,7 +547,7 @@ function Advanced({ status, onDone }: { status: GoogleStatus; onDone: () => void
 
 function clientLine(c: NonNullable<GoogleStatus['client']>) {
   if (c.relay) return `Connects through Dhiva Labs (${c.relay.replace(/^https?:\/\//, '')}).`;
-  if (c.bundled) return 'Uses the Google connection that comes with Crewline.';
+  if (c.bundled) return 'Uses the Google connection that comes with Teambrew.';
   return null;
 }
 
@@ -591,7 +591,7 @@ export function GoogleCalendarCard() {
     state = 'unavailable';
     note = status.mode === 'server'
       ? "Google connection isn't available on this server. Its admin can turn on Dhiva Labs' relay, or use the company's own Google client under Advanced."
-      : "Google connection isn't available in this build of Crewline.";
+      : "Google connection isn't available in this build of Teambrew.";
   } else if (status && link) {
     state = link.status === 'active' ? 'on' : 'attention';
     if (link.status === 'reconnect') {

@@ -1,4 +1,4 @@
-//! `crewline tls ...`: the built-in TLS of a desktop host or LAN box (D16,
+//! `teambrew tls ...`: the built-in TLS of a desktop host or LAN box (D16,
 //! plan 2.7). On a desktop host the keys are in `<data>/hosted/`; pass
 //! that folder as `--data-dir`.
 
@@ -7,18 +7,18 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::Subcommand;
-use crewline_core::config;
-use crewline_core::features::lan::host::{hosted_dir, init_lan_box};
-use crewline_core::features::lan::identity::{InstanceKey, b64};
-use crewline_core::features::lan::join::ClaimLink;
-use crewline_core::features::lan::tls::{CaOptions, TlsManager};
-use crewline_core::features::server::{setup_key, store};
-use crewline_core::ops::{self, DataLock};
+use teambrew_core::config;
+use teambrew_core::features::lan::host::{hosted_dir, init_lan_box};
+use teambrew_core::features::lan::identity::{InstanceKey, b64};
+use teambrew_core::features::lan::join::ClaimLink;
+use teambrew_core::features::lan::tls::{CaOptions, TlsManager};
+use teambrew_core::features::server::{setup_key, store};
+use teambrew_core::ops::{self, DataLock};
 
 #[derive(clap::Args, Clone)]
 pub struct Dir {
     /// The data folder that holds the LAN keys (a desktop host: <data>/hosted).
-    #[arg(long, env = "CREWLINE_DATA_DIR")]
+    #[arg(long, env = "TEAMBREW_DATA_DIR")]
     data_dir: Option<PathBuf>,
 }
 
@@ -47,7 +47,7 @@ impl Dir {
 
 #[derive(Subcommand)]
 pub enum Cmd {
-    /// Initialise a Crewline install (for an always-on LAN box, pass --lan).
+    /// Initialise a Teambrew install (for an always-on LAN box, pass --lan).
     Init {
         /// Set up an always-on LAN box with built-in TLS and an IP public address.
         #[arg(long)]
@@ -58,7 +58,7 @@ pub enum Cmd {
         /// HTTPS port for the LAN box (default: 47300, fallback 47301..47309).
         #[arg(long)]
         port: Option<u16>,
-        /// Start serving right after (same as running `crewline serve`).
+        /// Start serving right after (same as running `teambrew serve`).
         #[arg(long)]
         start: bool,
         #[command(flatten)]
@@ -127,7 +127,7 @@ pub fn run(cmd: Cmd) -> anyhow::Result<ExitCode> {
             }
             let d = dir.resolve()?;
             let rep = init_lan_box(&d, ip, port)?;
-            println!("Initialised Crewline LAN box in {}", rep.data_dir.display());
+            println!("Initialised Teambrew LAN box in {}", rep.data_dir.display());
             println!("Public address:      {}", rep.public_url);
             if let Some(n) = &rep.local_name {
                 println!("Local mDNS name:     https://{n}:{}", rep.port);
@@ -138,7 +138,7 @@ pub fn run(cmd: Cmd) -> anyhow::Result<ExitCode> {
             if owner_exists(&d) {
                 println!("This box already has an owner: sign in at {}/signin.", rep.public_url);
                 println!(
-                    "Lost the owner's password? Run: crewline admin reset-password <email> --data-dir {}",
+                    "Lost the owner's password? Run: teambrew admin reset-password <email> --data-dir {}",
                     d.display()
                 );
             } else {
@@ -151,7 +151,7 @@ pub fn run(cmd: Cmd) -> anyhow::Result<ExitCode> {
                 return crate::slices::server::serve(d, None, false, Default::default());
             }
             println!("Next steps:");
-            println!("  1. Start the server: crewline serve --data-dir {}", d.display());
+            println!("  1. Start the server: teambrew serve --data-dir {}", d.display());
             println!("     (always on: docs/OFFICE-SERVER.md has a systemd unit)");
             println!("  2. Open the port {} in this machine's firewall, for your office network only.", rep.port);
             println!("  3. Reserve {} for this machine in your router (a DHCP reservation).", rep.ip);
@@ -255,7 +255,7 @@ fn run_tls(cmd: TlsCmd) -> anyhow::Result<ExitCode> {
 pub fn owner_exists(dir: &Path) -> bool {
     let p = ops::db_path(dir);
     p.is_file()
-        && crewline_core::db::connect_untrusted(&p).ok().and_then(|c| store::owner_ready(&c).ok()).unwrap_or(false)
+        && teambrew_core::db::connect_untrusted(&p).ok().and_then(|c| store::owner_ready(&c).ok()).unwrap_or(false)
 }
 
 fn colon_hex(b: &[u8]) -> String {
@@ -288,32 +288,32 @@ pub fn print_admin_key(
     println!("  {}", link.to_url());
     println!();
     println!("Or open that same link in a browser on this network. The browser warns about the certificate;");
-    println!("continue only if its issuer \"Crewline team CA\" has this SHA-256 certificate fingerprint:");
+    println!("continue only if its issuer \"Teambrew team CA\" has this SHA-256 certificate fingerprint:");
     println!("  {}", colon_hex(&cert_sha));
     println!();
     println!("Keep the key private: whoever uses it first becomes the owner. Only its hash is stored here;");
-    println!("a new one (`crewline admin-key`) replaces it.");
+    println!("a new one (`teambrew admin-key`) replaces it.");
     Ok(())
 }
 
 pub fn admin_key(d: &Path) -> anyhow::Result<ExitCode> {
     if !ops::db_path(d).is_file() || !TlsManager::exists(d) {
-        anyhow::bail!("{} is not an office LAN box: run `crewline init --lan` first", d.display());
+        anyhow::bail!("{} is not an office LAN box: run `teambrew init --lan` first", d.display());
     }
     if owner_exists(d) {
         eprintln!(
-            "crewline: this box already has an owner, so there is no admin key to make. Sign in, or run \
-             `crewline admin reset-password <email> --data-dir {}`.",
+            "teambrew: this box already has an owner, so there is no admin key to make. Sign in, or run \
+             `teambrew admin reset-password <email> --data-dir {}`.",
             d.display()
         );
         return Ok(ExitCode::from(1));
     }
-    let c = crewline_core::db::connect_untrusted(&ops::db_path(d))?;
+    let c = teambrew_core::db::connect_untrusted(&ops::db_path(d))?;
     let url = store::setting(&c, "public_url")?.and_then(|v| v.as_str().map(str::to_string));
     let iid: Option<String> = c.query_row("SELECT instance_id FROM instance LIMIT 1", [], |r| r.get(0)).ok();
     drop(c);
-    let url = url.ok_or_else(|| anyhow::anyhow!("this box has no public address yet: run `crewline init --lan`"))?;
-    let (host, port, _) = crewline_core::features::lan::join_routes::parse_host_port(&url)?;
+    let url = url.ok_or_else(|| anyhow::anyhow!("this box has no public address yet: run `teambrew init --lan`"))?;
+    let (host, port, _) = teambrew_core::features::lan::join_routes::parse_host_port(&url)?;
     let k = setup_key::issue(d)?;
     print_admin_key(d, &host, port, iid.as_deref(), &k)?;
     Ok(ExitCode::SUCCESS)

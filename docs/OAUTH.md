@@ -1,6 +1,6 @@
 # OAuth for /mcp (M6)
 
-Crewline's own OAuth 2.1 authorization server, so each member of a team
+Teambrew's own OAuth 2.1 authorization server, so each member of a team
 connects Claude as themselves, with no token to paste. It is the plan's
 section 11.4 ("OAuth 2.1 (M6)"), with 11.2, D9 and section 10.
 
@@ -43,8 +43,8 @@ cases.
    exactly like that: no trailing slash, the same host the server uses.
    Leave the OAuth client ID and secret empty.
 2. Claude calls /mcp, gets a 401, reads the protected resource metadata and
-   the authorization server metadata, and opens Crewline's sign-in page.
-3. Sign in to Crewline (with two-factor if you have it). The consent page
+   the authorization server metadata, and opens Teambrew's sign-in page.
+3. Sign in to Teambrew (with two-factor if you have it). The consent page
    names the app, its host, you and the workspace. Untick "Also let it make
    changes" to give read only. Choose Allow.
 4. Claude is connected as you. What it changes is logged under your name,
@@ -59,11 +59,11 @@ every change as one person (11.4).
 ### Claude Code
 
 ```bash
-claude mcp add --transport http crewline https://<server>/mcp
+claude mcp add --transport http teambrew https://<server>/mcp
 ```
 
-Then, in Claude Code, run `/mcp`, pick `crewline` and authenticate. The
-browser opens Crewline's sign-in and consent pages, and sends you back to
+Then, in Claude Code, run `/mcp`, pick `teambrew` and authenticate. The
+browser opens Teambrew's sign-in and consent pages, and sends you back to
 Claude Code on `http://localhost:<port>/callback`. The consent page warns
 that this returns to a program on this computer, since any program there
 could have started it.
@@ -130,7 +130,7 @@ browser or an extension forces `no-referrer` and the browser does not send
   minutes when it says nothing, an hour at most); failures are never kept.
 - The consent error page never shows what happened below HTTP: a private
   address a name resolved to, DNS, connect and TLS errors, and timeouts all
-  read "Crewline could not reach the app's description at <host>." The
+  read "Teambrew could not reach the app's description at <host>." The
   detail goes to the server's log. So a signed-in member cannot use the
   page to map the server's network. An HTTP answer (status, redirect,
   media type, size) is still shown. How long the page takes is not hidden:
@@ -282,7 +282,7 @@ The engine owns none of these; each names who fills it.
 
 ## Tests
 
-`cargo test -p crewline-core --test oauth_flow --test oauth_metadata --test oauth_ssrf`
+`cargo test -p teambrew-core --test oauth_flow --test oauth_metadata --test oauth_ssrf`
 
 - A fake client host serves metadata documents over real TLS on
   127.0.0.1, with a throwaway root. Only the SSRF guard's test override
@@ -326,13 +326,13 @@ Anthropic's servers, so a LAN address cannot work).
    `"client_id_metadata_document_supported":true` and no
    `registration_endpoint`; the third a 401 with `resource_metadata=`.
 2. **claude.ai:** add a custom connector with `https://<server>/mcp`, no
-   client ID. Connect, sign in to Crewline (with two-factor), Allow. Ask
+   client ID. Connect, sign in to Teambrew (with two-factor), Allow. Ask
    Claude to list your projects, then to create a task. In History the
    task shows your name and the AI badge.
 3. **Read only:** disconnect, connect again and untick "Also let it make
    changes". Asking for a change must be refused (a 403 with
    `insufficient_scope`), and reading must still work.
-4. **Claude Code:** `claude mcp add --transport http crewline
+4. **Claude Code:** `claude mcp add --transport http teambrew
    https://<server>/mcp`, then `/mcp` and authenticate. The consent page
    shows the loopback warning. Ask it to list projects.
 5. **Team or Enterprise:** the Owner adds the connector once; two members

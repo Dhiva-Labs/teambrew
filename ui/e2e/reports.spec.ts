@@ -2,17 +2,17 @@ import { expect, test, type APIRequestContext, type Page } from '@playwright/tes
 
 // Reports: the overview charts (with data, filtered, empty, by keyboard and
 // as tables), and "What we delivered" with Present mode, print and CSV.
-// With CREWLINE_SHOTS set to a folder, it also saves screenshots of
+// With TEAMBREW_SHOTS set to a folder, it also saves screenshots of
 // Reports and the year-end report, light and dark, at 1440x900.
 
-const PORT = Number(process.env.CREWLINE_E2E_PORT);
+const PORT = Number(process.env.TEAMBREW_E2E_PORT);
 const BASE = `http://127.0.0.1:${PORT}`;
 const B = (name: string) => ({ chromium: 'C', firefox: 'F', webkit: 'K' })[name] ?? 'X';
-const SHOTS = process.env.CREWLINE_SHOTS;
+const SHOTS = process.env.TEAMBREW_SHOTS;
 
 async function ensureSetup(page: Page) {
   await page.goto('/');
-  const setup = page.getByRole('heading', { name: 'Welcome to Crewline' });
+  const setup = page.getByRole('heading', { name: 'Welcome to Teambrew' });
   const shell = page.getByRole('navigation', { name: 'Workspace' });
   await expect(setup.or(shell)).toBeVisible();
   if (await setup.isVisible()) {
@@ -141,14 +141,14 @@ async function shoot(page: Page, name: string) {
   await page.mouse.move(2, 890);
   for (const theme of ['light', 'dark'] as const) {
     await page.evaluate((t) => {
-      localStorage.setItem('crewline.theme', t);
+      localStorage.setItem('teambrew.theme', t);
       document.documentElement.dataset.theme = t;
     }, theme);
     await page.waitForTimeout(150);
     await page.screenshot({ path: `${SHOTS}/${name}-${theme}.png` });
   }
   await page.evaluate(() => {
-    localStorage.removeItem('crewline.theme');
+    localStorage.removeItem('teambrew.theme');
     document.documentElement.dataset.theme = 'light';
   });
 }
@@ -282,7 +282,7 @@ test('What we delivered: a custom period, Present, print and CSV', async ({ page
   expect(await page.evaluate(() => (window as unknown as { printedWith: string }).printedWith)).toContain('print-delivered');
 
   const [download] = await Promise.all([page.waitForEvent('download'), rep.getByRole('button', { name: 'Download CSV' }).click()]);
-  expect(download.suggestedFilename()).toBe(`crewline-delivered-${day(-120)}-to-${day(0)}.csv`);
+  expect(download.suggestedFilename()).toBe(`teambrew-delivered-${day(-120)}-to-${day(0)}.csv`);
   const csv = await (await import('node:fs/promises')).readFile(await download.path(), 'utf8');
   const lines = csv.trim().split('\n');
   expect(lines[0]).toBe('Project,Key,Title,Assignee,Milestone,Planned end,Deadline,Finished,Result,Days late');
@@ -291,7 +291,7 @@ test('What we delivered: a custom period, Present, print and CSV', async ({ page
 
   // The page with its charts, as a file.
   const [page2] = await Promise.all([page.waitForEvent('download'), rep.getByRole('button', { name: 'Download page' }).click()]);
-  expect(page2.suggestedFilename()).toBe(`crewline-delivered-${day(-120)}-to-${day(0)}.html`);
+  expect(page2.suggestedFilename()).toBe(`teambrew-delivered-${day(-120)}-to-${day(0)}.html`);
   const html = await (await import('node:fs/promises')).readFile(await page2.path(), 'utf8');
   expect(html).toContain('<svg ');
   expect(html).not.toContain('<script');

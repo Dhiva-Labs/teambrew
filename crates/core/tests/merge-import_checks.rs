@@ -10,19 +10,19 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use crewline_core::Error;
-use crewline_core::db::migrate;
-use crewline_core::features::merge_import::bundle::{self, Bundle};
-use crewline_core::features::merge_import::service::export::{ExportRequest, export_projects, export_within};
-use crewline_core::features::merge_import::service::{self as mi, ImportChoices, ImportReport};
-use crewline_core::ops::restore;
-use crewline_core::service::label::{self, NewLabel};
-use crewline_core::service::project::{self, NewProject};
-use crewline_core::service::task::{self, NewTask};
-use crewline_core::service::{Actor, Via, fields, query};
 use rusqlite::Connection;
 use serde_json::{Map, Value, json};
 use support::{Entry, add_comment, add_person, at, checked, insert, on, pack, tamper, unpack};
+use teambrew_core::Error;
+use teambrew_core::db::migrate;
+use teambrew_core::features::merge_import::bundle::{self, Bundle};
+use teambrew_core::features::merge_import::service::export::{ExportRequest, export_projects, export_within};
+use teambrew_core::features::merge_import::service::{self as mi, ImportChoices, ImportReport};
+use teambrew_core::ops::restore;
+use teambrew_core::service::label::{self, NewLabel};
+use teambrew_core::service::project::{self, NewProject};
+use teambrew_core::service::task::{self, NewTask};
+use teambrew_core::service::{Actor, Via, fields, query};
 
 fn obj(v: Value) -> Map<String, Value> {
     v.as_object().cloned().unwrap()
@@ -146,8 +146,8 @@ fn hostile_archives_are_refused() {
             ],
             "unexpected entry",
         ),
-        ("no database", vec![Entry::File("manifest.json", m.clone())], "not a Crewline project bundle"),
-        ("no manifest", vec![Entry::File("bundle.db", db.clone())], "not a Crewline project bundle"),
+        ("no database", vec![Entry::File("manifest.json", m.clone())], "not a Teambrew project bundle"),
+        ("no manifest", vec![Entry::File("bundle.db", db.clone())], "not a Teambrew project bundle"),
         (
             "manifest not JSON",
             vec![Entry::File("manifest.json", b"{nope".to_vec()), Entry::File("bundle.db", db.clone())],
@@ -180,7 +180,7 @@ fn hostile_archives_are_refused() {
     // The manifest must describe the database exactly.
     type Edit = Box<dyn FnOnce(&mut Value)>;
     let edits: Vec<(&str, Edit, &str)> = vec![
-        ("kind", Box::new(|m: &mut Value| m["kind"] = json!("crewline-backup")), "not a Crewline project bundle"),
+        ("kind", Box::new(|m: &mut Value| m["kind"] = json!("teambrew-backup")), "not a Teambrew project bundle"),
         ("format", Box::new(|m: &mut Value| m["format"] = json!(2)), "bundle format 2"),
         ("schema", Box::new(|m: &mut Value| m["schema"] = json!(migrate::LATEST - 1)), "does not match"),
         (
@@ -225,7 +225,7 @@ fn hostile_databases_are_refused() {
         ("an extra trigger", "CREATE TRIGGER t AFTER INSERT ON task BEGIN SELECT 1; END", "unexpected trigger t"),
         ("an extra index", "CREATE INDEX sneaky ON task(title)", "unexpected index sneaky"),
         ("no log trigger", "DROP TRIGGER activity_event_no_delete", "activity_event_no_delete"),
-        ("a newer schema", "PRAGMA user_version = 999", "newer Crewline"),
+        ("a newer schema", "PRAGMA user_version = 999", "newer Teambrew"),
         (
             "two workspaces",
             "INSERT INTO workspace (id, name, timezone, working_days, created_at, updated_at) VALUES ('w2', 'Other', 'UTC', '1,2,3,4,5', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')",
@@ -257,7 +257,7 @@ fn hostile_rows_and_events_are_refused() {
         format!(
             "INSERT INTO activity_event (id, workspace_id, project_id, at, actor_id, via, agent, entity_type, entity_id, action, changes)
              VALUES ('{}', '{ws_id}', '{}', '{when}', '{person}', 'app', NULL, '{entity_type}', '{entity_id}', '{action}', '{changes}')",
-            crewline_core::clock::new_id(),
+            teambrew_core::clock::new_id(),
             s.web
         )
     };
@@ -357,7 +357,7 @@ fn credentials_and_access_never_travel() {
         format!(
             "INSERT INTO activity_event (id, workspace_id, project_id, at, via, entity_type, entity_id, action, changes)
              VALUES ('{}', '{ws_id}', {project}, '{}', 'web', '{t}', 'x', 'updated', '{changes}');",
-            crewline_core::clock::new_id(),
+            teambrew_core::clock::new_id(),
             at(5, 9)
         )
     };
@@ -488,7 +488,7 @@ fn the_importer_chooses_keys_and_emails() {
         })
         .unwrap();
     assert_eq!(email.as_deref(), Some("asha@example.com"));
-    let t = tgt.svc.store().read(|c| crewline_core::service::query::task(c, "SITE-1")).unwrap();
+    let t = tgt.svc.store().read(|c| teambrew_core::service::query::task(c, "SITE-1")).unwrap();
     assert_eq!(t.id, s.task);
 }
 
@@ -518,12 +518,12 @@ fn a_server_exports_and_a_copy_does_not() {
 
 #[test]
 fn an_older_bundle_is_upgraded_on_the_way_in() {
-    // A bundle written by a Crewline at schema 3, before the log had
+    // A bundle written by a Teambrew at schema 3, before the log had
     // origin_event_id.
     let tmp = tempfile::tempdir().unwrap();
     let db = tmp.path().join("bundle.db");
     let t = at(1, 9);
-    let inst = crewline_core::clock::new_id();
+    let inst = teambrew_core::clock::new_id();
     {
         let mut c = Connection::open(&db).unwrap();
         migrate::apply(&mut c, 3).unwrap();
@@ -569,7 +569,7 @@ fn an_older_bundle_is_upgraded_on_the_way_in() {
     let tgt = common::workspace();
     let r = import(&tgt, &b);
     assert_eq!(r.events_imported, 2);
-    let task = tgt.svc.store().read(|c| crewline_core::service::query::task(c, "OLD-1")).unwrap();
+    let task = tgt.svc.store().read(|c| teambrew_core::service::query::task(c, "OLD-1")).unwrap();
     assert_eq!(task.title, "Old task");
     // The file given was left as it was.
     assert_eq!(migrate::user_version(&Connection::open(&db).unwrap()).unwrap(), 3);
@@ -620,7 +620,7 @@ fn imported_history_naming_rows_elsewhere_is_not_reverted() {
             )
         })
         .unwrap();
-    let forged = crewline_core::clock::new_id();
+    let forged = teambrew_core::clock::new_id();
     let changes = format!(r#"[{{"field":"project_id","old":"{ops}","new":"{}"}}]"#, s.web);
     let doctored = tmp.path().join("doctored.bundle");
     tamper(&good, &doctored, &event_sql(&tmp.path().join("p1"), &good, &s, &format!("'{forged}'"), &changes), |_| {});
@@ -653,7 +653,7 @@ fn imported_history_naming_rows_elsewhere_is_not_reverted() {
     {
         let changes = format!(r#"[{{"field":"{field}","old":null,"new":{value}}}]"#);
         let sql =
-            event_sql(&tmp.path().join("p2"), &good, &s, &format!("'{}'", crewline_core::clock::new_id()), &changes);
+            event_sql(&tmp.path().join("p2"), &good, &s, &format!("'{}'", teambrew_core::clock::new_id()), &changes);
         tamper(&good, &bad, &sql, |_| {});
         let msg = refused(&bad, tmp.path());
         assert!(msg.contains(&format!("malformed {field}")), "{field}: {msg}");
@@ -671,7 +671,7 @@ fn a_bundle_too_big_for_memory_is_refused() {
     let zeros = format!("[{}]", vec!["0"; 20_000].join(","));
     let changes = format!(r#"[{{"field":"title","old":{zeros},"new":null}}]"#);
     let bad = tmp.path().join("bad.bundle");
-    let id = format!("'{}'", crewline_core::clock::new_id());
+    let id = format!("'{}'", teambrew_core::clock::new_id());
     for sql in
         [event_sql(&tmp.path().join("p"), &good, &s, &id, &changes), format!("UPDATE task SET labels = '{zeros}'")]
     {
@@ -733,7 +733,7 @@ fn export_never_replaces_a_database() {
     let req = ExportRequest { projects: vec!["WEB".into()], exported_by: None };
     let run = |out: &Path, max: u64| s.ws.svc.store().read(|c| export_within(c, &req, out, max));
     let big = bundle::MAX_BUNDLE_BYTES;
-    let is_refused = |r: crewline_core::Result<_>| matches!(r, Err(Error::Refused(_)));
+    let is_refused = |r: teambrew_core::Result<_>| matches!(r, Err(Error::Refused(_)));
 
     // This workspace's own files, another database, and a folder.
     let own = s.ws.path();
@@ -787,7 +787,7 @@ fn a_reimport_that_only_brings_history_back_is_recorded() {
             for (t, id) in rows {
                 let cols = if t == "user" { fields::USER.to_vec() } else { fields::logged_columns(&t) };
                 let row = fields::read(w.tx, &t, &cols, &id)?.unwrap();
-                let changes = vec![crewline_core::service::Change {
+                let changes = vec![teambrew_core::service::Change {
                     field: "deleted_at".into(),
                     old: row["deleted_at"].clone(),
                     new: Value::Null,

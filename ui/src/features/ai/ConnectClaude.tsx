@@ -111,7 +111,7 @@ function InstallDesktopExtension() {
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = 'crewline-claude-desktop.mcpb';
+      a.download = 'teambrew-claude-desktop.mcpb';
       document.body.appendChild(a);
       a.click();
       a.remove();
@@ -131,7 +131,7 @@ function InstallDesktopExtension() {
         <span className="ai-channel mono">.mcpb</span>
       </div>
       <p className="muted small">
-        Downloads a Claude Desktop extension wrapping this computer's <span className="mono">crewline mcp</span> binary
+        Downloads a Claude Desktop extension wrapping this computer's <span className="mono">teambrew mcp</span> binary
         and creates a fresh <span className="mono">stdio</span> token. The token is never placed in the{' '}
         <span className="mono">.mcpb</span> file, and the extension cannot be filled in for you: paste the token into
         Claude Desktop's install dialog yourself, where Claude stores it in your OS keychain.
@@ -158,8 +158,8 @@ function InstallDesktopExtension() {
           <h3>Paste this token into Claude Desktop</h3>
           <p className="muted small">
             {made.downloaded
-              ? 'crewline-claude-desktop.mcpb has been downloaded (with no token inside). Open it in Claude Desktop and paste this token into the Crewline API token field — this is the only time it is shown.'
-              : 'Your new stdio token is ready (shown once). Download or open the .mcpb bundle in Claude Desktop and paste this token into the Crewline API token field.'}
+              ? 'teambrew-claude-desktop.mcpb has been downloaded (with no token inside). Open it in Claude Desktop and paste this token into the Teambrew API token field — this is the only time it is shown.'
+              : 'Your new stdio token is ready (shown once). Download or open the .mcpb bundle in Claude Desktop and paste this token into the Teambrew API token field.'}
           </p>
           <CopyBlock text={made.secret} what="the Claude Desktop stdio token" />
           <div className="row">
@@ -182,8 +182,8 @@ function ClaudeCodePlugin({ info, team }: { info: ConnectInfo; team?: boolean })
         <span className="ai-channel">Once the Dhiva Labs marketplace is public</span>
       </div>
       <p className="muted small">
-        Adds Crewline to Claude Code with five skills, such as <span className="mono">/crewline:plan-a-project</span> and{' '}
-        <span className="mono">/crewline:weekly-status-report</span>. Run these two commands in a terminal:
+        Adds Teambrew to Claude Code with five skills, such as <span className="mono">/teambrew:plan-a-project</span> and{' '}
+        <span className="mono">/teambrew:weekly-status-report</span>. Run these two commands in a terminal:
       </p>
       <CopyBlock text={PLUGIN_ADD_MARKETPLACE} what="the add marketplace command" />
       <CopyBlock text={PLUGIN_INSTALL} what="the plugin install command" />
@@ -191,15 +191,15 @@ function ClaudeCodePlugin({ info, team }: { info: ConnectInfo; team?: boolean })
         <>
           <p className="muted small">
             The plugin's own server runs on this computer, so on a team server turn it off in <span className="mono">/mcp</span>{' '}
-            (pick <span className="mono">crewline</span>, then Disable) and add this server instead. The skills keep
+            (pick <span className="mono">teambrew</span>, then Disable) and add this server instead. The skills keep
             working with it.
           </p>
-          {info.mcp_url && <CopyBlock text={`claude mcp add --transport http crewline ${info.mcp_url}`} what="the team server command for the plugin" />}
+          {info.mcp_url && <CopyBlock text={`claude mcp add --transport http teambrew ${info.mcp_url}`} what="the team server command for the plugin" />}
         </>
       ) : (
         <p className="muted small">
-          Claude Code then asks for your Crewline token (kept in its credential store), the{' '}
-          <span className="mono">crewline</span> program (<span className="mono">{info.program ?? 'crewline'}</span>) and
+          Claude Code then asks for your Teambrew token (kept in its credential store), the{' '}
+          <span className="mono">teambrew</span> program (<span className="mono">{info.program ?? 'teambrew'}</span>) and
           your data folder (<span className="mono">{dataDir(info)}</span>). Make a <span className="mono">stdio</span>{' '}
           token under Personal tokens, below.
         </p>
@@ -208,13 +208,13 @@ function ClaudeCodePlugin({ info, team }: { info: ConnectInfo; team?: boolean })
   );
 }
 
-/** Built-in help for using Crewline from Claude: the skills, what to ask,
+/** Built-in help for using Teambrew from Claude: the skills, what to ask,
  * and how changes stay safe. */
 function ClaudeTips() {
   return (
     <section className="panel form" aria-labelledby="h-claude-tips">
       <div className="ai-head">
-        <h2 id="h-claude-tips">How to use Crewline from Claude</h2>
+        <h2 id="h-claude-tips">How to use Teambrew from Claude</h2>
         <p className="muted">Once connected, ask in plain words. These are the plugin's skills and what to ask for each.</p>
       </div>
       <div className="table-wrap">
@@ -229,7 +229,7 @@ function ClaudeTips() {
           <tbody>
             {PLUGIN_SKILLS.map((s) => (
               <tr key={s.name}>
-                <th scope="row"><span className="mono">/crewline:{s.name}</span></th>
+                <th scope="row"><span className="mono">/teambrew:{s.name}</span></th>
                 <td>{s.what}</td>
                 <td className="muted">“{s.example}”</td>
               </tr>
@@ -271,7 +271,7 @@ function StdioPanel({ info }: { info: ConnectInfo }) {
         ? 'For the snap (not verified yet: snap confinement may stop Claude from starting it)'
         : info.package === 'dev'
           ? 'For this development build'
-          : 'For this copy of Crewline';
+          : 'For this copy of Teambrew';
   return (
     <section className="panel form" aria-labelledby="h-stdio">
       <div className="ai-head">
@@ -280,7 +280,7 @@ function StdioPanel({ info }: { info: ConnectInfo }) {
           <span className="ai-channel mono">stdio</span>
         </div>
         <p className="muted">
-          Claude starts <span className="mono">crewline mcp</span>, which opens this workspace directly. It works with
+          Claude starts <span className="mono">teambrew mcp</span>, which opens this workspace directly. It works with
           the app open or closed, and the app shows Claude's changes in History with the AI badge.
         </p>
       </div>
@@ -306,18 +306,18 @@ function StdioPanel({ info }: { info: ConnectInfo }) {
       <ul className="ai-points">
         <li>
           Replace <span className="mono">…</span> with a <span className="mono">stdio</span> token from Personal tokens,
-          below. <span className="mono">crewline mcp</span> reads it from the <span className="mono">CREWLINE_TOKEN</span>{' '}
+          below. <span className="mono">teambrew mcp</span> reads it from the <span className="mono">TEAMBREW_TOKEN</span>{' '}
           environment variable. A new token shows both commands with it filled in.
         </li>
         <li>
-          A <span className="mono">stdio</span> token works only through <span className="mono">crewline mcp</span> on
+          A <span className="mono">stdio</span> token works only through <span className="mono">teambrew mcp</span> on
           this computer, never over the network.
         </li>
         <li>
           The <span className="mono">stdio</span> channel is not a barrier against other programs run by the same OS
           user: they can read the token from Claude's settings, as they can read the workspace itself.
         </li>
-        <li>After Crewline updates, restart Claude so it starts the new <span className="mono">crewline mcp</span>.</li>
+        <li>After Teambrew updates, restart Claude so it starts the new <span className="mono">teambrew mcp</span>.</li>
       </ul>
     </section>
   );
@@ -333,7 +333,7 @@ function HttpPanel({ info }: { info: ConnectInfo }) {
         </div>
         {info.oauth ? (
           <p className="muted">
-            Sign in with your Crewline account (no token to paste). Personal <span className="mono">http</span> tokens
+            Sign in with your Teambrew account (no token to paste). Personal <span className="mono">http</span> tokens
             also keep working for scripts and other MCP clients.
           </p>
         ) : (
@@ -351,7 +351,7 @@ function HttpPanel({ info }: { info: ConnectInfo }) {
               <strong>With OAuth sign-in</strong>
               <CopyBlock text={httpOAuthCommand(info.mcp_url)} what="the Claude Code OAuth command" />
               <p className="muted small">
-                Then run <span className="mono">/mcp</span> in Claude Code, pick <span className="mono">crewline</span>,
+                Then run <span className="mono">/mcp</span> in Claude Code, pick <span className="mono">teambrew</span>,
                 and sign in in your browser.
               </p>
             </div>
@@ -359,8 +359,8 @@ function HttpPanel({ info }: { info: ConnectInfo }) {
               <strong>Or with a personal HTTP token</strong>
               <CopyBlock text={httpCommand(info.mcp_url)} what="the Claude Code HTTP token command" />
               <p className="muted small">
-                Set <span className="mono">CREWLINE_TOKEN</span> to your token in the shell first, or put the token in
-                place of <span className="mono">$CREWLINE_TOKEN</span>.
+                Set <span className="mono">TEAMBREW_TOKEN</span> to your token in the shell first, or put the token in
+                place of <span className="mono">$TEAMBREW_TOKEN</span>.
               </p>
             </div>
           </>
@@ -368,8 +368,8 @@ function HttpPanel({ info }: { info: ConnectInfo }) {
           <>
             <CopyBlock text={httpCommand(info.mcp_url)} what="the Claude Code HTTP command" />
             <p className="muted small">
-              Set <span className="mono">CREWLINE_TOKEN</span> to your token in the shell first, or put the token in place
-              of <span className="mono">$CREWLINE_TOKEN</span>.
+              Set <span className="mono">TEAMBREW_TOKEN</span> to your token in the shell first, or put the token in place
+              of <span className="mono">$TEAMBREW_TOKEN</span>.
             </p>
           </>
         )
@@ -385,7 +385,7 @@ function SharedConfig({ info }: { info: ConnectInfo }) {
     <section className="panel form" aria-labelledby="h-mcpjson">
       <h2 id="h-mcpjson">A project's shared .mcp.json</h2>
       <p className="muted">
-        In a shared <span className="mono">.mcp.json</span>, write <span className="mono">{'${CREWLINE_TOKEN}'}</span> and
+        In a shared <span className="mono">.mcp.json</span>, write <span className="mono">{'${TEAMBREW_TOKEN}'}</span> and
         never commit a literal token. Each person sets the variable to their own token.
       </p>
       <CopyBlock text={mcpJson(info)} what="the .mcp.json entry" />
@@ -423,7 +423,7 @@ function ConnectorsPanel({ info }: { info: ConnectInfo }) {
         <>
           <div className="ai-step">
             <strong>Connector URL to paste</strong>
-            <CopyBlock text={mcpUrl} what="the Crewline /mcp connector URL" />
+            <CopyBlock text={mcpUrl} what="the Teambrew /mcp connector URL" />
             <span className="muted small">Write it exactly as shown: no trailing slash, and the same host this server uses.</span>
           </div>
           <div className="ai-step">
@@ -443,7 +443,7 @@ function ConnectorsPanel({ info }: { info: ConnectInfo }) {
           <div className="ai-step">
             <h3>What sign-in looks like</h3>
             <p className="muted">
-              Your browser opens Crewline's sign-in page (including two-factor if you have it enabled), then a consent
+              Your browser opens Teambrew's sign-in page (including two-factor if you have it enabled), then a consent
               page showing the app name, its host, your name and this workspace. Leave <em>Also let it make changes</em>{' '}
               ticked for full access or untick it for read-only, then choose <strong>Allow</strong>. Every change Claude
               makes is logged under your name with the AI badge.
@@ -532,7 +532,7 @@ function OAuthConnectionsPanel() {
           <span className="ai-channel mono">OAuth</span>
         </div>
         <p className="muted">
-          Apps you have signed in to with your Crewline account. Disconnecting one cuts it off at once without affecting
+          Apps you have signed in to with your Teambrew account. Disconnecting one cuts it off at once without affecting
           other members.
         </p>
       </div>

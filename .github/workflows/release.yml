@@ -2,8 +2,8 @@
 # file and GitHub build attestations. Not run yet: nothing has been pushed.
 #
 # What it does on a tag like v1.2.3:
-#   1. builds the static crewline and the desktop .deb on x86_64 and arm64,
-#      as release builds (CREWLINE_CHANNEL=release, so the update check can
+#   1. builds the static teambrew and the desktop .deb on x86_64 and arm64,
+#      as release builds (TEAMBREW_CHANNEL=release, so the update check can
 #      run where the plan has it)
 #   2. writes SHA256SUMS (scripts/release-checksums.sh, without a key)
 #   3. attests each file's build provenance (actions/attest-build-provenance)
@@ -42,7 +42,7 @@ jobs:
             arch: aarch64
     runs-on: ${{ matrix.runner }}
     env:
-      CREWLINE_CHANNEL: release
+      TEAMBREW_CHANNEL: release
       TAG: ${{ inputs.tag || github.ref_name }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -61,14 +61,14 @@ jobs:
         run: |
           v=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
           test "v$v" = "$TAG" || { echo "tag $TAG but Cargo.toml says $v"; exit 1; }
-      - name: Static crewline (a release build)
+      - name: Static teambrew (a release build)
         run: ./scripts/build-static.sh
       - name: Desktop .deb
         run: npm --prefix desktop ci && npm --prefix desktop test && npm --prefix desktop run dist
       - name: Collect
         run: |
           mkdir -p out
-          cp desktop/resources/crewline "out/crewline-${TAG#v}-${{ matrix.arch }}-linux"
+          cp desktop/resources/teambrew "out/teambrew-${TAG#v}-${{ matrix.arch }}-linux"
           cp desktop/dist/*.deb out/
           ls -l out
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -103,6 +103,6 @@ jobs:
           subject-path: 'dist/*'
       - name: Draft release
         run: |
-          gh release create "$TAG" --draft --verify-tag --title "Crewline ${TAG#v}" \
+          gh release create "$TAG" --draft --verify-tag --title "Teambrew ${TAG#v}" \
             --notes "Draft: sign SHA256SUMS and add crewline-release.json before publishing (docs/RELEASING.md). Flag security fixes in these notes." \
             dist/*

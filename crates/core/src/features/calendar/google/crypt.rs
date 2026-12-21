@@ -1,4 +1,4 @@
-//! Encrypting the backups Crewline keeps in Google Drive (docs/GOOGLE.md).
+//! Encrypting the backups Teambrew keeps in Google Drive (docs/GOOGLE.md).
 //!
 //! A backup holds the whole workspace, so it never leaves this computer in
 //! the clear. It is encrypted with the backup key, 256 random bits kept in
@@ -120,7 +120,7 @@ pub fn header_key_id(src: &Path) -> Result<String> {
 }
 
 fn read_header(f: &mut File) -> Result<(Vec<u8>, Value)> {
-    let bad = || Error::Refused("This is not a backup Crewline encrypted for Google Drive.".into());
+    let bad = || Error::Refused("This is not a backup Teambrew encrypted for Google Drive.".into());
     let mut magic = [0u8; 8];
     if read_full(f, &mut magic)? != 8 || &magic != MAGIC {
         return Err(bad());
@@ -139,7 +139,7 @@ fn read_header(f: &mut File) -> Result<(Vec<u8>, Value)> {
     }
     let v: Value = serde_json::from_slice(&header).map_err(|_| bad())?;
     if v["format"] != 1 || v["chunk"].as_u64() != Some(CHUNK as u64) {
-        return Err(Error::Refused("This backup was made by a newer Crewline.".into()));
+        return Err(Error::Refused("This backup was made by a newer Teambrew.".into()));
     }
     Ok((header, v))
 }
@@ -226,7 +226,7 @@ pub fn export_key(key: &[u8; 32], passphrase: Option<&str>, workspace: &str) -> 
         "version": 1,
         "workspace": workspace,
         "key_id": key_id(key),
-        "note": "The key to Crewline's encrypted backups in Google Drive. Anyone with this file (and its passphrase, if it has one) can read those backups.",
+        "note": "The key to Teambrew's encrypted backups in Google Drive. Anyone with this file (and its passphrase, if it has one) can read those backups.",
     });
     match passphrase.filter(|p| !p.is_empty()) {
         Some(pass) => {
@@ -252,7 +252,7 @@ pub fn export_key(key: &[u8; 32], passphrase: Option<&str>, workspace: &str) -> 
 
 /// Reads a key file "Export backup key" wrote.
 pub fn import_key(raw: &str, passphrase: Option<&str>) -> Result<[u8; 32]> {
-    let bad = || Error::Refused("That is not a Crewline backup key file.".into());
+    let bad = || Error::Refused("That is not a Teambrew backup key file.".into());
     let v: Value = serde_json::from_str(raw).map_err(|_| bad())?;
     if v["format"] != KEY_FORMAT {
         return Err(bad());

@@ -12,20 +12,20 @@ use std::sync::{Arc, RwLock};
 
 use axum::body::{Body, to_bytes};
 use axum::http::{Method, Request, StatusCode, header};
-use crewline_core::api::{self, App, Mode};
-use crewline_core::config::Storage;
-use crewline_core::features::lan::discovery::{Advert, DuplicateOutcome, short_id};
-use crewline_core::features::lan::host::{ShareInput, hosted_dir, share_on_network};
-use crewline_core::features::lan::identity::{Epoch, InstanceKey};
-use crewline_core::features::lan::join::InviteLink;
-use crewline_core::features::lan::join_routes::check_duplicate_advert;
-use crewline_core::features::lan::listener::{HostAllowlist, LanHooks, LanListener};
-use crewline_core::features::lan::net::{Gateway, IfAddr, IfaceKind, Interface, NetSource, NetworkSnapshot};
-use crewline_core::features::lan::tls::{CaOptions, TlsManager};
-use crewline_core::features::lan::{self, InstanceInfo, LanState};
-use crewline_core::ops::DataLock;
-use crewline_core::service::Service;
 use serde_json::{Value, json};
+use teambrew_core::api::{self, App, Mode};
+use teambrew_core::config::Storage;
+use teambrew_core::features::lan::discovery::{Advert, DuplicateOutcome, short_id};
+use teambrew_core::features::lan::host::{ShareInput, hosted_dir, share_on_network};
+use teambrew_core::features::lan::identity::{Epoch, InstanceKey};
+use teambrew_core::features::lan::join::InviteLink;
+use teambrew_core::features::lan::join_routes::check_duplicate_advert;
+use teambrew_core::features::lan::listener::{HostAllowlist, LanHooks, LanListener};
+use teambrew_core::features::lan::net::{Gateway, IfAddr, IfaceKind, Interface, NetSource, NetworkSnapshot};
+use teambrew_core::features::lan::tls::{CaOptions, TlsManager};
+use teambrew_core::features::lan::{self, InstanceInfo, LanState};
+use teambrew_core::ops::DataLock;
+use teambrew_core::service::Service;
 use tower::ServiceExt;
 
 struct FakeNet;
@@ -284,7 +284,7 @@ async fn l2_duplicate_host_only_verified_higher_epoch_stops_sharing() {
         Arc::new(TlsManager::create(tls_dir.path(), &CaOptions { local_name: None, name_constraints: false }).unwrap());
     let key = InstanceKey::load_or_create(&hdir).unwrap();
     let lock = DataLock::try_acquire(&hdir).unwrap();
-    let store = crewline_core::features::lan::hosted::open_desktop_host(&lock).unwrap();
+    let store = teambrew_core::features::lan::hosted::open_desktop_host(&lock).unwrap();
     let svc = Arc::new(Service::new(Arc::new(store)));
     let own_epoch = Epoch { counter: 1, nonce: "ep1".into() };
     let own_addrs = vec![IpAddr::V4(Ipv4Addr::new(192, 168, 50, 10))];
@@ -326,7 +326,7 @@ async fn l2_duplicate_host_only_verified_higher_epoch_stops_sharing() {
     .unwrap();
     assert!(matches!(out1, DuplicateOutcome::Warn { .. }), "unverified duplicate must warn only, got {out1:?}");
     assert!(
-        svc.store().read(crewline_core::features::moves::lock_state).unwrap().is_none(),
+        svc.store().read(teambrew_core::features::moves::lock_state).unwrap().is_none(),
         "unverified duplicate must NOT lock the host"
     );
     rogue_listener.stop().await;
@@ -370,7 +370,7 @@ async fn l2_duplicate_host_only_verified_higher_epoch_stops_sharing() {
         "verified higher epoch must stop sharing, got {out2:?}"
     );
     assert!(
-        svc.store().read(crewline_core::features::moves::lock_state).unwrap().is_some(),
+        svc.store().read(teambrew_core::features::moves::lock_state).unwrap().is_some(),
         "verified higher epoch must lock/fence this stale host"
     );
     real_listener.stop().await;

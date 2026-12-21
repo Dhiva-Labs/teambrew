@@ -27,7 +27,7 @@ impl DataLock {
         let path = dir.join("crewline.lock");
         let file = OpenOptions::new().create(true).truncate(false).read(true).write(true).open(&path)?;
         if !crate::platform::try_lock_exclusive(&file) {
-            return Err(Error::Refused("Crewline is already running with this data folder. Close it first.".into()));
+            return Err(Error::Refused("Teambrew is already running with this data folder. Close it first.".into()));
         }
         Ok(DataLock { _file: file, dir: dir.to_path_buf() })
     }
@@ -139,14 +139,22 @@ pub fn stamp_to_iso(s: &str) -> String {
 /// Keeps the newest `keep` files whose names start with `prefix`. An
 /// unfinished file (`.tmp`) is not one of them, and is left alone.
 pub fn prune(folder: &Path, prefix: &str, keep: usize) -> Result<()> {
-    let mut names: Vec<String> = fs::read_dir(folder)?
+    prune_any(folder, &[prefix], keep)
+}
+
+/// [`prune`] for files that may start with any of `prefixes` (a name kept
+/// from before the rename to Teambrew, and the new one). They are ordered
+/// by what follows the prefix: their time stamp.
+pub fn prune_any(folder: &Path, prefixes: &[&str], keep: usize) -> Result<()> {
+    let mut names: Vec<(String, String)> = fs::read_dir(folder)?
         .flatten()
         .map(|e| e.file_name().to_string_lossy().to_string())
-        .filter(|n| n.starts_with(prefix) && !n.ends_with(".tmp"))
+        .filter(|n| !n.ends_with(".tmp"))
+        .filter_map(|n| Some((prefixes.iter().find_map(|p| n.strip_prefix(p))?.to_string(), n)))
         .collect();
     names.sort();
     let n = names.len();
-    for old in names.into_iter().take(n.saturating_sub(keep)) {
+    for (_, old) in names.into_iter().take(n.saturating_sub(keep)) {
         fs::remove_file(folder.join(old))?;
     }
     Ok(())

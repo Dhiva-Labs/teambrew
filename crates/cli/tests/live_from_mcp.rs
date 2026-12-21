@@ -1,7 +1,7 @@
 //! Live updates reach the app for writes made by another process (plan,
 //! sections 5 and 7; M3's "with the app open, an AI change shows within
-//! about a second"): `crewline serve --desktop` keeps an SSE stream open
-//! while a separate `crewline mcp` process creates a task over stdio, and
+//! about a second"): `teambrew serve --desktop` keeps an SSE stream open
+//! while a separate `teambrew mcp` process creates a task over stdio, and
 //! the stream carries the event within about a second.
 
 use std::io::{BufRead, BufReader, Read, Write};
@@ -35,7 +35,7 @@ impl Drop for Serve {
 }
 
 fn serve(dir: &std::path::Path) -> Serve {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_crewline"))
+    let mut child = Command::new(env!("CARGO_BIN_EXE_teambrew"))
         .args(["serve", "--desktop", "--data-dir"])
         .arg(dir)
         .stdin(Stdio::piped())
@@ -105,7 +105,7 @@ fn live(port: u16) -> mpsc::Receiver<(String, String, Instant)> {
 }
 
 #[test]
-fn a_write_from_crewline_mcp_reaches_an_open_window_within_about_a_second() {
+fn a_write_from_teambrew_mcp_reaches_an_open_window_within_about_a_second() {
     let dir = tempfile::tempdir().unwrap();
     let app = serve(dir.path());
     let port = app.port;
@@ -124,10 +124,10 @@ fn a_write_from_crewline_mcp_reaches_an_open_window_within_about_a_second() {
     assert_eq!(first, "hello");
 
     // Claude, as another process on the same data folder.
-    let mut mcp = Command::new(env!("CARGO_BIN_EXE_crewline"))
+    let mut mcp = Command::new(env!("CARGO_BIN_EXE_teambrew"))
         .args(["mcp", "--data-dir"])
         .arg(dir.path())
-        .env("CREWLINE_TOKEN", &secret)
+        .env("TEAMBREW_TOKEN", &secret)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -142,7 +142,7 @@ fn a_write_from_crewline_mcp_reaches_an_open_window_within_about_a_second() {
     let mut answer = |id: i64| -> Value {
         loop {
             let mut line = String::new();
-            assert!(from.read_line(&mut line).unwrap() > 0, "crewline mcp closed its output");
+            assert!(from.read_line(&mut line).unwrap() > 0, "teambrew mcp closed its output");
             let v: Value = serde_json::from_str(&line).unwrap();
             if v["id"] == id {
                 return v;
@@ -172,7 +172,7 @@ fn a_write_from_crewline_mcp_reaches_an_open_window_within_about_a_second() {
             break;
         }
     }
-    let at = seen.expect("the stream carried the task crewline mcp created");
+    let at = seen.expect("the stream carried the task teambrew mcp created");
     let lag = at.saturating_duration_since(done);
     assert!(lag < Duration::from_millis(1500), "it took {lag:?}");
 

@@ -2,7 +2,7 @@
 //! - two processes writing interleaved get seq in commit order
 //! - a writer killed mid-write leaves a database that checks out
 //!
-//! The child processes are this test binary run again with CREWLINE_CHILD
+//! The child processes are this test binary run again with TEAMBREW_CHILD
 //! set, so they use the real service layer.
 
 mod common;
@@ -13,21 +13,21 @@ use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::time::Duration;
 
-use crewline_core::db::{self, migrate};
-use crewline_core::ops::upgrade;
-use crewline_core::service::project::{self, NewProject};
-use crewline_core::service::task::{self, NewTask};
-use crewline_core::service::{Actor, Service, Via};
 use serde_json::{Map, json};
+use teambrew_core::db::{self, migrate};
+use teambrew_core::ops::upgrade;
+use teambrew_core::service::project::{self, NewProject};
+use teambrew_core::service::task::{self, NewTask};
+use teambrew_core::service::{Actor, Service, Via};
 
 fn child_env() -> Option<(String, String, String, usize, String)> {
-    let mode = std::env::var("CREWLINE_CHILD").ok()?;
+    let mode = std::env::var("TEAMBREW_CHILD").ok()?;
     Some((
         mode,
-        std::env::var("CREWLINE_CHILD_DB").unwrap(),
-        std::env::var("CREWLINE_CHILD_TAG").unwrap(),
-        std::env::var("CREWLINE_CHILD_COUNT").unwrap().parse().unwrap(),
-        std::env::var("CREWLINE_CHILD_OUT").unwrap_or_default(),
+        std::env::var("TEAMBREW_CHILD_DB").unwrap(),
+        std::env::var("TEAMBREW_CHILD_TAG").unwrap(),
+        std::env::var("TEAMBREW_CHILD_COUNT").unwrap().parse().unwrap(),
+        std::env::var("TEAMBREW_CHILD_OUT").unwrap_or_default(),
     ))
 }
 
@@ -82,11 +82,11 @@ fn child_writer() {
 fn spawn_child(mode: &str, db: &Path, tag: &str, count: usize, out: &Path) -> std::process::Child {
     Command::new(std::env::current_exe().unwrap())
         .args(["--exact", "child_writer", "--nocapture", "--test-threads=1"])
-        .env("CREWLINE_CHILD", mode)
-        .env("CREWLINE_CHILD_DB", db)
-        .env("CREWLINE_CHILD_TAG", tag)
-        .env("CREWLINE_CHILD_COUNT", count.to_string())
-        .env("CREWLINE_CHILD_OUT", out)
+        .env("TEAMBREW_CHILD", mode)
+        .env("TEAMBREW_CHILD_DB", db)
+        .env("TEAMBREW_CHILD_TAG", tag)
+        .env("TEAMBREW_CHILD_COUNT", count.to_string())
+        .env("TEAMBREW_CHILD_OUT", out)
         .stdout(Stdio::null())
         .spawn()
         .unwrap()

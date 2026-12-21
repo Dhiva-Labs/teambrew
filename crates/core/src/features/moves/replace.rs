@@ -3,7 +3,7 @@
 //! computer's own workspace is swapped for a backup, an exported file or a
 //! new empty workspace while the app runs. The current file is first kept
 //! as a backup archive (no confirmation needed when it is locked or empty);
-//! a newer Crewline's file, which opens in recovery, is confirmed too and
+//! a newer Teambrew's file, which opens in recovery, is confirmed too and
 //! kept as a pre-restore snapshot.
 //! A file written by "Move to a server" opens only after the fork warning,
 //! and is unlocked as a separate copy.
@@ -76,7 +76,7 @@ pub fn list(dir: &Path) -> Vec<Entry> {
         for e in rd.flatten() {
             let name = e.file_name().to_string_lossy().to_string();
             let Some(stem) = name.strip_suffix(".tar") else { continue };
-            let (kind, stamp) = if let Some(s) = stem.strip_prefix("crewline-backup-") {
+            let (kind, stamp) = if let Some(s) = ops::backup::after_backup_prefix(stem) {
                 ("backup", s)
             } else if let Some(s) = stem.strip_prefix(BUNDLE_PREFIX) {
                 ("move", s)
@@ -100,7 +100,9 @@ pub fn list(dir: &Path) -> Vec<Entry> {
 /// (slashes, dots, other prefixes) is refused.
 pub fn archive_path(dir: &Path, name: &str) -> Result<PathBuf> {
     let ok = name.ends_with(".tar")
-        && [BUNDLE_PREFIX, "crewline-backup-", REPLACED_PREFIX].iter().any(|p| name.starts_with(p))
+        && [BUNDLE_PREFIX, ops::backup::BACKUP_PREFIX, ops::backup::OLD_BACKUP_PREFIX, REPLACED_PREFIX]
+            .iter()
+            .any(|p| name.starts_with(p))
         && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '.')
         && !name.contains("..");
     if !ok {
@@ -179,7 +181,7 @@ pub struct ReplaceInput {
 #[derive(Debug, Serialize)]
 pub struct ReplaceReport {
     /// Where the replaced workspace was kept, if there was one: a backup
-    /// archive in backups/, or for a newer Crewline's file its snapshot in
+    /// archive in backups/, or for a newer Teambrew's file its snapshot in
     /// snapshots/.
     pub kept_as: Option<String>,
     pub opened: &'static str,
@@ -222,7 +224,7 @@ pub async fn replace(app: &Arc<App>, input: ReplaceInput) -> Result<ReplaceRepor
         None => (false, false),
     };
     // In recovery the file is one this build cannot read (a newer
-    // Crewline's), but it still holds a workspace: it is confirmed and kept
+    // Teambrew's), but it still holds a workspace: it is confirmed and kept
     // like any other, as a snapshot, since a backup archive needs a file
     // this build can read.
     let unreadable = svc.is_none() && ops::db_path(&app.dir).exists();
@@ -233,7 +235,7 @@ pub async fn replace(app: &Arc<App>, input: ReplaceInput) -> Result<ReplaceRepor
     }
     if unreadable && !input.confirm {
         return Err(Error::Refused(
-            "Confirm first: the workspace file on this computer, from a newer Crewline, is kept as a snapshot, \
+            "Confirm first: the workspace file on this computer, from a newer Teambrew, is kept as a snapshot, \
              then the new one opens."
                 .into(),
         ));
@@ -328,7 +330,7 @@ pub async fn replace(app: &Arc<App>, input: ReplaceInput) -> Result<ReplaceRepor
         upgrade::Opened::Newer { file, program, offers } => {
             *app.mode.write().unwrap_or_else(|e| e.into_inner()) =
                 Mode::Recovery(Recovery { reason: "newer_schema", file_schema: file, program_schema: program, offers });
-            return Err(Error::Refused("That file is from a newer Crewline.".into()));
+            return Err(Error::Refused("That file is from a newer Teambrew.".into()));
         }
     };
     let svc = Arc::new(Service::new(Arc::new(store)));
@@ -361,7 +363,7 @@ pub async fn replace(app: &Arc<App>, input: ReplaceInput) -> Result<ReplaceRepor
 /// Removes the workspace file and its -wal and -shm, after a checkpoint,
 /// keeping it first as a pre-restore snapshot, as a restore does. The
 /// caller holds the lock. The snapshot is what keeps a file this build
-/// cannot read (a newer Crewline's, in recovery): if it cannot be written,
+/// cannot read (a newer Teambrew's, in recovery): if it cannot be written,
 /// nothing is removed. Returns the snapshot.
 fn remove_workspace_file(dir: &Path) -> Result<Option<PathBuf>> {
     let path = ops::db_path(dir);

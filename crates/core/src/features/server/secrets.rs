@@ -65,7 +65,7 @@ pub fn load(dir: &Path) -> Result<Secrets> {
     let p = path(dir);
     let bytes = std::fs::read(&p)?;
     let s: Secrets = serde_json::from_slice(&bytes)
-        .map_err(|e| Error::Refused(format!("{} is not a Crewline secrets file: {e}", p.display())))?;
+        .map_err(|e| Error::Refused(format!("{} is not a Teambrew secrets file: {e}", p.display())))?;
     if STANDARD.decode(&s.two_factor_key).map(|k| k.len()) != Ok(32) {
         return Err(Error::Refused(format!("{}: two_factor_key is not 32 bytes of base64", p.display())));
     }

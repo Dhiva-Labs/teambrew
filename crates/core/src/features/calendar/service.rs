@@ -260,7 +260,7 @@ pub fn resolve_row(
     for (i, field) in mapping.iter().enumerate() {
         let Some(field) = field.as_deref() else { continue };
         let raw = cells.get(i).map(|s| s.trim()).unwrap_or("");
-        // Crewline's own exports guard formulas with a leading apostrophe.
+        // Teambrew's own exports guard formulas with a leading apostrophe.
         let raw = match raw.strip_prefix('\'') {
             Some(rest) if rest.starts_with(['=', '+', '-', '@']) => rest,
             _ => raw,
@@ -839,7 +839,7 @@ pub fn category(statuses_json: &str, status: &str) -> String {
 /// The row id of the workspace's one drive_backup row.
 pub const DRIVE_BACKUP_ROW: &str = "workspace";
 
-/// Records a person's Drive folders: "Crewline – <workspace>" and its
+/// Records a person's Drive folders: "Teambrew – <workspace>" and its
 /// Backups and Reports folders.
 pub fn drive_folders_set(w: &mut W<'_>, user_id: &str, root: &str, backups: &str, reports: &str) -> Result<()> {
     let old: Option<(Option<String>, Option<String>, Option<String>)> =
@@ -937,7 +937,7 @@ pub fn drive_backup_key_exported(w: &mut W<'_>, with_passphrase: bool) -> Result
     Ok(())
 }
 
-/// A file Crewline saved in someone's Drive.
+/// A file Teambrew saved in someone's Drive.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct NewDriveFile {
     pub kind: String,

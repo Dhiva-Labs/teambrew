@@ -1,4 +1,4 @@
-// First launch (plan, 9.1): "How will you use Crewline?" with three cards.
+// First launch (plan, 9.1): "How will you use Teambrew?" with three cards.
 // "Just me, on this computer" is the default, with its one screen inline:
 // your name, a workspace name, and "Start empty" or "Start from a sample
 // project". The other two cards join a team, or start here to move later.
@@ -122,10 +122,10 @@ export function FirstLaunchPage() {
           <span className="mv-brand-mark" aria-hidden="true">
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round"><path d="M4 6h9M8 12h12M4 18h7" /></svg>
           </span>
-          <span className="mv-brand-name">Crewline</span>
+          <span className="mv-brand-name">Teambrew</span>
         </div>
-        <h1>Welcome to Crewline</h1>
-        <h2 className="welcome-question">How will you use Crewline?</h2>
+        <h1>Welcome to Teambrew</h1>
+        <h2 className="welcome-question">How will you use Teambrew?</h2>
         <p className="muted welcome-lead">
           Pick where your workspace lives. Each plan has one home, and the app always says where it is kept. You can change
           it later in Settings, under “Where this workspace lives”.
@@ -136,7 +136,7 @@ export function FirstLaunchPage() {
         <section className="place-card default" aria-labelledby="place-me">
           <div className="place-top"><BigIcon d={I_COMPUTER} /><span className="chip-default">Default</span></div>
           <h2 id="place-me">Just me, on this computer</h2>
-          <p className="muted">For one person, a lead drafting a plan, or anyone trying Crewline. No server, no account.</p>
+          <p className="muted">For one person, a lead drafting a plan, or anyone trying Teambrew. No server, no account.</p>
           <KeptOn where="this computer" />
           {hasWorkspace ? (
             <div className="place-actions">
@@ -193,7 +193,7 @@ export function FirstLaunchPage() {
           <div className="place-actions">
             <button type="button" className="mv-choice" disabled aria-describedby="share-later">
               <span className="mv-choice-title">Share from this computer</span>
-              <span className="mv-choice-line" id="share-later">Comes in a later version of Crewline. Start just on this computer for now; nothing is lost.</span>
+              <span className="mv-choice-line" id="share-later">Comes in a later version of Teambrew. Start just on this computer for now; nothing is lost.</span>
             </button>
             <button type="button" className="mv-choice" onClick={() => setJoin('network')}>
               <span className="mv-choice-title">Join a team on this network</span>
@@ -201,11 +201,11 @@ export function FirstLaunchPage() {
             </button>
             <button type="button" className="mv-choice" onClick={() => setJoin('claim')}>
               <span className="mv-choice-title">I set up an office server</span>
-              <span className="mv-choice-line">You ran <code>crewline init --lan</code> and have its admin key: become the owner from here.</span>
+              <span className="mv-choice-line">You ran <code>teambrew init --lan</code> and have its admin key: become the owner from here.</span>
             </button>
           </div>
           <Facts rows={[
-            ['Where the data lives', 'The sharing computer while Crewline is open, or an always-on box on your network.'],
+            ['Where the data lives', 'The sharing computer while Teambrew is open, or an always-on box on your network.'],
             ['Who signs in', 'Teammates sign in with their own accounts. Joining is by invite only.'],
           ]} />
         </section>

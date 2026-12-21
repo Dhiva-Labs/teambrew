@@ -55,7 +55,7 @@ const SCREEN_TIP: Record<string, Tip> = {
   calendar: { id: 'calendar', article: 'views', text: 'Drag a bar to another day to move a task, or drag its right end to make it longer.' },
   'my-work': { id: 'my-work', article: 'my-work-and-notifications', text: 'My Work lists your open tasks across every project, with overdue ones at the top.' },
   'my-team': { id: 'my-team', article: 'roles-and-permissions', text: 'Press Nudge to remind someone about a late task. On the Team calendar, drop a task on a person to assign it.' },
-  people: { id: 'people', article: 'people-and-assigning', text: 'Add the people you plan for here, even if they never open Crewline. You can invite them later.' },
+  people: { id: 'people', article: 'people-and-assigning', text: 'Add the people you plan for here, even if they never open Teambrew. You can invite them later.' },
   reports: { id: 'reports', article: 'reports-and-exports', text: 'Pick "Last week" in the Done report for a ready-made weekly update, then print it or save it as a PDF.' },
   audit: { id: 'audit', article: 'history-and-undo', text: 'Undoing a change writes a new change. Nothing in the log is ever erased.' },
   workload: { id: 'workload', article: 'reports-and-exports', text: 'Workload sets each person\'s estimated hours, week by week, against what the week holds. Over-allocated weeks are marked.' },

@@ -1,4 +1,4 @@
-//! `crewline backup`: one archive with a consistent, checked database copy
+//! `teambrew backup`: one archive with a consistent, checked database copy
 //! and a manifest (plan, 9.6). A desktop workspace kept on this computer has
 //! no config or secrets file yet; those join the archive when they exist.
 
@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use super::{FileInfo, db_path, file_info, prune, vacuum_into};
+use super::{FileInfo, db_path, file_info, vacuum_into};
 use crate::clock;
 use crate::db;
 use crate::error::{Error, Result};
@@ -16,6 +16,17 @@ use crate::error::{Error, Result};
 pub const KEEP_BACKUPS: usize = 14;
 pub const MANIFEST: &str = "manifest.json";
 pub const ARCHIVE_DB: &str = "crewline.db";
+
+/// The start of a backup archive's name.
+pub const BACKUP_PREFIX: &str = "teambrew-backup-";
+/// The start of the name of a backup written before the rename to Teambrew
+/// (0.3.0-pre.2). Those are still listed, restored and pruned.
+pub const OLD_BACKUP_PREFIX: &str = "crewline-backup-";
+
+/// What follows either backup prefix: the time stamp and the extension.
+pub fn after_backup_prefix(name: &str) -> Option<&str> {
+    name.strip_prefix(BACKUP_PREFIX).or_else(|| name.strip_prefix(OLD_BACKUP_PREFIX))
+}
 /// A team server's secrets file (plan, 9.6): it joins the archive when the
 /// data folder has one.
 pub const ARCHIVE_SECRETS: &str = "secrets.json";
@@ -56,7 +67,7 @@ pub fn backup(dir: &Path, out: Option<&Path>) -> Result<BackupReport> {
         None => dir.join("backups"),
     };
     fs::create_dir_all(&folder)?;
-    let copy = folder.join(format!(".crewline-backup-{stamp}.db.tmp"));
+    let copy = folder.join(format!(".{BACKUP_PREFIX}{stamp}.db.tmp"));
     let mut unfinished = Unfinished(vec![copy.clone()]);
     vacuum_into(&conn, &copy)?;
     drop(conn);
@@ -69,7 +80,7 @@ pub fn backup(dir: &Path, out: Option<&Path>) -> Result<BackupReport> {
     };
     let dest = match out {
         Some(p) => p.to_path_buf(),
-        None => folder.join(format!("crewline-backup-{stamp}.tar")),
+        None => folder.join(format!("{BACKUP_PREFIX}{stamp}.tar")),
     };
     let tmp = dest.with_extension("tar.tmp");
     unfinished.0.push(tmp.clone());
@@ -109,7 +120,7 @@ pub fn backup(dir: &Path, out: Option<&Path>) -> Result<BackupReport> {
     unfinished.0.clear();
     super::fsync_dir(&folder);
     if out.is_none() {
-        prune(&folder, "crewline-backup-", KEEP_BACKUPS)?;
+        super::prune_any(&folder, &[BACKUP_PREFIX, OLD_BACKUP_PREFIX], KEEP_BACKUPS)?;
     }
     let bytes = fs::metadata(&dest)?.len();
     Ok(BackupReport { path: dest, manifest, bytes })
@@ -149,27 +160,23 @@ pub fn extract(archive: &Path, dest: &Path) -> Result<Manifest> {
     }
     match (manifest, got_db) {
         (Some(m), true) => Ok(m),
-        _ => Err(Error::Refused("not a Crewline backup archive".into())),
+        _ => Err(Error::Refused("not a Teambrew backup archive".into())),
     }
 }
 
 /// The newest backup archive in `backups/`, by name.
 pub fn last_backup(dir: &Path) -> Option<PathBuf> {
-    let mut names: Vec<PathBuf> = fs::read_dir(dir.join("backups"))
+    let mut names: Vec<(String, PathBuf)> = fs::read_dir(dir.join("backups"))
         .ok()?
         .flatten()
-        .map(|e| e.path())
-        .filter(|p| {
-            p.file_name()
-                .map(|n| {
-                    let n = n.to_string_lossy();
-                    n.starts_with("crewline-backup-") && n.ends_with(".tar")
-                })
-                .unwrap_or(false)
+        .filter_map(|e| {
+            let name = e.file_name().to_string_lossy().to_string();
+            let stamp = after_backup_prefix(&name).filter(|s| s.ends_with(".tar"))?.to_string();
+            Some((stamp, e.path()))
         })
         .collect();
     names.sort();
-    names.pop()
+    names.pop().map(|(_, p)| p)
 }
 
 /// The files of a backup that has not finished: removed if it stops early,

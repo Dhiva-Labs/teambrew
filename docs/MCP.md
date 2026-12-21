@@ -1,11 +1,11 @@
 # Connecting Claude over MCP
 
-Crewline serves its workspace to Claude through the Model Context Protocol
+Teambrew serves its workspace to Claude through the Model Context Protocol
 (plan, section 11). There are two ways in:
 
 | Where the workspace is kept | Transport | Started by | Token channel |
 |---|---|---|---|
-| This computer (the desktop app) | stdio | Claude runs `crewline mcp --data-dir <dir>` | `stdio` |
+| This computer (the desktop app) | stdio | Claude runs `teambrew mcp --data-dir <dir>` | `stdio` |
 | A team server | Streamable HTTP at `https://<server>/mcp` | the server | `http` |
 
 The Connect Claude screen (Settings, Connect Claude) prints the exact
@@ -17,7 +17,7 @@ extension (`.mcpb`) are described in [CLAUDE-PLUGIN.md](CLAUDE-PLUGIN.md).
 ## Library: rmcp 3.15.0
 
 Plan 11.1 says to use rmcp, the official Rust SDK, if it fits. It does, so
-`/mcp` and `crewline mcp` both run on `rmcp =3.15.0` (pinned exactly), with
+`/mcp` and `teambrew mcp` both run on `rmcp =3.15.0` (pinned exactly), with
 `default-features = false` and the features `server`, `transport-io` and
 `transport-streamable-http-server`. Why it fits, checked against its source:
 
@@ -29,7 +29,7 @@ Plan 11.1 says to use rmcp, the official Rust SDK, if it fits. It does, so
   2025-11-25) it keeps the `initialize` handshake and, over HTTP, sessions
   (`legacy_session_mode`, on by default). Writing this by hand would mean
   re-deriving a protocol revision that is newer than most clients.
-- Its Streamable HTTP service is a plain tower service. Crewline puts its own
+- Its Streamable HTTP service is a plain tower service. Teambrew puts its own
   gate in front (Host and Origin, tokens, limits, headers), and passes the
   checked token to the handler in the request's extensions, which rmcp hands
   to every call. So the token is checked on every request, by our code.
@@ -43,33 +43,33 @@ The tools, prompts and results are built as JSON and handed to rmcp's types,
 so no rmcp macros or schema derive are used, and a later rmcp only has to keep
 its wire types.
 
-## Desktop: `crewline mcp` over stdio
+## Desktop: `teambrew mcp` over stdio
 
 ```bash
-claude mcp add --transport stdio crewline --env CREWLINE_TOKEN=<token> -- /opt/Crewline/resources/crewline mcp --data-dir /home/<you>/.local/share/crewline
+claude mcp add --transport stdio teambrew --env TEAMBREW_TOKEN=<token> -- /opt/Teambrew/resources/teambrew mcp --data-dir /home/<you>/.local/share/teambrew
 ```
 
-- The server name (`crewline`) comes **before** `--env`: `--env` takes
+- The server name (`teambrew`) comes **before** `--env`: `--env` takes
   several values, so a name after it would be read as another variable.
-- The token comes from the `CREWLINE_TOKEN` environment variable, as the MCP
+- The token comes from the `TEAMBREW_TOKEN` environment variable, as the MCP
   spec advises for stdio. It must be a `stdio` token.
 - Claude Desktop: an `mcpServers` entry in `claude_desktop_config.json` with
   `command`, `args: ["mcp", "--data-dir", "<dir>"]` and
-  `env: {"CREWLINE_TOKEN": "<token>"}`, then restart Claude Desktop.
+  `env: {"TEAMBREW_TOKEN": "<token>"}`, then restart Claude Desktop.
 - It works with the app open or closed. It opens the workspace file through
   the same service layer, never takes the data-folder lock and never
   upgrades the file.
 - It follows the file, not the first one it opened. Before every call it
   compares the path's device and inode with the file it has open. When a
-  restore (`crewline restore`, the app's recovery restore, the moves
+  restore (`teambrew restore`, the app's recovery restore, the moves
   slice's "Replace with a backup or a new workspace") has renamed a new
   file over it, or when there was no workspace or it could not be served,
   it opens the folder's file again. So a token is always checked against
   the file at the path, and "Revoke every API token" after a restore stops
-  a running `crewline mcp` too. A change checks the file again inside its
+  a running `teambrew mcp` too. A change checks the file again inside its
   write transaction ("The workspace file was replaced ... so nothing was
   changed"), and once more after its commit, because a restore does not wait
-  for `crewline mcp`: a change that the swap overtook is answered as an
+  for `teambrew mcp`: a change that the swap overtook is answered as an
   error saying the workspace does not have it.
 - Every call checks, in this order: the schema version against this
   program, then the token. Every change checks both again inside its write
@@ -77,10 +77,10 @@ claude mcp add --transport stdio crewline --env CREWLINE_TOKEN=<token> -- /opt/C
 
   | Found | Claude is told |
   |---|---|
-  | The file's schema is newer (the app was upgraded after this `crewline mcp` started) | "Crewline was updated: restart Claude so it starts the new `crewline mcp`." |
-  | The file's schema is older (the program was updated while the app was closed) | "Open the Crewline app once to finish its upgrade. ..." |
+  | The file's schema is newer (the app was upgraded after this `teambrew mcp` started) | "Teambrew was updated: restart Claude so it starts the new `teambrew mcp`." |
+  | The file's schema is older (the program was updated while the app was closed) | "Open the Teambrew app once to finish its upgrade. ..." |
   | The workspace moved (the moves slice's lock) | "This workspace moved to <url>: reconnect Claude there." Reads still work. |
-  | No workspace file in the folder | "No local workspace here (...). Open the Crewline app once to make one, or, to reach a team, use the command on its Connect Claude screen." |
+  | No workspace file in the folder | "No local workspace here (...). Open the Teambrew app once to make one, or, to reach a team, use the command on its Connect Claude screen." |
   | A team server's file | "This is a team server's workspace file. Connect Claude to the server's https://<server>/mcp instead." |
   | The file was replaced while a change ran | "The workspace file was replaced (restored from a backup, or swapped) ...". The next call opens the new file. |
   | No token, a wrong one, a revoked or expired one, a disabled person, an `http` token | the reason, in plain words |
@@ -93,23 +93,23 @@ claude mcp add --transport stdio crewline --env CREWLINE_TOKEN=<token> -- /opt/C
 - An open app shows the AI's changes when it next loads data. Showing them
   within a second without reloading needs the live stream that watches
   `data_version` (the team slice's live updates); until that lands, a change
-  made by `crewline mcp` shows after a reload or the next change in the app.
+  made by `teambrew mcp` shows after a reload or the next change in the app.
 
 ## Team server: `/mcp` over Streamable HTTP
 
 ```bash
-claude mcp add --transport http crewline https://plan.example.com/mcp --header "Authorization: Bearer $CREWLINE_TOKEN"
+claude mcp add --transport http teambrew https://plan.example.com/mcp --header "Authorization: Bearer $TEAMBREW_TOKEN"
 ```
 
 What `/mcp` does before rmcp sees a request:
 
 1. On the desktop listener it answers 404, "On the desktop, Claude connects
-   through `crewline mcp` (stdio)". The desktop guard also keeps the launch
+   through `teambrew mcp` (stdio)". The desktop guard also keeps the launch
    secret in front of it. A desktop workspace has no network MCP.
 2. A token in the URL (`?token=`, `access_token`, `api_key`, `key`) is
    refused with 400. Tokens are only ever accepted in `Authorization`.
 3. `Host` must be the public address (`set_public_url`, else the
-   `CREWLINE_PUBLIC_URL` variable) or loopback; otherwise 403. A browser
+   `TEAMBREW_PUBLIC_URL` variable) or loopback; otherwise 403. A browser
    `Origin`, when sent, must be the public origin or a loopback origin;
    otherwise 403. Requests without `Origin` (Claude Code, connectors) pass.
    rmcp is given the same lists.
@@ -129,9 +129,9 @@ What `/mcp` does before rmcp sees a request:
      calls get 429, and an address that has not passed a token check in the
      window is refused with 429 before any lookup until the window ends.
      Addresses that passed one keep working, so a flood of bad tokens cannot
-     lock out people already using Crewline.
+     lock out people already using Teambrew.
 5. The bearer token must be a live `http` token of an active person;
-   otherwise 401 with `WWW-Authenticate: Bearer realm="crewline",
+   otherwise 401 with `WWW-Authenticate: Bearer realm="teambrew",
    error="invalid_token"` and the reason in the body.
 6. Per-token limit: a bucket of 60 calls, refilled at 2 a second; past it,
    429 with `Retry-After`.
@@ -140,12 +140,12 @@ Every `/mcp` answer carries `X-Accel-Buffering: no` (so nginx does not buffer
 streams) and `Cache-Control: no-store`. Answers are JSON where rmcp can, SSE
 where the older revision's session needs it.
 
-**Shared `.mcp.json`.** Write `${CREWLINE_TOKEN}` and never commit a literal
+**Shared `.mcp.json`.** Write `${TEAMBREW_TOKEN}` and never commit a literal
 token:
 
 ```json
-{ "mcpServers": { "crewline": { "type": "http", "url": "https://plan.example.com/mcp",
-  "headers": { "Authorization": "Bearer ${CREWLINE_TOKEN}" } } } }
+{ "mcpServers": { "teambrew": { "type": "http", "url": "https://plan.example.com/mcp",
+  "headers": { "Authorization": "Bearer ${TEAMBREW_TOKEN}" } } } }
 ```
 
 **claude.ai and Desktop custom connectors.** Use the request-header option:
@@ -164,7 +164,7 @@ OAuth (M6) gives each person their own identity.
 - Read-only or read-write; optionally limited to some projects; optional
   expiry (none by default); last use noted at most once a minute and never
   logged.
-- Channel (D9): `stdio` tokens work only through `crewline mcp`; `http`
+- Channel (D9): `stdio` tokens work only through `teambrew mcp`; `http`
   tokens only over HTTP (`/mcp` and, through the server slice's hook, the
   REST API). The desktop window makes `stdio` tokens by default and may make
   `http` ones, for when the workspace is shared on the network or moved to a
@@ -253,7 +253,7 @@ works over both transports and without sessions.
 dependency pushes, or a `revert_batch` whose batch, would reach another
 project is refused and nothing is changed. `revert_batch` never undoes a
 batch that changed people or workspace settings (events with no project);
-that is done in Crewline itself.
+that is done in Teambrew itself.
 
 **What a result counts.** `tasks_changed` and `changed` are the tasks the
 call named, with what goes with them (a deleted task's subtasks, a moved
@@ -289,20 +289,20 @@ for verified cells (`ui/src/features/ai/reach.ts`).
 
 | Route | State |
 |---|---|
-| `crewline mcp` over stdio, with a scripted MCP client | Verified: `crates/core/tests/ai_stdio.rs` (both revisions), and the real binary from Playwright (`ui/e2e/ai.spec.ts`). |
+| `teambrew mcp` over stdio, with a scripted MCP client | Verified: `crates/core/tests/ai_stdio.rs` (both revisions), and the real binary from Playwright (`ui/e2e/ai.spec.ts`). |
 | `/mcp` over HTTP, with a scripted client over real TCP | Verified: `crates/core/tests/ai_http.rs` (both revisions, sessions for the older one). |
 | Claude Code over stdio | **Not verified.** On 2026-12-18 `claude -p --strict-mcp-config --mcp-config ...` could not run here: the Claude Code login on this machine had expired, and later that day `claude auth status` still said it was not signed in. To check: make a stdio token, run the Claude Code command from the screen, ask Claude to list projects, then set the cell to `yes`. |
-| The `crewline` Claude Code plugin | **Not verified with Claude Code.** `claude plugin validate --strict` passes for the plugin and the marketplace, and its `.mcp.json`, with the values filled in by hand, was driven by a scripted JSON-RPC client on 2026-12-21. Installing it needs the public marketplace and would change Claude config on this machine. |
+| The `teambrew` Claude Code plugin | **Not verified with Claude Code.** `claude plugin validate --strict` passes for the plugin and the marketplace, and its `.mcp.json`, with the values filled in by hand, was driven by a scripted JSON-RPC client on 2026-12-21. Installing it needs the public marketplace and would change Claude config on this machine. |
 | Claude Desktop extension (`.mcpb`) | **Not verified in Claude Desktop.** `mcpb validate` and `mcpb pack` pass, and the bundle's `mcp_config` was driven by a scripted JSON-RPC client on 2026-12-21. |
 | Claude Code over HTTPS to a server | Not verified: needs a running team server (server slice). |
 | Claude Desktop (Linux beta, snap, Windows Store) | Not verified: no Claude Desktop here. |
 | claude.ai custom connectors | Not verified: needs a server on public HTTPS. |
-| `crewline mcp --team` bridge | Not built (S1). |
+| `teambrew mcp --team` bridge | Not built (S1). |
 
 ## Not in this slice, or waiting on another
 
 - **OAuth** for `/mcp` (M6).
-- **The `--team` bridge** (S1), and `crewline mcp` following a desktop
+- **The `--team` bridge** (S1), and `teambrew mcp` following a desktop
   host's share into `hosted/` (L1).
 - **The LAN listener's `/mcp`** (L1): its allowed hosts are its LAN names,
   it refuses `stdio` tokens (already true of `/mcp`), and a token made
@@ -338,12 +338,12 @@ Connected at the merge (2026-12-18):
 - **Comments and watching.** `add_comment` goes through the team slice's
   comment service: an `@Full Name` becomes a mention, which notifies.
   `watch_task` starts or stops watching through the team slice's watchers.
-- **Live updates.** A change `crewline mcp` makes reaches an open app's
+- **Live updates.** A change `teambrew mcp` makes reaches an open app's
   live stream within about a second (`crates/cli/tests/live_from_mcp.rs`).
 
 - **"Revoke every API token and calendar link"** after a restore (D19):
   the admin page's button (`POST /api/admin/restore/revoke-tokens`) and
-  `crewline restore --revoke-tokens` call `features::ai::revoke_all` with
+  `teambrew restore --revoke-tokens` call `features::ai::revoke_all` with
   the calendar slice's `revoke_all_feeds` in one command.
 
 Still open:

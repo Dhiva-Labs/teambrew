@@ -32,7 +32,7 @@ pub fn open_server(lock: &DataLock) -> Result<Store> {
     match migrate::plan(&conn)? {
         migrate::Plan::Newer { file, .. } => {
             return Err(Error::Refused(format!(
-                "{} Restore a backup with `crewline restore`, or run the newer Crewline.",
+                "{} Restore a backup with `teambrew restore`, or run the newer Teambrew.",
                 migrate::newer(file)
             )));
         }
@@ -40,7 +40,7 @@ pub fn open_server(lock: &DataLock) -> Result<Store> {
         migrate::Plan::Upgrade { from, to } => {
             upgrade::snapshot_before_upgrade(dir, &conn, from, to)?;
             migrate::apply(&mut conn, to)?;
-            eprintln!("crewline: upgraded the workspace from schema {from} to {to}; snapshot kept in snapshots/");
+            eprintln!("teambrew: upgraded the workspace from schema {from} to {to}; snapshot kept in snapshots/");
         }
         migrate::Plan::UpToDate => {}
     }
@@ -65,7 +65,7 @@ pub fn open_server(lock: &DataLock) -> Result<Store> {
         Some("service") => {}
         Some(other) => {
             return Err(Error::Refused(format!(
-                "This server file is hosted by {other}; `crewline serve` opens only standalone server files."
+                "This server file is hosted by {other}; `teambrew serve` opens only standalone server files."
             )));
         }
     }
@@ -89,7 +89,7 @@ fn refuse_mode(dir: &Path, mode: &str) -> Error {
     ))
 }
 
-/// What `crewline restore` leaves for the next start, applied after any
+/// What `teambrew restore` leaves for the next start, applied after any
 /// migration so a restored file from before schema 4 gets its epoch too.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct PendingRestore {
@@ -99,7 +99,7 @@ pub struct PendingRestore {
     pub sign_out_everyone: bool,
     #[serde(default)]
     pub events_lost: Option<i64>,
-    /// `crewline restore --revoke-tokens`: every API token and calendar
+    /// `teambrew restore --revoke-tokens`: every API token and calendar
     /// link ends at the next start.
     #[serde(default)]
     pub revoke_tokens: bool,

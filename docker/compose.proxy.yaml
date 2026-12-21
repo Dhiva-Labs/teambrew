@@ -3,22 +3,22 @@
 #
 #   docker compose -f compose.yaml -f compose.proxy.yaml up -d
 #
-# Caddy is left out, and Crewline listens on 127.0.0.1:${CREWLINE_PORT} only.
+# Caddy is left out, and Teambrew listens on 127.0.0.1:${TEAMBREW_PORT} only.
 # Docker's port mapping makes requests arrive from the compose network's
 # gateway, so that gateway is the trusted proxy. Your proxy must overwrite
 # X-Forwarded-For with the client's address (never append to what the
 # client sent), pass the Host header, and not buffer /api/events/live or /mcp.
-# docker/nginx-crewline.conf is a ready nginx site.
+# docker/nginx-teambrew.conf is a ready nginx site.
 services:
   caddy:
     # Not started: the profile is never enabled.
     profiles: ["builtin-caddy"]
-  crewline:
+  teambrew:
     ports:
-      # CREWLINE_LISTEN=0.0.0.0 publishes it on the LAN (plain http on a LAN
-      # you trust, with CREWLINE_ALLOW_INSECURE_HTTP=true; see the guide).
-      - "${CREWLINE_LISTEN:-127.0.0.1}:${CREWLINE_PORT:-8080}:8080"
+      # TEAMBREW_LISTEN=0.0.0.0 publishes it on the LAN (plain http on a LAN
+      # you trust, with TEAMBREW_ALLOW_INSECURE_HTTP=true; see the guide).
+      - "${TEAMBREW_LISTEN:-127.0.0.1}:${TEAMBREW_PORT:-8080}:8080"
     environment:
-      # Set CREWLINE_GATEWAY= (empty) when nothing proxies in front, as on
+      # Set TEAMBREW_GATEWAY= (empty) when nothing proxies in front, as on
       # the plain-http LAN route: then no forwarded address is believed.
-      CREWLINE_TRUSTED_PROXIES: ${CREWLINE_GATEWAY-172.30.157.1}
+      TEAMBREW_TRUSTED_PROXIES: ${TEAMBREW_GATEWAY-172.30.157.1}

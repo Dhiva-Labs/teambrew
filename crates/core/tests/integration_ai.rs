@@ -10,15 +10,15 @@
 #[path = "ai_helpers.rs"]
 mod helpers;
 
-use crewline_core::features::ai::tokens::Channel;
-use crewline_core::features::schedule::service as sched;
-use crewline_core::features::team::service::notify;
-use crewline_core::service::project;
 use helpers::*;
 use serde_json::{Value, json};
+use teambrew_core::features::ai::tokens::Channel;
+use teambrew_core::features::schedule::service as sched;
+use teambrew_core::features::team::service::notify;
+use teambrew_core::service::project;
 
 fn dates(ws: &Ws, key: &str) -> (Option<String>, Option<String>) {
-    let t = ws.svc.store().read(|c| crewline_core::service::query::task(c, key)).unwrap();
+    let t = ws.svc.store().read(|c| teambrew_core::service::query::task(c, key)).unwrap();
     (t.planned_start, t.planned_end)
 }
 
@@ -178,7 +178,7 @@ async fn claudes_comments_mention_and_notify_and_watching_is_the_team_slices() {
     // Watching, for the token's person and for someone named.
     c.ok("watch_task", json!({ "task": "WEB-1" })).await;
     c.ok("watch_task", json!({ "task": "WEB-1", "person": "Ravi Kumar" })).await;
-    let t = ws.svc.store().read(|c| crewline_core::service::query::task(c, "WEB-1")).unwrap();
+    let t = ws.svc.store().read(|c| teambrew_core::service::query::task(c, "WEB-1")).unwrap();
     let owner = ws.owner.user_id.clone().unwrap();
     let mut watchers: Vec<String> =
         t.watchers.as_array().unwrap().iter().map(|v| v.as_str().unwrap().to_string()).collect();
@@ -187,6 +187,6 @@ async fn claudes_comments_mention_and_notify_and_watching_is_the_team_slices() {
     want.sort();
     assert_eq!(watchers, want);
     c.ok("watch_task", json!({ "task": "WEB-1", "watch": false })).await;
-    let t = ws.svc.store().read(|c| crewline_core::service::query::task(c, "WEB-1")).unwrap();
+    let t = ws.svc.store().read(|c| teambrew_core::service::query::task(c, "WEB-1")).unwrap();
     assert_eq!(t.watchers, json!([ravi]));
 }

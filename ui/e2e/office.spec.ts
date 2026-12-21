@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { chromium, expect, test } from '@playwright/test';
 
 // The office LAN box (docs/OFFICE-SERVER.md), claimed from the desktop app:
-// `crewline init --lan` prints a setup string; the owner pastes it into
+// `teambrew init --lan` prints a setup string; the owner pastes it into
 // Join a team, "I'm setting up this server"; the desktop core checks the
 // box against the pinned CA and the admin key; the team's window (here a
 // separate Chromium that trusts only that CA key, as Electron's pinned
@@ -16,9 +16,9 @@ import { chromium, expect, test } from '@playwright/test';
 // A LAN box binds only private addresses, so the spec needs one on this
 // machine; without one it is skipped.
 
-const BIN = process.env.CREWLINE_BIN ?? resolve(dirname(fileURLToPath(import.meta.url)), '../../target/debug/crewline');
+const BIN = process.env.TEAMBREW_BIN ?? resolve(dirname(fileURLToPath(import.meta.url)), '../../target/debug/teambrew');
 const PASSWORD = 'correct horse battery';
-const BOX_PORT = Number(process.env.CREWLINE_E2E_PORT ?? 27100) + 7;
+const BOX_PORT = Number(process.env.TEAMBREW_E2E_PORT ?? 27100) + 7;
 
 function privateIp(): string | null {
   for (const list of Object.values(networkInterfaces())) {
@@ -55,7 +55,7 @@ async function openClaim(page: import('@playwright/test').Page) {
 }
 
 test.beforeAll(async () => {
-  dataDir = mkdtempSync(join(tmpdir(), 'crewline-e2e-office-'));
+  dataDir = mkdtempSync(join(tmpdir(), 'teambrew-e2e-office-'));
   const out = execFileSync(BIN, ['init', '--lan', '--ip', IP!, '--port', String(BOX_PORT), '--data-dir', dataDir], {
     encoding: 'utf8',
   });

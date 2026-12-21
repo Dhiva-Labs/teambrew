@@ -5,11 +5,11 @@
 
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 
-use crewline_core::features::lan::net::{
+use teambrew_core::features::lan::net::{
     ApprovedNetwork, IfAddr, IfaceKind, Interface, NetChange, NetworkSnapshot, ShareOptions, classify, default_route,
     diff, gateway_from, is_private, left_out_reason, parse_arp, parse_route,
 };
-use crewline_core::features::lan::runner::{Decision, RunnerConfig, decide};
+use teambrew_core::features::lan::runner::{Decision, RunnerConfig, decide};
 
 const ROUTE: &str = "Iface\tDestination\tGateway \tFlags\tRefCnt\tUse\tMetric\tMask\t\tMTU\tWindow\tIRTT
 wlan0\t00000000\t0100A8C0\t0003\t0\t0\t600\t00000000\t0\t0\t0
@@ -204,7 +204,7 @@ fn the_runner_serves_pauses_and_respects_the_owner() {
 #[cfg(target_os = "linux")]
 #[test]
 fn this_machine_can_be_read() {
-    use crewline_core::features::lan::net::{NetSource, SystemNet};
+    use teambrew_core::features::lan::net::{NetSource, SystemNet};
     let s = SystemNet.snapshot().unwrap();
     assert!(s.interfaces.iter().any(|i| i.kind == IfaceKind::Loopback));
 }

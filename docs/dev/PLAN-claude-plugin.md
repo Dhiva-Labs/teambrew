@@ -1,13 +1,13 @@
-# Plan: package Crewline for Claude (Claude Code plugin and Claude Desktop extension)
+# Plan: package Teambrew for Claude (Claude Code plugin and Claude Desktop extension)
 
 Status: plan only (2026-12-20). Nothing in this plan is built yet on `feat/claude-plugin`.
 Background: `docs/dev/BRIEF-claude-connect.md` step 1, `docs/MCP.md`, `docs/API.md`, plan
 section 11 (`~/dhiva-labs/notes/team-planner-plan.md`).
 
-Goal: people add Crewline to Claude in one step.
+Goal: people add Teambrew to Claude in one step.
 
-- **A. Claude Code plugin `crewline`**: the MCP server and five skills, installed from a Dhiva Labs plugin marketplace.
-- **B. Claude Desktop extension (`.mcpb`)**: the static `crewline` binary as a binary-type MCP bundle.
+- **A. Claude Code plugin `teambrew`**: the MCP server and five skills, installed from a Dhiva Labs plugin marketplace.
+- **B. Claude Desktop extension (`.mcpb`)**: the static `teambrew` binary as a binary-type MCP bundle.
 
 ## 0. What already exists on `main` (e7ed94c)
 
@@ -34,14 +34,14 @@ Sources:
 - MCP, "Plugin-provided MCP servers" and OAuth: https://code.claude.com/docs/en/mcp
 
 The facts this plan relies on:
-- The manifest is `.claude-plugin/plugin.json`. `name` is the only required field and must be kebab-case. It must not start with `claude-` or `anthropic-`, and a whole-word `claude` draws a warning, so `crewline` is fine. Optional fields: `displayName`, `version`, `description`, `author{name,email,url}`, `homepage`, `repository` (a string), `license` (SPDX), `keywords`, `userConfig`, `mcpServers`, `skills`. The directory-listing fields `icon`, `documentationUrl`, `supportUrl`, `privacyPolicyUrl` and `termsOfServiceUrl` are read only by Anthropic's directory.
+- The manifest is `.claude-plugin/plugin.json`. `name` is the only required field and must be kebab-case. It must not start with `claude-` or `anthropic-`, and a whole-word `claude` draws a warning, so `teambrew` is fine. Optional fields: `displayName`, `version`, `description`, `author{name,email,url}`, `homepage`, `repository` (a string), `license` (SPDX), `keywords`, `userConfig`, `mcpServers`, `skills`. The directory-listing fields `icon`, `documentationUrl`, `supportUrl`, `privacyPolicyUrl` and `termsOfServiceUrl` are read only by Anthropic's directory.
 - Everything else sits at the plugin root, not inside `.claude-plugin/`: `skills/<name>/SKILL.md` and `.mcp.json`.
 - `.mcp.json` has a top-level `mcpServers` map. In `command`, `args` and `env`, these are substituted: `${VAR}`, `${VAR:-default}`, `${CLAUDE_PLUGIN_ROOT}`, `${CLAUDE_PLUGIN_DATA}` and `${user_config.KEY}`. `http` servers take `type: "http"`, `url` and `headers`. OAuth starts when the server answers 401: the user runs `/mcp` (or `claude mcp login <name>`) and signs in in the browser.
 - `userConfig` options are strict objects with `type` (`string|number|boolean|directory|file`), `title`, `description`, `required`, `default` and `sensitive`. A `sensitive` value is masked and kept in Claude Code's credential store, not in `settings.json`. In skill text a sensitive value becomes a placeholder, so skills never see the token.
 - A `bin/` directory blocks install on claude.ai and Cowork, so the plugin ships no binary.
-- `SKILL.md` frontmatter: `name`, `description` (with `when_to_use`, capped at 1,536 characters together), `allowed-tools`, `disable-model-invocation` and others. Plugin skills are named `/crewline:<skill>`.
-- Marketplace: `.claude-plugin/marketplace.json` at the marketplace root, with `name`, `owner{name}` and `plugins[]`, each entry having `{name, source, description}`. `source` can be a relative path (`./plugins/crewline`), a `github` repo, `git-subdir`, `url`, `archive` or `npm`. Private repos work for people who have access.
-- User commands: `claude plugin marketplace add <owner>/<repo>` and `claude plugin install crewline@<marketplace>`. In a session the commands are `/plugin marketplace add …` and `/plugin install …`.
+- `SKILL.md` frontmatter: `name`, `description` (with `when_to_use`, capped at 1,536 characters together), `allowed-tools`, `disable-model-invocation` and others. Plugin skills are named `/teambrew:<skill>`.
+- Marketplace: `.claude-plugin/marketplace.json` at the marketplace root, with `name`, `owner{name}` and `plugins[]`, each entry having `{name, source, description}`. `source` can be a relative path (`./plugins/teambrew`), a `github` repo, `git-subdir`, `url`, `archive` or `npm`. Private repos work for people who have access.
+- User commands: `claude plugin marketplace add <owner>/<repo>` and `claude plugin install teambrew@<marketplace>`. In a session the commands are `/plugin marketplace add …` and `/plugin install …`.
 - Validator: `claude plugin validate <dir>` (`--strict` turns warnings into failures). It checks `plugin.json`, `marketplace.json`, the `.mcp.json` entries, and `${user_config.KEY}` references to options that are not declared. It is read-only, and `claude` is on this machine, so we can run it here.
 
 ### 1.2 MCPB (Claude Desktop extensions)
@@ -65,9 +65,9 @@ The facts this plan relies on:
 ```
 packaging/claude/
   marketplace/                         # the marketplace root (becomes its own public repo later)
-    .claude-plugin/marketplace.json    # name "dhiva-labs", owner "Dhiva Labs", plugins: [crewline -> ./plugins/crewline]
-    plugins/crewline -> ../../plugin   # copied in by scripts/build-claude-plugin.sh (no symlink in the published repo)
-  plugin/                              # the Claude Code plugin "crewline"
+    .claude-plugin/marketplace.json    # name "dhiva-labs", owner "Dhiva Labs", plugins: [teambrew -> ./plugins/teambrew]
+    plugins/teambrew -> ../../plugin   # copied in by scripts/build-claude-plugin.sh (no symlink in the published repo)
+  plugin/                              # the Claude Code plugin "teambrew"
     .claude-plugin/plugin.json
     .mcp.json                          # stdio server (below)
     mcp-team.example.json              # http + OAuth alternative, documented, not loaded
@@ -85,59 +85,59 @@ scripts/check-claude-plugin.py         # offline schema check for CI and machine
 docs/CLAUDE-PLUGIN.md
 ```
 
-The task asked for `packaging/claude/marketplace.json`. The documented location is `<marketplace root>/.claude-plugin/marketplace.json`, so the file goes at `packaging/claude/marketplace/.claude-plugin/marketplace.json`, and its relative `source` must stay inside that root (`..` is refused). The build script copies the plugin into `marketplace/plugins/crewline` before validating. The published marketplace repo holds exactly that tree.
+The task asked for `packaging/claude/marketplace.json`. The documented location is `<marketplace root>/.claude-plugin/marketplace.json`, so the file goes at `packaging/claude/marketplace/.claude-plugin/marketplace.json`, and its relative `source` must stay inside that root (`..` is refused). The build script copies the plugin into `marketplace/plugins/teambrew` before validating. The published marketplace repo holds exactly that tree.
 
 ### 2.1 `plugin.json`
 
 ```json
 {
-  "name": "crewline",
-  "displayName": "Crewline",
+  "name": "teambrew",
+  "displayName": "Teambrew",
   "version": "<workspace version from Cargo.toml>",
-  "description": "Plan projects, report status and reschedule work in Crewline from Claude Code.",
+  "description": "Plan projects, report status and reschedule work in Teambrew from Claude Code.",
   "author": { "name": "Dhiva Labs", "url": "https://github.com/Dhiva-Labs" },
   "repository": "https://github.com/Dhiva-Labs/crewline",
   "keywords": ["project-management", "tasks", "timeline", "planning"],
   "userConfig": {
-    "crewline_token": { "type": "string", "title": "Crewline token", "description": "A stdio token from Crewline: Settings, Connect Claude, Personal tokens.", "sensitive": true, "required": true },
-    "crewline_program": { "type": "file", "title": "crewline program", "description": "Path to the crewline executable (the .deb installs /usr/bin/crewline).", "default": "crewline" },
-    "data_dir": { "type": "directory", "title": "Crewline data folder", "description": "Where your Crewline workspace is kept.", "default": "${HOME}/.local/share/crewline" }
+    "teambrew_token": { "type": "string", "title": "Teambrew token", "description": "A stdio token from Teambrew: Settings, Connect Claude, Personal tokens.", "sensitive": true, "required": true },
+    "teambrew_program": { "type": "file", "title": "teambrew program", "description": "Path to the teambrew executable (the .deb installs /usr/bin/teambrew).", "default": "teambrew" },
+    "data_dir": { "type": "directory", "title": "Teambrew data folder", "description": "Where your Teambrew workspace is kept.", "default": "${HOME}/.local/share/teambrew" }
   }
 }
 ```
 
 - `license` stays out until the owner chooses one (plan D10).
 - `version` is set by the build script so it never drifts from `Cargo.toml`.
-- Check during the build: is `${HOME}` expanded inside a `userConfig` default? The reference shows only `${VAR}` expansion in MCP fields. If `claude plugin validate` or a real load leaves it literal, move the default into `.mcp.json` as `${user_config.data_dir}`, defaulting to `${HOME}/.local/share/crewline`, which is expanded there.
-- Check during the build: does `type: "file"` accept a bare `crewline` default? If it doesn't, make it `string`.
+- Check during the build: is `${HOME}` expanded inside a `userConfig` default? The reference shows only `${VAR}` expansion in MCP fields. If `claude plugin validate` or a real load leaves it literal, move the default into `.mcp.json` as `${user_config.data_dir}`, defaulting to `${HOME}/.local/share/teambrew`, which is expanded there.
+- Check during the build: does `type: "file"` accept a bare `teambrew` default? If it doesn't, make it `string`.
 
 ### 2.2 `.mcp.json` (stdio, the default)
 
 ```json
 {
   "mcpServers": {
-    "crewline": {
-      "command": "${user_config.crewline_program}",
+    "teambrew": {
+      "command": "${user_config.teambrew_program}",
       "args": ["mcp", "--data-dir", "${user_config.data_dir}"],
-      "env": { "CREWLINE_TOKEN": "${user_config.crewline_token}" }
+      "env": { "TEAMBREW_TOKEN": "${user_config.teambrew_token}" }
     }
   }
 }
 ```
 
-No literal token ever appears in the plugin. With `required: true`, the dialog won't accept an empty value, so the user pastes the token once into the masked prompt, and Claude Code keeps it in its credential store. Reading `CREWLINE_TOKEN` from the shell stays the manual `claude mcp add` route, which already exists.
+No literal token ever appears in the plugin. With `required: true`, the dialog won't accept an empty value, so the user pastes the token once into the masked prompt, and Claude Code keeps it in its credential store. Reading `TEAMBREW_TOKEN` from the shell stays the manual `claude mcp add` route, which already exists.
 
 ### 2.3 Team server alternative (`mcp-team.example.json`, documented, not loaded)
 
 ```json
-{ "mcpServers": { "crewline": { "type": "http", "url": "https://<server>/mcp" } } }
+{ "mcpServers": { "teambrew": { "type": "http", "url": "https://<server>/mcp" } } }
 ```
 
-OAuth starts on the server's 401 with `WWW-Authenticate`: the user runs `/mcp` → `crewline` → signs in. The token-header variant adds `"headers": { "Authorization": "Bearer ${CREWLINE_TOKEN}" }`.
+OAuth starts on the server's 401 with `WWW-Authenticate`: the user runs `/mcp` → `teambrew` → signs in. The token-header variant adds `"headers": { "Authorization": "Bearer ${TEAMBREW_TOKEN}" }`.
 
-A plugin can't switch its server between stdio and http per user. So in 1.0, team-server users get the skills from the same plugin, turn the plugin's stdio server off in `/mcp`, and add the server with `claude mcp add --transport http crewline https://<server>/mcp`. The docs show both exact commands.
+A plugin can't switch its server between stdio and http per user. So in 1.0, team-server users get the skills from the same plugin, turn the plugin's stdio server off in `/mcp`, and add the server with `claude mcp add --transport http teambrew https://<server>/mcp`. The docs show both exact commands.
 
-Later option, not in this change: a second marketplace entry, `crewline-team`, with a `server_url` userConfig and `url: "${user_config.server_url}/mcp"`. It would carry its own copy of the skills, which the build script copies in.
+Later option, not in this change: a second marketplace entry, `teambrew-team`, with a `server_url` userConfig and `url: "${user_config.server_url}/mcp"`. It would carry its own copy of the skills, which the build script copies in.
 
 ## 3. Skills
 
@@ -153,11 +153,11 @@ Shared rules, written into every `SKILL.md` body as a short "Rules" block:
 
 | Skill | `description` (draft, kept under 1,536 chars with `when_to_use`) | Tools used |
 |---|---|---|
-| `plan-a-project` | "Turn a project brief, checklist or goal into a Crewline project with tasks, subtasks, planned dates, estimates, milestones and assignees. Use when the user says plan this, break this down, set up a project, or pastes a brief or list and wants it in Crewline." | `list_projects`, `create_project`, `create_task` (with `parent`, `planned_start`/`planned_end`, `deadline`, `estimate_hours`, `milestone`, `assignee`), `assign_task`, `get_workload` (to spread the load), `get_timeline` (to check the result) |
-| `weekly-status-report` | "Write a weekly status report for a Crewline project or for everything: what finished, what is late, and what is next, with task keys. Use for status updates, weekly reports, standup summaries or 'what happened this week'." | `get_activity` (period, finished-status changes), `search_tasks` (`include_done`), `get_project` (health, overdue and due-soon counts), `get_timeline` (next 7 to 14 days) |
-| `reschedule` | "Move Crewline tasks or a whole project's dates: slip a project by N days, move everything after a date, or move one person's or one label's work, with dependent tasks pushed. Always shows the preview and asks before applying any change that moves more than 5 tasks." | `get_timeline`, `move_task`, `move_tasks` (by filter: one batch with one undo), `shift_project`, then `get_activity` to report the batch id |
-| `whats-slipping` | "Find Crewline tasks that are overdue or at risk (late predecessors, overloaded assignees, past planned end without progress) and explain why each one is slipping. Use for 'what's late', 'what's at risk', 'are we on track'." | `get_project` (health), `search_tasks`, `get_task` (dependencies), `get_timeline`, `get_workload` |
-| `triage-my-work` | "Sort the user's own Crewline work: overdue, due this week, coming up and unscheduled, with suggested next actions (start, reschedule, reassign, ask). Use for 'what should I work on', 'my tasks', 'triage my work'." | `my_work`, `get_task`, then on request only `set_status`, `move_task`, `assign_task` and `add_comment` |
+| `plan-a-project` | "Turn a project brief, checklist or goal into a Teambrew project with tasks, subtasks, planned dates, estimates, milestones and assignees. Use when the user says plan this, break this down, set up a project, or pastes a brief or list and wants it in Teambrew." | `list_projects`, `create_project`, `create_task` (with `parent`, `planned_start`/`planned_end`, `deadline`, `estimate_hours`, `milestone`, `assignee`), `assign_task`, `get_workload` (to spread the load), `get_timeline` (to check the result) |
+| `weekly-status-report` | "Write a weekly status report for a Teambrew project or for everything: what finished, what is late, and what is next, with task keys. Use for status updates, weekly reports, standup summaries or 'what happened this week'." | `get_activity` (period, finished-status changes), `search_tasks` (`include_done`), `get_project` (health, overdue and due-soon counts), `get_timeline` (next 7 to 14 days) |
+| `reschedule` | "Move Teambrew tasks or a whole project's dates: slip a project by N days, move everything after a date, or move one person's or one label's work, with dependent tasks pushed. Always shows the preview and asks before applying any change that moves more than 5 tasks." | `get_timeline`, `move_task`, `move_tasks` (by filter: one batch with one undo), `shift_project`, then `get_activity` to report the batch id |
+| `whats-slipping` | "Find Teambrew tasks that are overdue or at risk (late predecessors, overloaded assignees, past planned end without progress) and explain why each one is slipping. Use for 'what's late', 'what's at risk', 'are we on track'." | `get_project` (health), `search_tasks`, `get_task` (dependencies), `get_timeline`, `get_workload` |
+| `triage-my-work` | "Sort the user's own Teambrew work: overdue, due this week, coming up and unscheduled, with suggested next actions (start, reschedule, reassign, ask). Use for 'what should I work on', 'my tasks', 'triage my work'." | `my_work`, `get_task`, then on request only `set_status`, `move_task`, `assign_task` and `add_comment` |
 
 Gaps found while planning. The skills work around them and do not invent tools:
 - **No MCP tool creates dependencies** (`tools.rs` has none). `plan-a-project` creates tasks in order with dates that respect the dependencies, then lists the dependencies for the user to add in the Gantt view. Adding a `link_tasks` tool is a separate core change (it would go through `Service::command` with a completeness test), and it is not part of this packaging work.
@@ -165,11 +165,11 @@ Gaps found while planning. The skills work around them and do not invent tools:
 
 ## 4. Claude Desktop extension (`.mcpb`) fixes
 
-1. **One manifest source.** Today the manifest is written twice: in `mcpb.rs` (the in-app download) and in the Python inside `build-mcpb.sh`. The build script should get it from the binary instead, through a hidden `crewline mcpb-manifest` command that prints `mcpb::manifest_json(None)`. That way the two can't drift. If adding a CLI command is unwelcome, the fallback is to keep both and add a test asserting they match.
+1. **One manifest source.** Today the manifest is written twice: in `mcpb.rs` (the in-app download) and in the Python inside `build-mcpb.sh`. The build script should get it from the binary instead, through a hidden `teambrew mcpb-manifest` command that prints `mcpb::manifest_json(None)`. That way the two can't drift. If adding a CLI command is unwelcome, the fallback is to keep both and add a test asserting they match.
 2. **Make the tool entries schema-valid.** Each `tools[]` entry becomes `{name, description}` only. The hints stay in `tools/list`. Add a sentence to `long_description` saying that read tools are read-only and that moves of more than 5 tasks, and deletes, ask first.
-3. Keep `manifest_version "0.3"`, `server.type "binary"`, `entry_point "server/crewline"` and `mcp_config.command "${__dirname}/server/crewline"`. `args` stays `["mcp", "--data-dir", "${user_config.data_dir}"]`, and `env.CREWLINE_TOKEN` stays `"${user_config.crewline_token}"`. `user_config.crewline_token` stays `sensitive` and `required`, and `data_dir` stays a `directory` defaulting to `${HOME}/.local/share/crewline`. Also keep the icon `packaging/icons/128x128.png`, the version from `Cargo.toml` and `compatibility.platforms ["linux"]`. The output is `dist/crewline-<version>-linux-x86_64.mcpb`. The file name carries the architecture because the schema has no architecture field.
+3. Keep `manifest_version "0.3"`, `server.type "binary"`, `entry_point "server/teambrew"` and `mcp_config.command "${__dirname}/server/teambrew"`. `args` stays `["mcp", "--data-dir", "${user_config.data_dir}"]`, and `env.TEAMBREW_TOKEN` stays `"${user_config.teambrew_token}"`. `user_config.teambrew_token` stays `sensitive` and `required`, and `data_dir` stays a `directory` defaulting to `${HOME}/.local/share/teambrew`. Also keep the icon `packaging/icons/128x128.png`, the version from `Cargo.toml` and `compatibility.platforms ["linux"]`. The output is `dist/teambrew-<version>-linux-x86_64.mcpb`. The file name carries the architecture because the schema has no architecture field.
 4. **`build-mcpb.sh`:**
-   - If `desktop/resources/crewline` is missing, build it with `CARGO_BUILD_JOBS=4 ./scripts/build-static.sh`.
+   - If `desktop/resources/teambrew` is missing, build it with `CARGO_BUILD_JOBS=4 ./scripts/build-static.sh`.
    - Always run `npx -y @anthropic-ai/mcpb validate "$WORK"`, then `npx -y @anthropic-ai/mcpb pack "$WORK" "$OUT"`. Remove the hand-written ZIP fallback, so a bundle that hasn't been validated is never shipped.
    - Keep the post-pack checks: no `crw_` in the manifest, the entry is executable, and the `user_config` fields are there. Add `mcpb info "$OUT"`.
 5. **Token handover, done honestly.** MCPB gives no way for another program to pre-fill a `sensitive` `user_config` field: Claude Desktop prompts for it in its own install dialog. So "Install in Claude Desktop" keeps today's safe path: a fresh `stdio` token, a bundle with no token inside, and the token shown once with a copy button to paste into the dialog. The plan drops the brief's "token already filled in" and says so in the UI copy and in the docs. Writing the token into the bundle, a URL or a temp file is refused.
@@ -179,13 +179,13 @@ Gaps found while planning. The skills work around them and do not invent tools:
 
 - A new step in `StdioPanel`, above the manual `claude mcp add` step: **"Claude Code plugin (skills included)"**, labelled *"Once the Dhiva Labs marketplace is public"*. It shows two `CopyBlock`s:
   - `claude plugin marketplace add Dhiva-Labs/claude-plugins`
-  - `claude plugin install crewline@dhiva-labs`
+  - `claude plugin install teambrew@dhiva-labs`
 
-  Under them, one line: *"Claude Code asks for your Crewline token (stored in its credential store) and data folder"*, with the data folder from `dataDir(info)` shown so it can be pasted. Claude Code prompts for the token, so the screen shows no token in these commands.
+  Under them, one line: *"Claude Code asks for your Teambrew token (stored in its credential store) and data folder"*, with the data folder from `dataDir(info)` shown so it can be pasted. Claude Code prompts for the token, so the screen shows no token in these commands.
 - On a team server (`HttpPanel`), the same two commands, plus the turn-off-stdio and `claude mcp add --transport http` lines from 2.3.
 - `InstallDesktopExtension`: the copy says the token is pasted into Claude Desktop's dialog. It does not say "filled in". Otherwise as built.
 - `reach.ts`:
-  - The Claude Code / "Just this computer" note adds *"or the crewline plugin with skills (marketplace not public yet; not verified with Claude Code)"*. It stays `notyet`.
+  - The Claude Code / "Just this computer" note adds *"or the teambrew plugin with skills (marketplace not public yet; not verified with Claude Code)"*. It stays `notyet`.
   - The Claude Desktop local cell is unchanged (`notyet`).
   - No cell becomes `yes` until the owner tests it.
 - e2e: `ui/e2e/ai.spec.ts` gets one assertion that the plugin commands render and that the install button produces a token panel. It asserts on what the user sees, not on internals.
@@ -220,40 +220,40 @@ Gaps found while planning. The skills work around them and do not invent tools:
 
 1. Choose the licence (plan D10), then add `license` to `plugin.json` and to the mcpb manifest.
 2. Create the public repo `Dhiva-Labs/claude-plugins` from `packaging/claude/marketplace/` after the build copies in the plugin. Use `git init`, `gh repo create Dhiva-Labs/claude-plugins --public --source . --push`, run from that folder.
-3. On a clean machine, test: `claude plugin marketplace add Dhiva-Labs/claude-plugins`, then `claude plugin install crewline@dhiva-labs`, enter a stdio token, then `/crewline:whats-slipping`. If it works, flip the Claude Code reach cell to `yes` with the date.
-4. Claude Desktop: double-click `dist/crewline-<version>-linux-x86_64.mcpb`, paste the token, and ask "list my Crewline projects". Linux Claude Desktop isn't generally available, so this test needs macOS or Windows builds of `crewline` first.
-5. Optional: sign the bundle with `npx @anthropic-ai/mcpb sign dist/crewline-<v>-linux-x86_64.mcpb --cert … --key …`.
+3. On a clean machine, test: `claude plugin marketplace add Dhiva-Labs/claude-plugins`, then `claude plugin install teambrew@dhiva-labs`, enter a stdio token, then `/teambrew:whats-slipping`. If it works, flip the Claude Code reach cell to `yes` with the date.
+4. Claude Desktop: double-click `dist/teambrew-<version>-linux-x86_64.mcpb`, paste the token, and ask "list my Teambrew projects". Linux Claude Desktop isn't generally available, so this test needs macOS or Windows builds of `teambrew` first.
+5. Optional: sign the bundle with `npx @anthropic-ai/mcpb sign dist/teambrew-<v>-linux-x86_64.mcpb --cert … --key …`.
 6. Directory submissions:
    - **Plugin**, through Anthropic's directory submission (https://code.claude.com/docs/en/plugins/publish.md#submit-to-anthropics-directory). It needs these `plugin.json` fields: `icon` (`./icon.png`), `documentationUrl`, `supportUrl`, `privacyPolicyUrl` and `termsOfServiceUrl`, all `https://`.
    - **Remote connector**: already drafted in `docs/CONNECTOR-SUBMISSION.md`. It needs a public HTTPS server with OAuth.
 
 ### 8.3 Draft listing fields (plugin)
 
-- Name: Crewline
-- Short description: "Plan projects, report status and reschedule work in Crewline, a self-hosted team planner."
+- Name: Teambrew
+- Short description: "Plan projects, report status and reschedule work in Teambrew, a self-hosted team planner."
 - Long description: from `long_description`.
 - Category: Productivity / Project management.
 - Author: Dhiva Labs.
 - Support: a support URL on dhivalabs.com (to be created by the owner).
 - Privacy policy: the text drafted in `docs/CONNECTOR-SUBMISSION.md`, hosted at an https URL.
-- Data handling: "Runs locally (stdio) against the user's own Crewline data, or against their team's server. No data goes to Dhiva Labs."
+- Data handling: "Runs locally (stdio) against the user's own Teambrew data, or against their team's server. No data goes to Dhiva Labs."
 - Tool safety: every tool is read-only or destructive-annotated in `tools/list`. Bulk moves and deletes need confirming, and every change is logged with an AI badge and is undoable.
 
 ## 9. How to verify (when built)
 
 1. `claude --help` / `claude plugin --help`, to confirm `validate` exists. Then `claude plugin validate --strict packaging/claude/plugin` and the same for `packaging/claude/marketplace`. Both are read-only and need no install. **Never** run `claude plugin install`, `claude plugin marketplace add` or `claude mcp add` here.
 2. `python3 scripts/check-claude-plugin.py`.
-3. `CARGO_BUILD_JOBS=4 ./scripts/build-mcpb.sh`: `mcpb validate` passes, `pack` writes `dist/crewline-<v>-linux-x86_64.mcpb`, and `mcpb info` prints it.
+3. `CARGO_BUILD_JOBS=4 ./scripts/build-mcpb.sh`: `mcpb validate` passes, `pack` writes `dist/teambrew-<v>-linux-x86_64.mcpb`, and `mcpb info` prints it.
 4. JSON-RPC test (scratch script, not committed):
    - Unzip the bundle into a temp dir.
-   - `crewline --data-dir $TMP setup` (or the setup API), then create a `stdio` token through the CLI/API.
+   - `teambrew --data-dir $TMP setup` (or the setup API), then create a `stdio` token through the CLI/API.
    - Run exactly the manifest's `mcp_config`, with `${__dirname}` and `${user_config.*}` substituted.
    - Send `initialize`, `notifications/initialized`, `tools/list` (compare the names with `tools.rs`, and check the hints), and `tools/call list_projects`.
    - Also check that the token never appears on argv (`/proc/<pid>/cmdline`).
-   - Use a temp data folder only, never `~/.local/share/crewline`.
+   - Use a temp data folder only, never `~/.local/share/teambrew`.
 5. Run the same test for the plugin's `.mcp.json`: substitute the userConfig values by hand and run the command line.
-6. UI: `cd ui && npx tsc --noEmit && npm run build`, then `CREWLINE_E2E_PORT=47290 npx playwright test e2e/ai.spec.ts --project=chromium`.
-7. If Rust changes (the manifest fix, `mcpb-manifest`): `CARGO_BUILD_JOBS=4 CARGO_PROFILE_DEV_DEBUG=0 cargo test -p crewline-core --test 'ai_*'`, plus an `mcpb.rs` unit test that every tool entry has only `name` and `description`.
+6. UI: `cd ui && npx tsc --noEmit && npm run build`, then `TEAMBREW_E2E_PORT=47290 npx playwright test e2e/ai.spec.ts --project=chromium`.
+7. If Rust changes (the manifest fix, `mcpb-manifest`): `CARGO_BUILD_JOBS=4 CARGO_PROFILE_DEV_DEBUG=0 cargo test -p teambrew-core --test 'ai_*'`, plus an `mcpb.rs` unit test that every tool entry has only `name` and `description`.
 8. Not verifiable here, so the reach cells stay `notyet`:
    - a real Claude Code plugin install (the marketplace isn't public, and installing would change Claude config on this machine)
    - Claude Desktop installing the `.mcpb` (no Linux Claude Desktop here)

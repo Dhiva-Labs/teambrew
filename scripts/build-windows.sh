@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Cross-builds crewline.exe (x86_64 Windows) on Linux, copies it where the
+# Cross-builds teambrew.exe (x86_64 Windows) on Linux, copies it where the
 # desktop package expects it, and with --package also builds the Windows
 # desktop zip, plus the NSIS installer when wine is installed (electron-
 # builder runs the uninstaller stub under wine). docs/INSTALL-windows.md.
@@ -11,7 +11,7 @@
 # x86_64-pc-windows-gnullvm: llvm-mingw has no libgcc, so the -gnu target
 # does not link with it.
 #
-#   scripts/build-windows.sh              crewline.exe only
+#   scripts/build-windows.sh              teambrew.exe only
 #   scripts/build-windows.sh --package    and desktop/dist/*-win-x64.zip
 #                                         (and *-setup.exe with wine)
 #
@@ -71,32 +71,37 @@ if [ "${SKIP_UI:-0}" != 1 ]; then
   fi
   npm --prefix ui run build
 fi
-if [ -n "${CREWLINE_GOOGLE_CLIENT_ID:-}" ]; then
+# The old CREWLINE_ names of these variables still work.
+for v in GOOGLE_CLIENT_ID GOOGLE_CLIENT_SECRET GOOGLE_CLIENT_JSON; do
+  old="CREWLINE_$v" new="TEAMBREW_$v"
+  if [ -z "${!new:-}" ] && [ -n "${!old:-}" ]; then export "$new=${!old}"; fi
+done
+if [ -n "${TEAMBREW_GOOGLE_CLIENT_ID:-}" ]; then
   echo "Embedding the Google client from the environment."
 fi
 
-cargo build --release --locked --target "$target" -p crewline
-exe="target/${target}/release/crewline.exe"
+cargo build --release --locked --target "$target" -p teambrew
+exe="target/${target}/release/teambrew.exe"
 file "$exe" | grep -q "PE32+ executable.*x86-64" || { echo "not a Windows x64 program: $(file "$exe")"; exit 1; }
 
 # Only Windows' own DLLs may be imported.
 bad=$(llvm-objdump -p "$exe" | awk '/DLL Name:/ {print tolower($3)}' |
   grep -Ev '^(kernel32|advapi32|ntdll|ws2_32|bcrypt|bcryptprimitives|userenv|secur32|crypt32|iphlpapi|ole32|oleaut32|shell32|user32|synchronization|api-ms-win-.*)\.dll$' || true)
 if [ -n "$bad" ]; then
-  echo "crewline.exe imports non-system DLLs: $bad"
+  echo "teambrew.exe imports non-system DLLs: $bad"
   exit 1
 fi
 
 mkdir -p desktop/resources
-cp "$exe" desktop/resources/crewline.exe
-if [ -n "${CREWLINE_GOOGLE_CLIENT_JSON:-}" ]; then
-  grep -q '"installed"' "$CREWLINE_GOOGLE_CLIENT_JSON" || { echo "CREWLINE_GOOGLE_CLIENT_JSON is not a Desktop app client file"; exit 1; }
-  install -m 0644 "$CREWLINE_GOOGLE_CLIENT_JSON" desktop/resources/google-client.json
+cp "$exe" desktop/resources/teambrew.exe
+if [ -n "${TEAMBREW_GOOGLE_CLIENT_JSON:-}" ]; then
+  grep -q '"installed"' "$TEAMBREW_GOOGLE_CLIENT_JSON" || { echo "TEAMBREW_GOOGLE_CLIENT_JSON is not a Desktop app client file"; exit 1; }
+  install -m 0644 "$TEAMBREW_GOOGLE_CLIENT_JSON" desktop/resources/google-client.json
   echo "Copied the Google client file to desktop/resources/google-client.json"
 else
   rm -f desktop/resources/google-client.json
 fi
-echo "Built $exe ($(du -h "$exe" | cut -f1)), copied to desktop/resources/crewline.exe"
+echo "Built $exe ($(du -h "$exe" | cut -f1)), copied to desktop/resources/teambrew.exe"
 sha256sum "$exe"
 
 if [ "$package" = 1 ]; then
@@ -107,10 +112,10 @@ if [ "$package" = 1 ]; then
     echo "No wine here: building the zip only. Build the installer on Windows (npm run dist:win)."
     npm --prefix desktop run dist:win-zip
   fi
-  # The packaged Crewline.exe must carry the asar integrity resource, or the
+  # The packaged Teambrew.exe must carry the asar integrity resource, or the
   # integrity fuse stops it from starting on Windows.
-  resources=$(llvm-readobj --coff-resources desktop/dist/win-unpacked/Crewline.exe)
-  grep -q ELECTRONASAR <<<"$resources" || { echo "Crewline.exe has no ELECTRONASAR integrity resource"; exit 1; }
+  resources=$(llvm-readobj --coff-resources desktop/dist/win-unpacked/Teambrew.exe)
+  grep -q ELECTRONASAR <<<"$resources" || { echo "Teambrew.exe has no ELECTRONASAR integrity resource"; exit 1; }
   ls -l desktop/dist/*win*.zip desktop/dist/*setup.exe 2>/dev/null || true
   (cd desktop/dist && sha256sum ./*win*.zip ./*win*setup.exe 2>/dev/null) || true
 fi

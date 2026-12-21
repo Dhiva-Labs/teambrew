@@ -1,22 +1,22 @@
-//! `crewline mcp --team <instance_id>` when the team can't be reached
+//! `teambrew mcp --team <instance_id>` when the team can't be reached
 //! (plan, 11.3 and D18; SYNC.md, section 11): Claude reads this computer's
 //! offline copy, every answer stamped with its age, and every write is
 //! refused. Claude still writes only to the authority, online.
 //!
-//! What the integration wave wires (the ai slice owns `crewline mcp`):
-//! - `crewline mcp --team <id>` runs a stdio MCP server whose tool calls go
+//! What the integration wave wires (the ai slice owns `teambrew mcp`):
+//! - `teambrew mcp --team <id>` runs a stdio MCP server whose tool calls go
 //!   online first: a verified hello, `GET /api/sync/v1/whoami` with the
-//!   person's own `http` API token (`CREWLINE_TOKEN`, never the device
+//!   person's own `http` API token (`TEAMBREW_TOKEN`, never the device
 //!   token), then the call forwarded to `<origin>/mcp`. A successful whoami
 //!   calls [`record_token_check`].
 //! - When the forward can't connect or 10 s pass, the call is answered by
 //!   [`call_offline`] here (or by the ai slice's own tool code on
-//!   [`OfflineCopy::service`], through its `CrewlineMcp::copy` contract,
+//!   [`OfflineCopy::service`], through its `TeambrewMcp::copy` contract,
 //!   with [`CopyInfo`] for the stamp and the refusal).
 //!
 //! The checks, all here:
 //! - no copy: "Can't reach `<team>`"
-//! - a copy another build made: "Open Crewline to rebuild the offline copy"
+//! - a copy another build made: "Open Teambrew to rebuild the offline copy"
 //! - a token whose person differs from the copy's: refused
 //! - a token never checked online for this copy: refused until one contact
 //!   ("revocation lands at the next contact")
@@ -47,7 +47,7 @@ use crate::service::{Service, query};
 pub const READ_TOOLS: &[&str] =
     &["list_projects", "get_project", "search_tasks", "get_task", "my_work", "get_activity", "get_timeline"];
 
-/// What the stamp and the refusal say (the `CrewlineMcp::copy` contract).
+/// What the stamp and the refusal say (the `TeambrewMcp::copy` contract).
 #[derive(Clone, Debug, Serialize, PartialEq, Eq)]
 pub struct CopyInfo {
     pub team: String,
@@ -127,10 +127,10 @@ pub fn open(dir: &Path, instance_id: &str, token: Option<&str>) -> std::result::
     let team = team_of(&settings);
     let (conn, meta) = match replica::open_read_retry(&paths.replica()) {
         Ok(x) => x,
-        Err(OpenProblem::Rebuild(_)) => return Err("Open Crewline to rebuild the offline copy.".into()),
+        Err(OpenProblem::Rebuild(_)) => return Err("Open Teambrew to rebuild the offline copy.".into()),
         Err(OpenProblem::Missing | OpenProblem::Bad(_)) => return Err(format!("Can't reach {team}.")),
     };
-    let token = token.filter(|t| !t.is_empty()).ok_or("Set CREWLINE_TOKEN to your own API token for this team.")?;
+    let token = token.filter(|t| !t.is_empty()).ok_or("Set TEAMBREW_TOKEN to your own API token for this team.")?;
     match &settings.bridge {
         Some(b) if b.user_id != meta.user_id => {
             return Err("This token belongs to another person than this computer's offline copy.".into());
@@ -198,7 +198,7 @@ pub fn stamp(v: Value, info: &CopyInfo) -> Value {
 
 /// The read tools, answered from the replica with the core's queries.
 /// (The ai slice's full tool code replaces this at integration, through
-/// `CrewlineMcp::copy`; the answers keep the core's read shapes.)
+/// `TeambrewMcp::copy`; the answers keep the core's read shapes.)
 pub fn read(copy: &OfflineCopy, tool: &str, args: &Map<String, Value>) -> Result<Value> {
     let c = copy.conn();
     let v = match tool {

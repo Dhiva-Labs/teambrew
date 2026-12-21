@@ -5,9 +5,9 @@ mod common;
 #[path = "sync-s2_support/mod.rs"]
 mod support;
 
-use crewline_core::clock;
-use crewline_core::features::sync_s2::client::Submitted;
 use serde_json::json;
+use teambrew_core::clock;
+use teambrew_core::features::sync_s2::client::Submitted;
 
 #[test]
 fn offline_create_gets_its_key_once() {

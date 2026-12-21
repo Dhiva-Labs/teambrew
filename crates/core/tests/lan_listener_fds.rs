@@ -12,10 +12,10 @@ use std::time::Duration;
 
 use axum::Router;
 use axum::routing::get;
-use crewline_core::features::lan::listener::{HostAllowlist, LanHooks, LanListener};
-use crewline_core::features::lan::pin::{CaPin, PinnedVerifier};
-use crewline_core::features::lan::tls::{CaOptions, TlsManager};
 use rustls::pki_types::ServerName;
+use teambrew_core::features::lan::listener::{HostAllowlist, LanHooks, LanListener};
+use teambrew_core::features::lan::pin::{CaPin, PinnedVerifier};
+use teambrew_core::features::lan::tls::{CaOptions, TlsManager};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio_rustls::TlsConnector;
 use tokio_rustls::client::TlsStream;

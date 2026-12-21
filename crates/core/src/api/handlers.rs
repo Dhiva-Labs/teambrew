@@ -37,7 +37,7 @@ impl IntoResponse for ApiError {
             Error::Conflict(m) | Error::Refused(m) => (StatusCode::CONFLICT, m.clone()),
             Error::Forbidden(m) => (StatusCode::FORBIDDEN, m.clone()),
             other => {
-                eprintln!("crewline: error: {other}");
+                eprintln!("teambrew: error: {other}");
                 (StatusCode::INTERNAL_SERVER_ERROR, "Something went wrong; the change was not saved.".into())
             }
         };
@@ -48,7 +48,7 @@ impl IntoResponse for ApiError {
 pub type ApiResult<T = Json<Value>> = Result<T, ApiError>;
 
 pub fn service(app: &App) -> Result<Arc<Service>, ApiError> {
-    app.service().ok_or_else(|| ApiError(Error::Refused("Crewline is in recovery; restore first.".into())))
+    app.service().ok_or_else(|| ApiError(Error::Refused("Teambrew is in recovery; restore first.".into())))
 }
 
 pub async fn blocking<T: Send + 'static>(f: impl FnOnce() -> crate::Result<T> + Send + 'static) -> Result<T, ApiError> {
@@ -478,7 +478,7 @@ pub struct RecoveryBody {
 pub async fn recovery_restore(State(app): State<Arc<App>>, Json(b): Json<RecoveryBody>) -> ApiResult {
     let offers = match &*app.mode.read().unwrap_or_else(|e| e.into_inner()) {
         Mode::Recovery(r) => r.offers.clone(),
-        Mode::Normal(_) => return Err(ApiError(Error::Refused("Crewline is not in recovery.".into()))),
+        Mode::Normal(_) => return Err(ApiError(Error::Refused("Teambrew is not in recovery.".into()))),
     };
     let chosen = offers
         .into_iter()

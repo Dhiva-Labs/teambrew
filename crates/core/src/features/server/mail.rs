@@ -77,9 +77,9 @@ pub fn send(s: &SmtpSettings, password: Option<&str>, to: &str, subject: &str, b
 /// The invite email: who, where, and the link with its expiry.
 pub fn invite_text(workspace: &str, inviter: &str, link: &str, expires: &str) -> (String, String) {
     (
-        format!("You're invited to {workspace} on Crewline"),
+        format!("You're invited to {workspace} on Teambrew"),
         format!(
-            "{inviter} invited you to {workspace}, a team plan on Crewline.\n\n\
+            "{inviter} invited you to {workspace}, a team plan on Teambrew.\n\n\
              Open this link to choose your password and join:\n\n{link}\n\n\
              The link works once and expires on {expires}. If you weren't expecting this, you can ignore it.\n"
         ),

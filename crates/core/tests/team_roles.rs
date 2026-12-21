@@ -309,7 +309,7 @@ async fn a_lead_nudges_and_follows_up() {
     // The overdue reminder tells the lead as well as the assignee.
     let svc = s.app.service().unwrap();
     let day = chrono::NaiveDate::from_ymd_opt(2026, 1, 9).unwrap();
-    crewline_core::features::team::service::notify::reminders(svc.store(), day).unwrap();
+    teambrew_core::features::team::service::notify::reminders(svc.store(), day).unwrap();
     assert!(kinds(s, &t.eve_id).contains(&"overdue".to_string()));
     assert!(kinds(s, &t.lee_id).contains(&"team_overdue".to_string()));
 }

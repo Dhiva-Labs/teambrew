@@ -48,7 +48,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
 
   // Live updates (the team slice's stream, /api/events/live): every
   // committed event, from this window, other windows or other processes
-  // (`crewline mcp`). Views refetch through useFetch when the version moves;
+  // (`teambrew mcp`). Views refetch through useFetch when the version moves;
   // a burst of events causes one refresh. On "reload" the history this page
   // shows is no longer the file's (a restore), so the page reloads.
   useEffect(() => {

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds the UI and the static crewline binary for this machine's
+# Builds the UI and the static teambrew binary for this machine's
 # architecture (musl, bundled SQLite), then copies it where the desktop
 # package expects it. Spike 3: docs/spikes/3-static-sqlite.md.
 set -euo pipefail
@@ -24,24 +24,29 @@ if [ "${SKIP_UI:-0}" != 1 ]; then
   npm --prefix ui ci --no-audit --no-fund
   npm --prefix ui run build
 fi
-# A bundled Google client (docs/GOOGLE.md): CREWLINE_GOOGLE_CLIENT_ID and
-# CREWLINE_GOOGLE_CLIENT_SECRET in the environment are compiled in, and
-# CREWLINE_GOOGLE_CLIENT_JSON (the path of Google's downloaded client file)
+# The old CREWLINE_ names of these variables still work.
+for v in GOOGLE_CLIENT_ID GOOGLE_CLIENT_SECRET GOOGLE_CLIENT_JSON; do
+  old="CREWLINE_$v" new="TEAMBREW_$v"
+  if [ -z "${!new:-}" ] && [ -n "${!old:-}" ]; then export "$new=${!old}"; fi
+done
+# A bundled Google client (docs/GOOGLE.md): TEAMBREW_GOOGLE_CLIENT_ID and
+# TEAMBREW_GOOGLE_CLIENT_SECRET in the environment are compiled in, and
+# TEAMBREW_GOOGLE_CLIENT_JSON (the path of Google's downloaded client file)
 # is copied beside the binary for the desktop package. Neither is printed.
-if [ -n "${CREWLINE_GOOGLE_CLIENT_ID:-}" ]; then
+if [ -n "${TEAMBREW_GOOGLE_CLIENT_ID:-}" ]; then
   echo "Embedding the Google client from the environment."
 fi
-cargo build --release --locked --target "$target" -p crewline
-bin="target/${target}/release/crewline"
+cargo build --release --locked --target "$target" -p teambrew
+bin="target/${target}/release/teambrew"
 file "$bin" | grep -q "static" || { echo "not a static binary: $(file "$bin")"; exit 1; }
 mkdir -p desktop/resources
-cp "$bin" desktop/resources/crewline
-if [ -n "${CREWLINE_GOOGLE_CLIENT_JSON:-}" ]; then
-  grep -q '"installed"' "$CREWLINE_GOOGLE_CLIENT_JSON" || { echo "CREWLINE_GOOGLE_CLIENT_JSON is not a Desktop app client file"; exit 1; }
-  install -m 0644 "$CREWLINE_GOOGLE_CLIENT_JSON" desktop/resources/google-client.json
+cp "$bin" desktop/resources/teambrew
+if [ -n "${TEAMBREW_GOOGLE_CLIENT_JSON:-}" ]; then
+  grep -q '"installed"' "$TEAMBREW_GOOGLE_CLIENT_JSON" || { echo "TEAMBREW_GOOGLE_CLIENT_JSON is not a Desktop app client file"; exit 1; }
+  install -m 0644 "$TEAMBREW_GOOGLE_CLIENT_JSON" desktop/resources/google-client.json
   echo "Copied the Google client file to desktop/resources/google-client.json"
 else
   rm -f desktop/resources/google-client.json
 fi
-echo "Built $bin ($(du -h "$bin" | cut -f1)), copied to desktop/resources/crewline"
+echo "Built $bin ($(du -h "$bin" | cut -f1)), copied to desktop/resources/teambrew"
 "$bin" --version

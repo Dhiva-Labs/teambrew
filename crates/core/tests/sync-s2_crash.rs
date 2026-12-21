@@ -1,5 +1,5 @@
 //! S2 "Done looks like" 8 and the crash-safety rows of docs/dev/SYNC.md,
-//! 13.3. The child is this test binary run again with CREWLINE_SYNC_CHILD
+//! 13.3. The child is this test binary run again with TEAMBREW_SYNC_CHILD
 //! set, as in tests/processes.rs; it stops at a kill point, and the parent
 //! kills it with SIGKILL, then reopens the files.
 
@@ -12,14 +12,14 @@ use std::process::{Command as Proc, Stdio};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use crewline_core::features::sync_s2::authority::Authority;
-use crewline_core::features::sync_s2::client::outbox::Outbox;
-use crewline_core::features::sync_s2::client::transport::InProcess;
-use crewline_core::features::sync_s2::client::{CallError, ConfirmedCopy, Paths, TeamCopy};
-use crewline_core::features::sync_s2::hooks::{DeviceIdentity, Hooks};
-use crewline_core::features::sync_s2::protocol::Command;
-use crewline_core::service::Service;
 use serde_json::json;
+use teambrew_core::features::sync_s2::authority::Authority;
+use teambrew_core::features::sync_s2::client::outbox::Outbox;
+use teambrew_core::features::sync_s2::client::transport::InProcess;
+use teambrew_core::features::sync_s2::client::{CallError, ConfirmedCopy, Paths, TeamCopy};
+use teambrew_core::features::sync_s2::hooks::{DeviceIdentity, Hooks};
+use teambrew_core::features::sync_s2::protocol::Command;
+use teambrew_core::service::Service;
 
 struct Offline;
 impl ConfirmedCopy for Offline {
@@ -35,18 +35,18 @@ fn env(k: &str) -> String {
 /// The child's body. A no-op when run as an ordinary test.
 #[test]
 fn child_crash() {
-    let Ok(mode) = std::env::var("CREWLINE_SYNC_CHILD") else { return };
-    let paths = Paths::new(Path::new(&env("CREWLINE_SYNC_DIR")), &env("CREWLINE_SYNC_INSTANCE")).unwrap();
+    let Ok(mode) = std::env::var("TEAMBREW_SYNC_CHILD") else { return };
+    let paths = Paths::new(Path::new(&env("TEAMBREW_SYNC_DIR")), &env("TEAMBREW_SYNC_INSTANCE")).unwrap();
     if mode == "renumber" {
-        let outbox = Outbox::open(&paths.outbox(), &paths.instance_id, &env("CREWLINE_SYNC_USER"), "d").unwrap();
+        let outbox = Outbox::open(&paths.outbox(), &paths.instance_id, &env("TEAMBREW_SYNC_USER"), "d").unwrap();
         outbox.renumber("new-client").unwrap();
         return;
     }
-    let store = common::open_store(Path::new(&env("CREWLINE_SYNC_AUTH_DB")));
+    let store = common::open_store(Path::new(&env("TEAMBREW_SYNC_AUTH_DB")));
     let authority = Arc::new(Authority::new(Arc::new(Service::new(Arc::new(store))), Hooks::default()));
     let identity = DeviceIdentity {
-        device_id: env("CREWLINE_SYNC_DEVICE"),
-        user_id: env("CREWLINE_SYNC_USER"),
+        device_id: env("TEAMBREW_SYNC_DEVICE"),
+        user_id: env("TEAMBREW_SYNC_USER"),
         name: "Child".into(),
         level: "read_edit".into(),
     };
@@ -62,7 +62,7 @@ fn child_crash() {
     copy.set_reachable(false);
     copy.submit(Command::new(
         "update_task",
-        json!({"id": env("CREWLINE_SYNC_TASK"), "patch": {"title": "Killed mid-write"}}),
+        json!({"id": env("TEAMBREW_SYNC_TASK"), "patch": {"title": "Killed mid-write"}}),
     ))
     .unwrap();
 }
@@ -89,15 +89,15 @@ fn run_child(s: &Setup, mode: &str, fault: &str) {
     let marker: PathBuf = s.dir.path().join(format!("{fault}.hit"));
     let mut child = Proc::new(std::env::current_exe().unwrap())
         .args(["--exact", "child_crash", "--nocapture", "--test-threads=1"])
-        .env("CREWLINE_SYNC_CHILD", mode)
-        .env("CREWLINE_SYNC_DIR", s.dir.path())
-        .env("CREWLINE_SYNC_INSTANCE", s.auth.instance_id())
-        .env("CREWLINE_SYNC_AUTH_DB", s.auth.ws.path())
-        .env("CREWLINE_SYNC_USER", &s.user)
-        .env("CREWLINE_SYNC_DEVICE", &s.device_id)
-        .env("CREWLINE_SYNC_TASK", &s.task)
-        .env("CREWLINE_SYNC_FAULT", fault)
-        .env("CREWLINE_SYNC_FAULT_MARKER", &marker)
+        .env("TEAMBREW_SYNC_CHILD", mode)
+        .env("TEAMBREW_SYNC_DIR", s.dir.path())
+        .env("TEAMBREW_SYNC_INSTANCE", s.auth.instance_id())
+        .env("TEAMBREW_SYNC_AUTH_DB", s.auth.ws.path())
+        .env("TEAMBREW_SYNC_USER", &s.user)
+        .env("TEAMBREW_SYNC_DEVICE", &s.device_id)
+        .env("TEAMBREW_SYNC_TASK", &s.task)
+        .env("TEAMBREW_SYNC_FAULT", fault)
+        .env("TEAMBREW_SYNC_FAULT_MARKER", &marker)
         .stdout(Stdio::null())
         .spawn()
         .unwrap();
@@ -136,7 +136,7 @@ fn inode(p: &Path) -> u64 {
 
 #[test]
 fn kill_between_outbox_and_working_copy_loses_nothing() {
-    if std::env::var_os("CREWLINE_SYNC_CHILD").is_some() {
+    if std::env::var_os("TEAMBREW_SYNC_CHILD").is_some() {
         return;
     }
     let s = setup();
@@ -166,7 +166,7 @@ fn kill_between_outbox_and_working_copy_loses_nothing() {
 
 #[test]
 fn kill_after_working_copy_commit_runs_once() {
-    if std::env::var_os("CREWLINE_SYNC_CHILD").is_some() {
+    if std::env::var_os("TEAMBREW_SYNC_CHILD").is_some() {
         return;
     }
     let s = setup();
@@ -190,7 +190,7 @@ fn kill_after_working_copy_commit_runs_once() {
 
 #[test]
 fn rebuild_after_crash_replays_in_order() {
-    if std::env::var_os("CREWLINE_SYNC_CHILD").is_some() {
+    if std::env::var_os("TEAMBREW_SYNC_CHILD").is_some() {
         return;
     }
     let mut s = setup();
@@ -244,7 +244,7 @@ fn rebuild_after_crash_replays_in_order() {
 
 #[test]
 fn kill_before_push_result_is_recorded_replays() {
-    if std::env::var_os("CREWLINE_SYNC_CHILD").is_some() {
+    if std::env::var_os("TEAMBREW_SYNC_CHILD").is_some() {
         return;
     }
     let mut s = setup();
@@ -271,7 +271,7 @@ fn kill_before_push_result_is_recorded_replays() {
 
 #[test]
 fn authority_killed_inside_command_commits_nothing() {
-    if std::env::var_os("CREWLINE_SYNC_CHILD").is_some() {
+    if std::env::var_os("TEAMBREW_SYNC_CHILD").is_some() {
         return;
     }
     let mut s = setup();
@@ -291,7 +291,7 @@ fn authority_killed_inside_command_commits_nothing() {
 
 #[test]
 fn kill_during_renumber_keeps_one_numbering() {
-    if std::env::var_os("CREWLINE_SYNC_CHILD").is_some() {
+    if std::env::var_os("TEAMBREW_SYNC_CHILD").is_some() {
         return;
     }
     let s = setup();
@@ -300,8 +300,8 @@ fn kill_during_renumber_keeps_one_numbering() {
         let o = Outbox::open(&paths.outbox(), &paths.instance_id, &user, "d").unwrap();
         for i in 0..3 {
             let cmd = Command::new("update_task", json!({"id": s.task, "patch": {"progress": i}}));
-            let op = crewline_core::clock::new_id();
-            o.enqueue(&crewline_core::features::sync_s2::client::outbox::NewRow {
+            let op = teambrew_core::clock::new_id();
+            o.enqueue(&teambrew_core::features::sync_s2::client::outbox::NewRow {
                 client_op_id: &op,
                 command: &cmd,
                 batch_ref: &op,
@@ -324,7 +324,7 @@ fn kill_during_renumber_keeps_one_numbering() {
 
 #[test]
 fn outbox_runs_with_full_sync() {
-    if std::env::var_os("CREWLINE_SYNC_CHILD").is_some() {
+    if std::env::var_os("TEAMBREW_SYNC_CHILD").is_some() {
         return;
     }
     let dir = tempfile::tempdir().unwrap();
@@ -342,14 +342,14 @@ fn a_working_copy_write_that_fails_after_the_outbox_queues_nothing() {
     let web = auth.project("WEB", false);
     let dev = support::device(&auth, &ravi, "A");
     dev.offline(true);
-    let first = crewline_core::clock::new_id();
+    let first = teambrew_core::clock::new_id();
     dev.submit("create_task", json!({"id": first, "project_id": web, "title": "First"}));
     // The working copy's own write fails after the outbox row committed, as
     // a full disk would make it.
     let c = rusqlite::Connection::open(dev.working_path()).unwrap();
     c.execute_batch("CREATE TRIGGER full BEFORE UPDATE ON replica_meta BEGIN SELECT RAISE(FAIL, 'disk is full'); END;")
         .unwrap();
-    let id = crewline_core::clock::new_id();
+    let id = teambrew_core::clock::new_id();
     let e = dev
         .copy
         .submit(Command::new("create_task", json!({"id": id, "project_id": web, "title": "Again"})))
@@ -358,11 +358,11 @@ fn a_working_copy_write_that_fails_after_the_outbox_queues_nothing() {
     // The form shows the error, and nothing of it is queued or shown.
     assert_eq!(dev.copy.outbox.rows().unwrap().len(), 1);
     c.execute_batch("DROP TRIGGER full").unwrap();
-    let shown = dev.copy.read(true, move |c| Ok(crewline_core::service::query::task(c, &id).is_ok())).unwrap();
+    let shown = dev.copy.read(true, move |c| Ok(teambrew_core::service::query::task(c, &id).is_ok())).unwrap();
     assert!(!shown);
     assert_eq!(dev.task(&first)["title"], "First");
     // The person enters it again, and it is made once.
-    dev.submit("create_task", json!({"id": crewline_core::clock::new_id(), "project_id": web, "title": "Again"}));
+    dev.submit("create_task", json!({"id": teambrew_core::clock::new_id(), "project_id": web, "title": "Again"}));
     dev.offline(false);
     assert_eq!(dev.sync().applied, 2);
     assert_eq!(auth.count("SELECT count(*) FROM task WHERE title = 'Again'"), 1);

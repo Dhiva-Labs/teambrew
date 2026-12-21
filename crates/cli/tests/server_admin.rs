@@ -1,4 +1,4 @@
-//! `crewline admin ...` and `setup-link` from a shell (plan, 9.5): they open
+//! `teambrew admin ...` and `setup-link` from a shell (plan, 9.5): they open
 //! the server's existing file as it is, and never create, migrate or
 //! restore one, so a wrong or default data folder never quietly becomes a
 //! new server.
@@ -6,19 +6,19 @@
 use std::path::Path;
 use std::process::{Command, Output};
 
-use crewline_core::features::server::open;
-use crewline_core::ops::DataLock;
+use teambrew_core::features::server::open;
+use teambrew_core::ops::DataLock;
 
-/// Runs `crewline <args>` with every default folder pointed into `home`, so
+/// Runs `teambrew <args>` with every default folder pointed into `home`, so
 /// a mistake can't reach the real data folder.
-fn crewline(home: &Path, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_crewline"))
+fn teambrew(home: &Path, args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_teambrew"))
         .args(args)
         .env("HOME", home)
         .env("XDG_DATA_HOME", home.join("data"))
         .env("XDG_CONFIG_HOME", home.join("config"))
-        .env("CREWLINE_DATA_DIR", home.join("default-data"))
-        .env_remove("CREWLINE_PUBLIC_URL")
+        .env("TEAMBREW_DATA_DIR", home.join("default-data"))
+        .env_remove("TEAMBREW_PUBLIC_URL")
         .output()
         .unwrap()
 }
@@ -44,15 +44,15 @@ fn admin_commands_never_make_a_server_in_an_empty_folder() {
             vec!["admin", "reset-password", "x@example.com", "--data-dir", d],
             vec!["setup-link", "--no-check", "--public-url", "https://plan.example.com", "--data-dir", d],
         ] {
-            let out = crewline(home.path(), &args);
+            let out = teambrew(home.path(), &args);
             let err = String::from_utf8_lossy(&out.stderr);
             assert!(!out.status.success(), "{args:?} succeeded: {err}");
             assert!(err.contains("holds no team server"), "{args:?}: {err}");
         }
     }
-    // Without --data-dir: the default folder (CREWLINE_DATA_DIR here) is
+    // Without --data-dir: the default folder (TEAMBREW_DATA_DIR here) is
     // refused the same way, and stays unmade.
-    let out = crewline(home.path(), &["admin", "list-users"]);
+    let out = teambrew(home.path(), &["admin", "list-users"]);
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(!out.status.success() && err.contains("holds no team server"), "{err}");
     assert!(entries(&empty).is_empty(), "{:?}", entries(&empty));
@@ -69,15 +69,15 @@ fn admin_commands_work_on_the_servers_own_file() {
     std::fs::create_dir(&dir).unwrap();
     {
         // The server's first start makes the folder's layout and the file.
-        crewline_core::config::prepare_data_dir(&dir).unwrap();
+        teambrew_core::config::prepare_data_dir(&dir).unwrap();
         let lock = DataLock::try_acquire(&dir).unwrap();
         open::open_server(&lock).unwrap();
     }
     let before = entries(&dir);
-    let out = crewline(home.path(), &["admin", "list-users", "--json", "--data-dir", dir.to_str().unwrap()]);
+    let out = teambrew(home.path(), &["admin", "list-users", "--json", "--data-dir", dir.to_str().unwrap()]);
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     let d = dir.to_str().unwrap();
-    let out = crewline(
+    let out = teambrew(
         home.path(),
         &["admin", "reset-password", "x@example.com", "--public-url", "https://plan.example.com", "--data-dir", d],
     );

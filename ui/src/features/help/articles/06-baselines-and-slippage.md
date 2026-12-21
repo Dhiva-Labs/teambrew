@@ -6,7 +6,7 @@ keywords: baseline, slippage, drift, late, plan, actual, behind, ahead, snapshot
 ---
 ## What a baseline is
 
-A baseline is a saved copy of a project's planned dates at one moment, usually when the plan is agreed. Later, Crewline compares today's plan, and the real finish dates, with it.
+A baseline is a saved copy of a project's planned dates at one moment, usually when the plan is agreed. Later, Teambrew compares today's plan, and the real finish dates, with it.
 
 ## Take a baseline
 

@@ -1,8 +1,8 @@
 //! Runs the pusher while the app runs: at launch (catching up on what
 //! changed while it was closed), a few seconds after each change made
 //! through this program, on "Check now" or a new link, and on a poll for
-//! changes made by other processes (the CLI, `crewline mcp`). Only the
-//! authority runs it: never an offline copy or `crewline mcp` (D13, D23).
+//! changes made by other processes (the CLI, `teambrew mcp`). Only the
+//! authority runs it: never an offline copy or `teambrew mcp` (D13, D23).
 
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -35,7 +35,7 @@ async fn push(app: &Arc<App>) {
             // Dates that came back from Google show in open windows at once.
             Ok(r) if r.iter().any(|r| r.pulled > 0) => super::pull::tell_live(&app2, &svc),
             Ok(_) => {}
-            Err(e) => eprintln!("crewline: google calendar: {e}"),
+            Err(e) => eprintln!("teambrew: google calendar: {e}"),
         }
     })
     .await;

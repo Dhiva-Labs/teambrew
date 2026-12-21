@@ -1,10 +1,10 @@
 {
   "mcpServers": {
-    "crewline": {
-      "command": "${user_config.crewline_program}",
+    "teambrew": {
+      "command": "${user_config.teambrew_program}",
       "args": ["mcp", "--data-dir", "${user_config.data_dir}"],
       "env": {
-        "CREWLINE_TOKEN": "${user_config.crewline_token}"
+        "TEAMBREW_TOKEN": "${user_config.teambrew_token}"
       }
     }
   }

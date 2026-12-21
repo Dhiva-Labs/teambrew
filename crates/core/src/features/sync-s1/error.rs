@@ -65,7 +65,7 @@ impl SyncError {
         SyncError::new(
             StatusCode::UPGRADE_REQUIRED,
             "update_needed",
-            "This app and the team's Crewline speak different sync versions.",
+            "This app and the team's Teambrew speak different sync versions.",
         )
         .with("protocols", json!(served))
         .with("app_version", json!(app_version))
@@ -95,7 +95,7 @@ impl From<crate::Error> for SyncError {
             crate::Error::NotFound(what) => SyncError::not_found(what),
             crate::Error::Conflict(m) | crate::Error::Refused(m) => SyncError::new(StatusCode::CONFLICT, "invalid", m),
             other => {
-                eprintln!("crewline: sync error: {other}");
+                eprintln!("teambrew: sync error: {other}");
                 SyncError::new(StatusCode::INTERNAL_SERVER_ERROR, "internal", "Something went wrong.")
             }
         }

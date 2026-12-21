@@ -7,9 +7,9 @@
   "description": "Claude Code plugins from Dhiva Labs.",
   "plugins": [
     {
-      "name": "crewline",
-      "source": "./plugins/crewline",
-      "description": "Plan projects, report status and reschedule work in Crewline, a self-hosted team planner.",
+      "name": "teambrew",
+      "source": "./plugins/teambrew",
+      "description": "Plan projects, report status and reschedule work in Teambrew, a self-hosted team planner.",
       "category": "productivity"
     }
   ]

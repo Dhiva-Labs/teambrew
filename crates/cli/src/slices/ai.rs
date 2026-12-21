@@ -1,4 +1,4 @@
-//! The `crewline` subcommands of the ai slice (docs/dev/SLICES.md). Owned by
+//! The `teambrew` subcommands of the ai slice (docs/dev/SLICES.md). Owned by
 //! that slice; main.rs flattens them into the command list.
 
 use std::io::{BufRead, Write};
@@ -6,24 +6,24 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::Subcommand;
-use crewline_core::config;
-use crewline_core::features::ai::mcp;
-use crewline_core::features::moves::teams;
-use crewline_core::features::sync_s1::client::bridge;
-use crewline_core::features::sync_s1::client::transport::{Request as SyncReq, Transport};
-use crewline_core::features::sync_s1::protocol::PROTOCOL;
-use crewline_core::features::sync_s1::wiring::HttpsTransport;
 use serde_json::{Value, json};
+use teambrew_core::config;
+use teambrew_core::features::ai::mcp;
+use teambrew_core::features::moves::teams;
+use teambrew_core::features::sync_s1::client::bridge;
+use teambrew_core::features::sync_s1::client::transport::{Request as SyncReq, Transport};
+use teambrew_core::features::sync_s1::protocol::PROTOCOL;
+use teambrew_core::features::sync_s1::wiring::HttpsTransport;
 
 #[derive(Subcommand)]
 pub enum Cmd {
     /// Serve this computer's workspace (or a joined team with `--team`) to
-    /// Claude over MCP (stdio). The token comes from CREWLINE_TOKEN; make one
+    /// Claude over MCP (stdio). The token comes from TEAMBREW_TOKEN; make one
     /// in the app under Settings, Connect Claude. Works with the app open or
     /// closed; never upgrades the workspace.
     Mcp {
-        /// The data folder. Default: ~/.local/share/crewline
-        #[arg(long, env = "CREWLINE_DATA_DIR")]
+        /// The data folder. Default: ~/.local/share/teambrew
+        #[arg(long, env = "TEAMBREW_DATA_DIR")]
         data_dir: Option<PathBuf>,
         /// Joined team id or name (S1 bridge): forwards online to the team's
         /// `/mcp`, or reads the local offline copy read-only when unreachable.
@@ -43,33 +43,33 @@ pub fn run(cmd: Cmd) -> anyhow::Result<ExitCode> {
                 Some(d) => d,
                 None => config::default_data_dir()?,
             };
-            let token = std::env::var("CREWLINE_TOKEN").ok();
+            let token = std::env::var("TEAMBREW_TOKEN").ok();
             if let Some(team_ref) = team {
                 return run_team_bridge(&dir, &team_ref, token);
             }
             if token.as_deref().is_none_or(|t| t.trim().is_empty()) {
-                eprintln!("crewline mcp: CREWLINE_TOKEN is not set; every call will say so");
+                eprintln!("teambrew mcp: TEAMBREW_TOKEN is not set; every call will say so");
             }
             // Every call looks at the workspace file again: one made, fixed
             // or restored after this starts is the one served.
-            let handler = mcp::CrewlineMcp::stdio_dir(&dir, token);
+            let handler = mcp::TeambrewMcp::stdio_dir(&dir, token);
             if let Some(p) = handler.problem() {
                 // Claude gets this on every call until it is fixed.
-                eprintln!("crewline mcp: {p}");
+                eprintln!("teambrew mcp: {p}");
             }
             let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build()?;
             rt.block_on(mcp::serve_stdio(handler, tokio::io::stdin(), tokio::io::stdout()))?;
             Ok(ExitCode::SUCCESS)
         }
         Cmd::McpbManifest => {
-            let m = crewline_core::features::ai::mcpb::manifest_json(None);
+            let m = teambrew_core::features::ai::mcpb::manifest_json(None);
             println!("{}", serde_json::to_string_pretty(&m)?);
             Ok(ExitCode::SUCCESS)
         }
     }
 }
 
-/// S1 `crewline mcp --team <id>`: speaks JSON-RPC MCP over stdio. Online,
+/// S1 `teambrew mcp --team <id>`: speaks JSON-RPC MCP over stdio. Online,
 /// verifies the host's hello + forwards to `/mcp` over pinned TLS (recording
 /// successful token checks for offline reads). Offline, serves read-only tool
 /// calls from the local offline copy via `sync_s1::client::bridge::call_offline`.
@@ -156,7 +156,7 @@ fn run_team_bridge(dir: &Path, team_ref: &str, token: Option<String>) -> anyhow:
                 "result": {
                     "protocolVersion": "2025-03-26",
                     "capabilities": { "tools": {} },
-                    "serverInfo": { "name": "crewline-offline-bridge", "version": crewline_core::ops::upgrade::VERSION }
+                    "serverInfo": { "name": "teambrew-offline-bridge", "version": teambrew_core::ops::upgrade::VERSION }
                 }
             }),
             "tools/list" => json!({
@@ -185,20 +185,20 @@ fn run_team_bridge(dir: &Path, team_ref: &str, token: Option<String>) -> anyhow:
                     match bridge::call_offline(dir, iid, token.as_deref(), tool, &args) {
                         bridge::Answer::Ok { mut text, .. } => {
                             if include_pending
-                                && let Ok(p2) = crewline_core::features::sync_s2::client::Paths::new(dir, iid)
+                                && let Ok(p2) = teambrew_core::features::sync_s2::client::Paths::new(dir, iid)
                                 && p2.working().exists()
                                 && let Ok(c) =
-                                    crewline_core::features::sync_s2::client::engine::open_read(&p2.working())
+                                    teambrew_core::features::sync_s2::client::engine::open_read(&p2.working())
                             {
                                 let pending_note = if tool == "get_task" {
                                     args.get("id").and_then(Value::as_str).and_then(|tid| {
                                         let mut v =
-                                            serde_json::to_value(crewline_core::service::query::task(&c, tid).ok()?)
+                                            serde_json::to_value(teambrew_core::service::query::task(&c, tid).ok()?)
                                                 .ok()?;
                                         let ents =
-                                            crewline_core::features::sync_s2::client::working::pending_entities(&c)
+                                            teambrew_core::features::sync_s2::client::working::pending_entities(&c)
                                                 .unwrap_or_default();
-                                        crewline_core::features::sync_s2::client::mcp::mark_pending(&mut v, &ents);
+                                        teambrew_core::features::sync_s2::client::mcp::mark_pending(&mut v, &ents);
                                         serde_json::to_string_pretty(&v).ok()
                                     })
                                 } else {

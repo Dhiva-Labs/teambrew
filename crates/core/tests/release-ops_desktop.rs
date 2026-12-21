@@ -9,14 +9,14 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use chrono::{DateTime, Duration, Utc};
-use crewline_core::error::Result;
-use crewline_core::features::release_ops::desktop;
-use crewline_core::features::release_ops::jobs::{Hooks, Notifier, Reminder, Scheduler};
-use crewline_core::ops::doctor::{self, Level};
-use crewline_core::service::project::{self, NewProject};
-use crewline_core::service::task::{self, NewTask};
 use rusqlite::Transaction;
 use serde_json::json;
+use teambrew_core::error::Result;
+use teambrew_core::features::release_ops::desktop;
+use teambrew_core::features::release_ops::jobs::{Hooks, Notifier, Reminder, Scheduler};
+use teambrew_core::ops::doctor::{self, Level};
+use teambrew_core::service::project::{self, NewProject};
+use teambrew_core::service::task::{self, NewTask};
 
 #[derive(Default)]
 struct Shown(Mutex<Vec<Reminder>>);
@@ -32,9 +32,11 @@ fn backups(dir: &Path) -> Vec<String> {
     let mut v: Vec<String> = fs::read_dir(dir.join("backups"))
         .unwrap()
         .map(|e| e.unwrap().file_name().to_string_lossy().to_string())
-        .filter(|n| n.starts_with("crewline-backup-") && n.ends_with(".tar"))
+        // Both names: archives from before the rename to Teambrew too.
+        .filter(|n| (n.starts_with("teambrew-backup-") || n.starts_with("crewline-backup-")) && n.ends_with(".tar"))
         .collect();
-    v.sort();
+    // By time: both prefixes are 16 characters long.
+    v.sort_by(|a, b| a[16..].cmp(&b[16..]));
     v
 }
 
@@ -118,7 +120,7 @@ fn after_two_days_closed_a_launch_writes_a_backup_and_shows_an_overdue_reminder(
     assert_eq!(kept.len(), 14, "{kept:?}");
     assert!(kept[12].contains(&stamp(then)[..8]), "the backup from two days ago is kept: {kept:?}");
     let scratch = tempfile::tempdir().unwrap();
-    let m = crewline_core::ops::backup::extract(&dir.join("backups").join(&kept[13]), &scratch.path().join("c.db"))
+    let m = teambrew_core::ops::backup::extract(&dir.join("backups").join(&kept[13]), &scratch.path().join("c.db"))
         .unwrap();
     assert!(m.file.events > 0, "the new backup is a real one");
 
@@ -142,7 +144,7 @@ fn doctor_warns_after_48_hours_without_a_backup() {
     let dir = ws.dir.path();
     let old = Utc::now() - Duration::hours(60);
     fs::write(dir.join("backups").join(format!("crewline-backup-{}.tar", stamp(old))), b"x").unwrap();
-    let checks = crewline_core::features::release_ops::doctor::checks(dir);
+    let checks = teambrew_core::features::release_ops::doctor::checks(dir);
     let age = checks.iter().find(|c| c.name == "backup age").unwrap();
     assert_eq!(age.level, Level::Warn);
     assert!(age.detail.contains("2 days ago"), "{}", age.detail);
@@ -151,10 +153,10 @@ fn doctor_warns_after_48_hours_without_a_backup() {
 #[test]
 fn no_backup_before_the_workspace_is_set_up() {
     let d = tempfile::tempdir().unwrap();
-    crewline_core::config::prepare_data_dir(d.path()).unwrap();
-    let lock = crewline_core::ops::DataLock::try_acquire(d.path()).unwrap();
-    let store = match crewline_core::ops::upgrade::open_desktop(&lock).unwrap() {
-        crewline_core::ops::upgrade::Opened::Ready { store, .. } => store,
+    teambrew_core::config::prepare_data_dir(d.path()).unwrap();
+    let lock = teambrew_core::ops::DataLock::try_acquire(d.path()).unwrap();
+    let store = match teambrew_core::ops::upgrade::open_desktop(&lock).unwrap() {
+        teambrew_core::ops::upgrade::Opened::Ready { store, .. } => store,
         _ => panic!(),
     };
     let sched = desktop::scheduler(Hooks::default());
@@ -202,7 +204,7 @@ fn a_failed_backup_waits_hours_not_a_tick_and_doctor_says_so() {
         assert!(r.note.as_deref().unwrap_or("").contains("the next try is after"), "{r:?}");
     }
     assert!(backups(&dir).is_empty());
-    let checks = crewline_core::features::release_ops::doctor::checks_at(&dir, t0 + Duration::minutes(10));
+    let checks = teambrew_core::features::release_ops::doctor::checks_at(&dir, t0 + Duration::minutes(10));
     let failed = checks.iter().find(|c| c.name == "daily backup").expect("doctor names the failed backup");
     assert_eq!(failed.level, Level::Warn);
     assert!(failed.detail.contains("failed"), "{failed:?}");
@@ -211,7 +213,7 @@ fn a_failed_backup_waits_hours_not_a_tick_and_doctor_says_so() {
     let r = s.tick(store, &dir, t0 + desktop::BACKUP_RETRY).remove(0);
     assert_eq!((r.done, r.error.as_deref()), (1, None), "{r:?}");
     assert_eq!(backups(&dir).len(), 1);
-    let checks = crewline_core::features::release_ops::doctor::checks_at(&dir, t0 + Duration::hours(4));
+    let checks = teambrew_core::features::release_ops::doctor::checks_at(&dir, t0 + Duration::hours(4));
     assert!(checks.iter().all(|c| c.name != "daily backup"), "{checks:?}");
     // Nothing a failed attempt wrote is left.
     let hidden: Vec<_> = fs::read_dir(&folder)
@@ -251,7 +253,7 @@ fn what_an_interrupted_backup_left_is_removed_and_never_counted() {
         fs::write(folder.join(n), vec![0u8; 4096]).unwrap();
         set_mtime(&folder.join(n), long_ago);
     }
-    // A `crewline backup` writing right now: left alone, and not a backup.
+    // A `teambrew backup` writing right now: left alone, and not a backup.
     let busy = format!("crewline-backup-{}.tar.tmp", stamp(now - Duration::minutes(1)));
     fs::write(folder.join(&busy), b"half an archive").unwrap();
 
@@ -274,18 +276,18 @@ fn a_backup_that_fails_leaves_nothing_behind() {
         fs::read_dir(d)
             .unwrap()
             .map(|e| e.unwrap().file_name().to_string_lossy().to_string())
-            .filter(|n| n.contains("crewline-backup-") || n.ends_with(".tmp"))
+            .filter(|n| n.contains("-backup-") || n.ends_with(".tmp"))
             .collect()
     };
     // The archive can't be made (something is in the way of its temp file),
     // after the database copy was written.
     let out = tempfile::tempdir().unwrap();
     fs::create_dir(out.path().join("b.tar.tmp")).unwrap();
-    assert!(crewline_core::ops::backup::backup(dir, Some(&out.path().join("b.tar"))).is_err());
+    assert!(teambrew_core::ops::backup::backup(dir, Some(&out.path().join("b.tar"))).is_err());
     assert_eq!(leftovers(out.path()), vec!["b.tar.tmp".to_string()], "only what was in the way");
     // The archive was written but can't take its name.
     let out = tempfile::tempdir().unwrap();
     fs::create_dir(out.path().join("b.tar")).unwrap();
-    assert!(crewline_core::ops::backup::backup(dir, Some(&out.path().join("b.tar"))).is_err());
+    assert!(teambrew_core::ops::backup::backup(dir, Some(&out.path().join("b.tar"))).is_err());
     assert!(leftovers(out.path()).is_empty(), "{:?}", leftovers(out.path()));
 }

@@ -1,6 +1,6 @@
 //! The local-network sharing engine (L1, and L2's discovery; plan 2.7, D16,
 //! D17, section 10). Self-contained: the share conversion, the Sharing
-//! panel and the wiring into `crewline serve --hosted` come in wave 2.
+//! panel and the wiring into `teambrew serve --hosted` come in wave 2.
 //!
 //! - [`tls`]: the per-instance CA and leaf, reissue, the server config
 //! - [`pin`]: the CA pin and the pinned rustls client verifier

@@ -10,7 +10,7 @@ let serial = 0;
 
 async function ensureSetup(page: Page) {
   await page.goto('/');
-  const setup = page.getByRole('heading', { name: 'Welcome to Crewline' });
+  const setup = page.getByRole('heading', { name: 'Welcome to Teambrew' });
   const shell = page.getByRole('navigation', { name: 'Workspace' });
   await expect(setup.or(shell)).toBeVisible();
   if (await setup.isVisible()) {
@@ -28,7 +28,7 @@ async function ensureSetup(page: Page) {
 
 /** The API as the window uses it: writes carry the app's own Origin. */
 function api(page: Page) {
-  const origin = `http://127.0.0.1:${process.env.CREWLINE_E2E_PORT}`;
+  const origin = `http://127.0.0.1:${process.env.TEAMBREW_E2E_PORT}`;
   const ok = async (r: import('@playwright/test').APIResponse) => {
     if (!r.ok()) throw new Error(`${r.status()} ${await r.text()}`);
     return r.json();

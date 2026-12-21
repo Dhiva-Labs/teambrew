@@ -12,9 +12,9 @@ mod support;
 
 use std::path::Path;
 
-use crewline_core::clock;
-use crewline_core::features::sync_s2::client::Submitted;
 use serde_json::json;
+use teambrew_core::clock;
+use teambrew_core::features::sync_s2::client::Submitted;
 
 fn age_receipts(auth: &support::Auth, days: i64) {
     let when = (chrono::Utc::now() - chrono::Duration::days(days)).to_rfc3339_opts(chrono::SecondsFormat::Millis, true);

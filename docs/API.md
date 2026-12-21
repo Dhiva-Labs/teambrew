@@ -1,6 +1,6 @@
-# The Crewline REST API
+# The Teambrew REST API
 
-Everything the Crewline window does goes through this HTTP API, and so can
+Everything the Teambrew window does goes through this HTTP API, and so can
 scripts. AI clients should use MCP instead (docs/MCP.md): it adds confirm
 ids, paging and the AI badge's tool layer on top of the same service.
 
@@ -12,11 +12,11 @@ pages to this file as they land.
 
 | Where | Credential | Acts as |
 |---|---|---|
-| Desktop app (`crewline serve --desktop`, 127.0.0.1 only) | The launch secret header `X-Crewline-Launch`, which only the app's own window has; `Host` must be `127.0.0.1:<port>`, and every request that changes something must send `Origin: http://127.0.0.1:<port>` | The workspace owner |
+| Desktop app (`teambrew serve --desktop`, 127.0.0.1 only) | The launch secret header `X-Crewline-Launch`, which only the app's own window has; `Host` must be `127.0.0.1:<port>`, and every request that changes something must send `Origin: http://127.0.0.1:<port>` | The workspace owner |
 | Team server | A sign-in session (server slice), or `Authorization: Bearer <token>` with an `http` API token | That person; with a token, `via = api` and the token's name as the agent, so History shows the AI badge |
 
 The desktop listener never accepts tokens; on the desktop, Claude uses
-`crewline mcp` (docs/MCP.md). On a server, bearer tokens are checked by
+`teambrew mcp` (docs/MCP.md). On a server, bearer tokens are checked by
 `features::ai::http::rest_actor`, which the server slice's
 `actor_from_parts` calls (a merge hook):
 
@@ -149,15 +149,15 @@ secret, which is never stored, so a retry makes a second token.
 What the Connect Claude screen prints:
 
 ```json
-{ "kind": "desktop", "program": "/opt/Crewline/resources/crewline", "package": "deb",
-  "data_dir": "/home/asha/.local/share/crewline", "mcp_url": null, "public_url": null,
+{ "kind": "desktop", "program": "/opt/Teambrew/resources/teambrew", "package": "deb",
+  "data_dir": "/home/asha/.local/share/teambrew", "mcp_url": null, "public_url": null,
   "workspace": "Northwind Studio", "version": "0.0.1" }
 ```
 
 `program` is the running program's absolute path; `package` is `deb`, `snap`,
 `dev` or `other`; `mcp_url` is set on a server with a public address. On a
 server, `program`, `package` and `data_dir` are null: they are the server's
-internals, and nobody runs `crewline mcp` there.
+internals, and nobody runs `teambrew mcp` there.
 
 ### `GET /api/ai/search`
 

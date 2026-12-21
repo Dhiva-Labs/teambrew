@@ -18,7 +18,7 @@ Each case is a window in its own in-memory partition, with
 
 | Case | Window |
 |---|---|
-| Good: our CA's leaf for 192.168.0.126, pin = our CA | loaded, "crewline lan spike ok" |
+| Good: our CA's leaf for 192.168.0.126, pin = our CA | loaded, "teambrew lan spike ok" |
 | Wrong CA: another team's server, pin = our CA | refused (`ERR_FAILED`); helper: "the chain does not reach the pinned CA" |
 | Wrong host: our CA's leaf for 192.168.0.99, served on 192.168.0.126 | refused; helper: "the certificate is not for 192.168.0.126" |
 | Control: no proc on the partition | refused, `ERR_CERT_AUTHORITY_INVALID` |
@@ -53,7 +53,7 @@ Each case is a window in its own in-memory partition, with
 ## How it was run
 
 A scratch app (not in the repo; name `lan-pin-spike`, so nothing touched
-`~/.config/Crewline`), the main checkout's Electron binary read-only, and
+`~/.config/Teambrew`), the main checkout's Electron binary read-only, and
 `--user-data-dir` in the scratch area:
 
 ```js

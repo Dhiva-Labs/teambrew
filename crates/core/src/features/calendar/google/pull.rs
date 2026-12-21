@@ -1,23 +1,23 @@
-//! Two-way dates (docs/GOOGLE.md): moving one of Crewline's events to other
-//! days in Google changes the task's dates in Crewline.
+//! Two-way dates (docs/GOOGLE.md): moving one of Teambrew's events to other
+//! days in Google changes the task's dates in Teambrew.
 //!
 //! - Each pull lists what changed in the link's calendar since the last one,
 //!   with Google's sync token. Without a token (a new link, a new calendar,
 //!   the switch just turned on, a restore) it only takes one: nothing made
 //!   in Google before that is applied. A token Google no longer takes (410)
 //!   lists everything again, and that list is applied.
-//! - Only Crewline's own events count: this copy's instance, a task id, and
+//! - Only Teambrew's own events count: this copy's instance, a task id, and
 //!   the event id that task's events always have (a copy made in Google
 //!   carries the same properties under another id).
-//! - Crewline's own pushes come back too: an event whose dates are the ones
-//!   Crewline last sent is not an edit. Events pushed before schema 18 have
+//! - Teambrew's own pushes come back too: an event whose dates are the ones
+//!   Teambrew last sent is not an edit. Events pushed before schema 18 have
 //!   no dates kept, and are never taken until they are pushed again.
 //! - Only dates come back. A deleted event never deletes the task, and a
 //!   title or description changed in Google is put back by the push.
 //! - The change is a normal task update, logged as the person whose link it
 //!   is (via "system"), with their role in the project checked as for any
 //!   edit. A change they may not make, or one to a task whose dates also
-//!   changed in Crewline since the last push (Crewline wins), is not taken,
+//!   changed in Teambrew since the last push (Teambrew wins), is not taken,
 //!   and the event is pushed back.
 //! - Nothing is pulled into an offline copy, a workspace that moved away or
 //!   one that is read-only here.
@@ -207,11 +207,11 @@ fn one(cx: &PullCx<'_>, l: &Link, item: &Value) -> Result<One> {
         )
         .optional()?)
     })?;
-    // Not an event of this link's, or pushed before Crewline kept its dates.
+    // Not an event of this link's, or pushed before Teambrew kept its dates.
     let Some((Some(p_start), Some(p_end))) = pushed else { return Ok(One::Skip) };
     let (start, end) = (fmt(first), fmt(last + Duration::days(1)));
     if start == p_start && end == p_end {
-        // What Crewline sent, coming back.
+        // What Teambrew sent, coming back.
         return Ok(One::Skip);
     }
     let today = util::today();
@@ -230,7 +230,7 @@ fn one(cx: &PullCx<'_>, l: &Link, item: &Value) -> Result<One> {
         return Ok(One::Skip);
     }
     if fmt(now.start) != p_start || fmt(now.end) != p_end {
-        // Its dates changed in Crewline too since the last push: Crewline's win.
+        // Its dates changed in Teambrew too since the last push: Teambrew's win.
         return Ok(One::Refused(task_id.to_string()));
     }
     let d = |s: &Option<String>| s.as_deref().and_then(util::date);
@@ -254,7 +254,7 @@ fn one(cx: &PullCx<'_>, l: &Link, item: &Value) -> Result<One> {
         Err(Error::Db(e)) => Err(Error::Db(e)),
         Err(Error::Io(e)) => Err(Error::Io(e)),
         // Refused for the person's role, a lock, a deleted task or a rule
-        // (a planned end before the start): Crewline's dates stay.
+        // (a planned end before the start): Teambrew's dates stay.
         Err(_) => Ok(One::Refused(tid)),
     }
 }

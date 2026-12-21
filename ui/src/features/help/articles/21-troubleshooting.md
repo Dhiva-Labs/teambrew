@@ -15,11 +15,11 @@ The sidebar's **Teams** group says **Can't reach** when the team's computer or s
 
 ## Google says "not connected" or shows Reconnect Google
 
-**Reconnect Google** shows when Google refused Crewline's access. That happens when you removed it in your Google account, it went unused for six months, or a Google Workspace admin blocked it. Press **Reconnect Google**: the same calendar is kept and brought up to date.
+**Reconnect Google** shows when Google refused Teambrew's access. That happens when you removed it in your Google account, it went unused for six months, or a Google Workspace admin blocked it. Press **Reconnect Google**: the same calendar is kept and brought up to date.
 
 | You see | What to do |
 |---|---|
-| "Google Calendar access was not allowed on Google's page" | The box for Crewline's own calendars was unticked. Connect again and leave it ticked. |
+| "Google Calendar access was not allowed on Google's page" | The box for Teambrew's own calendars was unticked. Connect again and leave it ticked. |
 | "Your workspace allows only Google accounts at …" | Your admin set a domain. Use an account in that domain. |
 | `admin_policy_enforced` | A Google Workspace admin blocked the app. They can allow it in the Google Admin console (Security → API controls). |
 | **Make the calendar again** | The whole calendar was deleted in Google. Press it to make a new one. |
@@ -31,9 +31,9 @@ The sidebar's **Teams** group says **Can't reach** when the team's computer or s
 - **A deleted project:** restore it from **Deleted projects** in the sidebar.
 - **Everything:** restore a backup. See [Backups and restore](help:backups-and-restore).
 
-## The app says the workspace is from a newer Crewline
+## The app says the workspace is from a newer Teambrew
 
-The workspace was opened by a newer version. Update Crewline to that version or later. Your data isn't changed.
+The workspace was opened by a newer version. Update Teambrew to that version or later. Your data isn't changed.
 
 ## The workspace is read-only
 
@@ -41,11 +41,11 @@ A workspace that moved to a server, or an offline copy, is locked here so two co
 
 ## Claude says it can't reach the workspace
 
-- "Crewline was updated: restart Claude": restart your Claude app so it starts the new version.
-- "Open the Crewline app once to finish its upgrade": open Crewline, then try again.
+- "Teambrew was updated: restart Claude": restart your Claude app so it starts the new version.
+- "Open the Teambrew app once to finish its upgrade": open Teambrew, then try again.
 - "This workspace moved to …": reconnect Claude to the new address from [Settings → Claude](/settings/claude).
 - A revoked or expired token stops at once. Make a new one.
 
 ## Check the install
 
-Run `crewline doctor` in a terminal. It checks the data folder, the disk, the database, the log and the backups, and says what's wrong in plain words.
+Run `teambrew doctor` in a terminal. It checks the data folder, the disk, the database, the log and the backups, and says what's wrong in plain words.

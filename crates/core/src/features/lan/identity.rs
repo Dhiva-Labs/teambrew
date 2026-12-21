@@ -23,8 +23,8 @@ use serde::{Deserialize, Serialize};
 use super::tls::{lan_dir, pem_decode, write_private};
 use crate::error::{Error, Result, invalid};
 
-pub const HELLO_CONTEXT: &str = "crewline hello v1";
-pub const MOVED_TO_CONTEXT: &str = "crewline moved-to v1";
+pub const HELLO_CONTEXT: &str = "teambrew hello v1";
+pub const MOVED_TO_CONTEXT: &str = "teambrew moved-to v1";
 /// The version of the hello and instance answer.
 pub const PROTOCOL: u32 = 1;
 const KEY_FILE: &str = "instance.key.pem";
@@ -125,7 +125,7 @@ impl InstanceKey {
     }
 
     /// Makes a new key and stores it (0600), replacing any there.
-    /// (`crewline tls rotate-instance-key`; after a lost or stolen host.)
+    /// (`teambrew tls rotate-instance-key`; after a lost or stolen host.)
     pub fn rotate(data_dir: &Path) -> Result<InstanceKey> {
         let dir = lan_dir(data_dir)?;
         let k = Self::generate()?;

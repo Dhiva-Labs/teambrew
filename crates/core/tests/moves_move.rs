@@ -10,15 +10,15 @@ use std::collections::BTreeMap;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
-use crewline_core::Error;
-use crewline_core::db::{self, migrate};
-use crewline_core::features::moves::{self, bundle, service as mv};
-use crewline_core::ops::{DataLock, backup};
-use crewline_core::service::fields::{self, CONTENT_TABLES};
-use crewline_core::service::task;
-use crewline_core::service::{Actor, Via, query};
 use rusqlite::Connection;
 use serde_json::{Map, Value, json};
+use teambrew_core::Error;
+use teambrew_core::db::{self, migrate};
+use teambrew_core::features::moves::{self, bundle, service as mv};
+use teambrew_core::ops::{DataLock, backup};
+use teambrew_core::service::fields::{self, CONTENT_TABLES};
+use teambrew_core::service::task;
+use teambrew_core::service::{Actor, Via, query};
 
 /// A desktop workspace with the sample, some edits and an op receipt.
 fn desktop() -> common::Ws {
@@ -41,7 +41,7 @@ fn desktop() -> common::Ws {
 
 fn server_dir() -> (tempfile::TempDir, DataLock) {
     let d = tempfile::tempdir().unwrap();
-    crewline_core::config::prepare_data_dir(d.path()).unwrap();
+    teambrew_core::config::prepare_data_dir(d.path()).unwrap();
     let lock = DataLock::try_acquire(d.path()).unwrap();
     (d, lock)
 }
@@ -206,7 +206,7 @@ fn export_locks_and_import_brings_everything_with_its_history() {
         other => panic!("{other:?}"),
     }
     // The server's file is never a desktop's: export refuses it there.
-    let server_svc = crewline_core::service::Service::new(std::sync::Arc::new(store));
+    let server_svc = teambrew_core::service::Service::new(std::sync::Arc::new(store));
     assert!(matches!(
         bundle::export_bundle(&server_svc, &moves::cli_actor(), sd.path(), None, None),
         Err(Error::Refused(_))
@@ -219,12 +219,12 @@ fn a_newer_or_hostile_file_is_refused_and_the_desktop_can_unlock() {
     let r = export(&ws, None);
     let scratch = tempfile::tempdir().unwrap();
 
-    // A bundle from a newer Crewline.
+    // A bundle from a newer Teambrew.
     let db = bundle_db(&r.path, scratch.path());
     Connection::open(&db).unwrap().pragma_update(None, "user_version", migrate::LATEST + 1).unwrap();
     let (sd, slock) = server_dir();
     match moves::import_desktop(&slock, &db) {
-        Err(Error::Refused(m)) => assert!(m.contains("newer Crewline"), "{m}"),
+        Err(Error::Refused(m)) => assert!(m.contains("newer Teambrew"), "{m}"),
         other => panic!("{other:?}"),
     }
     assert!(!sd.path().join("crewline.db").exists(), "a refused import leaves no file");
@@ -289,7 +289,7 @@ fn a_newer_or_hostile_file_is_refused_and_the_desktop_can_unlock() {
         Err(Error::Refused(m)) => assert!(m.contains("kept on a desktop"), "{m}"),
         res => panic!("{res:?}"),
     }
-    assert!(crewline_core::ops::list_snapshots(od.path()).is_empty(), "no snapshot of a refused target");
+    assert!(teambrew_core::ops::list_snapshots(od.path()).is_empty(), "no snapshot of a refused target");
     let c = db::connect_untrusted(&od.path().join("crewline.db")).unwrap();
     assert_eq!(migrate::user_version(&c).unwrap(), 1, "the refused target keeps its schema");
 
@@ -381,7 +381,7 @@ fn the_server_imports_while_its_own_store_is_open() {
     let r = export(&ws, Some("plan.example.com"));
     let (_sd, slock) = server_dir();
     let running =
-        crewline_core::service::Service::new(std::sync::Arc::new(bundle::open_server_target(&slock).unwrap()));
+        teambrew_core::service::Service::new(std::sync::Arc::new(bundle::open_server_target(&slock).unwrap()));
     assert!(running.store().read(query::workspace).unwrap().is_none());
 
     let rep = moves::import_desktop(&slock, &r.path).unwrap();
@@ -416,7 +416,7 @@ fn the_server_imports_while_its_own_store_is_open() {
     }
 }
 
-/// `crewline import` against a running server stages the file; once the
+/// `teambrew import` against a running server stages the file; once the
 /// server has a workspace (an owner, or an earlier import), staging is
 /// refused at once instead of failing later where nobody sees it.
 #[test]

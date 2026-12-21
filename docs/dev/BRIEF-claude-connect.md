@@ -1,13 +1,13 @@
-# Brief: one-click "Connect Claude" for Crewline
+# Brief: one-click "Connect Claude" for Teambrew
 
 This brief is for an agent picking up this work. Read it fully before you start.
 
 ## Goal
 
-Make connecting Claude to Crewline as close to one click as each Claude app allows:
+Make connecting Claude to Teambrew as close to one click as each Claude app allows:
 
-1. **Claude Desktop with the desktop app (local):** a Claude Desktop extension (`.mcpb`) that installs Crewline's MCP server with one double-click and a confirmation in Claude Desktop. No editing config files, and no copying commands.
-2. **claude.ai and Claude Desktop with a team server (remote):** merge the OAuth sign-in for `/mcp`. The user adds a custom connector by pasting the server URL, signs in to Crewline once, and is connected with no token to paste.
+1. **Claude Desktop with the desktop app (local):** a Claude Desktop extension (`.mcpb`) that installs Teambrew's MCP server with one double-click and a confirmation in Claude Desktop. No editing config files, and no copying commands.
+2. **claude.ai and Claude Desktop with a team server (remote):** merge the OAuth sign-in for `/mcp`. The user adds a custom connector by pasting the server URL, signs in to Teambrew once, and is connected with no token to paste.
 3. **Connector directory listing:** prepare everything Anthropic's directory submission needs. The owner submits it; you don't.
 
 Do them in this order. Step 1 stands alone. Step 2 needs the OAuth branch merged. Step 3 needs step 2 running on a public server.
@@ -15,25 +15,25 @@ Do them in this order. Step 1 stands alone. Step 2 needs the OAuth branch merged
 ## Where things stand (2026-12-18)
 
 - Repo: `~/dhiva-labs/crewline`, branch `main`. Pushed to the **private** repo `Dhiva-Labs/crewline`. The pre-release `v0.1.0-pre.1` is published there.
-- The stdio MCP server already exists: `crewline mcp` (`crates/core/src/features/ai/mcp.rs`). It opens one data folder's workspace and reads its token from the `CREWLINE_TOKEN` environment variable. It checks the token on every call and inside every write.
+- The stdio MCP server already exists: `teambrew mcp` (`crates/core/src/features/ai/mcp.rs`). It opens one data folder's workspace and reads its token from the `TEAMBREW_TOKEN` environment variable. It checks the token on every call and inside every write.
 - The HTTP MCP server is `/mcp` on a team server (`features/ai/http.rs`). It uses personal API tokens (`features/ai/tokens.rs`; channels `stdio` and `http`, per plan decision D9).
 - The Connect Claude screen is `ui/src/features/ai/ConnectClaude.tsx`, with its reach table in `reach.ts`. It shows the Claude Code command and the Claude Desktop config snippet. Every reach-table cell says "Not verified yet".
-- **The OAuth engine is built, reviewed and fixed** on branch `feat/oauth` (`crates/core/src/features/oauth/`, `docs/OAUTH.md`, migration `0012_oauth.sql`). That covers metadata documents, Client ID Metadata Documents with an SSRF guard, PKCE, consent through Crewline sign-in and two-factor, rotating refresh tokens, revocation and per-member grants.
+- **The OAuth engine is built, reviewed and fixed** on branch `feat/oauth` (`crates/core/src/features/oauth/`, `docs/OAUTH.md`, migration `0012_oauth.sql`). That covers metadata documents, Client ID Metadata Documents with an SSRF guard, PKCE, consent through Teambrew sign-in and two-factor, rotating refresh tokens, revocation and per-member grants.
 - **Wiring it into the app is half done** on branch `feat/int-oauth`: 6 commits on top of `main` at `02e5f96`, in worktree `~/dhiva-labs/crewline-wt/int-oauth`. Its hooks are listed in `docs/OAUTH.md` and the engine's module notes.
 - Background: plan sections 11 (all), 3 (D9) and 10 at `~/dhiva-labs/notes/team-planner-plan.md`; `docs/MCP.md`; `docs/API.md`; `docs/dev/SLICES.md`.
 
 ## Step 1: Claude Desktop extension (`.mcpb`)
 
 1. Read the current MCPB format and tooling at https://github.com/modelcontextprotocol/mcpb (manifest fields, server types, `user_config`, the `mcpb pack` CLI). Don't rely on memory: the format changes.
-2. Build a binary-type bundle around the static `crewline` binary (`scripts/build-static.sh` builds it to `desktop/resources/crewline`), with `crewline mcp` as the entry.
-   - `user_config`: the Crewline token, marked sensitive so Claude Desktop keeps it in the OS keychain, passed as `CREWLINE_TOKEN`. Also the data folder, defaulting to `~/.local/share/crewline` on Linux.
+2. Build a binary-type bundle around the static `teambrew` binary (`scripts/build-static.sh` builds it to `desktop/resources/teambrew`), with `teambrew mcp` as the entry.
+   - `user_config`: the Teambrew token, marked sensitive so Claude Desktop keeps it in the OS keychain, passed as `TEAMBREW_TOKEN`. Also the data folder, defaulting to `~/.local/share/teambrew` on Linux.
    - Name, description, icon (`packaging/icons/`), version from `Cargo.toml`, and tool list and annotations that match `features/ai/tools.rs` (read-only and destructive hints).
    - Supported platforms: Linux x86_64 now. Mark macOS and Windows as not built.
 3. Add `scripts/build-mcpb.sh`, and a CI job in `.github/workflows/ci.yml` that builds the `.mcpb` as a release asset.
 4. In the app, add **"Install in Claude Desktop"** on the Connect Claude screen. It makes a stdio token for this computer (`channel = stdio`, read-write by default with a read-only choice), writes the `.mcpb`, and opens it with the system handler. Claude Desktop then shows its install dialog with the token already filled in.
    - The token must never land in the bundle file. Pass it through `user_config` at install time.
    - If the token can't be handed over safely, show it once for the user to paste into the dialog, with a copy button.
-5. Verify: `mcpb validate` (or the current equivalent) passes. A scripted JSON-RPC client can talk to the binary with `CREWLINE_TOKEN` set, because the bundle's entry runs exactly that.
+5. Verify: `mcpb validate` (or the current equivalent) passes. A scripted JSON-RPC client can talk to the binary with `TEAMBREW_TOKEN` set, because the bundle's entry runs exactly that.
    - Installing into the real Claude Desktop is an owner step. It isn't available on Linux yet. Write the steps for macOS and Windows once those builds exist.
 6. Update the reach table: "Claude Desktop, local" says "One-click extension" and stays "Not verified" until the owner confirms it.
 
@@ -65,7 +65,7 @@ Do them in this order. Step 1 stands alone. Step 2 needs the OAuth branch merged
 
 1. Read Anthropic's current connector directory requirements and submission process, from Anthropic's own pages only. Note what they need: a public HTTPS server, OAuth, a privacy policy, a support contact, test credentials and tool annotations.
 2. Write `docs/CONNECTOR-SUBMISSION.md`:
-   - every field the submission form asks for, with Crewline's answers drafted
+   - every field the submission form asks for, with Teambrew's answers drafted
    - the privacy policy text to host
    - the test account plan
    - a checklist mapping each requirement to the code or doc that meets it
@@ -82,7 +82,7 @@ Do them in this order. Step 1 stands alone. Step 2 needs the OAuth branch merged
 - **Don't push or publish** unless the owner asks in their own words. Never make the repo public.
 - Every write goes through `Service::command` and is logged with old and new values. The one-write-path and completeness tests must keep passing.
 - Never put tokens or secrets in logs, events, exports, bundles, process arguments or error messages.
-- Don't touch `~/.local/share/crewline`, `~/.config/Crewline` or the installed Crewline app the owner uses. Use temporary data folders.
+- Don't touch `~/.local/share/teambrew`, `~/.config/Teambrew` or the installed Teambrew app the owner uses. Use temporary data folders.
 - Don't run `claude mcp add` or change any Claude configuration on this machine.
 - No sudo. Disk here is tight, about 20 GB free. Heavy cargo builds and tests can run on the ThinkPad with `~/dhiva-labs/crewline-wt/laptop.sh <checkout-dir> <name> '<command>'`. It rsyncs the checkout and runs the command there with Rust 1.97.1.
 - Before you finish, all of these pass: `cargo test --workspace`, `cargo clippy --workspace --all-targets` with no warnings, `cd ui && npx tsc --noEmit && npm run build`, the Playwright specs you touched in Chromium and Firefox, and `cd desktop && npm test`.

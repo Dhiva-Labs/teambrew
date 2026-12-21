@@ -257,7 +257,7 @@ pub fn peek_meta(path: &Path) -> Option<ReplicaMeta> {
 }
 
 /// Opens a replica read-only, retrying once after 200 ms if a rename was in
-/// flight (`crewline mcp --team` opens it per call; SYNC.md, 7.5).
+/// flight (`teambrew mcp --team` opens it per call; SYNC.md, 7.5).
 pub fn open_read_retry(path: &Path) -> std::result::Result<(Connection, ReplicaMeta), OpenProblem> {
     match open_read(path) {
         Err(OpenProblem::Missing | OpenProblem::Bad(_)) if path.with_extension("db.building").exists() => {

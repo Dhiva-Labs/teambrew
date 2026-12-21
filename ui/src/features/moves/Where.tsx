@@ -114,14 +114,14 @@ function MoveScreen({ status, onDone, onCancel }: {
     <form className="panel form move-screen" onSubmit={submit} aria-labelledby="h-move">
       <h2 id="h-move">Move to a server</h2>
       <p className="muted">
-        The whole workspace, with every project, person and its full history, moves to a fresh Crewline server. You become
+        The whole workspace, with every project, person and its full history, moves to a fresh Teambrew server. You become
         the server’s owner, and set your email and password there.
       </p>
       <fieldset className="field">
         <legend>Before you write the file</legend>
         <label className="mv-check">
           <input type="checkbox" required checked={version} onChange={(e) => setVersion(e.target.checked)} />
-          The server runs Crewline {status.version} or newer.
+          The server runs Teambrew {status.version} or newer.
         </label>
         <label className="mv-check">
           <input type="checkbox" required checked={empty} onChange={(e) => setEmpty(e.target.checked)} />
@@ -157,9 +157,9 @@ function MoveScreen({ status, onDone, onCancel }: {
       <div className="what-next">
         <h3>What happens</h3>
         <ol>
-          <li>Crewline writes one workspace file. Sessions and tokens are left out.</li>
+          <li>Teambrew writes one workspace file. Sessions and tokens are left out.</li>
           <li>This copy locks read-only at once, so two copies never drift apart. Reading stays available.</li>
-          <li>On the server’s setup page, choose “Import a desktop workspace”, or run <code>crewline import &lt;file&gt;</code> there.</li>
+          <li>On the server’s setup page, choose “Import a desktop workspace”, or run <code>teambrew import &lt;file&gt;</code> there.</li>
           <li>Claude reconnects at the server: writes here are refused from now on.</li>
         </ol>
       </div>
@@ -215,7 +215,7 @@ export function WherePage() {
   const meaning = locked
     ? 'The workspace now lives on the server. Reading, History and exports still work here.'
     : hosted
-      ? 'This computer hosts the team on your local network while Crewline is open.'
+      ? 'This computer hosts the team on your local network while Teambrew is open.'
       : status.desktop
         ? 'Nothing leaves this computer. Browsers, phones and teammates cannot reach it.'
         : 'This team server is the workspace’s home. Its admin moves it with the server’s own backup and restore.';
@@ -252,7 +252,7 @@ export function WherePage() {
           <dt>Workspace</dt><dd>{status.workspace_name}</dd>
           {locked && status.lock?.locked_at && (<><dt>Locked</dt><dd>{when(status.lock.locked_at)}</dd></>)}
           {status.data_dir && (<><dt>Data folder</dt><dd className="mono">{status.data_dir}</dd></>)}
-          <dt>Version</dt><dd className="mono">Crewline {status.version}</dd>
+          <dt>Version</dt><dd className="mono">Teambrew {status.version}</dd>
         </dl>
       </section>
 
@@ -311,7 +311,7 @@ export function WherePage() {
                 <li>Then a backup, an exported file or a new workspace opens as this computer’s own.</li>
               </Route>
               <Route title="Share on my network" action={<button type="button" className="btn" onClick={() => setSharingForm(true)}>Share on my network…</button>}>
-                <li>This computer hosts the team while Crewline is open. Teammates sign in; you set an email and password.</li>
+                <li>This computer hosts the team while Teambrew is open. Teammates sign in; you set an email and password.</li>
                 <li>Your current local file is kept as a backup archive, and your stdio tokens keep working here.</li>
               </Route>
               <Route title="Move and keep a synced copy" action={<button type="button" className="btn" onClick={() => setMoveSyncForm(true)}>Move and keep a synced copy…</button>}>

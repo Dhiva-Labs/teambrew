@@ -127,7 +127,7 @@ impl LostReport {
 fn open(path: &Path) -> Result<(Connection, ReplicaMeta)> {
     match replica::open_read(path) {
         Ok(x) => Ok(x),
-        Err(OpenProblem::Rebuild(_)) => Err(Error::Refused("this copy was made by another build of Crewline".into())),
+        Err(OpenProblem::Rebuild(_)) => Err(Error::Refused("this copy was made by another build of Teambrew".into())),
         Err(OpenProblem::Missing) => Err(Error::NotFound("offline copy")),
         Err(OpenProblem::Bad(m)) => Err(Error::Refused(m)),
     }
@@ -239,13 +239,13 @@ fn plain(v: &Value) -> String {
     }
 }
 
-/// Writes the export folder `crewline-<team>-lost-<stamp>/` under `parent`:
+/// Writes the export folder `teambrew-<team>-lost-<stamp>/` under `parent`:
 /// `events.json`, `events.csv`, `rows.json`, `rows.csv` and `README.txt`.
 /// The desktop's save dialog picks `parent`.
 pub fn write_lost_export(report: &LostReport, parent: &Path) -> Result<PathBuf> {
     let safe: String =
         report.team.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' { c } else { '-' }).take(40).collect();
-    let dir = parent.join(format!("crewline-{safe}-lost-{}", clock::stamp()));
+    let dir = parent.join(format!("teambrew-{safe}-lost-{}", clock::stamp()));
     std::fs::create_dir_all(&dir)?;
     std::fs::write(dir.join("events.json"), serde_json::to_vec_pretty(&report.events)?)?;
     let mut csv = String::from("seq,at,who,entity_type,entity_id,action,field,old,new\n");

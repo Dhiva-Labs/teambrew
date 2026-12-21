@@ -133,7 +133,7 @@ async fn guarded(
     if let Ok(mut s) = rt.seen.lock() {
         *s = Some(seen.clone());
     }
-    // Written down once a minute, so `crewline doctor` can show the real
+    // Written down once a minute, so `teambrew doctor` can show the real
     // client address from a shell.
     let now_s = Utc::now().timestamp();
     let last = rt.seen_saved_at.load(std::sync::atomic::Ordering::Relaxed);

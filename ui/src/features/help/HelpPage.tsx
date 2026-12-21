@@ -132,7 +132,7 @@ export function HelpPage() {
     <div className="view help-page">
       <header className="page-header help-header">
         <h1>{article ? 'Help' : 'Help centre'}</h1>
-        <p className="muted">How Crewline works, how to set it up, and what to do when something goes wrong. It's all inside the app and works offline.</p>
+        <p className="muted">How Teambrew works, how to set it up, and what to do when something goes wrong. It's all inside the app and works offline.</p>
         <form role="search" className="help-search" onSubmit={(e) => {
           e.preventDefault();
           if (slug) navigate('/help');

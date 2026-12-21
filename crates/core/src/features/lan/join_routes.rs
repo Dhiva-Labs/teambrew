@@ -275,7 +275,7 @@ async fn join(State(app): State<Arc<App>>, Json(b): Json<JoinBody>) -> ApiResult
 
 #[derive(Deserialize)]
 struct ClaimBody {
-    /// The one-line setup string `crewline init --lan` printed.
+    /// The one-line setup string `teambrew init --lan` printed.
     #[serde(default)]
     setup: Option<String>,
     /// Or: the address, typed.
@@ -334,7 +334,7 @@ async fn claim(State(app): State<Arc<App>>, Json(b): Json<ClaimBody>) -> ApiResu
 
     let unreachable = |e: String| {
         ApiError(Error::Refused(format!(
-            "Can't reach {host}:{port} ({e}). Check that `crewline serve` is running on the server, that this \
+            "Can't reach {host}:{port} ({e}). Check that `teambrew serve` is running on the server, that this \
              computer is on the same network, and that port {port} is open in the server's firewall."
         )))
     };
@@ -345,7 +345,7 @@ async fn claim(State(app): State<Arc<App>>, Json(b): Json<ClaimBody>) -> ApiResu
     {
         return Err(ApiError(Error::Refused(format!(
             "Fingerprint mismatch: {host}:{port} shows {}, not the fingerprint you entered. Do not continue: \
-             check the address, or that this is the machine you ran `crewline init --lan` on.",
+             check the address, or that this is the machine you ran `teambrew init --lan` on.",
             seen.display()
         ))));
     }
@@ -371,7 +371,7 @@ async fn claim(State(app): State<Arc<App>>, Json(b): Json<ClaimBody>) -> ApiResu
                 }
                 _ => {
                     return Err(ApiError(Error::Refused(
-                        "Enter the team CA fingerprint the server printed, so Crewline can check it is the right \
+                        "Enter the team CA fingerprint the server printed, so Teambrew can check it is the right \
                          machine."
                             .into(),
                     )));
@@ -661,7 +661,7 @@ pub async fn check_duplicate_advert(
         let _ = blocking(move || {
             let res = apply_fence(&hdir, &s, &p)?;
             if matches!(res, FenceResult::Superseded { .. }) {
-                eprintln!("crewline: fenced by a verified newer host at {addr_str}; stopping sharing");
+                eprintln!("teambrew: fenced by a verified newer host at {addr_str}; stopping sharing");
             }
             Ok(())
         })

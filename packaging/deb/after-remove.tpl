@@ -25,7 +25,7 @@ if [ -f "$APPARMOR_PROFILE_DEST" ]; then
   fi
   rm -f "$APPARMOR_PROFILE_DEST"
 fi
-# Crewline: remove the crewline command, if it is still ours.
-if [ "$(readlink /usr/bin/crewline 2>/dev/null)" = '/opt/${sanitizedProductName}/resources/crewline' ]; then
-  rm -f /usr/bin/crewline
+# Teambrew: remove the teambrew command, if it is still ours.
+if [ "$(readlink /usr/bin/teambrew 2>/dev/null)" = '/opt/${sanitizedProductName}/resources/teambrew' ]; then
+  rm -f /usr/bin/teambrew
 fi

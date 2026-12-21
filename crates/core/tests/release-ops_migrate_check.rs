@@ -1,4 +1,4 @@
-//! `crewline migrate --check` against the M0 fixture (plan, 9.5: "rehearses
+//! `teambrew migrate --check` against the M0 fixture (plan, 9.5: "rehearses
 //! an upgrade on a copy"), and `restore --pre-upgrade` made discoverable in
 //! `doctor`.
 
@@ -7,10 +7,10 @@ mod common;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use crewline_core::db::{self, migrate};
-use crewline_core::features::release_ops::migrate_check::{self, Verdict};
-use crewline_core::ops::doctor::{self, Level};
-use crewline_core::ops::{DataLock, upgrade};
+use teambrew_core::db::{self, migrate};
+use teambrew_core::features::release_ops::migrate_check::{self, Verdict};
+use teambrew_core::ops::doctor::{self, Level};
+use teambrew_core::ops::{DataLock, upgrade};
 
 fn fixture() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/schema1.db")
@@ -18,7 +18,7 @@ fn fixture() -> PathBuf {
 
 fn dir_with_fixture() -> tempfile::TempDir {
     let d = tempfile::tempdir().unwrap();
-    crewline_core::config::prepare_data_dir(d.path()).unwrap();
+    teambrew_core::config::prepare_data_dir(d.path()).unwrap();
     fs::copy(fixture(), d.path().join("crewline.db")).unwrap();
     d
 }
@@ -61,7 +61,7 @@ fn rehearses_the_m0_fixture_without_touching_it() {
     assert!(r.error.is_none());
     assert!(r.took_ms.is_some());
     assert!(r.advice.iter().any(|a| a.contains("came through unchanged")), "{:?}", r.advice);
-    assert!(r.advice.iter().any(|a| a.contains("crewline restore --pre-upgrade")), "{:?}", r.advice);
+    assert!(r.advice.iter().any(|a| a.contains("teambrew restore --pre-upgrade")), "{:?}", r.advice);
 
     // The file, its folder and everything in it are exactly as they were:
     // no -wal or -shm, no snapshot, no scratch copy left behind.
@@ -92,21 +92,21 @@ fn a_newer_file_points_at_restore_pre_upgrade_and_doctor_says_so() {
     let checks = doctor::run(d.path());
     let rollback = checks.iter().find(|c| c.name == "rollback").expect("a rollback check");
     assert_eq!(rollback.level, Level::Ok);
-    assert!(rollback.detail.contains("`crewline restore --pre-upgrade` restores pre-upgrade-s1-to-s"), "{rollback:?}");
+    assert!(rollback.detail.contains("`teambrew restore --pre-upgrade` restores pre-upgrade-s1-to-s"), "{rollback:?}");
     assert!(rollback.detail.contains("(schema 1,"), "{rollback:?}");
 
-    // A newer Crewline moved the file on.
+    // A newer Teambrew moved the file on.
     let c = db::connect(&d.path().join("crewline.db")).unwrap();
     c.execute_batch("CREATE TABLE from_the_future (x); PRAGMA user_version = 99;").unwrap();
     drop(c);
     let r = migrate_check::rehearse(d.path()).unwrap();
     assert_eq!(r.verdict, Verdict::Newer);
     assert!(r.steps.is_empty());
-    assert!(r.advice.iter().any(|a| a.contains("`crewline restore --pre-upgrade` goes back to")), "{:?}", r.advice);
+    assert!(r.advice.iter().any(|a| a.contains("`teambrew restore --pre-upgrade` goes back to")), "{:?}", r.advice);
     let checks = doctor::run(d.path());
     let rollback = checks.iter().find(|c| c.name == "rollback").unwrap();
     assert_eq!(rollback.level, Level::Fail, "the app can't open the file until it is restored");
-    assert!(rollback.detail.contains("crewline restore --pre-upgrade"));
+    assert!(rollback.detail.contains("teambrew restore --pre-upgrade"));
 }
 
 #[test]
@@ -151,7 +151,7 @@ fn every_release_fixture_rehearses_and_upgrades() {
         }
         seen += 1;
         let d = tempfile::tempdir().unwrap();
-        crewline_core::config::prepare_data_dir(d.path()).unwrap();
+        teambrew_core::config::prepare_data_dir(d.path()).unwrap();
         fs::copy(&p, d.path().join("crewline.db")).unwrap();
         let r = migrate_check::rehearse(d.path()).unwrap();
         assert!(

@@ -301,7 +301,7 @@ pub fn touch(svc: &Service, token_id: &str) {
         Ok(())
     });
     if let Err(e) = r {
-        eprintln!("crewline: could not note a token's last use: {e}");
+        eprintln!("teambrew: could not note a token's last use: {e}");
     }
 }
 

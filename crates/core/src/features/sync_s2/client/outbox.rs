@@ -187,7 +187,7 @@ impl Outbox {
                 }
             }
             Some(other) => {
-                return Err(Error::Refused(format!("this outbox is from a newer Crewline (schema {other})")));
+                return Err(Error::Refused(format!("this outbox is from a newer Teambrew (schema {other})")));
             }
         }
         tx.commit()?;

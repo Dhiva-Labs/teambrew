@@ -17,14 +17,14 @@ use std::time::Duration;
 use axum::Router;
 use axum::routing::get;
 use chrono::Utc;
-use crewline_core::features::lan::discovery::{self, Advert, short_id};
-use crewline_core::features::lan::identity::{Epoch, InstanceKey};
-use crewline_core::features::lan::listener::{HostAllowlist, LanHooks, LanListener};
-use crewline_core::features::lan::pin::{self, CaPin};
-use crewline_core::features::lan::tls::{CaOptions, TlsManager};
-use crewline_core::features::lan::{self, InstanceInfo, LanState, client};
 use rustls::ServerConfig;
 use rustls::pki_types::{PrivateKeyDer, PrivatePkcs8KeyDer};
+use teambrew_core::features::lan::discovery::{self, Advert, short_id};
+use teambrew_core::features::lan::identity::{Epoch, InstanceKey};
+use teambrew_core::features::lan::listener::{HostAllowlist, LanHooks, LanListener};
+use teambrew_core::features::lan::pin::{self, CaPin};
+use teambrew_core::features::lan::tls::{CaOptions, TlsManager};
+use teambrew_core::features::lan::{self, InstanceInfo, LanState, client};
 
 fn pem(der: &[u8]) -> String {
     let b = data_encoding::BASE64.encode(der);
@@ -95,7 +95,7 @@ async fn serve(dir: PathBuf, ip: IpAddr, port: u16, secs: u64, force: Vec<String
         }),
         tls: Some(tls.clone()),
     });
-    let router = Router::new().route("/", get(|| async { "crewline lan spike ok" })).merge(lan::routes(state));
+    let router = Router::new().route("/", get(|| async { "teambrew lan spike ok" })).merge(lan::routes(state));
     let hosts = HostAllowlist::new(names);
     let addr = SocketAddr::new(ip, port);
     let l = if ip.is_loopback() {
@@ -154,7 +154,7 @@ async fn main() {
         "advertise" => {
             let ifaces = vec![a(4)];
             let ip =
-                crewline_core::features::lan::net::NetSource::snapshot(&crewline_core::features::lan::net::SystemNet)
+                teambrew_core::features::lan::net::NetSource::snapshot(&teambrew_core::features::lan::net::SystemNet)
                     .unwrap()
                     .interfaces
                     .into_iter()
@@ -166,7 +166,7 @@ async fn main() {
                 ca_hex16: "0123456789abcdef".into(),
                 version: 1,
                 name: None,
-                host: "crewline-spike.local.".into(),
+                host: "teambrew-spike.local.".into(),
                 port: a(2).parse().unwrap(),
                 addresses: vec![ip],
             };

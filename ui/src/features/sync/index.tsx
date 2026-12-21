@@ -425,7 +425,7 @@ export function TeamOfflineControl({ team }: { team: Team }) {
           <a
             className="btn small"
             href={`/api/sync/local/teams/${encodeURIComponent(team.id)}/export-lost`}
-            download="crewline-what-server-lost.json"
+            download="teambrew-what-server-lost.json"
           >
             Export what the server lost
           </a>
@@ -508,7 +508,7 @@ export function MoveAndSyncForm({ onCancel, onDone }: { onCancel: () => void; on
     <form className="panel form" onSubmit={submit} aria-labelledby="h-move-sync">
       <h2 id="h-move-sync">Move and keep a synced copy</h2>
       <p className="muted small">
-        Paste the one-time import link from your team server. Crewline uploads this workspace, locks this local file
+        Paste the one-time import link from your team server. Teambrew uploads this workspace, locks this local file
         read-only, and adds the server to your Teams list so you can keep a synced offline copy.
       </p>
       <label className="field">

@@ -4,7 +4,7 @@
 //!
 //! A bundle is a tar archive of two plain files:
 //! - `manifest.json`, what is inside and where it came from ([`Manifest`])
-//! - `bundle.db`, a Crewline database at the exporter's schema holding only
+//! - `bundle.db`, a Teambrew database at the exporter's schema holding only
 //!   the chosen projects' rows (deleted ones too), the people and holidays
 //!   they reference, and the projects' events. Its instance row has mode
 //!   `bundle`, so it can never be opened as a workspace, and carries the
@@ -246,9 +246,9 @@ fn extract(archive: &Path, dest: &Path) -> Result<Manifest> {
     let mut tar = tar::Archive::new(File::open(archive)?);
     let mut manifest: Option<Manifest> = None;
     let mut got_db = false;
-    let entries = tar.entries().map_err(|_| refuse("it is not a Crewline project bundle"))?;
+    let entries = tar.entries().map_err(|_| refuse("it is not a Teambrew project bundle"))?;
     for entry in entries {
-        let mut entry = entry.map_err(|_| refuse("it is not a Crewline project bundle"))?;
+        let mut entry = entry.map_err(|_| refuse("it is not a Teambrew project bundle"))?;
         if !entry.header().entry_type().is_file() {
             return Err(refuse("the archive holds something other than plain files"));
         }
@@ -261,7 +261,7 @@ fn extract(archive: &Path, dest: &Path) -> Result<Manifest> {
                 let m: Manifest = serde_json::from_str(&s)
                     .map_err(|e| refuse(format!("bad manifest at line {}, column {}", e.line(), e.column())))?;
                 if m.kind != KIND {
-                    return Err(refuse("it is not a Crewline project bundle"));
+                    return Err(refuse("it is not a Teambrew project bundle"));
                 }
                 if m.format != FORMAT {
                     return Err(refuse(format!("bundle format {} is not one this build reads", m.format)));
@@ -283,7 +283,7 @@ fn extract(archive: &Path, dest: &Path) -> Result<Manifest> {
     }
     match (manifest, got_db) {
         (Some(m), true) => Ok(m),
-        _ => Err(refuse("it is not a Crewline project bundle")),
+        _ => Err(refuse("it is not a Teambrew project bundle")),
     }
 }
 

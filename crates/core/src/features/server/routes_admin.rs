@@ -599,8 +599,8 @@ pub async fn test_email(State(app): State<Arc<App>>, Json(b): Json<TestBody>) ->
             &s,
             pw.as_deref(),
             &to,
-            "Crewline test email",
-            &format!("This is a test from the Crewline server at {url}. Email works: invites can be sent by email.\n"),
+            "Teambrew test email",
+            &format!("This is a test from the Teambrew server at {url}. Email works: invites can be sent by email.\n"),
         )
     })
     .await
