@@ -75,11 +75,25 @@ lxc exec tb-ppa-build -- bash -c '
   useradd -m builder && chown -R builder /build && cd /build
   su builder -c "dpkg-source -x teambrew_0.3.0~pre2-1~ppa1.dsc src"
   cd src && mk-build-deps -i -r -t "apt-get -y --no-install-recommends" debian/control'
-lxc config device override tb-ppa-build eth0 && lxc config device remove tb-ppa-build eth0   # no network from here
+lxc config device add tb-ppa-build eth0 none        # masks the profile's NIC: no network from here
+lxc exec tb-ppa-build -- curl -sS -m 10 https://crates.io   # must fail: Could not resolve host
 lxc exec tb-ppa-build -- su builder -c 'cd /build/src && dpkg-buildpackage -b -us -uc'
 lxc file pull tb-ppa-build/build/teambrew_0.3.0~pre2-1~ppa1_amd64.deb tb-ppa-build/build/teambrew-desktop_0.3.0~pre2-1~ppa1_amd64.deb out/
 lxc delete --force tb-ppa-build
 ```
+
+What that check showed for 0.3.0~pre2-1~ppa1 (2026-12-21): the build
+from the `.dsc` passed with no network (UI, `cargo build` with
+rustc 1.91.1 from noble-updates, electron-builder `--dir` from the
+vendored zip; the Electron fuses match the GitHub .deb), about 10 minutes
+on 6 cores. In a fresh 24.04 container `apt install ./teambrew_*.deb
+./teambrew-desktop_*.deb` worked, `teambrew --version` printed 0.3.0-pre.2,
+`teambrew serve --desktop` answered 401 without the launch secret and
+served the UI with it, the AppArmor profile loaded, both units stayed
+disabled, the app started under Xvfb with the sandbox on and launched
+`resources/teambrew`. Upgrading over the GitHub electron-builder .deb
+(with `--allow-downgrades`, see Known limits) and purging both packages
+were clean too.
 
 ## 3. Sign and upload (owner only)
 
