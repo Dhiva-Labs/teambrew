@@ -1,3 +1,12 @@
+teambrew (0.3.0~pre.4-1~ppa1) noble; urgency=medium
+
+  * Teambrew 0.3.0-pre.4: one-click Claude setup (teambrew connect claude
+    sets up Claude from the desktop app, the command line and the editor
+    extension in one step), plus the pre.4 fixes. Same package layout as
+    the 0.3.0~pre.3 PPA source package.
+
+ -- Dhivakar R (Dhiva-Labs) <dhivakar1010@gmail.com>  Mon, 21 Dec 2026 18:00:00 +0530
+
 teambrew (0.3.0~pre.3-1~ppa1) noble; urgency=medium
 
   * First Launchpad PPA source package of Teambrew, at 0.3.0-pre.3 (per-person
