@@ -13,7 +13,7 @@ program="${CLAUDE_PLUGIN_OPTION_TEAMBREW_PROGRAM:-teambrew}"
 data_dir="${CLAUDE_PLUGIN_OPTION_DATA_DIR:-}"
 
 if ! command -v "$program" >/dev/null 2>&1; then
-  echo "Teambrew isn't installed, or isn't at '$program'. Install it from https://github.com/Dhiva-Labs/teambrew/releases and set the program path in the plugin's settings." >&2
+  echo "Teambrew isn't installed, or isn't at '$program'. Install the Teambrew app first, then set the program path in the plugin's settings." >&2
   exit 1
 fi
 if [ -z "$data_dir" ]; then
