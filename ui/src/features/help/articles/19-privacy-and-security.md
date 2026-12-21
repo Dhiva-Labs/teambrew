@@ -25,6 +25,7 @@ keywords: privacy, security, data, encryption, password, token, google, telemetr
 
 - Passwords are stored only as strong one-way hashes (Argon2id), and sign-in is rate limited. Two-factor sign-in is available for everyone, and owners and admins are reminded to turn it on.
 - API tokens and calendar links are shown once and stored only as hashes. Revoke them at any time; anything using them stops at once.
+- **Connect Claude** writes each Claude app's own token into that app's settings file (readable only by you, mode 0600 on Linux and macOS), because the app needs it to start Teambrew. It's never logged. **Disconnect** removes it and revokes it.
 - Disabling a person ends their sessions at once, revokes their tokens and calendar links, and disconnects their Google link.
 - Google's tokens are kept encrypted on your computer or your server.
 

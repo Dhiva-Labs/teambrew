@@ -18,3 +18,4 @@ google-client.json
 
 # Launchpad PPA source trees and artifacts (packaging/ppa/make-source.sh)
 /out/
+/screenshots/

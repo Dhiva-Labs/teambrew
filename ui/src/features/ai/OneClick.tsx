@@ -353,7 +353,7 @@ function TeamCard({ team, data, onChanged }: { team: TeamStatus; data: Extract<C
             <input type="password" autoComplete="off" spellCheck={false} value={key} onChange={(e) => setKey(e.target.value)} placeholder="crw_…" autoFocus />
           </label>
           <p className="muted small">
-            Open {team.name} in Teambrew, go to Settings → Claude, and make a new key under Advanced (“New token”, HTTP). Copy it and paste it here. It lets Claude act as you on the team.
+            Open {team.name} in Teambrew, go to Settings → Claude → Advanced, and make a new key for Claude, choosing http. Copy it and paste it here. It lets Claude act as you on the team.
           </p>
           <div className="cc-actions">
             <button type="submit" className="btn small primary" disabled={busy || !key.trim()}>
@@ -395,7 +395,10 @@ export function OneClickClaude({ onStatus }: { onStatus?: (d: ClaudeClients | nu
   const [phases, setPhases] = useState<Partial<Record<ClientId, Phase>>>({});
   const [running, setRunning] = useState(false);
   const live = useRef(true);
-  useEffect(() => () => void (live.current = false), []);
+  useEffect(() => {
+    live.current = true;
+    return () => void (live.current = false);
+  }, []);
   useEffect(() => onStatus?.(data), [data, onStatus]);
 
   const update = (s: ClientStatus) =>
@@ -478,7 +481,9 @@ export function OneClickClaude({ onStatus }: { onStatus?: (d: ClaudeClients | nu
                 : todo.length > 0
                   ? `One click sets up ${todo.length === 1 ? todo[0].label : todo.length === 2 ? 'both' : `all ${todo.length}`} to plan, report and reschedule in this workspace. Every change Claude makes shows in History and can be undone.`
                   : blocked.length > 0
-                    ? 'One app needs your OK before Teambrew changes it: see below.'
+                    ? blocked.every((c) => c.state === 'problem')
+                      ? `Teambrew can’t change ${listNames(blocked.map((c) => c.label))} by itself: see below.`
+                      : `${blocked.length === 1 ? 'One app needs' : `${blocked.length} apps need`} your OK before Teambrew changes ${blocked.length === 1 ? 'it' : 'them'}: see below.`
                     : 'Ask Claude about your work in plain words, for example “What’s slipping this week?”'}
             </p>
           </div>

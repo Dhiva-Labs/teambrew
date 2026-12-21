@@ -121,8 +121,11 @@ fn connect_status_reconnect_disconnect_each_client() {
         connect(&f.env, c, &f.target, &tokens, &NO_CLI).unwrap();
         assert_eq!(read_json(c, &f)[container]["teambrew"]["env"][TOKEN_ID], "tok2");
         assert_eq!(status_of(&f.env, c, &f.target, &tokens, &NO_CLI).state, State::Connected);
-        connect(&f.env, c, &f.target, &tokens, &NO_CLI).unwrap();
-        assert!(!tokens.live("tok2"), "the replaced token is revoked");
+        assert!(!tokens.live("tok1"), "the replaced token is revoked");
+        // Connecting a healthy one again changes nothing.
+        let again = connect(&f.env, c, &f.target, &tokens, &NO_CLI).unwrap();
+        assert!(!again.changed);
+        assert!(tokens.live("tok2"));
 
         let out = disconnect(&f.env, c, &f.target, &tokens, &NO_CLI).unwrap();
         assert!(out.changed);
@@ -339,4 +342,21 @@ fn a_failing_claude_command_falls_back_to_a_direct_edit() {
     assert_eq!(logged.trim(), format!("{}|mcp add-json --scope user teambrew -", f.env.home.display()));
     assert!(!logged.contains("crw_"), "the token never goes on a command line");
     assert_eq!(read_json(Client::ClaudeCode, &f)["mcpServers"]["teambrew"]["env"][MARK], "local");
+}
+
+#[test]
+fn connecting_again_when_healthy_keeps_the_token_and_refreshes_skills() {
+    let f = fixture(Os::Linux);
+    let tokens = FakeTokens::default();
+    install(&f, Client::ClaudeCode);
+    connect(&f.env, Client::ClaudeCode, &f.target, &tokens, &NO_CLI).unwrap();
+    // An older version's skills (a Teambrew update).
+    let marker = f.env.claude_skills().join("teambrew-reschedule").join(skills::MARKER_FILE);
+    std::fs::write(&marker, "version=0.0.1\n").unwrap();
+    let s = status_of(&f.env, Client::ClaudeCode, &f.target, &tokens, &NO_CLI);
+    assert_eq!(s.state, State::NeedsReconnect);
+    let out = connect(&f.env, Client::ClaudeCode, &f.target, &tokens, &NO_CLI).unwrap();
+    assert!(out.changed && out.notes[0].contains("refreshed the skills"));
+    assert_eq!(tokens.live.borrow().keys().collect::<Vec<_>>(), ["tok1"], "no new token");
+    assert_eq!(status_of(&f.env, Client::ClaudeCode, &f.target, &tokens, &NO_CLI).state, State::Connected);
 }

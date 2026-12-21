@@ -56,7 +56,7 @@ export const REACH: ReachRow[] = [
     app: 'Claude Code or Claude Desktop through the teambrew mcp --team bridge',
     cells: [
       { status: 'notused', note: 'No team.' },
-      { status: 'notyet', note: "Online, forwards to the host's /mcp; offline, reads an offline copy. Comes later." },
+      { status: 'notyet', note: "Online, forwards to the host's /mcp (checked against a loopback team server, not yet a LAN box with its own certificate); offline, reads the offline copy. Connect Claude sets it up for each team." },
       { status: 'notyet', note: 'As for my network.' },
     ],
   },

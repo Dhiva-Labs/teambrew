@@ -616,6 +616,31 @@ pub fn connect(
         notes: vec![],
     };
 
+    // Already connected and working, with only Claude Code's skills out of
+    // date (a Teambrew update): refresh the skills, keep the token.
+    if target.team.is_none()
+        && !opts.dry_run
+        && let Some(v) = &existing
+        && entry_info(target, v, tokens, &name).ours
+        && entry_info(target, v, tokens, &name).why.is_none()
+    {
+        if client == Client::ClaudeCode {
+            let dir = env.claude_skills();
+            let before = skills::state(&dir, crate::ops::upgrade::VERSION);
+            if !before.all_current() {
+                match skills::install(&dir, crate::ops::upgrade::VERSION) {
+                    Ok(s) => {
+                        out.skills = s.installed.iter().map(|n| skills::folder(n)).collect();
+                        out.changed = true;
+                        out.notes.push("Already connected; refreshed the skills.".into());
+                    }
+                    Err(m) => return fail(ErrorCode::WriteFailed, m),
+                }
+            }
+        }
+        return Ok(out);
+    }
+
     // The token: a fresh one per client for this computer's workspace; the
     // person's own team token for a team.
     let (secret, new_id) = match (&target.team, opts.dry_run) {
@@ -676,11 +701,18 @@ pub fn connect(
                 let after = files::read(&read.path).ok().flatten();
                 written = entries(client, after.as_deref()).iter().any(|(n, v)| *n == name && mark_of(v).is_some());
                 out.used_cli = written;
+                if written {
+                    // claude keeps the file's old mode; it holds a token.
+                    let _ = crate::platform::set_mode(&read.path, 0o600);
+                }
                 if !written {
                     out.notes.push("claude mcp add-json did not save the entry; edited the file instead.".into());
                 }
             }
-            Err(m) => out.notes.push(format!("claude mcp add-json failed ({m}); edited the file instead.")),
+            Err(m) => out.notes.push(format!(
+                "claude mcp add-json failed ({}); edited the file instead.",
+                m.replace(secret.as_str(), REDACTED)
+            )),
         }
     }
     if !written {

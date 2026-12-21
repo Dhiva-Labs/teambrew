@@ -256,6 +256,8 @@ fn print_results(a: &ClaudeArgs, results: &[Value]) {
                 "{label:<17} {}",
                 if o["changed"] == true { format!("disconnected ({path})") } else { "nothing to remove".into() }
             );
+        } else if o["changed"] != true || o["entry"].is_null() {
+            println!("{label:<17} already connected");
         } else {
             let how = if o["used_cli"] == true { "with claude mcp add-json" } else { "edited" };
             println!("{label:<17} connected ({how} {path})");

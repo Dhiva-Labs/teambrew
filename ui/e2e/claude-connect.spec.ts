@@ -174,6 +174,8 @@ type Scenario = {
   connect?: (body: { client: string }) => unknown;
   server?: S;
   act?: (page: Page) => Promise<void>;
+  /** A technical disclosure is open on purpose. */
+  technical?: boolean;
 };
 
 const SCENARIOS: Scenario[] = [
@@ -200,6 +202,23 @@ const SCENARIOS: Scenario[] = [
   {
     name: 'team-unreachable-long-names',
     status: clients({ 'claude-desktop': 'connected', 'claude-code': 'available' }, 'asha-thinkpad-x1-carbon-gen-12-office-desk-by-the-window', [LONG_TEAM]),
+  },
+  { name: 'problem-only', status: clients({ 'claude-desktop': 'problem' }) },
+  {
+    name: 'team-key-form',
+    status: clients({ 'claude-desktop': 'connected', 'claude-code': 'available' }, 'laptop', [LONG_TEAM]),
+    act: async (page) => {
+      await page.locator('article[data-team="team-1"]').getByRole('button', { name: 'Reconnect', exact: true }).click();
+      await expect(page.getByLabel('Key from the team')).toBeVisible();
+    },
+  },
+  {
+    name: 'details-open',
+    status: clients({ 'claude-desktop': 'connected', 'claude-code': 'foreign' }),
+    technical: true,
+    act: async (page) => {
+      for (const id of ['claude-desktop', 'claude-code']) await page.locator(`article[data-client="${id}"] summary`).click();
+    },
   },
   {
     name: 'browser-build',
@@ -257,7 +276,7 @@ async function checkLayout(page: Page) {
       const extent = Math.max(...kids.map((r) => r.bottom)) - Math.min(...kids.map((r) => r.top));
       const slack = el.getBoundingClientRect().height - extent;
       // Cards in one row share a height; allow them the row's difference.
-      const limit = el.classList.contains('cc-card') ? 200 : 64;
+      const limit = 64;
       if (slack > limit) out.push(`${el.className} has an empty gap of ${Math.round(slack)}px`);
     }
     return out;
@@ -283,7 +302,7 @@ for (const theme of ['light', 'dark'] as const) {
         await expect(hero).toBeVisible();
         if (sc.act) await sc.act(page);
         await page.screenshot({ path: join(SHOTS, `${browserName}-${theme}-${width}-${sc.name}.png`), fullPage: true });
-        await noJargon(page);
+        if (!sc.technical) await noJargon(page);
         await checkLayout(page);
       }
     });
@@ -309,6 +328,9 @@ test('states: what each one says and offers', async ({ page }) => {
   await at('already-connected');
   await expect(hero.getByRole('heading', { name: /^Teambrew is connected to Claude Desktop, Claude Code and VS Code$/ })).toBeVisible();
   await expect(hero.getByRole('button', { name: 'Connect Claude' })).toHaveCount(0);
+
+  await at('problem-only');
+  await expect(hero).toContainText('Teambrew can’t change Claude Desktop by itself');
 
   await at('mixed');
   await expect(hero.getByRole('button', { name: 'Connect the rest' })).toBeVisible();
