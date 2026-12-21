@@ -2,7 +2,7 @@
 title: Troubleshooting
 summary: What to do when you can't reach your team, Google says it's not connected, or you need to restore.
 group: Reference
-keywords: problem, error, fix, can't reach, offline, google, reconnect, not connected, restore, doctor, broken, help, stuck, newer, locked
+keywords: problem, error, fix, claude, connect claude, mcp, can't reach, offline, google, reconnect, not connected, restore, doctor, broken, help, stuck, newer, locked
 ---
 ## "Can't reach" a team
 
@@ -12,6 +12,19 @@ The sidebar's **Teams** group says **Can't reach** when the team's computer or s
 2. For a team shared from a teammate's computer: is it on, awake, and still sharing? They may have pressed **Pause sharing**.
 3. If the team moved to a new address, use **Reach at a new address** and paste the new link or address.
 4. If you have an offline copy, you can keep reading (and, where allowed, editing) it. Changes are sent when the team is back.
+
+## Claude doesn't see Teambrew
+
+| You see | What to do |
+|---|---|
+| **Done**, but Claude has no Teambrew | Restart the app: quit and reopen Claude Desktop, reload the VS Code window, or start a new Claude Code session. Claude Code's `/mcp` lists `teambrew`. |
+| **No Claude apps found** | Install Claude Desktop, Claude Code or VS Code, open it once, then press **Check again**. |
+| **Needs your OK** | The app already has a `teambrew` server Teambrew didn't add (an older setup by hand, perhaps). **Replace it**, or keep yours. |
+| **Can't change it**, or **couldn't save** | Open **Details** for the reason. A settings file with a mistake in it, or one that's a link, is left alone: fix it, or add the entry by hand from **Other ways to connect**. The snap version may not be allowed to write these files: use the `.deb`, or the commands. |
+| **Needs reconnecting** | Its access was revoked, or Teambrew moved. Press **Reconnect**. |
+| A team says it can't be reached | Claude reads your offline copy until the team is back, and can't change anything meanwhile. |
+
+To undo everything by hand, remove the `teambrew` entries from the files listed in [Connect Claude](help:connecting-claude), delete `~/.claude/skills/teambrew-*`, and revoke the tokens under **Advanced**. The `.teambrew-backup` next to each file is that file as it was before Teambrew first changed it.
 
 ## Google says "not connected" or shows Reconnect Google
 

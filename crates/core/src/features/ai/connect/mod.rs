@@ -67,11 +67,16 @@ pub fn slug(name: &str) -> String {
         } else if !s.ends_with('-') && !s.is_empty() {
             s.push('-');
         }
-        if s.len() >= 40 {
-            break;
-        }
     }
-    let s = s.trim_end_matches('-').to_string();
+    let mut s = s.trim_end_matches('-').to_string();
+    // At most 40 characters, cut between words when it can be.
+    if s.len() > 40 {
+        s.truncate(40);
+        if let Some(i) = s.rfind('-').filter(|i| *i >= 8) {
+            s.truncate(i);
+        }
+        s = s.trim_end_matches('-').to_string();
+    }
     if s.is_empty() { "team".into() } else { s }
 }
 
@@ -415,7 +420,7 @@ fn entry_info(target: &Target, v: &Value, tokens: &dyn Tokens, name: &str) -> En
     } else if mark_of(v) != Some(target.mark().as_str()) {
         Some("It reaches a different workspace.".to_string())
     } else if target.team.is_none() && !token_id_of(v).is_some_and(|id| tokens.live(id)) {
-        Some("Its access was turned off (the token was revoked).".to_string())
+        Some("Its access was turned off.".to_string())
     } else if command.as_deref() != Some(path_text(&target.program).as_str()) {
         Some(match &command {
             Some(c) if !Path::new(c).exists() => format!("It runs {c}, which is no longer there."),

@@ -29,4 +29,4 @@ Lags, shifts and pushes count **working days**. Set them in [Settings → Holida
 
 > **Tip:** Keep auto-schedule off while you're sketching a plan, and turn it on once the links are right. Then a slip in one task updates everything after it.
 
-> **Note:** Claude's changes follow the same rules: a change that would push more than five tasks asks for confirmation first. See [Connecting Claude](help:connecting-claude).
+> **Note:** Claude's changes follow the same rules: a change that would push more than five tasks asks for confirmation first. See [Connect Claude](help:connecting-claude).

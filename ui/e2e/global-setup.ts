@@ -10,8 +10,18 @@ import { createInterface } from 'node:readline';
 export default async function globalSetup() {
   const bin = process.env.TEAMBREW_BIN ?? resolve(dirname(fileURLToPath(import.meta.url)), '../../target/debug/teambrew');
   const dataDir = process.env.TEAMBREW_E2E_DATA ?? mkdtempSync(join(tmpdir(), 'teambrew-e2e-'));
+  // A home of its own: Settings → Claude writes Claude's settings files under
+  // HOME, so the app must never see the real one. No `claude` on PATH, and
+  // none of this session's own Claude settings.
+  const home = process.env.TEAMBREW_E2E_HOME ?? mkdtempSync(join(tmpdir(), 'teambrew-e2e-home-'));
+  const env: NodeJS.ProcessEnv = {};
+  for (const [k, v] of Object.entries(process.env)) {
+    if (!/^(CLAUDE|SNAP|XDG_CONFIG_HOME$|APPDATA$|USERPROFILE$)/.test(k)) env[k] = v;
+  }
+  Object.assign(env, { HOME: home, XDG_CONFIG_HOME: join(home, '.config'), APPDATA: join(home, 'AppData'), PATH: '/usr/bin:/bin' });
   const child = spawn(bin, ['serve', '--desktop', '--data-dir', dataDir, '--port', process.env.TEAMBREW_E2E_PORT!], {
     stdio: ['pipe', 'pipe', 'inherit'],
+    env,
   });
   child.stdin.write(`${process.env.TEAMBREW_E2E_SECRET}\n`);
   const lines = createInterface({ input: child.stdout });
@@ -27,6 +37,7 @@ export default async function globalSetup() {
     child.on('exit', (code) => fail(new Error(`teambrew exited (${code})`)));
   });
   process.env.TEAMBREW_E2E_DATA = dataDir;
+  process.env.TEAMBREW_E2E_HOME = home;
   return async () => {
     child.stdin.end();
     await new Promise((r) => child.on('exit', r));

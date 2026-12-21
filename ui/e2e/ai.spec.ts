@@ -71,8 +71,15 @@ async function newProject(page: Page, name: string, key: string) {
   await expect(page.getByRole('heading', { level: 1, name })).toBeVisible();
 }
 
+/** Opens a collapsed section of the Connect Claude screen. */
+async function openSection(page: Page, id: 'advanced' | 'other-ways') {
+  const d = page.getByTestId(id);
+  if ((await d.getAttribute('open')) === null) await d.locator('summary').first().click();
+}
+
 async function makeToken(page: Page, name: string, access: 'Read-only' | 'Read-write') {
   await page.goto('/settings/claude');
+  await openSection(page, 'advanced');
   const panel = page.getByRole('region', { name: 'Personal tokens' });
   await panel.getByLabel('Name').fill(name);
   await panel.getByRole('radio', { name: access }).check();
@@ -95,22 +102,24 @@ test('Connect Claude: commands, reach table and tokens', async ({ page, browserN
   await page.getByRole('navigation', { name: 'Settings' }).getByRole('link', { name: 'Connections' }).click();
   await page.getByRole('region', { name: 'Connect Claude' }).getByRole('link', { name: 'Set up…' }).click();
   await expect(page.getByRole('heading', { level: 1, name: 'Connect Claude' })).toBeVisible();
-  await expect(page.locator('.ai-view .page-header p')).toContainText('Northwind Studio · Kept on: this computer');
+  await expect(page.locator('.ai-view .page-header p')).toContainText('Northwind Studio · Kept on this computer');
 
   // The reach table marks this workspace's column; Yes only where verified.
+  await openSection(page, 'advanced');
+  await openSection(page, 'other-ways');
   const reach = page.getByRole('table').filter({ hasText: 'Claude app' });
   await expect(reach.getByRole('columnheader', { name: /This workspace/ })).toContainText('Just this computer');
   await expect(reach.getByRole('row', { name: /claude\.ai web and mobile/ })).toContainText('No');
   await expect(reach.getByRole('row', { name: /Claude Desktop, local servers/ })).not.toContainText(/\bYes\b/);
 
   // The exact commands, with the program's absolute path and the data folder.
-  const stdio = page.getByRole('region', { name: 'Your Claude on this computer' });
+  const stdio = page.getByRole('region', { name: 'Set it up yourself' });
   const cmd = stdio.getByLabel('the Claude Code stdio command', { exact: true });
   await expect(cmd).toContainText('claude mcp add --transport stdio teambrew --env TEAMBREW_TOKEN=… -- /');
   await expect(cmd).toContainText(` mcp --data-dir ${process.env.TEAMBREW_E2E_DATA}`);
   await expect(stdio.getByLabel('the Claude Desktop config', { exact: true })).toContainText('"mcpServers"');
   await expect(page.getByRole('region', { name: "A project's shared .mcp.json" })).toContainText('${TEAMBREW_TOKEN}');
-  await expect(page.getByRole('region', { name: 'claude.ai and Claude Desktop custom connectors' })).toContainText('connectors connect from Anthropic');
+  await expect(page.getByRole('region', { name: 'claude.ai and the Claude mobile app' })).toContainText('connect from Anthropic’s servers');
 
   // The Claude Code plugin: the two commands, with no token in them, and
   // the data folder to paste when Claude Code asks for it.
@@ -121,7 +130,7 @@ test('Connect Claude: commands, reach table and tokens', async ({ page, browserN
   await expect(plugin).not.toContainText('crw_');
   // Built-in help: the skills and what to ask.
   const tips = page.getByRole('region', { name: 'How to use Teambrew from Claude' });
-  await expect(tips.getByRole('row', { name: /teambrew:weekly-status-report/ })).toBeVisible();
+  await expect(tips.getByRole('listitem').filter({ hasText: '/teambrew-weekly-status-report' })).toBeVisible();
   await expect(tips).toContainText('Everything can be undone');
 
   // An empty state, then a token made and shown once.
@@ -164,7 +173,9 @@ test('Install in Claude Desktop makes a stdio token and shows it once', async ({
   test.skip(browserName !== 'chromium', 'the MCP process is shared; one browser drives it');
   await ensureSetup(page);
   await page.goto('/settings/claude');
-  const stdio = page.getByRole('region', { name: 'Your Claude on this computer' });
+  await openSection(page, 'other-ways');
+  await openSection(page, 'advanced');
+  const stdio = page.getByRole('region', { name: 'Set it up yourself' });
   await stdio.getByRole('radio', { name: 'Read-only' }).check();
   await stdio.getByRole('button', { name: 'Install in Claude Desktop' }).click();
   const once = stdio.getByRole('status').filter({ hasText: 'Paste this token into Claude Desktop' });
@@ -221,6 +232,7 @@ test('Claude over stdio changes tasks, History shows the AI badge, revoke stops 
 
     // Revoking the token in the window stops the next call.
     await page.goto('/settings/claude');
+    await openSection(page, 'advanced');
     const row = page.getByRole('region', { name: 'Personal tokens' }).getByRole('row', { name: /Claude on laptop/ });
     await row.getByRole('button', { name: 'Revoke Claude on laptop' }).click();
     await row.getByRole('button', { name: 'Revoke', exact: true }).click();

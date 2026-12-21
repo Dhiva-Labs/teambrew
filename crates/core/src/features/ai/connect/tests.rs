@@ -115,7 +115,7 @@ fn connect_status_reconnect_disconnect_each_client() {
         tokens.revoke("tok1", "test").unwrap();
         let s = status_of(&f.env, c, &f.target, &tokens, &NO_CLI);
         assert_eq!(s.state, State::NeedsReconnect);
-        assert!(s.entry.unwrap().why.unwrap().contains("revoked"));
+        assert!(s.entry.unwrap().why.unwrap().contains("turned off"));
 
         // Reconnect: a new token, the old one revoked.
         connect(&f.env, c, &f.target, &tokens, &NO_CLI).unwrap();
@@ -262,6 +262,7 @@ fn long_host_and_team_names_fit_a_token_name() {
     assert!(team.entry_name().len() <= "teambrew-".len() + 40);
     assert_eq!(slug("  --Ünïcode  Team--  "), "n-code-team");
     assert_eq!(slug("!!!"), "team");
+    assert_eq!(slug("Northwind Facilities and Workplace Operations"), "northwind-facilities-and-workplace");
 }
 
 #[test]

@@ -14,6 +14,9 @@ export type ConnectInfo = {
   workspace: string | null;
   version: string;
   oauth: boolean;
+  /** A LAN team server with its own private CA. */
+  has_team_ca?: boolean;
+  lan_mcp_url?: string | null;
 };
 
 export type ConnectionView = {

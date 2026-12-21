@@ -112,7 +112,7 @@ test('Contextual help: the ? button opens the article for the page in a side pan
     ['/people', 'People and assigning'],
     ['/reports', 'Reports and exports'],
     ['/settings/backups', 'Backups and restore'],
-    ['/settings/claude', 'Connecting Claude'],
+    ['/settings/claude', 'Connect Claude'],
     ['/settings/access', 'Roles and permissions'],
   ];
   for (const [path, title] of cases) {

@@ -95,6 +95,39 @@ claude mcp add --transport stdio teambrew --env TEAMBREW_TOKEN=<token> -- /opt/T
   `data_version` (the team slice's live updates); until that lands, a change
   made by `teambrew mcp` shows after a reload or the next change in the app.
 
+## One-click Claude (`features/ai/connect`)
+
+Settings → Claude on the desktop, and `teambrew connect claude` in a
+terminal, set up every Claude app found on the computer:
+
+| App | File (Linux; macOS under `~/Library/Application Support`, Windows under `%APPDATA%`) | Entry |
+|---|---|---|
+| Claude Desktop | `~/.config/Claude/claude_desktop_config.json` | `mcpServers.teambrew` `{command, args, env}` |
+| Claude Code (CLI, VS Code and JetBrains extensions) | `~/.claude.json` (or `$CLAUDE_CONFIG_DIR/.claude.json`) | `mcpServers.teambrew` `{type: "stdio", …}`, through `claude mcp add-json --scope user teambrew -` (entry on stdin) when `claude` is on PATH, outside Windows; else a direct edit |
+| VS Code, Code - Insiders, VSCodium | `~/.config/{Code,Code - Insiders,VSCodium}/User/mcp.json` (JSONC) | `servers.teambrew` `{type: "stdio", …}` |
+
+- The entry runs this install's `teambrew mcp --data-dir <dir>` (a snap:
+  `/snap/bin/teambrew`, not the revision folder), with a read-write `stdio`
+  token of its own named `<App> on <host>`. Its env carries
+  `TEAMBREW_CONNECT` (marks it as Teambrew's: `local` or `team:<id>`) and
+  `TEAMBREW_TOKEN_ID` (to revoke it). An entry of that name without the mark
+  is someone else's: it is replaced only with `replace` / `--replace`.
+- A joined team gets `teambrew-<slug>`, running `teambrew mcp --team <id>`
+  with an `http` token the person made on the team (the bridge keeps the
+  team's pinned CA working for Claude).
+- Claude Code also gets the plugin's five skills in
+  `~/.claude/skills/teambrew-<name>/`, each with a `.teambrew-managed`
+  marker holding the version; only marked folders are updated or removed.
+- Edits splice the one member's text (`connect/jsonc.rs`): every other byte
+  stays. A file that does not scan, or is a link, is left alone. Writes are a
+  0600 temp file renamed over the original; the first change keeps
+  `<file>.teambrew-backup`.
+- Routes: `GET /api/ai/claude/clients`, `POST /api/ai/claude/connect`
+  `{client, team?, token?, replace?}` and `POST /api/ai/claude/disconnect`
+  `{client, team?}`. Desktop listener only (launch secret and Origin, as every
+  write there); a team server answers 404 to the writes and
+  `available: false` to the status. Tokens never appear in an answer or a log.
+
 ## Team server: `/mcp` over Streamable HTTP
 
 ```bash
@@ -297,13 +330,13 @@ for verified cells (`ui/src/features/ai/reach.ts`).
 | Claude Code over HTTPS to a server | Not verified: needs a running team server (server slice). |
 | Claude Desktop (Linux beta, snap, Windows Store) | Not verified: no Claude Desktop here. |
 | claude.ai custom connectors | Not verified: needs a server on public HTTPS. |
-| `teambrew mcp --team` bridge | Not built (S1). |
+| Claude Code connected by one-click Claude (`teambrew connect claude`) | Verified 2026-12-21 under a throwaway `HOME`: `claude mcp list` shows `teambrew: … ✔ Connected`, and the written entries of Claude Desktop, Claude Code and VS Code each completed initialize, `tools/list` (22 tools) and `list_projects` from a scripted client. Not yet asked a question in a signed-in Claude Code. |
+| `teambrew mcp --team` bridge, online | Verified 2026-12-21 against a throwaway loopback team server: `claude mcp list` shows `teambrew-<team>: … ✔ Connected`, and initialize, `tools/list` and `list_projects` pass through. Before this fix every forwarded call got 406 (the bridge accepted only `application/json` and dropped the session). Not yet verified against a LAN box with a pinned CA. |
 
 ## Not in this slice, or waiting on another
 
 - **OAuth** for `/mcp` (M6).
-- **The `--team` bridge** (S1), and `teambrew mcp` following a desktop
-  host's share into `hosted/` (L1).
+- `teambrew mcp` following a desktop host's share into `hosted/` (L1).
 - **The LAN listener's `/mcp`** (L1): its allowed hosts are its LAN names,
   it refuses `stdio` tokens (already true of `/mcp`), and a token made
   through it is always `http`.
