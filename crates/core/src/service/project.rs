@@ -199,6 +199,26 @@ pub fn update(w: &mut W<'_>, id: &str, patch: &Map<String, Value>) -> Result<()>
     }
     fields::apply(w.tx, "project", fields::PROJECT, id, &changes, &w.at)?;
     w.event("project", id, Some(id), "updated", &changes)?;
+    if let Some(lead) = changes.iter().find(|c| c.field == "lead_id").and_then(|c| c.new.as_str()) {
+        // Naming a lead makes them one in Members too: a row that says
+        // otherwise becomes a lead row, so the two never disagree.
+        let row: Option<String> =
+            w.tx.query_row(
+                "SELECT role FROM membership WHERE project_id = ?1 AND user_id = ?2 AND deleted_at IS NULL",
+                [id, lead],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if row.is_some_and(|r| r != "lead") {
+            let lead = lead.to_string();
+            crate::features::server::service::set_membership(
+                w,
+                id,
+                &lead,
+                Some(crate::features::server::roles::ProjectRole::Lead),
+            )?;
+        }
+    }
     Ok(())
 }
 

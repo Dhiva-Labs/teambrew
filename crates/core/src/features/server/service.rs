@@ -491,6 +491,132 @@ pub fn set_disabled(w: &mut W<'_>, user_id: &str, disabled: bool) -> Result<usiz
 
 /// Sets a person's role in one project, or removes them (None).
 pub fn set_membership(w: &mut W<'_>, project_id: &str, user_id: &str, role: Option<ProjectRole>) -> Result<()> {
+    write_membership(w, project_id, user_id, role)?;
+    // The project's named lead follows its Members: someone just made lead
+    // may become it, and someone who just stopped leading never stays it.
+    let demoted = (role != Some(ProjectRole::Lead)).then_some(user_id);
+    sync_lead(w, project_id, demoted)
+}
+
+// --- The project's lead (project.lead_id), kept to its Members ---
+//
+// A project may have several lead rows; `project.lead_id` names the one its
+// header and Portfolio show. It is kept to the Members tab: when it names
+// someone who doesn't lead the project (their row says otherwise, or they
+// just stopped leading), it moves to the first lead row, or to nobody. An
+// owner or admin named lead with no row (whoever made the project) gives way
+// to a lead row. A member named lead with no row is given a lead row first,
+// so moving the name never takes their role away.
+
+/// Who `project.lead_id` should name, and whether a member named lead with
+/// no row needs a lead row to keep leading.
+fn lead_for(w: &W<'_>, project_id: &str, demoted: Option<&str>) -> Result<(Option<String>, Option<String>, bool)> {
+    let cur: Option<String> =
+        w.tx.query_row("SELECT lead_id FROM project WHERE id = ?1", [project_id], |r| r.get(0)).optional()?.flatten();
+    let rows: Vec<String> = {
+        let mut st = w.tx.prepare(
+            "SELECT m.user_id FROM membership m JOIN user u ON u.id = m.user_id
+              WHERE m.project_id = ?1 AND m.role = 'lead' AND m.deleted_at IS NULL AND u.deleted_at IS NULL
+              ORDER BY m.created_at, m.id",
+        )?;
+        st.query_map([project_id], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?
+    };
+    let Some(cur_id) = cur.clone() else { return Ok((cur, rows.first().cloned(), false)) };
+    if rows.contains(&cur_id) {
+        return Ok((cur, Some(cur_id), false));
+    }
+    // (role, has a live row) of the person named.
+    let named: Option<(String, bool)> = w
+        .tx
+        .query_row(
+            "SELECT u.role, EXISTS (SELECT 1 FROM membership m WHERE m.project_id = ?1 AND m.user_id = u.id AND m.deleted_at IS NULL)
+               FROM user u WHERE u.id = ?2 AND u.deleted_at IS NULL",
+            [project_id, &cur_id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?;
+    let leads_unnamed = |n: &Option<(String, bool)>| match n {
+        Some((role, has_row)) => match role.as_str() {
+            "owner" | "admin" => true,
+            "member" => !has_row && demoted != Some(cur_id.as_str()),
+            _ => false,
+        },
+        None => false,
+    };
+    let still = leads_unnamed(&named);
+    let is_member = named.as_ref().is_some_and(|(r, _)| r == "member");
+    Ok(match rows.first() {
+        // A member named lead with no row keeps the name, with a row now.
+        Some(_) if still && is_member => (cur, Some(cur_id), true),
+        Some(first) => (cur, Some(first.clone()), false),
+        None if still => (cur, Some(cur_id), false),
+        None => (cur, None, false),
+    })
+}
+
+/// Keeps `project.lead_id` to the project's Members, logging what moves.
+pub fn sync_lead(w: &mut W<'_>, project_id: &str, demoted: Option<&str>) -> Result<()> {
+    let (cur, want, needs_row) = lead_for(w, project_id, demoted)?;
+    if needs_row && let Some(uid) = want.as_deref() {
+        write_membership(w, project_id, uid, Some(ProjectRole::Lead))?;
+    }
+    if cur == want {
+        return Ok(());
+    }
+    let old = fields::read(w.tx, "project", fields::PROJECT, project_id)?.ok_or(Error::NotFound("project"))?;
+    let mut new = old.clone();
+    new.insert("lead_id".into(), want.map(Value::String).unwrap_or(Value::Null));
+    let changes = fields::diff(fields::PROJECT, &old, &new);
+    if !changes.is_empty() {
+        fields::apply(w.tx, "project", fields::PROJECT, project_id, &changes, &w.at)?;
+        w.event("project", project_id, Some(project_id), "updated", &changes)?;
+    }
+    Ok(())
+}
+
+/// Puts every live project's named lead right (schema step 19's data
+/// change): a logged system command, run when the workspace's own program
+/// opens it. Writes nothing when every project is already right.
+pub fn fix_project_leads(w: &mut W<'_>) -> Result<usize> {
+    let ids: Vec<String> = {
+        let mut st = w.tx.prepare("SELECT id FROM project WHERE deleted_at IS NULL ORDER BY created_at, id")?;
+        st.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?
+    };
+    let before = w.events.len();
+    for id in ids {
+        sync_lead(w, &id, None)?;
+    }
+    Ok(w.events.len() - before)
+}
+
+/// [`fix_project_leads`] as the workspace's own program opens it: on its
+/// desktop or its server, never on a copy that moved away (read-only).
+pub fn fix_leads_at_open(store: &crate::db::Store) -> Result<()> {
+    let needed = store.read(|c| {
+        if crate::features::moves::lock_state(c)?.is_some() {
+            return Ok(false);
+        }
+        Ok(c.query_row(DRIFTED_LEADS, [], |r| r.get::<_, i64>(0))? > 0)
+    })?;
+    if needed {
+        crate::service::system_command(store, fix_project_leads)?;
+    }
+    Ok(())
+}
+
+/// How many live projects' named lead is not one of their lead rows while
+/// they have lead rows, or names someone with a row that isn't lead: the
+/// projects [`fix_project_leads`] would change. A quick check, so opening a
+/// workspace with nothing to fix writes nothing.
+const DRIFTED_LEADS: &str = "SELECT count(*) FROM project p WHERE p.deleted_at IS NULL AND (
+    (EXISTS (SELECT 1 FROM membership m WHERE m.project_id = p.id AND m.role = 'lead' AND m.deleted_at IS NULL)
+     AND NOT EXISTS (SELECT 1 FROM membership m WHERE m.project_id = p.id AND m.role = 'lead'
+                       AND m.deleted_at IS NULL AND m.user_id IS p.lead_id))
+    OR EXISTS (SELECT 1 FROM membership m WHERE m.project_id = p.id AND m.user_id = p.lead_id
+                 AND m.deleted_at IS NULL AND m.role != 'lead'))";
+
+/// Writes one membership row (made, changed, removed or brought back).
+fn write_membership(w: &mut W<'_>, project_id: &str, user_id: &str, role: Option<ProjectRole>) -> Result<()> {
     let exists: Option<i64> =
         w.tx.query_row("SELECT 1 FROM project WHERE id = ?1 AND deleted_at IS NULL", [project_id], |r| r.get(0))
             .optional()?;

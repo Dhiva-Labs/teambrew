@@ -284,6 +284,17 @@ fn every_releases_database_upgrades_to_the_latest_with_a_snapshot() {
                     )?;
                     assert_eq!(n, 1, "{table}.{col} after upgrading {}", file.display());
                 }
+                // Step 19's "What they can see" reads as the workspace default.
+                let set: i64 = c.query_row("SELECT count(visibility) FROM user", [], |r| r.get(0))?;
+                assert_eq!(set, i64::from(schema >= 19), "{}", file.display());
+                // Every project's named lead is one of its lead rows when it has any.
+                let drifted: i64 = c.query_row(
+                    "SELECT count(*) FROM project p WHERE EXISTS (SELECT 1 FROM membership m WHERE m.project_id = p.id AND m.role = 'lead' AND m.deleted_at IS NULL)
+                       AND NOT EXISTS (SELECT 1 FROM membership m WHERE m.project_id = p.id AND m.role = 'lead' AND m.deleted_at IS NULL AND m.user_id IS p.lead_id)",
+                    [],
+                    |r| r.get(0),
+                )?;
+                assert_eq!(drifted, 0, "{}", file.display());
                 // The search index was filled from the tasks already there.
                 let hits = teambrew_core::features::ai::search::search(
                     c,
@@ -320,4 +331,72 @@ fn every_releases_database_upgrades_to_the_latest_with_a_snapshot() {
             .unwrap();
         assert!(out.events[0] > before.last().unwrap().0);
     }
+}
+
+/// Schema step 19's data change: a project whose named lead (project.lead_id,
+/// its maker) drifted from the lead its Members show is put right as the
+/// upgraded workspace opens, by a logged system command; reopening it
+/// writes nothing more.
+#[test]
+fn a_drifted_project_lead_is_put_right_and_logged_on_upgrade() {
+    let d = dir_with(&fixture("schema18.db"));
+    let path = d.path().join("crewline.db");
+    let (web, mia) = {
+        // As an older build left it: Mia was made WEB's lead in Members, and
+        // the project still names its maker.
+        let c = rusqlite::Connection::open(&path).unwrap();
+        let ws: String = c.query_row("SELECT id FROM workspace", [], |r| r.get(0)).unwrap();
+        let web: String = c.query_row("SELECT id FROM project WHERE key = 'WEB'", [], |r| r.get(0)).unwrap();
+        let mia = teambrew_core::clock::new_id();
+        let now = teambrew_core::clock::now();
+        c.execute(
+            "INSERT INTO user (id, workspace_id, name, colour, role, created_at, updated_at) VALUES (?1, ?2, 'Mia', '#CFE0D8', 'member', ?3, ?3)",
+            [&mia, &ws, &now],
+        )
+        .unwrap();
+        c.execute(
+            "INSERT INTO membership (id, workspace_id, project_id, user_id, role, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, 'lead', ?5, ?5)",
+            [&teambrew_core::clock::new_id(), &ws, &web, &mia, &now],
+        )
+        .unwrap();
+        let lead: Option<String> =
+            c.query_row("SELECT lead_id FROM project WHERE id = ?1", [&web], |r| r.get(0)).unwrap();
+        assert!(lead.is_some_and(|l| l != mia));
+        (web, mia)
+    };
+    let before = events(&db::connect_untrusted(&path).unwrap()).len();
+    let lock = DataLock::try_acquire(d.path()).unwrap();
+    let store = match upgrade::open_desktop(&lock).unwrap() {
+        upgrade::Opened::Ready { store, upgraded } => {
+            assert_eq!(upgraded, Some((18, migrate::LATEST)));
+            store
+        }
+        _ => panic!("should open"),
+    };
+    store
+        .read(|c| {
+            let lead: Option<String> = c.query_row("SELECT lead_id FROM project WHERE id = ?1", [&web], |r| r.get(0))?;
+            assert_eq!(lead.as_deref(), Some(mia.as_str()));
+            let (actor, via, changes): (Option<String>, String, String) = c.query_row(
+                "SELECT actor_id, via, changes FROM activity_event WHERE entity_type = 'project' AND entity_id = ?1 ORDER BY seq DESC LIMIT 1",
+                [&web],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )?;
+            assert_eq!((actor, via.as_str()), (None, "system"));
+            let ch: serde_json::Value = serde_json::from_str(&changes)?;
+            assert_eq!(ch[0]["field"], "lead_id");
+            assert_eq!(ch[0]["new"], mia.as_str());
+            assert!(ch[0]["old"].is_string());
+            assert_eq!(events(c).len(), before + 1);
+            Ok(())
+        })
+        .unwrap();
+    drop(store);
+    drop(lock);
+    let lock = DataLock::try_acquire(d.path()).unwrap();
+    let store = match upgrade::open_desktop(&lock).unwrap() {
+        upgrade::Opened::Ready { store, .. } => store,
+        _ => panic!("should open"),
+    };
+    assert_eq!(store.read(|c| Ok(events(c).len())).unwrap(), before + 1, "nothing more to fix");
 }

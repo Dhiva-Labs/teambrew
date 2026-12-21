@@ -78,6 +78,7 @@ pub fn open_server(lock: &DataLock) -> Result<Store> {
     drop(conn);
     let store = Store::open(&path)?;
     store.set_synchronous_full()?;
+    super::service::fix_leads_at_open(&store)?;
     Ok(store)
 }
 

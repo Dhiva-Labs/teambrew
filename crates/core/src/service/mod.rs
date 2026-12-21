@@ -268,47 +268,7 @@ impl Service {
         {
             return Err(Error::Invalid("client_op_id must be 1 to 80 letters, digits, - or _".into()));
         }
-        self.store.write(|tx| {
-            if let Some(op) = client_op_id {
-                let found: Option<(Option<String>, String)> = tx
-                    .query_row(
-                        "SELECT actor_id, response FROM op_receipt WHERE client_op_id = ?1",
-                        [op],
-                        |r| Ok((r.get(0)?, r.get(1)?)),
-                    )
-                    .optional()?;
-                if let Some((who, response)) = found {
-                    if who != actor.user_id {
-                        return Err(Error::Conflict("that client_op_id was used by someone else".into()));
-                    }
-                    return Ok(Outcome { value: serde_json::from_str(&response)?, events: Vec::new(), replayed: true });
-                }
-            }
-            let workspace_id: Option<String> =
-                tx.query_row("SELECT id FROM workspace LIMIT 1", [], |r| r.get(0)).optional()?;
-            let mut w = W {
-                tx,
-                at: clock::now(),
-                batch_id: clock::new_id(),
-                actor_id: actor.user_id.clone(),
-                via: actor.via,
-                agent: actor.agent.clone(),
-                client_op_id: client_op_id.map(str::to_string),
-                workspace_id: workspace_id.unwrap_or_default(),
-                events: Vec::new(),
-                origin_device_id: None,
-                client_at: None,
-                copy: self.copy,
-            };
-            let value = f(&mut w)?;
-            if let Some(op) = client_op_id {
-                tx.execute(
-                    "INSERT INTO op_receipt (client_op_id, actor_id, batch_id, created_at, response) VALUES (?1, ?2, ?3, ?4, ?5)",
-                    rusqlite::params![op, actor.user_id, w.batch_id, w.at, serde_json::to_string(&value)?],
-                )?;
-            }
-            Ok(Outcome { value, events: w.events, replayed: false })
-        })
+        run_command(&self.store, self.copy, actor, client_op_id, f)
     }
 
     /// Drops op receipts older than 30 days (plan, section 4). Receipts of
@@ -358,4 +318,71 @@ pub(crate) fn require_workspace(w: &W<'_>) -> Result<()> {
         return Err(Error::Refused("set up the workspace first".into()));
     }
     Ok(())
+}
+
+/// One command in one write transaction on `store` (what
+/// [`Service::command_outcome`] runs).
+fn run_command<T, F>(
+    store: &Store,
+    copy: CopyMode,
+    actor: &Actor,
+    client_op_id: Option<&str>,
+    f: F,
+) -> Result<Outcome<T>>
+where
+    T: Serialize + DeserializeOwned,
+    F: FnOnce(&mut W<'_>) -> Result<T>,
+{
+    store.write(|tx| {
+        if let Some(op) = client_op_id {
+            let found: Option<(Option<String>, String)> = tx
+                .query_row(
+                    "SELECT actor_id, response FROM op_receipt WHERE client_op_id = ?1",
+                    [op],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .optional()?;
+            if let Some((who, response)) = found {
+                if who != actor.user_id {
+                    return Err(Error::Conflict("that client_op_id was used by someone else".into()));
+                }
+                return Ok(Outcome { value: serde_json::from_str(&response)?, events: Vec::new(), replayed: true });
+            }
+        }
+        let workspace_id: Option<String> =
+            tx.query_row("SELECT id FROM workspace LIMIT 1", [], |r| r.get(0)).optional()?;
+        let mut w = W {
+            tx,
+            at: clock::now(),
+            batch_id: clock::new_id(),
+            actor_id: actor.user_id.clone(),
+            via: actor.via,
+            agent: actor.agent.clone(),
+            client_op_id: client_op_id.map(str::to_string),
+            workspace_id: workspace_id.unwrap_or_default(),
+            events: Vec::new(),
+            origin_device_id: None,
+            client_at: None,
+            copy,
+        };
+        let value = f(&mut w)?;
+        if let Some(op) = client_op_id {
+            tx.execute(
+                "INSERT INTO op_receipt (client_op_id, actor_id, batch_id, created_at, response) VALUES (?1, ?2, ?3, ?4, ?5)",
+                rusqlite::params![op, actor.user_id, w.batch_id, w.at, serde_json::to_string(&value)?],
+            )?;
+        }
+        Ok(Outcome { value, events: w.events, replayed: false })
+    })
+}
+
+/// A system command on a store no `Service` holds yet: the data changes a
+/// schema step leaves to the program, run as the workspace is opened.
+pub fn system_command<T, F>(store: &Store, f: F) -> Result<T>
+where
+    T: Serialize + DeserializeOwned,
+    F: FnOnce(&mut W<'_>) -> Result<T>,
+{
+    let actor = Actor { user_id: None, via: Via::System, agent: None };
+    Ok(run_command(store, CopyMode::Off, &actor, None, f)?.value)
 }

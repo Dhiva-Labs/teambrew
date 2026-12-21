@@ -1381,8 +1381,13 @@ fn get_workload(c: &Connection, ctx: &Ctx<'_>, a: &Map<String, Value>) -> Result
     })?;
     let names = Names::load(c)?;
     // Everyone's workload is for leads (their projects), managers (their
-    // people) and admins, as on the Workload page.
-    let reach = crate::features::server::roles::actor_reach(c, Some(&ctx.token.user_id))?;
+    // people) and admins, as on the Workload page, or as the person's own
+    // "What they can see" says.
+    let reach = crate::features::server::roles::actor_reach_in(
+        c,
+        Some(&ctx.token.user_id),
+        crate::features::server::roles::Area::Workload,
+    )?;
     let mut per: BTreeMap<String, (i64, f64, i64, Vec<String>)> = BTreeMap::new();
     for row in rows {
         let (who, key, est, due, pid) = row?;
@@ -1441,6 +1446,23 @@ fn get_activity(c: &Connection, ctx: &Ctx<'_>, a: &Map<String, Value>) -> Result
     if let Some(scope) = ctx.token.scope() {
         params.push(serde_json::to_string(&scope)?.into());
         sql.push_str(&format!(" AND e.project_id IN (SELECT value FROM json_each(?{}))", params.len()));
+    }
+    // Beyond one task's history this is the audit log: narrowed to what the
+    // token's person's own "What they can see" takes in, as the Audit page.
+    if s(a, "task").is_none()
+        && let crate::features::server::roles::Reach::Some { projects, people } =
+            crate::features::server::roles::actor_reach_in(
+                c,
+                Some(&ctx.token.user_id),
+                crate::features::server::roles::Area::Audit,
+            )?
+    {
+        params.push(serde_json::to_string(&projects)?.into());
+        params.push(serde_json::to_string(&people)?.into());
+        let (x, y) = (params.len() - 1, params.len());
+        sql.push_str(&format!(
+            " AND (e.project_id IN (SELECT value FROM json_each(?{x})) OR e.actor_id IN (SELECT value FROM json_each(?{y})))"
+        ));
     }
     params.push(((limit + 1) as i64).into());
     sql.push_str(&format!(" ORDER BY e.seq DESC LIMIT ?{}", params.len()));
@@ -1528,7 +1550,11 @@ fn done_report(c: &Connection, ctx: &Ctx<'_>, a: &Map<String, Value>) -> Result<
     // The token's person sees in reports what their Reports page shows:
     // everything for owners and admins, else the projects they lead, the
     // people who report to them and their own tasks.
-    let reach = crate::features::server::roles::actor_reach(c, Some(&ctx.token.user_id))?;
+    let reach = crate::features::server::roles::actor_reach_in(
+        c,
+        Some(&ctx.token.user_id),
+        crate::features::server::roles::Area::Reports,
+    )?;
     let r = report::done_report_in(c, &from, &to, today_d, &reach)?;
     let keep = |pid: &str| ctx.token.can_see(pid) && only.as_ref().is_none_or(|p| p.id == pid);
 

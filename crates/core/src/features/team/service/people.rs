@@ -203,6 +203,40 @@ fn check_manager(w: &W<'_>, id: &str, v: &Value) -> Result<Value> {
     Ok(Value::String(mid.to_string()))
 }
 
+/// "What they can see": null for the workspace default, or {scope, reports,
+/// workload, audit, exports}, every key given. It is for members: owners
+/// and admins always see the whole workspace, and guests only the projects
+/// they are in.
+fn check_visibility(w: &W<'_>, id: &str, v: &Value) -> Result<Value> {
+    use crate::features::server::roles::{Scope, Visibility};
+    if v.is_null() {
+        return Ok(Value::Null);
+    }
+    let o = v.as_object().ok_or_else(|| invalid("visibility is null or {scope, reports, workload, audit, exports}"))?;
+    if let Some(k) = o.keys().find(|k| !["scope", "reports", "workload", "audit", "exports"].contains(&k.as_str())) {
+        return Err(invalid(format!("visibility has no {k}")));
+    }
+    let scope = o
+        .get("scope")
+        .and_then(Value::as_str)
+        .and_then(Scope::parse)
+        .ok_or_else(|| invalid("scope is own, led, reports, both or all"))?;
+    let on = |k: &str| o.get(k).and_then(Value::as_bool).ok_or_else(|| invalid(format!("{k} is true or false")));
+    let vis = Visibility {
+        scope,
+        reports: on("reports")?,
+        workload: on("workload")?,
+        audit: on("audit")?,
+        exports: on("exports")?,
+    };
+    let role: String = w.tx.query_row("SELECT role FROM user WHERE id = ?1", [id], |r| r.get(0))?;
+    match role.as_str() {
+        "owner" | "admin" => Err(Error::Refused("Owners and admins always see the whole workspace.".into())),
+        "guest" => Err(Error::Refused("Guests see only the projects they are in.".into())),
+        _ => Ok(vis.to_json()),
+    }
+}
+
 fn actor_is_admin(w: &W<'_>) -> Result<bool> {
     let Some(me) = w.actor_id.as_deref() else { return Ok(true) };
     let role: Option<String> =
@@ -218,7 +252,12 @@ pub fn update(w: &mut W<'_>, id: &str, patch: &Map<String, Value>) -> Result<()>
     if !old["deleted_at"].is_null() {
         return Err(Error::Refused("Restore this person before editing them".into()));
     }
-    let placement_only = patch.keys().all(|k| PLACEMENT.contains(&k.as_str()));
+    // "What they can see" is the owners' and admins' to set, for anyone,
+    // themselves included: nobody widens their own.
+    if patch.contains_key("visibility") && !actor_is_admin(w)? {
+        return Err(Error::Forbidden("Only owners and admins can change what someone can see.".into()));
+    }
+    let placement_only = patch.keys().all(|k| PLACEMENT.contains(&k.as_str()) || k == "visibility");
     if !(placement_only && actor_is_admin(w)?) {
         check_may_change(w, id)?;
     }
@@ -235,6 +274,7 @@ pub fn update(w: &mut W<'_>, id: &str, patch: &Map<String, Value>) -> Result<()>
             "job_title" => short_text(v, "job title", 80)?,
             "team" => short_text(v, "team name", 80)?,
             "manager_id" => check_manager(w, id, v)?,
+            "visibility" => check_visibility(w, id, v)?,
             other => return Err(invalid(format!("{other} cannot be changed here"))),
         };
         new.insert(k.clone(), value);

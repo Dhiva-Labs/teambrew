@@ -54,7 +54,9 @@ pub fn open_desktop(lock: &DataLock) -> Result<Opened> {
     ensure_instance(&conn, "desktop")?;
     check_open_file(&conn, "desktop")?;
     drop(conn);
-    Ok(Opened::Ready { store: Store::open(&path)?, upgraded })
+    let store = Store::open(&path)?;
+    crate::features::server::service::fix_leads_at_open(&store)?;
+    Ok(Opened::Ready { store, upgraded })
 }
 
 /// Writes `snapshots/pre-upgrade-s<from>-to-s<to>-<stamp>.db` and keeps the
