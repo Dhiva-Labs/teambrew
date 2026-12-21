@@ -105,6 +105,16 @@ code { font-family: 'IBM Plex Mono', monospace; font-size: 12.5px; background: v
 
 /* Shell */
 .shell { display: flex; min-height: 100%; }
+/* The sidebar is sticky at the window's height; the shell paints its column
+   the whole way down, so a long page never shows a gap under it. */
+@media screen {
+  .shell { background: linear-gradient(90deg, var(--sidebar) 0 247px, var(--border) 247px 248px, transparent 248px); }
+  .settings-layout { background: linear-gradient(90deg, transparent 0 227px, var(--border-soft) 227px 228px, transparent 228px); }
+}
+@media screen and (max-width: 1100px) and (min-width: 961px) {
+  .settings-layout { background: linear-gradient(90deg, transparent 0 195px, var(--border-soft) 195px 196px, transparent 196px); }
+}
+@media screen and (max-width: 960px) { .settings-layout { background: none; } }
 .sidebar {
   flex: 0 0 248px; background: var(--sidebar); border-right: 1px solid var(--border);
   padding: 18px 12px 14px; display: flex; flex-direction: column; gap: 18px;
@@ -164,7 +174,11 @@ code { font-family: 'IBM Plex Mono', monospace; font-size: 12.5px; background: v
 }
 .topbar-crumbs a:hover { background: var(--hover); color: var(--ink); }
 .topbar-crumbs .crumb-sep { color: var(--ink-3); flex: none; }
-.topbar-crumbs .crumb-current { color: var(--ink); font-weight: 600; overflow: hidden; text-overflow: ellipsis; }
+.topbar-crumbs .crumb-current { color: var(--ink); font-weight: 600; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+/* Narrow windows: the earlier crumbs keep their width, the current one shortens. */
+.topbar-crumbs > span { flex: none; }
+.topbar-crumbs > span:last-child { flex: 0 1 auto; overflow: hidden; }
+.cmd-trigger, .profile-trigger { white-space: nowrap; flex: none; }
 .cmd-trigger {
   display: inline-flex; align-items: center; gap: 8px; height: 34px; padding: 0 10px; border-radius: 8px;
   border: 1px solid var(--input-border); background: var(--panel); color: var(--ink-3); font-size: 13px;
@@ -806,3 +820,7 @@ table.tasks td .assignee-cell select, table.tasks td select { max-width: 170px; 
   .settings-nav { padding-left: var(--s3); padding-right: var(--s2); }
 }
 .theme-choices { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
+/* Narrow windows: only the current crumb fits beside the search and profile. */
+@media (max-width: 960px) {
+  .topbar-crumbs > span:not(:last-child), .topbar-crumbs > span:last-child .crumb-sep { display: none !important; }
+}

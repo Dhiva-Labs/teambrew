@@ -32,7 +32,7 @@ Inside a project, a person can be:
 
 Set them in the project's Settings, under **Members**: **Add member**, pick the role, and see who leads. Only the lead (or an admin) changes members. The project header and [Portfolio](/portfolio) show the lead Members shows: make someone lead there and the header names them; when they stop leading, the header follows. A project can have more than one lead; the header names the first.
 
-The server checks these on every request, not just in the page. Claude's tokens are never more than their person: a viewer's token only reads. See [Connecting Claude](help:connecting-claude).
+The server checks these on every request, not just in the page. Claude's tokens are never more than their person: a viewer's token only reads. See [Connect Claude](help:connecting-claude).
 
 ## Who may do what
 

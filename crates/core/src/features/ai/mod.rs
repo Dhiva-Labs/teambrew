@@ -11,6 +11,7 @@
 //! - `http`: the `/mcp` gate (Host, Origin, tokens, limits) and the REST routes
 //! - `limits`: per-token and failed-token rate limits
 
+pub mod connect;
 pub mod http;
 pub mod limits;
 pub mod mcp;

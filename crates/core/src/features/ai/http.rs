@@ -25,6 +25,7 @@ use rmcp::transport::streamable_http_server::{StreamableHttpServerConfig, Stream
 use serde::Deserialize;
 use serde_json::json;
 
+use super::connect;
 use super::limits;
 use super::mcp::{Authed, TeambrewMcp};
 use super::search::{self, Filter};
@@ -61,6 +62,9 @@ pub fn routes() -> Router<Arc<App>> {
         .route("/api/ai/connections/{id}/disconnect", post(disconnect))
         .route("/api/ai/connect", get(connect_info))
         .route("/api/ai/claude-desktop.mcpb", get(download_mcpb))
+        .route("/api/ai/claude/clients", get(claude_clients))
+        .route("/api/ai/claude/connect", post(claude_connect))
+        .route("/api/ai/claude/disconnect", post(claude_disconnect))
         .route("/api/ai/search", get(search_tasks))
         .route("/mcp", any(mcp))
 }
@@ -620,7 +624,7 @@ async fn disconnect(
 pub fn connect_facts(app: &App, workspace: Option<String>) -> serde_json::Value {
     let public = super::public_url(app);
     let (program, package, data_dir) = if app.kind == AppKind::Desktop {
-        let program = std::env::current_exe().ok().map(|p| p.canonicalize().unwrap_or(p));
+        let program = std::env::current_exe().ok().map(|p| connect::stable_program(&p));
         let program_s = program.as_ref().map(|p| p.display().to_string());
         let package = match program_s.as_deref() {
             Some(p) if p.starts_with("/opt/Teambrew/") => "deb",
@@ -699,6 +703,142 @@ async fn download_mcpb(State(app): State<Arc<App>>, CurrentActor(actor): Current
     );
     h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     Ok(res)
+}
+
+// ------------------------------------------------- one-click Claude (desktop)
+
+/// GET /api/ai/claude/clients: the Claude apps on this computer, and
+/// whether each reaches this workspace and each joined team. A team server
+/// answers `available: false`: it never looks at its own computer's files.
+async fn claude_clients(State(app): State<Arc<App>>, CurrentActor(actor): CurrentActor) -> ApiResult {
+    let uid = person(&actor)?;
+    if app.kind != AppKind::Desktop {
+        return to_json(json!({
+            "available": false,
+            "reason": "This page comes from a team server, which cannot set up apps on your computer.",
+        }));
+    }
+    let svc = crate::api::handlers::service(&app)?;
+    let dir = app.dir.clone();
+    to_json(blocking(move || claude_status(&svc, &uid, &dir)).await?)
+}
+
+fn claude_env() -> crate::Result<connect::Env> {
+    connect::Env::from_process().ok_or_else(|| Error::Refused("Teambrew cannot tell where your home folder is.".into()))
+}
+
+/// What the Settings → Claude screen shows (shared with the CLI's status).
+pub fn claude_status(
+    svc: &crate::service::Service,
+    uid: &str,
+    dir: &std::path::Path,
+) -> crate::Result<serde_json::Value> {
+    let env = claude_env()?;
+    let tokens = connect::ServiceTokens { svc, user_id: uid.to_string(), via: Via::App };
+    let opts = connect::Options::default();
+    let local = connect::local_target(dir);
+    let teams: Vec<_> = connect::team_targets(dir)
+        .into_iter()
+        .map(|(t, target)| {
+            json!({
+                "id": t.id,
+                "name": t.name,
+                "origin": t.origin,
+                "reachable": t.reachable,
+                "entry_name": target.entry_name(),
+                "clients": connect::status(&env, &target, &tokens, &opts),
+            })
+        })
+        .collect();
+    Ok(json!({
+        "available": true,
+        "os": env.os,
+        "host": env.hostname,
+        "program": connect::path_text(&local.program),
+        "data_dir": connect::path_text(&local.data_dir),
+        "entry_name": local.entry_name(),
+        // The window makes team keys with its sign-in to each team.
+        "team_keys": connect::window_makes_team_keys(),
+        "clients": connect::status(&env, &local, &tokens, &opts),
+        "teams": teams,
+    }))
+}
+
+#[derive(Deserialize)]
+struct ClaudeBody {
+    client: String,
+    /// A joined team's id; none for this computer's workspace.
+    #[serde(default)]
+    team: Option<String>,
+    /// The team's own token (team targets only).
+    #[serde(default)]
+    token: Option<String>,
+    /// Replace an entry of Teambrew's name that Teambrew did not add.
+    #[serde(default)]
+    replace: bool,
+}
+
+/// Runs one connect or disconnect for the desktop's owner. A failure the
+/// screen shows in the app's card (not found, someone else's entry, a file
+/// it cannot write) answers 200 with `ok: false`, so each app keeps its
+/// own result.
+async fn claude_change(app: Arc<App>, actor: Actor, body: ClaudeBody, undo: bool) -> ApiResult {
+    // A team server never writes files on its own computer for a request.
+    if app.kind != AppKind::Desktop {
+        return Err(ApiError(Error::NotFound("Claude setup on this computer")));
+    }
+    let uid = person(&actor)?;
+    let client = connect::Client::parse(&body.client).ok_or_else(|| invalid("Unknown Claude app."))?;
+    let svc = crate::api::handlers::service(&app)?;
+    let dir = app.dir.clone();
+    let res = blocking(move || {
+        let env = claude_env()?;
+        let tokens = connect::ServiceTokens { svc: &svc, user_id: uid, via: Via::App };
+        let target = match &body.team {
+            None => connect::local_target(&dir),
+            Some(id) => connect::team_targets(&dir)
+                .into_iter()
+                .find(|(t, _)| t.id == *id)
+                .map(|(_, target)| target)
+                .ok_or(Error::NotFound("team"))?,
+        };
+        let opts = connect::Options { replace_foreign: body.replace, team_token: body.token, ..Default::default() };
+        let team_tokens = target.team.as_ref().map(|t| connect::TeamTokens { team_id: t.id.clone() });
+        let tokens: &dyn connect::Tokens = match &team_tokens {
+            Some(t) => t,
+            None => &tokens,
+        };
+        let r = if undo {
+            connect::disconnect(&env, client, &target, tokens, &opts)
+        } else {
+            connect::connect(&env, client, &target, tokens, &opts)
+        };
+        let status = connect::status_of(&env, client, &target, tokens, &opts);
+        Ok(match r {
+            Ok(out) => json!({ "ok": true, "outcome": out, "status": status }),
+            Err(e) => json!({ "ok": false, "error": e, "status": status }),
+        })
+    })
+    .await?;
+    to_json(res)
+}
+
+/// POST /api/ai/claude/connect `{client, team?, token?, replace?}`
+async fn claude_connect(
+    State(app): State<Arc<App>>,
+    CurrentActor(actor): CurrentActor,
+    Json(body): Json<ClaudeBody>,
+) -> ApiResult {
+    claude_change(app, actor, body, false).await
+}
+
+/// POST /api/ai/claude/disconnect `{client, team?}`
+async fn claude_disconnect(
+    State(app): State<Arc<App>>,
+    CurrentActor(actor): CurrentActor,
+    Json(body): Json<ClaudeBody>,
+) -> ApiResult {
+    claude_change(app, actor, body, true).await
 }
 
 #[derive(Deserialize, Default)]

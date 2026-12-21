@@ -547,3 +547,26 @@ async fn a_server_keeps_its_paths_and_search_keeps_to_the_persons_projects() {
     let other = s.svc.store().read(|c| search_as(c, &guest, &q("homepage", Some("OPS"))));
     assert!(matches!(other, Err(teambrew_core::Error::NotFound("project"))), "{other:?}");
 }
+
+/// One-click Claude writes files on the computer it runs on, so a team
+/// server (and a desktop host's LAN listener, also a server app) never
+/// lets a request reach it: no session, a token, or anything else.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_team_server_never_sets_up_claude_on_its_own_computer() {
+    let ws = workspace();
+    let tok = token(&ws, "Claude", "read_write", Channel::Http, None);
+    let s = serve(ws, AppKind::Server, Some("https://plan.example.test")).await;
+    let auth = bearer(&tok);
+    for path in ["/api/ai/claude/connect", "/api/ai/claude/disconnect"] {
+        for headers in [
+            vec![JSON, ("Host", "plan.example.test")],
+            vec![JSON, ("Host", "plan.example.test"), ("Authorization", auth.as_str())],
+        ] {
+            let r = http(&s.addr, "POST", path, &headers, Some(r#"{"client":"claude-desktop"}"#)).await;
+            assert!(matches!(r.status, 401 | 403 | 404), "{path}: {} {}", r.status, r.body);
+            assert!(!r.body.contains("\"ok\""), "{}", r.body);
+        }
+    }
+    let r = http(&s.addr, "GET", "/api/ai/claude/clients", &[("Host", "plan.example.test")], None).await;
+    assert_ne!(r.status, 200, "{}", r.body);
+}

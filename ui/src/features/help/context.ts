@@ -61,7 +61,7 @@ const SCREEN_TIP: Record<string, Tip> = {
   workload: { id: 'workload', article: 'reports-and-exports', text: 'Workload sets each person\'s estimated hours, week by week, against what the week holds. Over-allocated weeks are marked.' },
   portfolio: { id: 'portfolio', article: 'reports-and-exports', text: 'Portfolio shows every project side by side: its health, lead, progress and how many tasks are late.' },
   'settings/backups': { id: 'backups', article: 'backups-and-restore', text: 'A backup on the same disk is not enough. Copy the backups folder somewhere else now and then.' },
-  'settings/claude': { id: 'claude', article: 'connecting-claude', text: 'Start with a read-only token. You can make a read-write one later when you trust the setup.' },
+  'settings/claude': { id: 'claude', article: 'connecting-claude', text: 'Ask Claude to plan, report and reschedule here. Everything Claude changes shows in History, and you can undo it.' },
 };
 
 export function tipForRoute(route: Route): Tip | null {

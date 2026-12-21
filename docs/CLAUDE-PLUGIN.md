@@ -1,10 +1,11 @@
 # Teambrew for Claude: the Claude Code plugin and the Claude Desktop extension
 
-There are four ways to connect Claude to Teambrew. Pick one by the Claude app
+There are five ways to connect Claude to Teambrew. Pick one by the Claude app
 you use and where your workspace is kept.
 
 | Form | Who it is for | What you get |
 |---|---|---|
+| **One-click Claude** (Settings → Claude → **Connect Claude**, or `teambrew connect claude`) | Anyone with the Teambrew app: Claude Desktop, Claude Code (and its VS Code and JetBrains extensions), VS Code, VSCodium; joined teams too | The MCP server in every app found, each with its own token, plus the five skills as Claude Code personal skills (`/teambrew-plan-a-project`, …). See [MCP.md](MCP.md#one-click-claude-featuresaiconnect) |
 | **Claude Code plugin `teambrew`** | Claude Code users | The Teambrew MCP server plus five skills, installed in two commands |
 | **Claude Desktop extension (`.mcpb`)** | Claude Desktop users with the workspace on this computer | One file to open in Claude Desktop |
 | **Manual `claude mcp add` or `claude_desktop_config.json`** | Anyone who wants to set it up by hand | The MCP server only. See [MCP.md](MCP.md) |

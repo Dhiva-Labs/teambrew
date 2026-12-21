@@ -1,11 +1,14 @@
-// The Connect Claude screen (plan 11.2 to 11.4; docs/OAUTH.md):
-// the reach table, one-click Claude Desktop extension (.mcpb), exact
-// commands with absolute paths, OAuth custom connector steps and active
-// OAuth connections with Disconnect, the .mcp.json rule, and personal tokens.
+// The Connect Claude screen (plan 11.2 to 11.4; docs/OAUTH.md). On the
+// desktop: one "Connect Claude" button for every Claude app found
+// (OneClick.tsx), then "Other ways" (the plugin, the .mcpb, exact commands),
+// claude.ai and the mobile app, and under Advanced the reach table and
+// personal tokens. A team server's page (the browser build) cannot write
+// files on anyone's computer, so it shows what to copy and paste.
 import { useState } from 'react';
 import { api } from '../../api';
 import { useAct, useFetch } from '../../store';
 import { ApiTokensPanel } from './Tokens';
+import { OneClickClaude } from './OneClick';
 import { REACH, REACH_COLUMNS, type Cell } from './reach';
 import {
   CopyBlock,
@@ -215,28 +218,17 @@ function ClaudeTips() {
     <section className="panel form" aria-labelledby="h-claude-tips">
       <div className="ai-head">
         <h2 id="h-claude-tips">How to use Teambrew from Claude</h2>
-        <p className="muted">Once connected, ask in plain words. These are the plugin's skills and what to ask for each.</p>
+        <p className="muted">Once connected, ask in plain words. Claude Code also gets these five skills; type their name or just ask.</p>
       </div>
-      <div className="table-wrap">
-        <table className="ai-table ai-skills">
-          <thead>
-            <tr>
-              <th scope="col">Skill</th>
-              <th scope="col">What it does</th>
-              <th scope="col">Try asking</th>
-            </tr>
-          </thead>
-          <tbody>
-            {PLUGIN_SKILLS.map((s) => (
-              <tr key={s.name}>
-                <th scope="row"><span className="mono">/teambrew:{s.name}</span></th>
-                <td>{s.what}</td>
-                <td className="muted">“{s.example}”</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+      <ul className="cc-skills" aria-label="Skills">
+        {PLUGIN_SKILLS.map((sk) => (
+          <li key={sk.name}>
+            <span className="mono cc-skill-name">/teambrew-{sk.name}</span>
+            <span>{sk.what}</span>
+            <span className="muted">Try: “{sk.example}”</span>
+          </li>
+        ))}
+      </ul>
       <ul className="ai-points">
         <li>
           <strong className="ink">Nothing big happens without you.</strong> Moving more than 5 tasks, and every delete,
@@ -247,16 +239,16 @@ function ClaudeTips() {
           with the AI badge. Undo a whole batch from History, or ask Claude to undo it.
         </li>
         <li>
-          <strong className="ink">Read-only is safest for reports.</strong> A read-only token can write status reports
-          and find what is slipping, but cannot change anything.
+          <strong className="ink">Read-only is safest for reports.</strong> A read-only connection can write status
+          reports and find what is slipping, but cannot change anything.
         </li>
         <li>
           <strong className="ink">Use task keys.</strong> Say WEB-12 rather than a title, and give dates as YYYY-MM-DD,
           for exact results.
         </li>
         <li>
-          <strong className="ink">Without the plugin</strong>, the same tools work through the commands on this page:
-          ask, for example, “What did we deliver in WEB this quarter?”
+          <strong className="ink">In Claude Desktop and VS Code</strong>, just ask, for example, “What did we deliver
+          in WEB this quarter?”
         </li>
       </ul>
     </section>
@@ -276,12 +268,13 @@ function StdioPanel({ info }: { info: ConnectInfo }) {
     <section className="panel form" aria-labelledby="h-stdio">
       <div className="ai-head">
         <div className="row-wrap">
-          <h2 id="h-stdio">Your Claude on this computer</h2>
+          <h2 id="h-stdio">Set it up yourself</h2>
           <span className="ai-channel mono">stdio</span>
         </div>
         <p className="muted">
-          Claude starts <span className="mono">teambrew mcp</span>, which opens this workspace directly. It works with
-          the app open or closed, and the app shows Claude's changes in History with the AI badge.
+          What Connect Claude does for you, by hand: Claude starts <span className="mono">teambrew mcp</span>, which
+          opens this workspace directly. It works with the app open or closed. The plugin's skills are{' '}
+          <span className="mono">/teambrew:…</span> rather than <span className="mono">/teambrew-…</span>.
         </p>
       </div>
       <InstallDesktopExtension />
@@ -578,6 +571,79 @@ function OAuthConnectionsPanel() {
   );
 }
 
+/** claude.ai and the mobile app: they connect from Anthropic's servers, so
+ * only a team server on public https can be added there. */
+function WebAndMobile({ info }: { info: ConnectInfo }) {
+  const https = !!info.public_url?.startsWith('https://');
+  return (
+    <section className="panel form" aria-labelledby="h-webmobile">
+      <h2 id="h-webmobile">claude.ai and the Claude mobile app</h2>
+      {info.kind === 'desktop' ? (
+        <p className="muted">
+          These connect from Anthropic’s servers, not from your computer, so they can’t reach a workspace kept here. They
+          can reach a team server on a public <span className="mono">https://</span> address: add it there as a custom
+          connector and sign in.
+        </p>
+      ) : https && info.oauth && info.mcp_url ? (
+        <>
+          <p className="muted">
+            In claude.ai, open <strong>Settings → Connectors → Add custom connector</strong> and paste this address, then
+            choose <strong>Connect</strong> and sign in as yourself. The Claude mobile app and Claude Desktop then have it too.
+          </p>
+          <CopyBlock text={info.mcp_url} what="the custom connector address" />
+        </>
+      ) : (
+        <p className="muted">
+          {info.has_team_ca
+            ? 'This team server is on your network with its own private certificate. claude.ai and the mobile app connect from Anthropic’s servers, so they can’t reach it; '
+            : 'This team server isn’t on a public https:// address, so claude.ai and the mobile app, which connect from Anthropic’s servers, can’t reach it; '}
+          they can once it is (port 443, with a certificate from a public authority).
+        </p>
+      )}
+    </section>
+  );
+}
+
+/** A team server's page: nothing can be written on the reader's computer
+ * from here, so it gives the command to paste. */
+function ServerHero({ info }: { info: ConnectInfo }) {
+  // As the app names it (connect::slug): at most 40 characters, cut between words.
+  let slug = (info.workspace ?? 'team').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+  if (slug.length > 40) {
+    slug = slug.slice(0, 40);
+    const cut = slug.lastIndexOf('-');
+    if (cut >= 8) slug = slug.slice(0, cut);
+    slug = slug.replace(/-+$/, '');
+  }
+  slug ||= 'team';
+  const name = `teambrew-${slug}`;
+  return (
+    <section className="panel form cc-hero" aria-labelledby="h-serverhero" data-testid="server-hero">
+      <div className="cc-hero-text">
+        <h2 id="h-serverhero">Connect Claude to {info.workspace ?? 'this team'}</h2>
+        <p className="muted">
+          The easiest way: install the Teambrew app on your computer, join this team there, and open Settings → Claude.
+          One click sets up Claude Desktop, Claude Code and VS Code.
+        </p>
+      </div>
+      {info.has_team_ca ? (
+        <p className="small cc-warn">
+          This team uses its own private certificate, which Claude apps can’t check by themselves. Connect through the
+          Teambrew app as above: it checks the certificate for them.
+        </p>
+      ) : info.mcp_url ? (
+        <div className="ai-step">
+          <strong>On a Mac, or without the app: Claude Code</strong>
+          <span className="muted small">Run this in a terminal{info.oauth ? ', then type /mcp in Claude Code and sign in.' : ', with your key from Advanced below.'}</span>
+          <CopyBlock text={info.oauth ? `claude mcp add --transport http ${name} ${info.mcp_url}` : `claude mcp add --transport http ${name} ${info.mcp_url} --header "Authorization: Bearer $TEAMBREW_TOKEN"`} what="the Claude Code command for this team" />
+        </div>
+      ) : (
+        <p className="error-text">This server’s public address isn’t set, so the address to give Claude is unknown.</p>
+      )}
+    </section>
+  );
+}
+
 export function ConnectClaudePage() {
   const { data: info, error } = useFetch<ConnectInfo>('/api/ai/connect');
   const here = info?.kind === 'server' ? 2 : 0;
@@ -586,29 +652,41 @@ export function ConnectClaudePage() {
       <header className="page-header">
         <h1>Connect Claude</h1>
         {info && (
-          <p className="muted">
-            {info.workspace} · {info.kind === 'server' ? `Team server${info.public_url ? ` at ${info.public_url}` : ''}` : 'Kept on: this computer'}
+          <p className="muted cc-sub">
+            {info.workspace} · {info.kind === 'server' ? `Team server${info.public_url ? ` at ${info.public_url}` : ''}` : 'Kept on this computer'}
           </p>
         )}
       </header>
       {error && <p className="error-text">{error}</p>}
       {!info && !error && <p className="muted">Loading…</p>}
       {info && (
-        <>
-          <ReachTable here={here} />
-          <div className="ai-columns">
-            <div className="ai-stack">
-              {info.kind === 'desktop' ? <StdioPanel info={info} /> : <ConnectorsPanel info={info} />}
-              {info.kind === 'desktop' ? <ConnectorsPanel info={info} /> : <HttpPanel info={info} />}
-            </div>
-            <div className="ai-stack">
-              <SharedConfig info={info} />
-            </div>
-          </div>
+        <div className="cc-page">
+          {info.kind === 'desktop' ? <OneClickClaude /> : <ServerHero info={info} />}
           <ClaudeTips />
+          <details className="panel cc-more" data-testid="other-ways">
+            <summary><h2>Other ways to connect</h2><span className="muted small">The Claude Code plugin, the Claude Desktop extension, and commands to copy</span></summary>
+            <div className="cc-more-body">
+              <div className="ai-columns">
+                <div className="ai-stack">
+                  {info.kind === 'desktop' ? <StdioPanel info={info} /> : <HttpPanel info={info} />}
+                  {info.kind === 'server' && <ConnectorsPanel info={info} />}
+                </div>
+                <div className="ai-stack">
+                  <SharedConfig info={info} />
+                </div>
+              </div>
+            </div>
+          </details>
+          <WebAndMobile info={info} />
           {info.kind === 'server' && <OAuthConnectionsPanel />}
-          <ApiTokensPanel info={info} />
-        </>
+          <details className="panel cc-more" data-testid="advanced">
+            <summary><h2>Advanced</h2><span className="muted small">Which Claude reaches which install, and your access keys</span></summary>
+            <div className="cc-more-body">
+              <ReachTable here={here} />
+              <ApiTokensPanel info={info} />
+            </div>
+          </details>
+        </div>
       )}
     </div>
   );

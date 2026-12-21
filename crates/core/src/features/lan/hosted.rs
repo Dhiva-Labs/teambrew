@@ -733,16 +733,11 @@ pub async fn run(opts: HostedOptions) -> Result<()> {
     }
 
     let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
+    crate::features::ai::connect::refresh_skills_in_background();
     let stdin_stop = stop_tx.clone();
     std::thread::spawn(move || {
-        let mut sink = [0u8; 256];
-        let mut stdin = std::io::stdin().lock();
-        loop {
-            match stdin.read(&mut sink) {
-                Ok(0) | Err(_) => break,
-                Ok(_) => {}
-            }
-        }
+        // The window's own requests' answers come in on stdin too.
+        crate::api::window::read_stdin_until_closed();
         let _ = stdin_stop.send(true);
     });
     let sig_stop = stop_tx.clone();

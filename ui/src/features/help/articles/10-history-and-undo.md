@@ -33,4 +33,4 @@ Next to a change, **Revert** puts the old values back. **Revert batch** undoes e
 
 ## Changes made by Claude
 
-Changes made through an AI carry the **AI** badge and the name of the token it used. Undo them the same way. See [Connecting Claude](help:connecting-claude).
+Changes made through an AI carry the **AI** badge and the name of the token it used. Undo them the same way. See [Connect Claude](help:connecting-claude).

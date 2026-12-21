@@ -314,10 +314,50 @@ impl HttpsTransport {
     }
 
     fn raw_http(&self, req: &SyncReq) -> std::result::Result<SyncRes, Unreachable> {
+        self.raw_http_with(req, "application/json", &[]).map(|(res, _)| res)
+    }
+
+    /// One MCP message to the team's `/mcp` (Streamable HTTP): it must
+    /// accept both JSON and an event stream, and carry the session the
+    /// server gave at `initialize`. For `teambrew mcp --team`.
+    pub fn post_mcp(
+        &self,
+        body: Vec<u8>,
+        token: Option<&str>,
+        session: Option<&str>,
+    ) -> std::result::Result<McpReply, Unreachable> {
+        let req = SyncReq::post("/mcp", token, super::protocol::PROTOCOL, body);
+        let extra: Vec<(&str, &str)> = session.map(|s| vec![("Mcp-Session-Id", s)]).unwrap_or_default();
+        let (res, head) = self.raw_http_with(&req, "application/json, text/event-stream", &extra)?;
+        let header = |name: &str| {
+            head.split("\r\n").skip(1).find_map(|l| {
+                let (k, v) = l.split_once(':')?;
+                k.trim().eq_ignore_ascii_case(name).then(|| v.trim().to_string())
+            })
+        };
+        let event_stream = header("content-type").is_some_and(|c| c.starts_with("text/event-stream"));
+        let body = if event_stream { sse_data(&res.body) } else { res.body };
+        Ok(McpReply { status: res.status, session: header("mcp-session-id"), body })
+    }
+
+    fn raw_http_with(
+        &self,
+        req: &SyncReq,
+        accept: &str,
+        extra: &[(&str, &str)],
+    ) -> std::result::Result<(SyncRes, String), Unreachable> {
         let has_ctl = |s: &str| s.bytes().any(|b| b == b'\r' || b == b'\n' || b == 0);
-        if has_ctl(&req.path) || req.token.as_deref().is_some_and(has_ctl) {
+        if has_ctl(&req.path)
+            || req.token.as_deref().is_some_and(has_ctl)
+            || extra.iter().any(|(k, v)| has_ctl(k) || has_ctl(v))
+        {
             return Err(Unreachable("Invalid control characters in sync request".into()));
         }
+        let mut extra_lines = String::new();
+        for (k, v) in extra {
+            extra_lines.push_str(&format!("{k}: {v}\r\n"));
+        }
+        let accept = accept.to_string();
         let sock = self.resolve()?;
         let host_hdr = self.host_header();
         let host = self.host.clone();
@@ -332,7 +372,7 @@ impl HttpsTransport {
         self.rt.block_on(async move {
             let fut = async {
                 let mut raw = format!(
-                    "{method} {path} HTTP/1.1\r\nHost: {host_hdr}\r\nAccept: application/json\r\n{PROTOCOL_HEADER}: {proto}\r\nConnection: close\r\n"
+                    "{method} {path} HTTP/1.1\r\nHost: {host_hdr}\r\nAccept: {accept}\r\n{PROTOCOL_HEADER}: {proto}\r\nConnection: close\r\n{extra_lines}"
                 );
                 if let Some(t) = &token {
                     raw.push_str(&format!("Authorization: Bearer {t}\r\n"));
@@ -376,13 +416,38 @@ impl HttpsTransport {
                         .map_err(|e| Unreachable(e.to_string()))?;
                 }
                 let (status, out) = parse_response(&buf).map_err(|e| Unreachable(e.to_string()))?;
-                Ok(SyncRes { status, body: out })
+                let head_end = buf.windows(4).position(|w| w == b"\r\n\r\n").unwrap_or(0);
+                let head = String::from_utf8_lossy(&buf[..head_end]).into_owned();
+                Ok((SyncRes { status, body: out }, head))
             };
             tokio::time::timeout(HTTP_TIMEOUT, fut)
                 .await
                 .map_err(|_| Unreachable(format!("{sock} did not answer in time")))?
         })
     }
+}
+
+/// What `/mcp` answered: its status, the session id it gave, and the
+/// JSON-RPC body (from an event stream, its data lines).
+#[derive(Clone, Debug)]
+pub struct McpReply {
+    pub status: u16,
+    pub session: Option<String>,
+    pub body: Vec<u8>,
+}
+
+/// The JSON messages in a `text/event-stream` body, one per line.
+fn sse_data(body: &[u8]) -> Vec<u8> {
+    let text = String::from_utf8_lossy(body);
+    let mut out = String::new();
+    for event in text.split("\n\n") {
+        let data: Vec<&str> = event.lines().filter_map(|l| l.strip_prefix("data:")).map(str::trim_start).collect();
+        if !data.is_empty() && !data.iter().all(|d| d.is_empty()) {
+            out.push_str(&data.join("\n"));
+            out.push('\n');
+        }
+    }
+    out.into_bytes()
 }
 
 impl Transport for HttpsTransport {
