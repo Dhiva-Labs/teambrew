@@ -10,7 +10,12 @@ async function ensureSetup(page: Page) {
     await page.getByLabel('Workspace name').fill('Northwind Studio');
     await page.getByRole('button', { name: 'Create workspace' }).click();
   }
-  await expect(shell).toBeVisible();
+  // Another spec may have made the workspace a moment earlier: then this
+  // page's own setup is refused, and a reload shows the workspace.
+  await expect(async () => {
+    if (!(await shell.isVisible())) await page.goto('/');
+    await expect(shell).toBeVisible({ timeout: 2_000 });
+  }).toPass({ timeout: 15_000 });
 }
 
 test('profile menu, profile editing, top back navigation, and command palette', async ({ page }) => {

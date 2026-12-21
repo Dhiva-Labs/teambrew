@@ -18,7 +18,12 @@ async function ensureSetup(page: Page) {
     await page.getByLabel('Workspace name').fill('Northwind Studio');
     await page.getByRole('button', { name: 'Create workspace' }).click();
   }
-  await expect(shell).toBeVisible();
+  // Another spec may have made the workspace a moment earlier: then this
+  // page's own setup is refused, and a reload shows the workspace.
+  await expect(async () => {
+    if (!(await shell.isVisible())) await page.goto('/');
+    await expect(shell).toBeVisible({ timeout: 2_000 });
+  }).toPass({ timeout: 15_000 });
 }
 
 function today(): string {
@@ -27,7 +32,8 @@ function today(): string {
 }
 
 test('the audit timeline, chips, Undone, grouped rows with Revert, and saved filters', async ({ page, browserName }) => {
-  const K = `AU${B(browserName)}`;
+  // A new project each run, so a retry or a repeat starts with an empty log.
+  const K = `AU${B(browserName)}${Math.random().toString(36).slice(2, 5).toUpperCase().replace(/[^A-Z0-9]/g, 'X')}`;
   await page.setViewportSize({ width: 1440, height: 900 });
   await ensureSetup(page);
   const origin = new URL(page.url()).origin;
