@@ -12,7 +12,8 @@ fn main() {
         return;
     }
     // An object, not an archive: the linker keeps it whatever the order.
-    let objs = cc::Build::new().file("shim/isoc23.c").flag("-std=gnu17").flag("-U_FORTIFY_SOURCE").compile_intermediates();
+    let objs =
+        cc::Build::new().file("shim/isoc23.c").flag("-std=gnu17").flag("-U_FORTIFY_SOURCE").compile_intermediates();
     for o in objs {
         println!("cargo:rustc-link-arg-bins={}", o.display());
     }

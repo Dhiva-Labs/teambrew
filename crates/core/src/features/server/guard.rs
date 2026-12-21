@@ -210,6 +210,9 @@ async fn guarded(
         }
     }
     // Step 1's routes close for good once an owner exists.
+    if rt.owner_ready_cached() && path == "/api/server/setup/check-key" {
+        return refuse(StatusCode::FORBIDDEN, &super::setup_key::Refusal::None.message(true));
+    }
     if rt.owner_ready_cached() && matches!(path, "/api/server/setup/owner" | "/api/server/setup/import") {
         return refuse(StatusCode::FORBIDDEN, "This server already has an owner; setup's first step is closed.");
     }

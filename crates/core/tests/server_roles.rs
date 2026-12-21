@@ -380,7 +380,13 @@ async fn the_owner_is_not_refused_the_same_routes() {
     let s = server();
     let (_owner, ids) = world(&s).await;
     // Refused for everyone on a server, whatever the role.
-    let never = ["/api/setup", "/api/recovery/restore", "/api/server/setup/owner", "/api/server/setup/import"];
+    let never = [
+        "/api/setup",
+        "/api/recovery/restore",
+        "/api/server/setup/owner",
+        "/api/server/setup/import",
+        "/api/server/setup/check-key",
+    ];
     let target = Ids { user: "00000000-0000-7000-8000-00000000abcd".into(), ..ids };
     for (m, p) in write_routes() {
         // Routes outside /api and open / device-token routes take their own tokens.

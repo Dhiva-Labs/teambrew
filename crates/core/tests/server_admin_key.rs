@@ -42,7 +42,7 @@ async fn the_admin_key_opens_setup_once() {
     assert!(!s.dir.path().join(setup_key::FILE).exists(), "the key is used up");
 
     let r = s.send(Method::POST, "/api/server/setup/check-key", Some(json!({ "token": k.key })), &o).await;
-    assert_eq!(r.status, StatusCode::CONFLICT);
+    assert_eq!(r.status, StatusCode::FORBIDDEN);
     assert!(r.error().contains("already used"), "{}", r.error());
     let r = s.send(Method::POST, "/api/server/setup/owner", Some(owner(&k.key, "eve@example.com")), &o).await;
     assert_eq!(r.status, StatusCode::FORBIDDEN);
