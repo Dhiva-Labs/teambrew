@@ -95,3 +95,16 @@ Plain commits as dhivadhiva with no AI attribution. Every write goes through `Se
    - Read-only for viewers. Leads see their projects; managers see their reports.
 
 Tests: the team-calendar filter and drag-to-assign, refusing an assignment outside the lead's projects, a Nudge creates a notification and a log event, the year-end numbers against a seeded year of history, and a snapshot of the export.
+
+## Part D: what a lead or manager can see (owner, 2026-12-21)
+
+"While setting up a lead or manager, we can have both: either they see the same level of data, or some can be restricted."
+
+1. **Per person:** `user.visibility` (schema step 19), a public field written through `user` events with its old and new values: `{scope, reports, workload, audit, exports}`. NULL follows the workspace's "See Workload and Reports for everyone" (Part A.4). Scope is one of: their own work only; projects they lead; people who report to them (and their reports' reports); both (suggested for someone who leads and manages); the whole workspace.
+2. **Switches:** Reports & charts (Reports, its charts, What we delivered, the Done report, the MCP `done_report`), Workload (the page and the MCP `get_workload`), Audit log (`/api/events`, its timeline, batches, export, the MCP `get_activity` beyond one task's history) and Exports (report and delivered CSV and HTML, the log export, tasks CSV, the workspace JSON, Drive saves and the weekly Drive report). A switch that is off leaves only their own work in its area; Exports off refuses every download and Drive save.
+3. **Who:** it applies to members. Owners and admins always see the whole workspace; guests only the projects they are in (it can't be set for any of them). Only owners and admins set it, for anyone, themselves included, so nobody widens their own. Someone with their own setting may open Reports and Workload (narrowed), where the default would refuse someone who neither leads nor manages.
+4. **Where it is set:** offered when someone is made a lead in a project's Members or gets their first report in People, and editable later in People and in Admin → Manage. Profiles show "Can see: …".
+5. **Enforced** in `features/server/roles.rs` (`Visibility`, `reach_in`, `require_area` in the route guard) and in each handler and MCP tool that counts by reach.
+6. **The project's lead:** `project.lead_id`, which the header and Portfolio show, is kept to the Members tab: a lead row names its person when the named one doesn't lead; someone who stops leading is never left named; a member named lead with no row is given a lead row before the name moves; naming a lead through the project turns their non-lead row into a lead row, or gives them one when others already lead (never to a guest with no row); naming nobody leaves the name to Members; removing a person moves the name on. Projects that drifted before step 19 are put right by a logged system command when the workspace's own program opens it (`fix_leads_at_open`).
+
+Not covered: My team, the follow-ups panel and the team calendar keep Part C's rules (direct reports and the members of projects they lead); the live update stream is not narrowed (it carries what the person can already see in projects).

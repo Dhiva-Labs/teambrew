@@ -28,6 +28,12 @@ pub struct PersonRow {
     pub manager_id: Option<String>,
     /// How many people report to them.
     pub reports: i64,
+    /// How many projects they lead.
+    pub leads: i64,
+    /// Their own "What they can see", or None for the workspace default.
+    pub visibility: Option<serde_json::Value>,
+    /// "Can see: …", written out (features/server/roles.rs, `can_see`).
+    pub can_see: String,
 }
 
 /// Everyone in the workspace, removed people too when asked.
@@ -37,7 +43,8 @@ pub fn people(c: &Connection, include_deleted: bool) -> Result<Vec<PersonRow>> {
            (SELECT count(*) FROM task t JOIN project p ON p.id = t.project_id
              WHERE t.assignee_id = u.id AND t.deleted_at IS NULL AND p.deleted_at IS NULL AND {NOT_DONE}),
            u.job_title, u.team, u.manager_id,
-           (SELECT count(*) FROM user r WHERE r.manager_id = u.id AND r.deleted_at IS NULL)
+           (SELECT count(*) FROM user r WHERE r.manager_id = u.id AND r.deleted_at IS NULL),
+           u.visibility
          FROM user u {} ORDER BY u.deleted_at IS NOT NULL, lower(u.name)",
         if include_deleted { "" } else { "WHERE u.deleted_at IS NULL" }
     );
@@ -58,9 +65,17 @@ pub fn people(c: &Connection, include_deleted: bool) -> Result<Vec<PersonRow>> {
             team: r.get(11)?,
             manager_id: r.get(12)?,
             reports: r.get(13)?,
+            leads: 0,
+            visibility: r.get::<_, Option<String>>(14)?.and_then(|s| serde_json::from_str(&s).ok()),
+            can_see: String::new(),
         })
     })?;
-    Ok(rows.collect::<rusqlite::Result<_>>()?)
+    let mut out: Vec<PersonRow> = rows.collect::<rusqlite::Result<_>>()?;
+    for p in &mut out {
+        p.leads = crate::features::server::roles::led_projects(c, &p.id)?.len() as i64;
+        p.can_see = crate::features::server::roles::can_see(c, &p.id, &p.role)?;
+    }
+    Ok(out)
 }
 
 #[derive(Debug, Serialize)]
@@ -246,6 +261,11 @@ pub struct AuditFilter {
     /// are the admins' to read on a team server).
     #[serde(skip)]
     pub hide_types: Vec<String>,
+    /// Only events in these projects or made by these people: the reader's
+    /// own "What they can see" for the audit log (set by the handler; never
+    /// from the query string). None for the whole log.
+    #[serde(skip)]
+    pub reach: Option<(Vec<String>, Vec<String>)>,
     /// "1" or "true": only events that were undone, and the reverts that
     /// undid them.
     pub undone: Option<String>,
@@ -397,6 +417,13 @@ fn audit_where(c: &Connection, f: &AuditFilter) -> Result<(String, Vec<rusqlite:
     if let Some(ids) = &f.within {
         let list = serde_json::to_string(ids)?;
         push("e.project_id IN (SELECT value FROM json_each(?))", V::Text(list));
+    }
+    if let Some((projects, people)) = &f.reach {
+        let both = serde_json::json!({ "p": projects, "u": people }).to_string();
+        push(
+            "(e.project_id IN (SELECT value FROM json_each(?, '$.p')) OR e.actor_id IN (SELECT value FROM json_each(?, '$.u')))",
+            V::Text(both),
+        );
     }
     if !f.hide_types.is_empty() {
         let list = serde_json::to_string(&f.hide_types)?;

@@ -975,3 +975,95 @@ async fn workspace_settings_are_for_owners_and_admins() {
         c.query_row("SELECT timezone FROM user WHERE email = 'ada@example.com'", [], |r| r.get(0)).unwrap();
     assert_ne!(tz.as_deref(), Some("Europe/Berlin"));
 }
+
+/// Reads that are downloads: refused by "What they can see" when its
+/// Exports switch is off.
+fn is_export(path: &str) -> bool {
+    path.ends_with(".csv")
+        || path.ends_with("delivered.html")
+        || path.ends_with("/workspace.json")
+        || path == "/api/events/export"
+        || path.starts_with("/api/calendar/export/")
+}
+
+/// Reports and Workload: the workspace default refuses someone who neither
+/// leads nor manages; their own "What they can see" opens them, narrowed.
+fn is_report_or_workload(path: &str) -> bool {
+    path.starts_with("/api/calendar/report") || path == "/api/schedule/workload"
+}
+
+/// The walk over every read route, for "What they can see": Mo has their
+/// own (their own work only, Exports off), Ed follows the workspace
+/// default, and neither leads or manages anyone. Every download is refused
+/// Mo for exports; Reports and Workload open for Mo where Ed is refused;
+/// every other read answers Mo as it answers Ed.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn what_they_can_see_is_checked_on_every_read_route() {
+    let s = server();
+    let (owner, ids) = world(&s).await;
+    let mo = s.join(&owner, "mo@example.com", "member", json!([])).await;
+    let ed = s.join(&owner, "ed@example.com", "member", json!([])).await;
+    let mo_id = s.me(&mo).await["user"]["id"].as_str().unwrap().to_string();
+    let r = s
+        .call(
+            Method::PATCH,
+            &format!("/api/people/{mo_id}"),
+            Some(&owner),
+            Some(json!({ "visibility": { "scope": "own", "reports": true, "workload": true, "audit": true, "exports": false } })),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
+    let (mut exports, mut opened, mut same) = (0, 0, 0);
+    for (m, p) in read_routes() {
+        if p == "/api/events/live" || !p.starts_with("/api/") {
+            continue;
+        }
+        for q in queries(&p, "WEB") {
+            let path = format!("{}{q}", fill(&p, &ids));
+            let a = s.call(m.clone(), &path, Some(&mo), None).await;
+            let b = s.call(m.clone(), &path, Some(&ed), None).await;
+            if is_export(&p) {
+                assert_eq!(a.status, StatusCode::FORBIDDEN, "{path}: {:?}", a.body);
+                assert!(a.error().contains("exports") || b.status == StatusCode::FORBIDDEN, "{path}: {}", a.error());
+                exports += 1;
+            } else if is_report_or_workload(&p) {
+                assert_ne!(a.status, StatusCode::FORBIDDEN, "{path}: {:?}", a.body);
+                assert_eq!(b.status, StatusCode::FORBIDDEN, "{path}: {:?}", b.body);
+                opened += 1;
+            } else {
+                assert_eq!(
+                    a.status == StatusCode::FORBIDDEN,
+                    b.status == StatusCode::FORBIDDEN,
+                    "{path}: {} {:?} / {} {:?}",
+                    a.status,
+                    a.body,
+                    b.status,
+                    b.body
+                );
+                same += 1;
+            }
+        }
+    }
+    assert!(exports >= 5 && opened >= 3 && same >= 40, "{exports} {opened} {same}");
+    // The Drive save, the one write that is an export.
+    let r = s.post("/api/calendar/drive/save", Some(&mo), json!({ "what": "tasks_csv" })).await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN, "{:?}", r.body);
+    assert!(r.error().contains("exports"), "{}", r.error());
+    // The guard's rule, straight: a principal with Exports off is refused
+    // every export path, and the same principal with it on is not.
+    let c = s.db();
+    let who = roles::principal_for(
+        &c,
+        &teambrew_core::service::Actor {
+            user_id: Some(mo_id.clone()),
+            via: teambrew_core::service::Via::Web,
+            agent: None,
+        },
+    )
+    .unwrap()
+    .unwrap();
+    for path in ["/api/calendar/report.csv", "/api/calendar/report/delivered.csv", "/api/events/export"] {
+        assert!(roles::authorize(&c, &who, &Method::GET, path, None).is_err(), "{path}");
+    }
+    assert!(roles::authorize(&c, &who, &Method::GET, "/api/calendar/report/delivered", None).is_ok());
+}

@@ -170,6 +170,7 @@ pub fn open_desktop_host(lock: &DataLock) -> Result<Store> {
     drop(conn);
     let store = Store::open(&path)?;
     store.set_synchronous_full()?;
+    crate::features::server::service::fix_leads_at_open(&store)?;
     Ok(store)
 }
 

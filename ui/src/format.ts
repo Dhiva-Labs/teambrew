@@ -92,6 +92,7 @@ const FIELD_NAMES: Record<string, string> = {
   manager_id: 'Reports to',
   require_review: 'Require review',
   permissions: 'Permissions',
+  visibility: 'What they can see',
 };
 
 export const DATE_FIELDS = new Set(['planned_start', 'planned_end', 'deadline', 'actual_start', 'completed_at']);
@@ -147,6 +148,13 @@ export function showValue(field: string, v: unknown, names: Names, projectId: st
       return ({ ready: 'Ready for review', approved: 'Approved', changes: 'Changes asked for' } as Record<string, string>)[String(v)] ?? String(v);
     case 'require_review':
       return v ? 'On' : 'Off';
+    case 'visibility': {
+      const o = v as Record<string, unknown>;
+      const scope = ({ own: 'Their own work only', led: 'Projects they lead', reports: 'People who report to them', both: 'Projects they lead and people who report to them', all: 'Whole workspace' } as Record<string, string>)[String(o.scope)] ?? String(o.scope);
+      const on = ([['reports', 'Reports & charts'], ['workload', 'Workload'], ['audit', 'Audit log'], ['exports', 'Exports']] as const)
+        .filter(([k]) => o[k]).map(([, n]) => n);
+      return `${scope} · ${on.length ? on.join(', ') : 'nothing beyond their own work'}`;
+    }
     case 'deleted_at':
       return 'Deleted';
     case 'status_project':

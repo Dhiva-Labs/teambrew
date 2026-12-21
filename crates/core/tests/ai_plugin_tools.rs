@@ -279,3 +279,96 @@ async fn tools_follow_the_lead_and_report_rules() {
     let w = o.ok("get_workload", json!({})).await;
     assert!(w.to_string().contains("OPS-1"), "{w}");
 }
+
+/// The MCP tools obey a person's own "What they can see": done_report its
+/// Reports switch, get_workload its Workload switch, get_activity its Audit
+/// log switch, each with its scope.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_tools_obey_what_their_person_can_see() {
+    let ws = workspace();
+    let web = project(&ws, "WEB", "Website");
+    let ops = project(&ws, "OPS", "Office move");
+    let mia = person_with_role(&ws, "Mia Chen", "member");
+    member_of(&ws, &ops, &mia, "lead");
+    let owner = ws.owner.user_id.clone().unwrap();
+    let today = chrono::Local::now().date_naive();
+    let day = |n: i64| (today + chrono::Duration::days(n)).format("%Y-%m-%d").to_string();
+    task(&ws, &web, "Web nobody's", json!({ "planned_end": day(-1) }));
+    task(&ws, &ops, "Ops nobody's", json!({ "planned_end": day(-1) }));
+    task(&ws, &web, "Web Mia's", json!({ "planned_end": day(-1), "assignee_id": mia }));
+    // Open work this week: the owner's in WEB, Mia's in WEB.
+    task(&ws, &web, "Owner open", json!({ "planned_start": day(0), "planned_end": day(2), "assignee_id": owner }));
+    task(&ws, &web, "Mia open", json!({ "planned_start": day(0), "planned_end": day(2), "assignee_id": mia }));
+    let own = token(&ws, "Owner", "read_write", Channel::Stdio, None);
+    let mut o = StdioClient::start(&ws, Some(&own)).await;
+    o.initialize("2025-06-18").await;
+    for k in ["WEB-1", "OPS-1", "WEB-2"] {
+        o.ok("set_status", json!({ "task": k, "status": "Done" })).await;
+    }
+    let secret = token_for(&ws, &mia, "Mia's Claude", "read_write", Channel::Stdio, None);
+    let mut c = StdioClient::start(&ws, Some(&secret)).await;
+    c.initialize("2025-06-18").await;
+    // Mia makes one change herself, for the log.
+    c.ok("create_task", json!({ "project": "OPS", "title": "Mia's note" })).await;
+    let set = |v: Value| {
+        ws.svc
+            .command(&ws.owner, None, |w| {
+                teambrew_core::features::team::service::people::update(
+                    w,
+                    &mia,
+                    json!({ "visibility": v }).as_object().unwrap(),
+                )
+            })
+            .unwrap()
+    };
+    let vis = |scope: &str, reports: bool, workload: bool, audit: bool| json!({ "scope": scope, "reports": reports, "workload": workload, "audit": audit, "exports": true });
+    let done = |r: &Value| -> Vec<String> {
+        let mut t: Vec<String> =
+            r["tasks"].as_array().unwrap().iter().map(|x| x["title"].as_str().unwrap().to_string()).collect();
+        t.sort();
+        t
+    };
+    let people = |r: &Value| -> Vec<String> {
+        let mut t: Vec<String> =
+            r["people"].as_array().unwrap().iter().map(|x| x["person"].as_str().unwrap().to_string()).collect();
+        t.sort();
+        t
+    };
+
+    // The workspace default for a lead: OPS, and her own.
+    assert_eq!(done(&c.ok("done_report", json!({})).await), ["Ops nobody's", "Web Mia's"]);
+    set(vis("own", true, true, true));
+    assert_eq!(done(&c.ok("done_report", json!({})).await), ["Web Mia's"]);
+    set(vis("all", true, true, true));
+    assert_eq!(done(&c.ok("done_report", json!({})).await), ["Ops nobody's", "Web Mia's", "Web nobody's"]);
+    assert_eq!(people(&c.ok("get_workload", json!({})).await), ["Asha Rao", "Mia Chen"]);
+    // Reports off: her own there; Workload off: herself there.
+    set(vis("all", false, true, true));
+    assert_eq!(done(&c.ok("done_report", json!({})).await), ["Web Mia's"]);
+    assert_eq!(people(&c.ok("get_workload", json!({})).await), ["Asha Rao", "Mia Chen"]);
+    set(vis("all", true, false, true));
+    assert_eq!(done(&c.ok("done_report", json!({})).await).len(), 3);
+    assert_eq!(people(&c.ok("get_workload", json!({})).await), ["Mia Chen"]);
+
+    // The log: the whole of it with "all"; OPS and hers with "led"; only
+    // hers with the Audit log switch off. One task's history stays whole.
+    let whats = |r: &Value| -> Vec<(String, String)> {
+        r["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|e| (e["by"].as_str().unwrap().to_string(), e["what"].as_str().unwrap().to_string()))
+            .collect()
+    };
+    let all = whats(&c.ok("get_activity", json!({ "limit": 100 })).await);
+    assert!(all.iter().any(|(_, w)| w.contains("WEB-1")), "{all:?}");
+    set(vis("led", true, true, true));
+    let led = whats(&c.ok("get_activity", json!({ "limit": 100 })).await);
+    assert!(!led.is_empty() && led.iter().all(|(by, w)| by == "Mia Chen" || !w.contains("WEB")), "{led:?}");
+    assert!(led.iter().any(|(_, w)| w.contains("OPS-1")), "{led:?}");
+    set(vis("led", true, true, false));
+    let mine = whats(&c.ok("get_activity", json!({ "limit": 100 })).await);
+    assert!(!mine.is_empty() && mine.iter().all(|(by, _)| by == "Mia Chen"), "{mine:?}");
+    let history = whats(&c.ok("get_activity", json!({ "task": "WEB-1" })).await);
+    assert!(history.iter().any(|(by, _)| by == "Asha Rao"), "{history:?}");
+}
