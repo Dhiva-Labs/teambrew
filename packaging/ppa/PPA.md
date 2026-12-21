@@ -17,7 +17,7 @@ Launchpad's builders have **no network**, so the source package carries
 every build input. From a clean checkout of the commit you want to ship:
 
 ```bash
-cd ~/dhiva-labs/crewline            # or a worktree
+cd ~/dhiva-labs/crewline-wt/ppa     # the packaging/ppa branch (or main, once merged)
 export PATH=$HOME/.cargo/bin:$PATH  # cargo
 nvm use 24.13.0                     # the Node version debian/rules pins
 packaging/ppa/make-source.sh
@@ -54,7 +54,10 @@ upstream version** (another series, a `-1~ppa2` rebuild): Launchpad
 refuses a different file with the same name. `make-source.sh` reuses an
 existing `out/teambrew_<ver>.orig.tar.xz` for that reason; keep it until
 the next upstream version. `REUSE_ORIG=0` rebuilds it (only for a new
-upstream version).
+upstream version). The tarball is not bit-reproducible (two runs on the
+same commit differ by a few KB), so after the first upload never
+regenerate it for that version; if `out/` is lost, download the orig
+from the PPA's package page instead.
 
 Rebuild the orig (with `REUSE_ORIG=0`) whenever Cargo.lock,
 `ui/package-lock.json`, `desktop/package-lock.json`, the Electron version or
@@ -107,16 +110,16 @@ Launchpad account that owns `~dhiva-labs`. The `dhiva-apps` stanza in
    regenerate the tree so `out/` has it:
 
    ```bash
-   cd ~/dhiva-labs/crewline
+   cd ~/dhiva-labs/crewline-wt/ppa       # the packaging/ppa branch (or main, once merged)
    sed -i '1s/UNRELEASED/noble/' packaging/ppa/debian/changelog
-   SKIP_DSC=1 packaging/ppa/make-source.sh
+   SKIP_DSC=1 packaging/ppa/make-source.sh   # reuses out/teambrew_0.3.0~pre2.orig.tar.xz
    ```
 
 2. Sign and upload:
 
    ```bash
-   cd ~/dhiva-labs/crewline/out/teambrew-0.3.0~pre2
-   debuild -S -sa -k11A6EF76 -d
+   cd ~/dhiva-labs/crewline-wt/ppa/out/teambrew-0.3.0~pre2
+   debuild -S -sa -k11A6EF76 -d          # or -kAF4D50E6: whichever key Launchpad has
    dput dhiva-apps ../teambrew_0.3.0~pre2-1~ppa1_source.changes
    ```
 
@@ -143,7 +146,7 @@ another series, add an entry on top with a version that sorts below the
 noble one for older series (and reuse the same orig tarball):
 
 ```bash
-cd ~/dhiva-labs/crewline/out/teambrew-0.3.0~pre2
+cd ~/dhiva-labs/crewline-wt/ppa/out/teambrew-0.3.0~pre2
 dch -b -v 0.3.0~pre2-1~ppa1~jammy1 -D jammy "Build for Ubuntu 22.04."
 debuild -S -sd -k11A6EF76 -d        # -sd: the orig is already on Launchpad
 dput dhiva-apps ../teambrew_0.3.0~pre2-1~ppa1~jammy1_source.changes

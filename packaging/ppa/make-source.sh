@@ -86,6 +86,8 @@ TOML
   cp "$node_root/bin/node" "$nd/bin/node"
   cp -a "$node_root/lib/node_modules/npm" "$nd/lib/node_modules/npm"
   rm -rf "$nd/lib/node_modules/npm/docs" "$nd/lib/node_modules/npm/man"
+  # Python bytecode that node-gyp left behind holds this machine's paths.
+  find "$nd" -name __pycache__ -prune -exec rm -rf {} +
   ln -s ../lib/node_modules/npm/bin/npm-cli.js "$nd/bin/npm"
   ln -s ../lib/node_modules/npm/bin/npx-cli.js "$nd/bin/npx"
   cp "$node_root/LICENSE" "$nd/LICENSE" 2>/dev/null || true
@@ -98,6 +100,12 @@ TOML
   mkdir -p "$SRC/packaging/ppa/vendor/electron"
   cp "$zip" "$SRC/packaging/ppa/vendor/electron/"
 
+  # Nothing from this machine may go into a public upload.
+  if grep -ral -e "$HOME" -e _authToken "$SRC/vendor" "$SRC/packaging/ppa/vendor/npm-cache" "$nd" | grep -q .; then
+    echo "a vendored file names $HOME or holds an npm token:" >&2
+    grep -ral -e "$HOME" -e _authToken "$SRC/vendor" "$SRC/packaging/ppa/vendor/npm-cache" "$nd" | head >&2
+    exit 1
+  fi
   ( cd "$SRC/packaging/ppa/vendor" && sha256sum "node-v$NODE_VERSION-linux-x64.tar.xz" electron/*.zip > SHA256SUMS )
 
   echo "== orig tarball"
