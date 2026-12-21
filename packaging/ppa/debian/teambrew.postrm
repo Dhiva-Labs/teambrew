@@ -1,0 +1,13 @@
+#!/bin/sh
+# Purge removes the config folder; the data folders (the workspaces and
+# their backups) stay unless they are empty.
+set -e
+
+if [ "$1" = purge ]; then
+    rm -rf /etc/teambrew
+    rmdir /var/lib/teambrew /var/lib/teambrew-office 2>/dev/null || true
+fi
+
+#DEBHELPER#
+
+exit 0

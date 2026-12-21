@@ -1,0 +1,23 @@
+#!/bin/sh
+set -e
+
+if [ "$1" = configure ]; then
+    # Electron's sandbox needs user namespaces (the AppArmor profile allows
+    # them on Ubuntu 24.04). Where they are unavailable it needs the
+    # setuid chrome-sandbox instead, as electron-builder's .deb does.
+    if [ -L /proc/self/ns/user ] && unshare --user true 2>/dev/null; then
+        chmod 0755 /opt/Teambrew/chrome-sandbox || true
+    else
+        chmod 4755 /opt/Teambrew/chrome-sandbox || true
+    fi
+    # Upgrading from the electron-builder .deb (GitHub releases): its
+    # postrm runs after our files are unpacked and can take the
+    # /usr/bin/teambrew-desktop link with it. Put it back.
+    if [ ! -e /usr/bin/teambrew-desktop ] && [ ! -L /usr/bin/teambrew-desktop ]; then
+        ln -s /opt/Teambrew/teambrew-desktop /usr/bin/teambrew-desktop
+    fi
+fi
+
+#DEBHELPER#
+
+exit 0

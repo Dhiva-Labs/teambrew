@@ -1,0 +1,10 @@
+# The orig tarball carries the vendored payloads (Rust crates, the npm
+# cache, Node and the Electron zip). Nothing below is a patch to them.
+tar-ignore = ".git"
+tar-ignore = "target"
+tar-ignore = "node_modules"
+tar-ignore = "ui/dist"
+tar-ignore = "desktop/dist"
+tar-ignore = "desktop/resources"
+tar-ignore = "debian/.home"
+tar-ignore = ".ppa-build"

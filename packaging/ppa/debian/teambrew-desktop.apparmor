@@ -1,0 +1,12 @@
+# Lets the Electron sandbox create user namespaces on Ubuntu 24.04 and
+# later (kernel.apparmor_restrict_unprivileged_userns). The same profile
+# electron-builder's .deb ships.
+abi <abi/4.0>,
+include <tunables/global>
+
+profile teambrew-desktop /opt/Teambrew/teambrew-desktop flags=(unconfined) {
+  userns,
+
+  # Site-specific additions and overrides. See local/README for details.
+  include if exists <local/teambrew-desktop>
+}

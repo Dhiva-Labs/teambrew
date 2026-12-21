@@ -1,0 +1,74 @@
+# Teambrew team server, as the package installs it (plan, 9.2 route 2, and
+# section 10: "systemd uses JobLedger's hardening"). The package's install
+# script creates the `teambrew` system user; `teambrew init` (server slice)
+# writes /etc/teambrew/teambrew.env from teambrew.env.example.
+#
+# Run admin commands as the service user, so the data folder stays its own:
+#   sudo -u teambrew teambrew doctor --data-dir /var/lib/teambrew
+#   sudo -u teambrew teambrew backup --data-dir /var/lib/teambrew
+# `serve`, `backup`, `migrate --check`, `update-check` and `reminders` refuse
+# a data folder that belongs to another user, so a plain `sudo teambrew
+# backup` (as root) is refused rather than leaving root-owned files. `doctor`
+# only reads; as root it reports that the folder is not yours. Restore as the
+# service user too, with the service stopped.
+
+[Unit]
+Description=Teambrew team server
+Documentation=https://github.com/Dhiva-Labs/teambrew/blob/main/docs/INSTALL-server.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=teambrew
+Group=teambrew
+# TEAMBREW_PUBLIC_URL (required), TEAMBREW_BIND, TEAMBREW_TRUSTED_PROXIES,
+# TEAMBREW_BACKUP_HOUR, TEAMBREW_UPDATE_CHECK ...
+EnvironmentFile=/etc/teambrew/teambrew.env
+ExecStart=/usr/bin/teambrew serve --data-dir /var/lib/teambrew
+Restart=on-failure
+RestartSec=5
+# Live streams are cut after this on stop; the database is safe at any point.
+TimeoutStopSec=20
+
+# The data folder /var/lib/teambrew, made 700 and owned by the service user.
+# It is the only place the service can write. /etc/teambrew belongs to the
+# package (root:teambrew, 750), not to systemd.
+StateDirectory=teambrew
+StateDirectoryMode=0700
+UMask=0077
+
+# Hardening (JobLedger's, plus a little).
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+DevicePolicy=closed
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+ProcSubset=pid
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RemoveIPC=yes
+KeyringMode=private
+CapabilityBoundingSet=
+AmbientCapabilities=
+# Outgoing connections stay possible: SMTP, the daily update check, Google
+# Calendar (M6). The listener is loopback by default (TEAMBREW_BIND).
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+SystemCallErrorNumber=EPERM
+
+[Install]
+WantedBy=multi-user.target

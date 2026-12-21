@@ -1,0 +1,23 @@
+#!/bin/sh
+# The systemd units run as the `teambrew` system user; make it, its
+# config folder and its data folders. Nothing is started.
+set -e
+
+if [ "$1" = configure ]; then
+    if ! getent passwd teambrew >/dev/null; then
+        adduser --system --group --home /var/lib/teambrew --no-create-home \
+            --gecos "Teambrew server" teambrew >/dev/null
+    fi
+    for d in /var/lib/teambrew /var/lib/teambrew-office; do
+        if [ ! -d "$d" ]; then
+            install -d -m 0700 -o teambrew -g teambrew "$d"
+        fi
+    done
+    if [ ! -d /etc/teambrew ]; then
+        install -d -m 0750 -o root -g teambrew /etc/teambrew
+    fi
+fi
+
+#DEBHELPER#
+
+exit 0

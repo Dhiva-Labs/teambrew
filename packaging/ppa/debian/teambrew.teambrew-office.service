@@ -1,0 +1,56 @@
+# Teambrew office server (docs/OFFICE-SERVER.md), as the Ubuntu package
+# installs it: a box on the office network made with `teambrew init --lan`,
+# running as the `teambrew` system user with its data in
+# /var/lib/teambrew-office. Installed disabled. Set it up with:
+#   sudo -u teambrew teambrew init --lan --data-dir /var/lib/teambrew-office
+#   sudo systemctl enable --now teambrew-office
+#
+# Key rotation from the admin panel ends the process with code 75 so it
+# restarts with the new keys: Restart=on-failure starts it again.
+
+[Unit]
+Description=Teambrew office server
+Documentation=https://github.com/Dhiva-Labs/teambrew/blob/main/docs/OFFICE-SERVER.md
+After=network-online.target
+Wants=network-online.target
+ConditionPathExists=/var/lib/teambrew-office
+
+[Service]
+Type=simple
+User=teambrew
+Group=teambrew
+ExecStart=/usr/bin/teambrew serve --data-dir /var/lib/teambrew-office
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=20
+UMask=0077
+StateDirectory=teambrew-office
+StateDirectoryMode=0700
+
+# Hardening: the data folder is the only place it writes.
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+LockPersonality=yes
+RemoveIPC=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+# AF_NETLINK: the box reads its own interfaces (mDNS name, addresses).
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+
+[Install]
+WantedBy=multi-user.target

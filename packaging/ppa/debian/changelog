@@ -1,0 +1,7 @@
+teambrew (0.3.0~pre2-1~ppa1) UNRELEASED; urgency=medium
+
+  * First Launchpad PPA source package of Teambrew 0.3.0-pre.2: the team
+    server and command line (teambrew) and the desktop app
+    (teambrew-desktop), built offline from vendored sources.
+
+ -- Dhivakar R (Dhiva-Labs) <dhivakar1010@gmail.com>  Mon, 21 Dec 2026 12:00:00 +0530
