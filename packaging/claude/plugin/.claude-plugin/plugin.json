@@ -1,7 +1,7 @@
 {
   "name": "crewline",
   "displayName": "Crewline",
-  "version": "0.2.0-pre.1",
+  "version": "0.3.0-pre.1",
   "description": "Plan projects, report status and reschedule work in Crewline from Claude Code.",
   "author": {
     "name": "Dhiva Labs",
