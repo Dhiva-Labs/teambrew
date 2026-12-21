@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Sets up a Crewline team server on this Linux machine from a git checkout
 # (docs/OFFICE-SERVER.md). Safe to run again: it rebuilds, keeps the data,
-# and prints a new admin key only while the server has no owner.
+# keeps the data and keys (the server may be running), and prints how to get
+# a new admin key if it still has no owner.
 #
 #   git clone https://github.com/Dhiva-Labs/crewline && cd crewline
 #   ./scripts/install-server.sh                  # office mode: reached by IP, Crewline's own TLS
@@ -124,6 +125,13 @@ EOF
   exec_cmd=("$crewline" serve --data-dir "$data_dir" --public-url "$domain" --bind 127.0.0.1:8080)
 else
   step "Office mode: reached by IP address, with Crewline's own certificate"
+  if [ -f "$data_dir/crewline.db" ] && [ -f "$data_dir/lan/ca.cert.pem" ]; then
+    # Already set up (maybe running now): keep its address, keys and admin key.
+    echo "This office server already exists in $data_dir; its keys are kept."
+    if [ "$dry" = 0 ]; then "$crewline" tls show-ca --data-dir "$data_dir" | head -1; fi
+    echo "No owner yet and lost the admin key? $crewline admin-key --data-dir $data_dir"
+    exec_cmd=("$crewline" serve --data-dir "$data_dir")
+  else
   args=(init --lan --data-dir "$data_dir")
   [ -n "$ip" ] && args+=(--ip "$ip")
   [ -n "$port" ] && args+=(--port "$port")
@@ -133,6 +141,7 @@ else
     "$crewline" "${args[@]}"
   fi
   exec_cmd=("$crewline" serve --data-dir "$data_dir")
+  fi
 fi
 
 # 3. Always on (optional).

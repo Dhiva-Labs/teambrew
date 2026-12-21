@@ -43,8 +43,8 @@ connects.
 | Part | Today | Why, and the next step |
 |---|---|---|
 | The team CA and server certificate | ECDSA P-256 signatures | Browsers and rustls's certificate verification take no ML-DSA certificates yet. A forged certificate needs a quantum computer at attack time *and* the pinned CA key's forgery. Next: ML-DSA (or a hybrid) certificates once Chromium and webpki accept them. |
-| The instance key's signed hello | Ed25519 | A hybrid Ed25519 + ML-DSA-65 hello, with both required to verify, is the next step. The well-kept implementation (aws-lc-rs's ML-DSA) is still behind its `unstable` feature, and the hello's format is shared with every installed app, so it changes in a release of its own with a version number in the hello. |
-| A server with a domain, behind Caddy or nginx | Whatever the proxy negotiates | Caddy (Go 1.24+) offers X25519MLKEM768 by default; nginx does with OpenSSL 3.5+. |
+| The instance key's signed hello | Ed25519 | A hybrid Ed25519 + ML-DSA-65 hello, with both required to verify, is the next step. A solid implementation is already in the build: aws-lc-rs 1.19 (pinned in Cargo.lock) has a stable `signature::ML_DSA_65` since 1.18 (RustCrypto's pure-Rust `ml-dsa` is at 0.1, younger). Not done in this change because the hello's format, the instance key file and every saved team's stored key change together; it ships as its own release with a version number in the hello. |
+| A server with a domain, behind Caddy or nginx | Whatever the proxy negotiates | Recent Caddy builds (Go 1.24 and later) and nginx built with OpenSSL 3.5 are expected to offer X25519MLKEM768; not checked here: test yours with `openssl s_client -groups X25519MLKEM768`. |
 | Outgoing connections (SMTP, Google Calendar, update check) | The ring provider: X25519 | Those servers decide; most offer no post-quantum exchange yet. Moving them to the same provider is a small change once the far ends support it. |
 | The Claude connection (claude.ai, MCP over the internet) | Anthropic's and the tunnel's TLS | Outside Crewline. |
 

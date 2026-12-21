@@ -62,10 +62,19 @@ async fn two_factor_is_asked_too() {
     assert_eq!(r.status, StatusCode::UNAUTHORIZED);
     let r = s.post("/api/admin/keys/admin-key", Some(&owner), json!({ "password": PASSWORD, "code": "000000" })).await;
     assert_eq!(r.status, StatusCode::UNAUTHORIZED);
-    let r = s
-        .post("/api/admin/keys/admin-key", Some(&owner), json!({ "password": PASSWORD, "code": totp_now(&secret) }))
-        .await;
+    // The code that enabled two-factor sign-in is used up: refused, then the next one works.
+    let used = totp_now(&secret);
+    let r = s.post("/api/admin/keys/admin-key", Some(&owner), json!({ "password": PASSWORD, "code": used })).await;
+    assert_eq!(r.status, StatusCode::UNAUTHORIZED, "{:?}", r.body);
+    while totp_now(&secret) == used {
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    }
+    let code = totp_now(&secret);
+    let r = s.post("/api/admin/keys/admin-key", Some(&owner), json!({ "password": PASSWORD, "code": code })).await;
     assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
+    // The same code can't confirm a second change.
+    let r = s.post("/api/admin/keys/admin-key", Some(&owner), json!({ "password": PASSWORD, "code": code })).await;
+    assert_eq!(r.status, StatusCode::UNAUTHORIZED, "a code was used twice");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

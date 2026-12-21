@@ -163,9 +163,14 @@ export function KeysPanel({ me }: { me: Me }) {
         {(result?.action === 'rotate-ca' || result?.action === 'rotate-instance-key') && (
           <div className="srv-note ok" role="status">
             <p>
-              Done.{result.data.fingerprint ? ` The new team CA fingerprint is ${String(result.data.fingerprint)}.` : ''} The server is
-              restarting. Teammates must join again: <a href="#invites">make a new invite link for each</a>.
+              Done.{result.data.fingerprint ? <> The new team CA fingerprint is <strong className="mono">{String(result.data.fingerprint)}</strong>: write it down.</> : ''}{' '}
+              The server is restarting, and every app pinned to the old key, this window included, stops reaching it.
             </p>
+            <ol className="small">
+              <li>In the desktop app, remove this team from the list (Settings, Where it lives, Remove).</li>
+              <li>Join a team, type <span className="mono">{keys.public_url.replace(/^https:\/\//, '')}</span>, and check that the fingerprint shown matches the new one above.</li>
+              <li>Sign in again, then make a new invite link for each teammate (old invite links no longer work), or tell them the new fingerprint so they can do the same.</li>
+            </ol>
           </div>
         )}
       </section>

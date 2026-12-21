@@ -21,8 +21,8 @@ use serde::Deserialize;
 use serde_json::json;
 
 use super::roles::{Principal, WsRole};
-use super::routes_auth::{Res, check_own_password, fail, ok, read, run, runtime};
-use super::{crypto, secrets, service, setup_key, store};
+use super::routes_auth::{Attempt, Res, check_own_password, fail, ok, read, run, runtime};
+use super::{crypto, limiter, secrets, service, setup_key, store};
 use crate::api::App;
 use crate::features::lan::host::is_lan_box;
 use crate::features::lan::identity::{InstanceKey, b64};
@@ -64,10 +64,21 @@ async fn confirm(app: &Arc<App>, me: &Principal, c: &Confirm) -> Result<(), axum
         if code.is_empty() {
             return Err(fail(StatusCode::UNAUTHORIZED, "Type the code from your authenticator app to confirm."));
         }
+        // The sign-in limiter's own budget for this account's codes.
+        let key = format!("2fa:{}", me.user_id);
+        let attempt = Attempt::begin(&rt, &[(key.clone(), limiter::PER_ACCOUNT)])?;
         let secret = secrets::open(&rt.secrets(), sealed).map_err(|e| fail(StatusCode::CONFLICT, e.to_string()))?;
-        if crypto::totp_check(&secret, code, Utc::now().timestamp(), None).is_none() {
-            return Err(fail(StatusCode::UNAUTHORIZED, "That code didn't work. Check the time on your phone."));
-        }
+        let Some(step) = crypto::totp_check(&secret, code, Utc::now().timestamp(), tf.last_step) else {
+            attempt.failed();
+            return Err(fail(
+                StatusCode::UNAUTHORIZED,
+                "That code didn't work. Check the time on your phone, and wait for a new code if you just used this one.",
+            ));
+        };
+        drop(attempt);
+        rt.limiter().clear(&key);
+        let uid = me.user_id.clone();
+        run(app, Some(me.user_id.clone()), move |w| service::use_totp_step(w, &uid, step)).await?;
     }
     Ok(())
 }

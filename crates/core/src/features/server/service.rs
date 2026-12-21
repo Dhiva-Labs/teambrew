@@ -890,3 +890,10 @@ pub fn log_key_rotation(w: &mut W<'_>, field: &str, old: &str, new: &str) -> Res
     w.event("instance", &id, None, "updated", &[ch(field, json!(old), json!(new))])?;
     Ok(())
 }
+
+/// An authenticator code used to confirm a key or ownership change: the
+/// same code can't confirm another (as at sign-in).
+pub fn use_totp_step(w: &mut W<'_>, user_id: &str, step: i64) -> Result<()> {
+    w.tx.execute("UPDATE credential SET totp_last_step = ?2 WHERE user_id = ?1", params![user_id, step])?;
+    Ok(())
+}
