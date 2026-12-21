@@ -13,8 +13,9 @@
 //!   and container adapters are left out unless the owner adds them.
 //!
 //! Linux reads `/proc/net/route`, `/proc/net/arp`, `getifaddrs` and
-//! `/sys/class/net`. Windows is behind `cfg(windows)` and NOT VERIFIED: no
-//! Windows machine was available, and this crate does not build there yet.
+//! `/sys/class/net`. On Windows the crate builds, but network detection is
+//! not built (L1 spike 17): sharing from a Windows desktop fails closed with
+//! a message. Joining a team from Windows does not use this module.
 
 use std::collections::BTreeSet;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};

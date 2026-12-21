@@ -746,10 +746,9 @@ pub async fn run(opts: HostedOptions) -> Result<()> {
     });
     let sig_stop = stop_tx.clone();
     tokio::spawn(async move {
-        let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).ok();
         tokio::select! {
             _ = tokio::signal::ctrl_c() => {},
-            _ = async { if let Some(t) = term.as_mut() { t.recv().await; } else { std::future::pending::<()>().await } } => {},
+            _ = crate::platform::terminate() => {},
         }
         let _ = sig_stop.send(true);
     });

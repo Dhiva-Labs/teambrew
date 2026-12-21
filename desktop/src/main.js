@@ -36,12 +36,15 @@ if (app.isPackaged) {
 const profileDir = argument('profile-dir');
 if (profileDir) app.setPath('userData', path.resolve(profileDir));
 
+// The bundled program: `crewline` on Linux, `crewline.exe` on Windows.
+const CORE_NAME = process.platform === 'win32' ? 'crewline.exe' : 'crewline';
+
 function crewlineBinary() {
-  if (app.isPackaged) return path.join(process.resourcesPath, 'crewline');
+  if (app.isPackaged) return path.join(process.resourcesPath, CORE_NAME);
   if (process.env.CREWLINE_BIN) return process.env.CREWLINE_BIN;
   const root = path.join(__dirname, '..', '..', 'target');
-  const release = path.join(root, 'release', 'crewline');
-  return fs.existsSync(release) ? release : path.join(root, 'debug', 'crewline');
+  const release = path.join(root, 'release', CORE_NAME);
+  return fs.existsSync(release) ? release : path.join(root, 'debug', CORE_NAME);
 }
 
 /**
@@ -79,7 +82,12 @@ function startCore() {
   // The environment passes through, so CREWLINE_GOOGLE_CLIENT_ID and
   // CREWLINE_GOOGLE_CLIENT_SECRET (a bundled Google client, docs/GOOGLE.md)
   // reach crewline. A packaged build also finds google-client.json beside it.
-  core = spawn(crewlineBinary(), args, { stdio: ['pipe', 'pipe', 'pipe'], env: googleClientEnv(process.env) });
+  // windowsHide: crewline.exe is a console program; no console window opens.
+  core = spawn(crewlineBinary(), args, {
+    stdio: ['pipe', 'pipe', 'pipe'],
+    env: googleClientEnv(process.env),
+    windowsHide: true,
+  });
   // The secret goes in on stdin, never in argv or the environment.
   core.stdin.write(`${secret}\n`);
   core.stderr.on('data', (d) => {

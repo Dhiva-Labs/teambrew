@@ -1,5 +1,10 @@
-# The Linux desktop .deb (plan, section 14: packaging/). Run from desktop/:
-#   npm run dist        (after scripts/build-static.sh)
+# The desktop packages (plan, section 14: packaging/). Run from desktop/:
+#   npm run dist        the Linux .deb (after scripts/build-static.sh)
+#   npm run dist:win    the Windows zip and NSIS installer (after
+#                       scripts/build-windows.sh; docs/INSTALL-windows.md).
+#                       The installer needs Windows or wine.
+#   npm run dist:win-zip  the Windows zip only (what Linux without wine makes)
+#   npm run dist:appx   the Microsoft Store package (on Windows only)
 appId: com.dhivalabs.crewline
 productName: Crewline
 artifactName: crewline-desktop_${version}_${arch}.${ext}
@@ -9,9 +14,8 @@ files:
   - src/**/*
   - package.json
 extraResources:
-  # The static crewline binary, copied here by scripts/build-static.sh.
-  - from: resources/crewline
-    to: crewline
+  # The crewline program itself is listed per platform below, so a Windows
+  # package can never pick up the Linux binary or the other way round.
   # The bundled Google client, when scripts/build-static.sh was given one
   # (docs/GOOGLE.md). Nothing is copied when it is absent.
   - from: resources
@@ -26,6 +30,10 @@ electronFuses:
   onlyLoadAppFromAsar: true
   grantFileProtocolExtraPrivileges: false
 linux:
+  extraResources:
+    # The static crewline binary, copied here by scripts/build-static.sh.
+    - from: resources/crewline
+      to: crewline
   syncDesktopName: true
   target: [deb]
   category: Office
@@ -47,3 +55,44 @@ deb:
   priority: optional
   afterInstall: ../packaging/deb/after-install.tpl
   afterRemove: ../packaging/deb/after-remove.tpl
+
+# Windows (docs/INSTALL-windows.md). crewline.exe is cross-built by
+# scripts/build-windows.sh. Nothing is code-signed: SmartScreen warns on the
+# zip and the installer; the Microsoft Store signs the appx itself.
+win:
+  extraResources:
+    - from: resources/crewline.exe
+      to: crewline.exe
+  icon: ../packaging/windows/crewline.ico
+  executableName: Crewline
+  artifactName: crewline-desktop-${version}-win-${arch}.${ext}
+  target:
+    - target: zip
+      arch: [x64]
+    - target: nsis
+      arch: [x64]
+nsis:
+  # A per-user install (no administrator rights), like the Store package.
+  oneClick: false
+  perMachine: false
+  allowElevation: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: Crewline
+  # Uninstalling leaves %LOCALAPPDATA%\Crewline (the workspace) in place.
+  deleteAppDataOnUninstall: false
+  artifactName: crewline-desktop-${version}-win-${arch}-setup.${ext}
+# The Microsoft Store package. Build it on Windows (it needs the Windows
+# SDK's makeappx): npm run dist:appx. The identity fields below are
+# placeholders: copy the real values from Partner Center, Product
+# management > Product identity, before building.
+appx:
+  identityName: REPLACE_WITH_PACKAGE_IDENTITY_NAME
+  publisher: CN=REPLACE_WITH_PUBLISHER_ID
+  publisherDisplayName: REPLACE_WITH_PUBLISHER_DISPLAY_NAME
+  displayName: Crewline
+  applicationId: Crewline
+  backgroundColor: "#f6f4ef"
+  languages: [en-US]
+  artifactName: crewline-desktop-${version}-win-${arch}.${ext}

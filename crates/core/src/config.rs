@@ -1,14 +1,22 @@
 //! Where the workspace lives on disk, and the storage checks (plan, 9.1).
 
 use std::fs;
-use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 use crate::error::{Error, Result};
 
 /// The data folder of the `.deb`: `$XDG_DATA_HOME/crewline`, or
-/// `~/.local/share/crewline`. Never `~/Documents`.
+/// `~/.local/share/crewline`. Never `~/Documents`. On Windows,
+/// `%LOCALAPPDATA%\Crewline` (plan, section 4).
 pub fn default_data_dir() -> Result<PathBuf> {
+    #[cfg(windows)]
+    {
+        let base = std::env::var_os("LOCALAPPDATA")
+            .filter(|v| !v.is_empty())
+            .ok_or_else(|| Error::Refused("LOCALAPPDATA is not set; pass --data-dir".into()))?;
+        return Ok(PathBuf::from(base).join("Crewline"));
+    }
+    #[allow(unreachable_code)]
     if let Some(x) = std::env::var_os("XDG_DATA_HOME").filter(|v| !v.is_empty()) {
         let p = PathBuf::from(x);
         if p.is_absolute() {
@@ -26,21 +34,19 @@ pub fn default_data_dir() -> Result<PathBuf> {
 pub fn prepare_data_dir(dir: &Path) -> Result<()> {
     fs::create_dir_all(dir)?;
     let meta = fs::metadata(dir)?;
-    let me = unsafe { libc::geteuid() };
-    if meta.uid() != me {
+    if let Some(owner) = crate::platform::foreign_owner(&meta) {
         return Err(Error::Refused(format!(
-            "{} belongs to another user (uid {}); Crewline will not use it",
+            "{} belongs to another user (uid {owner}); Crewline will not use it",
             dir.display(),
-            meta.uid()
         )));
     }
-    if meta.permissions().mode() & 0o077 != 0 {
-        fs::set_permissions(dir, fs::Permissions::from_mode(0o700))?;
+    if crate::platform::mode_of(&meta).is_some_and(|m| m & 0o077 != 0) {
+        crate::platform::set_mode(dir, 0o700)?;
     }
     for sub in ["snapshots", "backups"] {
         let p = dir.join(sub);
         fs::create_dir_all(&p)?;
-        fs::set_permissions(&p, fs::Permissions::from_mode(0o700))?;
+        crate::platform::set_mode(&p, 0o700)?;
     }
     Ok(())
 }
@@ -48,7 +54,7 @@ pub fn prepare_data_dir(dir: &Path) -> Result<()> {
 /// Makes a file readable only by its owner.
 pub fn tighten_file(path: &Path) -> Result<()> {
     if path.exists() {
-        fs::set_permissions(path, fs::Permissions::from_mode(0o600))?;
+        crate::platform::set_mode(path, 0o600)?;
     }
     Ok(())
 }

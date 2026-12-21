@@ -9,7 +9,6 @@
 //! certificate type (server slice); the LAN listener, CA fingerprint and
 //! firewall (L1).
 
-use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::Path;
 
 use chrono::{DateTime, Utc};
@@ -52,23 +51,28 @@ pub fn checks_at(dir: &Path, now: DateTime<Utc>) -> Vec<Check> {
             let probe = folder.join(".doctor-write-test");
             let writable = std::fs::write(&probe, b"").is_ok();
             let _ = std::fs::remove_file(&probe);
-            let mode = m.permissions().mode() & 0o777;
+            let mode = crate::platform::mode_of(&m);
+            let uid = crate::platform::uid_of(&m);
             // Whoever owns the data folder should own its backups (run as
             // root, doctor's data folder check already says it isn't yours).
-            let owner = std::fs::metadata(dir).map(|d| d.uid()).unwrap_or_else(|_| unsafe { libc::geteuid() });
+            let owner =
+                std::fs::metadata(dir).ok().and_then(|d| crate::platform::uid_of(&d)).or_else(crate::platform::euid);
             out.push(if !writable {
                 check("backups folder", Level::Fail, format!("{} is not writable", folder.display()))
-            } else if m.uid() != owner || mode & 0o077 != 0 {
+            } else if let (Some(mode), Some(uid), Some(owner)) = (mode, uid, owner)
+                && (uid != owner || mode & 0o077 != 0)
+            {
                 check(
                     "backups folder",
                     Level::Fail,
                     format!(
-                        "{} is {mode:o}, uid {}; backups hold the whole plan, so it should be 700 and belong to the \
+                        "{} is {mode:o}, uid {uid}; backups hold the whole plan, so it should be 700 and belong to the \
                          data folder's owner (uid {owner})",
                         folder.display(),
-                        m.uid()
                     ),
                 )
+            } else if mode.is_none() {
+                check("backups folder", Level::Ok, "writable (permissions not checked on this system)")
             } else {
                 check("backups folder", Level::Ok, "writable, 700")
             });

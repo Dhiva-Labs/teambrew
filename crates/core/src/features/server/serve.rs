@@ -342,10 +342,9 @@ pub async fn run(opts: Options) -> Result<()> {
         );
         tokio::spawn(super::backups::scheduler(app.clone()));
         crate::features::calendar::start(&app);
-        let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).ok();
         tokio::select! {
             _ = tokio::signal::ctrl_c() => {},
-            _ = async { if let Some(t) = term.as_mut() { t.recv().await; } else { std::future::pending::<()>().await } } => {},
+            _ = crate::platform::terminate() => {},
         }
         eprintln!("crewline: stopping");
         lan_listener.stop().await;
@@ -371,10 +370,9 @@ pub async fn run(opts: Options) -> Result<()> {
 
     let exit_dir = dir.clone();
     let shutdown = async move {
-        let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).ok();
         tokio::select! {
             _ = tokio::signal::ctrl_c() => {},
-            _ = async { if let Some(t) = term.as_mut() { t.recv().await; } else { std::future::pending::<()>().await } } => {},
+            _ = crate::platform::terminate() => {},
         }
         eprintln!("crewline: stopping");
         let d = exit_dir.clone();

@@ -9,9 +9,9 @@
 //! - `GET  /api/imports/people/pending` — email matches waiting for the signed-in member
 //! - `POST /api/imports/people/{id}`    — confirm or decline one match (`{"accept": bool}`)
 
+use crate::platform::OpenModeExt;
 use std::collections::HashMap;
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -140,7 +140,7 @@ async fn stream_to_file(data_dir: &Path, headers: &HeaderMap, body: Body) -> Res
     let dir_c = dir.clone();
     blocking(move || {
         fs::create_dir_all(&dir_c)?;
-        fs::set_permissions(&dir_c, fs::Permissions::from_mode(0o700))?;
+        crate::platform::set_mode(&dir_c, 0o700)?;
         clean_old_staged(&dir_c);
         Ok(())
     })
@@ -150,7 +150,7 @@ async fn stream_to_file(data_dir: &Path, headers: &HeaderMap, body: Body) -> Res
     let mut f = tokio::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
-        .mode(0o600)
+        .private_mode(0o600)
         .open(&path)
         .await
         .map_err(|e| ApiError(e.into()))?;
@@ -257,7 +257,7 @@ async fn export_bundle(
     let svc = crate::api::handlers::service(&app)?;
     let bytes = blocking(move || {
         fs::create_dir_all(&dir)?;
-        fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+        crate::platform::set_mode(&dir, 0o700)?;
         let out = dir.join(format!("export-{}.tar", clock::new_id()));
         let _guard = TempFile(out.clone());
         svc.store().read(|c| export::export_projects(c, &req, &out))?;

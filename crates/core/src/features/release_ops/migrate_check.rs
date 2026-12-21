@@ -276,8 +276,7 @@ pub fn rehearse_with(dir: &Path, free: Option<u64>) -> Result<Rehearsal> {
     let scratch = dir.join(format!("{SCRATCH_PREFIX}{}", clock::stamp()));
     std::fs::create_dir_all(&scratch)?;
     {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&scratch, std::fs::Permissions::from_mode(0o700))?;
+        crate::platform::set_mode(&scratch, 0o700)?;
     }
     let copy = scratch.join(db::DB_FILE);
     let outcome = (|| -> Result<(u64, bool)> {

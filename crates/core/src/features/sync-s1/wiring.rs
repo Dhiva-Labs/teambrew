@@ -697,11 +697,11 @@ async fn local_enable(State(app): State<Arc<App>>, Path(id): Path<String>, Json(
     let storage = b.token_storage.unwrap_or(TokenStorage::File);
     let choice = b.choice.unwrap_or(Choice::ReadOnly);
     let device_name = b.device_name.filter(|s| !s.trim().is_empty()).unwrap_or_else(|| {
-        std::fs::read_to_string("/etc/hostname")
-            .ok()
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| "This computer".into())
+        #[cfg(windows)]
+        let raw = std::env::var("COMPUTERNAME").ok();
+        #[cfg(not(windows))]
+        let raw = std::fs::read_to_string("/etc/hostname").ok();
+        raw.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).unwrap_or_else(|| "This computer".into())
     });
     let form =
         SignInForm { email: b.email, password: b.password, code: b.code, device_name, choice, token_storage: storage };
