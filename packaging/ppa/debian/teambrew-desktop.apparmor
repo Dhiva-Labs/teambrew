@@ -8,5 +8,5 @@ profile teambrew-desktop /opt/Teambrew/teambrew-desktop flags=(unconfined) {
   userns,
 
   # Site-specific additions and overrides. See local/README for details.
-  include if exists <local/teambrew-desktop>
+  include if exists <local/opt.Teambrew.teambrew-desktop>
 }

@@ -100,6 +100,9 @@ override_dh_auto_install:
 	# teambrew-desktop: the Electron app in /opt/Teambrew.
 	mkdir -p $(DESKTOP_PKG)/opt
 	cp -a desktop/dist/linux-unpacked $(DESKTOP_PKG)/opt/Teambrew
+	# Left over from the stock Electron zip (electron-builder drops them
+	# when it downloads Electron itself, not with electronDist).
+	rm -f $(DESKTOP_PKG)/opt/Teambrew/resources/default_app.asar $(DESKTOP_PKG)/opt/Teambrew/version
 	# The window starts resources/teambrew; point it at the one the
 	# teambrew package installs, so there is one copy and one /usr/bin/teambrew.
 	rm -f $(DESKTOP_PKG)/opt/Teambrew/resources/teambrew
@@ -116,6 +119,8 @@ override_dh_install:
 	# /etc/apparmor.d/opt.Teambrew.teambrew-desktop, loaded by postinst. Not
 	# named teambrew-desktop: electron-builder's .deb copied its profile to
 	# that path and its postrm deletes it on upgrade.
+	install -D -m 0644 debian/teambrew-desktop.apparmor \
+		$(DESKTOP_PKG)/etc/apparmor.d/opt.Teambrew.teambrew-desktop
 	dh_apparmor -pteambrew-desktop --profile-name=opt.Teambrew.teambrew-desktop
 
 override_dh_installsystemd:
@@ -139,7 +144,11 @@ override_dh_dwz:
 	dh_dwz -X/opt/Teambrew
 
 override_dh_shlibdeps:
-	dh_shlibdeps -l$(CURDIR)/$(DESKTOP_PKG)/opt/Teambrew -- --ignore-missing-info
+	# Electron's libraries are listed by hand in debian/control (as
+	# electron-builder's .deb does): computing them would need all of GTK
+	# and Chromium's runtime installed on the builder, under names that
+	# differ between series (the 24.04 t64 renames).
+	dh_shlibdeps -X/opt/Teambrew
 
 override_dh_clean:
 	# dh_clean deletes *.orig, *.rej, *~ and *.bak anywhere in the tree,
