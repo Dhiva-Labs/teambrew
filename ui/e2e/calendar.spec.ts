@@ -606,7 +606,7 @@ test('One-click Google Calendar and Google Drive with the client that comes with
     const lastScopes = fake.authScopes[fake.authScopes.length - 1].split(' ');
     expect(lastScopes).toContain('https://www.googleapis.com/auth/drive.file');
     expect(lastScopes.filter((s) => s.includes('/auth/drive') && !s.endsWith('drive.file'))).toEqual([]);
-    expect([...fake.files.values()].map((f) => f.name).sort()).toEqual(['Backups', 'Teambrew – Northwind Studio', 'Reports']);
+    expect([...fake.files.values()].map((f) => f.name).sort()).toEqual(['Backups', 'Reports', 'Teambrew – Northwind Studio']);
 
     // Backups: on, then one now; encrypted in Drive.
     await drive.getByRole('button', { name: 'Show details for Google Drive' }).click();
