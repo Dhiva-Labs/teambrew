@@ -138,7 +138,7 @@ Launchpad account that owns `~dhiva-labs`. The `dhiva-apps` stanza in
 
    ```bash
    cd ~/dhiva-labs/crewline/out/teambrew-0.3.0~pre.4
-   debuild -S -sa -kAF4D50E6 -d          # or -k11A6EF76: whichever key Launchpad has
+   debuild -S -sa -k0D3EFC9C8CE20ADE3CE809AD3D8D857AAF4D50E6 -d   # full fingerprint of AF4D50E6, the key Launchpad has; debsign refuses short IDs
    dput dhiva-apps ../teambrew_0.3.0~pre.4-1~ppa1_source.changes
    ```
 
