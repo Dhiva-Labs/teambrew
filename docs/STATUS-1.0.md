@@ -1,8 +1,25 @@
-# Teambrew 1.0 Status (`0.3.0-pre.1`)
+# Teambrew 1.0 Status (`0.3.0-pre.2`)
 
 Date: 2026-12-21  
 Branch: `main` (migrations 1–18; the roles, two-way-sync, charts, claude-plugin-build and help branches merged with `--no-ff`)  
-Licence: AGPL-3.0 (`LICENSE`, `NOTICE`)
+Licence: AGPL-3.0-only (`LICENSE`, `NOTICE`; named in `Cargo.toml`, both `package.json` files, the snap, the plugin and the `.mcpb`)
+
+## What 0.3.0-pre.2 changes
+
+**Crewline is now Teambrew.** The program (`teambrew`), crates, packages
+(`teambrew-desktop`, `/opt/Teambrew`), services (`teambrew.service`,
+`teambrew-office.service`), Docker image (`ghcr.io/dhiva-labs/teambrew`),
+snap, Claude extension and plugin, Help, docs and screens use the new name.
+Old installs carry over (docs/UPGRADE.md, "From Crewline"): the default data
+folder and the Electron profile move on first start (refused while the old
+app runs; copied with a note across disks), `CREWLINE_*` variables still
+work, `crewline-backup-*` archives are still listed, restored and pruned,
+and the `.deb` replaces `crewline-desktop`. Kept on purpose: the workspace
+file `crewline.db`, the keychain service, the sync and launch headers, the
+mDNS type, Google's event and file tags, the backup-key format and the
+release-metadata names, so data and teammates on 0.3.0-pre.1 keep working.
+Not renamed: the GitHub repository, the Google Cloud project, and
+`~/.config/crewline-release/`.
 
 ## Summary
 
@@ -25,19 +42,17 @@ Licence: AGPL-3.0 (`LICENSE`, `NOTICE`)
 | **Claude Code plugin** | `packaging/claude/plugin` (plugin + marketplace), `scripts/build-claude-plugin.sh`, `scripts/check-claude-plugin.py`; the `.mcpb` bundle; role refusals reach Claude with their reason | **Built** (no real install of the plugin or the `.mcpb` yet; publishing the marketplace is owner-only) | `ai_plugin_tools.rs`, `scripts/build-mcpb.sh`, `docs/CLAUDE-PLUGIN.md` |
 | **In-app Help** | Help centre (F1) with search and 22 articles on setup and everyday use (getting started, what's new, views, roles, My team, reports, Google, Claude, team servers, backups, privacy, shortcuts, troubleshooting, FAQ); one-time tips on each main page with "Learn more" links into Help, and "Don't show tips" | **Done** (two "Coming soon" items remain: time off on the team calendar, nudges by email) | `e2e/help.spec.ts` |
 
-## Verification Run (`0.3.0-pre.1`)
+## Verification Run (`0.3.0-pre.2`)
 
-Code checks ran on the merged main (161e60c) just before the version commit; the version commit changes only version numbers.
+Run on main after the rename commits (db262d9, 5db920d), 2026-12-21.
 
-- **Rust:** `cargo fmt --check` clean, `cargo clippy --workspace --all-targets -- -D warnings` clean, `cargo test --workspace` passed four times in a row (one earlier run exited 101 and its output was not kept, so a flaky test may exist). Upgrades from the schema 1, 2, 15, 16, 17 and 18 fixtures are tested.
+- **Rust:** `cargo fmt --check` clean, `cargo clippy --workspace --all-targets -- -D warnings` clean (one new-toolchain lint in `platform.rs` allowed), `cargo test --workspace` passed (96 test binaries), including the new data-folder move tests in `config.rs`.
 - **UI:** `npx tsc --noEmit` and `npm run build` clean.
-- **Playwright (`--workers=2`):** Chromium 70 passed, 1 skipped (screenshots only); Firefox 67 passed, 4 skipped (3 Chromium-only Claude checks and the screenshots test). Audit, team and reports specs with `--repeat-each=3`: 36 of 36. WebKit not run (missing system libraries on the build host).
-- **Desktop unit tests:** `cd desktop && npm test`, 21 of 21.
-- **Packages (built from the version commit):**
-  - Static musl binary: `teambrew 0.3.0-pre.1` (36 MB, static-pie). Smoke test of `serve --desktop` with a launch secret: 401 without the secret, 200 with it, `/healthz` 200.
-  - Desktop `.deb`: `teambrew-desktop_0.3.0-pre.1_amd64.deb` (112 MB), with the Dhiva Labs Google desktop client bundled as `resources/google-client.json`. The packaged binary reports `bundled: true` at `GET /api/calendar/google`.
-  - Claude Desktop extension: `teambrew-0.3.0-pre.1-linux-x86_64.mcpb` (14 MB, validated by `mcpb validate`, not signed).
-  - Screenshots of the main screens with the sample project and seeded roles, nudges and late work: Reports and charts, the year-end report, Audit, People, Members, My team, team calendar, Settings → Connections, Help centre and articles.
+- **Playwright (`--workers=2`, one browser per run):** Chromium 72 passed, 2 skipped; Firefox 69 passed, 5 skipped. Running both browsers in one run against the shared test server makes them trip over each other's data (8 Firefox failures there); per-browser runs are the reliable form.
+- **Desktop unit tests:** `cd desktop && npm test`, 24 of 24 (with the profile-move tests).
+- **Migration, in a temporary HOME:** a workspace made by the installed 0.1.0 `crewline`, with a sample project and a backup, moved to `~/.local/share/teambrew` on the new binary's first start, opened with its projects, and kept listing its `crewline-backup-*` archive beside the new `teambrew-backup-*` one. While the old folder's lock was held, the new app refused and moved nothing. `CREWLINE_DATA_DIR` still works, with a notice. The owner's real folders were not touched.
+- **Packages:** static musl binary `teambrew 0.3.0-pre.2` (39 MB): 401 without the launch secret, 200 with it, `/healthz` 200. Desktop `.deb` `teambrew-desktop_0.3.0-pre.2_amd64.deb` (Conflicts/Replaces `crewline-desktop`, licence AGPL-3.0-only, `/usr/bin/teambrew`), with the bundled Google client: its binary reports `bundled: true`. Windows portable zip `teambrew-desktop-0.3.0-pre.2-win-x64.zip` and `teambrew.exe` (cross-built, not run on Windows). `.mcpb` validated by `mcpb validate` (not signed). Claude Code plugin validated by `scripts/build-claude-plugin.sh`.
+- **Screenshots** with sample data at 1440x900: Reports, the delivered report, Audit, People, Members, My team, team calendar, Settings → Connections, Admin → Keys and ownership (office box), Help centre.
 
 ## Known Limits in This Build
 
@@ -45,7 +60,6 @@ Code checks ran on the merged main (161e60c) just before the version commit; the
 - The team calendar's drop to assign needs the person to be on screen: a long "Not assigned" list can push the people out of reach.
 - On a narrowed Workload, each person's total hours stay whole, so they can include work in projects the reader cannot see.
 - Not built yet: Nudge emails, personal time off, "Ask the lead" in the move dialog, the new columns in the offline-copy sync feed, job title on the profile page, avatar hovers and Workload, saved audit filters across computers. Slip reasons are each task's latest comment.
-- `claude plugin validate --profile directory` fails until `plugin.json` and `mcpb.rs` name the AGPL-3.0 licence.
 - Builds made by CI from the tag do not carry the Google client; only the locally built `.deb` does.
 
 ## Not Verified Here / Owner-Only Steps
@@ -56,6 +70,7 @@ Code checks ran on the merged main (161e60c) just before the version commit; the
 - Live `claude.ai` / Claude Desktop OAuth connector test on a public HTTPS server, and the Anthropic connector directory submission (`docs/CONNECTOR-SUBMISSION.md`).
 - Production VPS deployment behind nginx (`docker/compose.proxy.yaml`, `docs/INSTALL-server.md`) and a real SMTP delivery check.
 - Windows, MSIX, Microsoft Store and snap builds and tests.
-- Final product-name clearance before the repository goes public.
+- Final clearance of the name Teambrew, and renaming the GitHub repository (the update check and links still point at `Dhiva-Labs/crewline`).
+- Installing the new `.deb` over the owner's 0.1.0 Crewline install (the move is tested with temporary folders only).
 - The offline release key and signing `SHA256SUMS` (`docs/RELEASING.md`), an external security review before 1.0, and running a real team project for a week.
 - Publishing the GitHub pre-release for `v0.3.0-pre.1` with the `.deb`, the static binary, the `.mcpb` and `SHA256SUMS`.

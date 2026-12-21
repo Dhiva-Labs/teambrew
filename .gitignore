@@ -14,3 +14,4 @@ node_modules/
 *.tsbuildinfo
 google-client.json
 /dist-release/
+/dist/
