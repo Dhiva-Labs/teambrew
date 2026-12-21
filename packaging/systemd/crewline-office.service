@@ -1,0 +1,53 @@
+# Crewline office server (docs/OFFICE-SERVER.md): an office LAN box made with
+# `crewline init --lan`, running as the person who set it up, data in their
+# home. scripts/install-server.sh --systemd fills in the @...@ values; then:
+#   sudo cp crewline-office.service /etc/systemd/system/
+#   sudo systemctl daemon-reload && sudo systemctl enable --now crewline-office
+#
+# Key rotation from the admin panel ends the process with code 75 so it
+# restarts with the new keys: Restart=on-failure starts it again.
+
+[Unit]
+Description=Crewline office server
+Documentation=https://github.com/Dhiva-Labs/crewline/blob/main/docs/OFFICE-SERVER.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=@USER@
+Group=@GROUP@
+ExecStart=@BIN@ serve --data-dir @DATA@
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=20
+UMask=0077
+
+# Hardening: the data folder is the only place it writes.
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=@DATA@
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+LockPersonality=yes
+RemoveIPC=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+# AF_NETLINK: the box reads its own interfaces (mDNS name, addresses).
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+
+[Install]
+WantedBy=multi-user.target

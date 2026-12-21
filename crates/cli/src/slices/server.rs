@@ -93,6 +93,10 @@ pub enum Cmd {
         /// Skip the DNS and HTTPS checks.
         #[arg(long)]
         no_check: bool,
+        /// An office LAN box: print a new admin key and setup string instead
+        /// (the default on a box made with `crewline init --lan`).
+        #[arg(long)]
+        lan: bool,
     },
     /// Team server administration from the shell.
     Admin {
@@ -318,8 +322,15 @@ fn read_password(stdin: bool, file: Option<&Path>) -> anyhow::Result<String> {
 
 pub fn run(cmd: Cmd) -> anyhow::Result<ExitCode> {
     match cmd {
-        Cmd::SetupLink { dir, public_url: given, no_check } => {
+        Cmd::SetupLink { dir, public_url: given, no_check, lan } => {
             let d = dir.resolve()?;
+            let is_box = ops::db_path(&d).is_file()
+                && crewline_core::db::connect_untrusted(&ops::db_path(&d))
+                    .map(|c| crewline_core::features::lan::host::is_lan_box(&c))
+                    .unwrap_or(false);
+            if lan || is_box {
+                return super::lan::admin_key(&d);
+            }
             let o = open_dir(&d)?;
             let cfg = public_url(&o.svc, given)?;
             let state = o.svc.store().read(store::setup_state)?;

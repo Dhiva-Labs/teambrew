@@ -17,7 +17,7 @@ use super::roles::{Principal, WsRole};
 use super::routes_auth::{
     Res, api_err, fail, hash, ip_of, link_limit, new_session, ok, read, run, runtime, session_cookie, with_cookie,
 };
-use super::{Runtime, checks, crypto, mail, serve, service, store};
+use super::{Runtime, checks, crypto, mail, serve, service, setup_key, store};
 use crate::api::App;
 use crate::api::handlers::blocking;
 use crate::error::Error;
@@ -62,8 +62,47 @@ pub struct Owner {
     timezone: Option<String>,
 }
 
+/// The plain setup token (a server's setup link) or a LAN box's admin key
+/// (super::setup_key): either opens Step 1.
 fn token_matches(dir: &std::path::Path, given: &str) -> bool {
-    serve::read_setup_token(dir).is_some_and(|t| crypto::same(&t, given))
+    serve::read_setup_token(dir).is_some_and(|t| crypto::same(&t, given)) || setup_key::check(dir, given).is_ok()
+}
+
+/// Why a token did not open setup, in words: the admin key's own reasons
+/// when this server has one (or had one and now has an owner).
+async fn refusal(app: &Arc<App>, given: &str) -> String {
+    let owner = read(app, store::owner_ready).await.unwrap_or(false);
+    let dir = app.dir.clone();
+    let lan_box = read(app, |c| Ok(crate::features::lan::host::is_lan_box(c))).await.unwrap_or(false);
+    if lan_box || dir.join(setup_key::FILE).exists() || owner {
+        match setup_key::check(&dir, given) {
+            Err(r) => r.message(owner),
+            Ok(()) => setup_key::Refusal::None.message(owner),
+        }
+    } else {
+        "This setup link is not valid or was already used. Run `crewline setup-link` on the server for a new one."
+            .into()
+    }
+}
+
+#[derive(Deserialize)]
+pub struct KeyCheck {
+    token: String,
+}
+
+/// POST /api/server/setup/check-key (open, rate-limited like the setup
+/// link): does this admin key or setup token open setup? The desktop app's
+/// "I'm setting up this server" asks before it opens the setup window.
+pub async fn check_key(State(app): State<Arc<App>>, client: Option<Extension<Client>>, Json(b): Json<KeyCheck>) -> Res {
+    let rt = runtime(&app)?;
+    let attempt = link_limit(&rt, ip_of(&client))?;
+    let owner = read(&app, store::owner_ready).await?;
+    if !owner && crypto::token_shape_ok(b.token.trim()) && token_matches(&app.dir, b.token.trim()) {
+        return Ok(ok(json!({ "ok": true, "expires_at": setup_key::live(&app.dir) })));
+    }
+    attempt.failed();
+    let msg = refusal(&app, b.token.trim()).await;
+    Err(fail(if owner { StatusCode::CONFLICT } else { StatusCode::FORBIDDEN }, msg))
 }
 
 /// POST /api/server/setup/owner (open, with the setup token): Step 1,
@@ -77,29 +116,28 @@ pub async fn create_owner(
     let rt = runtime(&app)?;
     let ip = ip_of(&client);
     let attempt = link_limit(&rt, ip)?;
-    if !crypto::token_shape_ok(&b.token) || !token_matches(&app.dir, &b.token) {
+    let given = b.token.trim().to_string();
+    if !crypto::token_shape_ok(&given) || !token_matches(&app.dir, &given) {
         attempt.failed();
-        return Err(fail(
-            StatusCode::FORBIDDEN,
-            "This setup link is not valid or was already used. Run `crewline setup-link` on the server for a new one.",
-        ));
+        return Err(fail(StatusCode::FORBIDDEN, refusal(&app, &given).await));
     }
     let pw = hash(&rt, b.password).await?;
     let (token, s) = new_session(&headers, ip, true);
     let dir = app.dir.clone();
-    let given = b.token.clone();
+    let inner = given.clone();
     let input =
         service::OwnerInput { name: b.name, email: b.email, password_hash: pw, timezone: b.timezone, session: Some(s) };
     let made = run(&app, None, move |w| {
         // Checked again inside the write transaction: the token and "no
         // owner yet" are decided together, once.
-        if !token_matches(&dir, &given) {
-            return Err(Error::Refused("This setup link was already used.".into()));
+        if !token_matches(&dir, &inner) {
+            return Err(Error::Refused("This setup link or admin key was already used.".into()));
         }
         service::create_owner(w, &input).map(|o| o.user_id)
     })
     .await?;
     serve::remove_setup_token(&app.dir);
+    setup_key::consume(&app.dir);
     rt.mark_owner_ready();
     // The first backup, so Step 4 can show it.
     let a = app.clone();

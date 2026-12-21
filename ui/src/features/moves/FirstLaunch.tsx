@@ -84,7 +84,7 @@ export function FirstLaunchPage() {
   const [later, setLater] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [join, setJoin] = useState<null | 'network' | 'server'>(null);
+  const [join, setJoin] = useState<null | 'network' | 'server' | 'claim'>(null);
   const [opening, setOpening] = useState(false);
   const nameRef = useRef<HTMLInputElement>(null);
   const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
@@ -198,6 +198,10 @@ export function FirstLaunchPage() {
             <button type="button" className="mv-choice" onClick={() => setJoin('network')}>
               <span className="mv-choice-title">Join a team on this network</span>
               <span className="mv-choice-line">Paste the invite link, or type the address of the computer that shares the team.</span>
+            </button>
+            <button type="button" className="mv-choice" onClick={() => setJoin('claim')}>
+              <span className="mv-choice-title">I set up an office server</span>
+              <span className="mv-choice-line">You ran <code>crewline init --lan</code> and have its admin key: become the owner from here.</span>
             </button>
           </div>
           <Facts rows={[

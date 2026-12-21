@@ -831,3 +831,69 @@ pub fn revoke_tokens_and_feeds(w: &mut W<'_>) -> Result<(usize, usize)> {
     let feeds = crate::features::calendar::revoke_all_feeds(w)?;
     Ok((tokens, feeds))
 }
+
+// --- Keys and ownership (routes_keys; docs/OFFICE-SERVER.md) ---
+
+/// The server setting that names the owner's live recovery link (the admin
+/// key after setup), so a new one revokes it.
+pub const RECOVERY_LINK_SETTING: &str = "owner_recovery_link";
+
+/// Hands the owner role to `to`; `from` (the owner) becomes an admin. One
+/// write, so there is an owner at every moment and never two.
+pub fn transfer_ownership(w: &mut W<'_>, from: &str, to: &str) -> Result<()> {
+    if from == to {
+        return Err(Error::Refused("You are already the owner.".into()));
+    }
+    let cur: Option<(String, i64, i64)> = w
+        .tx
+        .query_row("SELECT role, can_sign_in, disabled FROM user WHERE id = ?1 AND deleted_at IS NULL", [to], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+        })
+        .optional()?;
+    let Some((role, can_sign_in, disabled)) = cur else { return Err(Error::NotFound("person")) };
+    if can_sign_in == 0 || disabled != 0 {
+        return Err(Error::Refused("Ownership goes only to someone who signs in and is not disabled.".into()));
+    }
+    if role == "guest" {
+        return Err(Error::Refused("Make them a member or admin first: a guest can't become the owner.".into()));
+    }
+    let from_role: Option<String> =
+        w.tx.query_row("SELECT role FROM user WHERE id = ?1 AND deleted_at IS NULL", [from], |r| r.get(0))
+            .optional()?;
+    if from_role.as_deref() != Some("owner") {
+        return Err(Error::Refused("Only the owner can hand over ownership.".into()));
+    }
+    update_access(w, from, &obj(json!({ "role": "admin" })))?;
+    update_access(w, to, &obj(json!({ "role": "owner" })))?;
+    Ok(())
+}
+
+/// A new owner recovery link (the admin key after setup): a reset link for
+/// the owner that also clears two-factor sign-in. The one before it is
+/// deleted, so only the newest works. Answers the new link's id.
+pub fn replace_recovery_link(w: &mut W<'_>, owner_id: &str, token_hash: &str, expires_at: &str) -> Result<String> {
+    if let Some(old) = store::setting(w.tx, RECOVERY_LINK_SETTING)?.and_then(|v| v.as_str().map(str::to_string)) {
+        let n = w.tx.execute("DELETE FROM reset_link WHERE id = ?1", [&old])?;
+        if n > 0 {
+            w.event("reset_link", &old, None, "deleted", &[])?;
+        }
+    }
+    let id = create_reset_link(w, owner_id, token_hash, true, expires_at, Some(owner_id))?;
+    store::set_setting(w.tx, RECOVERY_LINK_SETTING, &json!(id))?;
+    Ok(id)
+}
+
+/// Logs a key rotation (the team CA, the instance key): what changed, by
+/// its public fingerprint, never a secret.
+pub fn log_key_rotation(w: &mut W<'_>, field: &str, old: &str, new: &str) -> Result<()> {
+    let id: String = w.tx.query_row("SELECT instance_id FROM instance LIMIT 1", [], |r| r.get(0))?;
+    w.event("instance", &id, None, "updated", &[ch(field, json!(old), json!(new))])?;
+    Ok(())
+}
+
+/// An authenticator code used to confirm a key or ownership change: the
+/// same code can't confirm another (as at sign-in).
+pub fn use_totp_step(w: &mut W<'_>, user_id: &str, step: i64) -> Result<()> {
+    w.tx.execute("UPDATE credential SET totp_last_step = ?2 WHERE user_id = ?1", params![user_id, step])?;
+    Ok(())
+}

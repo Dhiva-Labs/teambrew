@@ -124,6 +124,19 @@ export async function joinLanTeam(body: {
   return api.post<Team>('/api/lan/join', body);
 }
 
+/** "I'm setting up this server": checks the office LAN box against its
+ * pinned CA and the admin key, then saves it; its first window opens the
+ * server's own setup. */
+export async function claimLanServer(body: {
+  setup?: string;
+  address?: string;
+  key?: string;
+  fingerprint?: string;
+  name?: string;
+}): Promise<Team> {
+  return api.post<Team>('/api/lan/claim', body);
+}
+
 export async function updateTeamAddress(id: string, address: string): Promise<Team> {
   return api.post<Team>(`/api/lan/teams/${encodeURIComponent(id)}/address`, { address });
 }

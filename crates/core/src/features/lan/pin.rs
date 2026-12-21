@@ -21,13 +21,23 @@ use rustls::{CertificateError, ClientConfig, DigitallySignedStruct, RootCertStor
 
 use crate::error::{Error, Result, invalid};
 
-/// The crypto provider every LAN TLS object uses: ring, passed explicitly so
-/// nothing depends on a process-wide default. rustls marks ring's provider
-/// deprecated because it has no post-quantum key exchange; aws-lc-rs has
-/// one but is a large C build. Revisit when ring gains ML-KEM.
-#[allow(deprecated)]
+/// The crypto provider every LAN TLS object uses (the listener and every
+/// pinned client), passed explicitly so nothing depends on a process-wide
+/// default: aws-lc-rs, with the hybrid post-quantum key exchange
+/// X25519MLKEM768 offered first and plain X25519 (then P-256, P-384) kept
+/// for peers without it. docs/SECURITY-PQ.md says what this does and does
+/// not protect.
 pub fn provider() -> Arc<CryptoProvider> {
-    Arc::new(rustls::crypto::ring::default_provider())
+    use rustls::crypto::aws_lc_rs::{self as aws, kx_group};
+    let mut p = aws::default_provider();
+    p.kx_groups = vec![kx_group::X25519MLKEM768, kx_group::X25519, kx_group::SECP256R1, kx_group::SECP384R1];
+    Arc::new(p)
+}
+
+/// The key exchange groups the LAN listener and clients offer, by name, in
+/// order (for `crewline tls show-ca` and the tests).
+pub fn kx_names() -> Vec<String> {
+    provider().kx_groups.iter().map(|g| format!("{:?}", g.name())).collect()
 }
 
 /// SHA-256 of a CA's SubjectPublicKeyInfo.

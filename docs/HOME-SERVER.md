@@ -8,7 +8,7 @@ route; each has a recipe below.
 
 | Route | What you get | What it costs |
 |---|---|---|
-| **Crewline's own certificate** (`sudo crewline init --lan`). Recommended. | HTTPS with no domain and no Caddy; the desktop app pins the team's CA from the invite and joins with no warning. | Browsers and phones show a certificate warning on each new device, and likely again later. Comes with L1. |
+| **Crewline's own certificate** (`crewline init --lan`, [OFFICE-SERVER.md](OFFICE-SERVER.md)). Recommended. | HTTPS with no domain and no Caddy; the desktop app pins the team's CA from the invite and joins with no warning. | Browsers and phones show a certificate warning on each new device, and likely again later. Comes with L1. |
 | **A tunnel** (Cloudflare Tunnel, ngrok) | Behaves like a public server; claude.ai can connect. | Traffic passes through the tunnel provider, which becomes the trusted proxy. |
 | **A real domain with a DNS-challenge certificate** | Trusted HTTPS on the LAN with no open ports. | Caddy needs API access to your DNS provider (unverified; confirm in M4). claude.ai cannot reach it. |
 | **Caddy's internal CA** | HTTPS with no domain. | Every device must trust Caddy's root certificate, or browsers warn. |
@@ -20,10 +20,11 @@ your router), so its address never changes under your team.
 
 ## 1. Crewline's own certificate (L1)
 
-`sudo crewline init --lan` sets up built-in TLS with a CA of the team's own,
+`crewline init --lan` sets up built-in TLS with a CA of the team's own,
 uses the box's IP address as the public address (`https://192.168.1.20:<port>`)
-and needs no Caddy. It comes with L1 and is not built yet. Until then, use
-one of the routes below.
+and needs no Caddy. The whole recipe, from `git clone` to the owner signed in
+from the desktop app with the one-time admin key, is in
+[OFFICE-SERVER.md](OFFICE-SERVER.md).
 
 ## 2. A tunnel
 

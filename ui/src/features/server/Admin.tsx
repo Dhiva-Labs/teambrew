@@ -9,14 +9,16 @@ import {
   type InviteRow, type Me, type Overview, type Session, type Smtp, type UserRow,
 } from './client';
 import { EmailForm } from './EmailForm';
+import { KeysPanel } from './Keys';
 import { OfflineDevicesPanel, OfflinePolicyPanel } from '../sync';
 
-type Tab = 'account' | 'people' | 'invites' | 'sessions' | 'offline' | 'email' | 'backups';
+type Tab = 'account' | 'people' | 'invites' | 'sessions' | 'keys' | 'offline' | 'email' | 'backups';
 const TABS: [Tab, string][] = [
   ['account', 'My account'],
   ['people', 'People and roles'],
   ['invites', 'Invites'],
   ['sessions', 'Sessions'],
+  ['keys', 'Keys and ownership'],
   ['offline', 'Offline copies'],
   ['email', 'Email'],
   ['backups', 'Backups'],
@@ -758,6 +760,7 @@ export function Admin() {
       {admin && tab === 'people' && <People me={me} />}
       {admin && tab === 'invites' && <Invites me={me} overview={overview} />}
       {admin && tab === 'sessions' && <Sessions />}
+      {admin && tab === 'keys' && <KeysPanel me={me} />}
       {admin && tab === 'offline' && <OfflinePolicyPanel />}
       {admin && tab === 'email' && <Email me={me} onChange={reloadOverview} />}
       {admin && tab === 'backups' && overview && <Backups overview={overview} onChange={reloadOverview} />}

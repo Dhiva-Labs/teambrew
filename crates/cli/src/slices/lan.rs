@@ -10,8 +10,10 @@ use clap::Subcommand;
 use crewline_core::config;
 use crewline_core::features::lan::host::{hosted_dir, init_lan_box};
 use crewline_core::features::lan::identity::{InstanceKey, b64};
+use crewline_core::features::lan::join::ClaimLink;
 use crewline_core::features::lan::tls::{CaOptions, TlsManager};
-use crewline_core::ops::DataLock;
+use crewline_core::features::server::{setup_key, store};
+use crewline_core::ops::{self, DataLock};
 
 #[derive(clap::Args, Clone)]
 pub struct Dir {
@@ -56,6 +58,15 @@ pub enum Cmd {
         /// HTTPS port for the LAN box (default: 47300, fallback 47301..47309).
         #[arg(long)]
         port: Option<u16>,
+        /// Start serving right after (same as running `crewline serve`).
+        #[arg(long)]
+        start: bool,
+        #[command(flatten)]
+        dir: Dir,
+    },
+    /// A new one-time admin key for an office LAN box that has no owner yet.
+    /// The old key stops working at once.
+    AdminKey {
         #[command(flatten)]
         dir: Dir,
     },
@@ -110,7 +121,7 @@ fn open(dir: &Path) -> anyhow::Result<TlsManager> {
 
 pub fn run(cmd: Cmd) -> anyhow::Result<ExitCode> {
     match cmd {
-        Cmd::Init { lan, ip, port, dir } => {
+        Cmd::Init { lan, ip, port, start, dir } => {
             if !lan {
                 anyhow::bail!("pass --lan to initialise an always-on LAN box");
             }
@@ -122,21 +133,36 @@ pub fn run(cmd: Cmd) -> anyhow::Result<ExitCode> {
                 println!("Local mDNS name:     https://{n}:{}", rep.port);
             }
             println!("Team CA fingerprint: {}", rep.ca_fingerprint);
-            println!("Team CA SHA-256:     {}", rep.ca_sha256);
             println!("Instance ID:         {}", rep.instance_id);
             println!();
+            if owner_exists(&d) {
+                println!("This box already has an owner: sign in at {}/signin.", rep.public_url);
+                println!(
+                    "Lost the owner's password? Run: crewline admin reset-password <email> --data-dir {}",
+                    d.display()
+                );
+            } else {
+                let k = setup_key::issue(&d)?;
+                print_admin_key(&d, &rep.ip.to_string(), rep.port, Some(&rep.instance_id), &k)?;
+            }
+            println!();
+            if start {
+                println!("Starting the server (Ctrl+C stops it)...");
+                return crate::slices::server::serve(d, None, false, Default::default());
+            }
             println!("Next steps:");
+            println!("  1. Start the server: crewline serve --data-dir {}", d.display());
+            println!("     (always on: docs/OFFICE-SERVER.md has a systemd unit)");
+            println!("  2. Open the port {} in this machine's firewall, for your office network only.", rep.port);
+            println!("  3. Reserve {} for this machine in your router (a DHCP reservation).", rep.ip);
             println!(
-                "  1. Create the owner: crewline admin create-owner --email you@example.com --password-stdin --data-dir {}",
-                rep.data_dir.display()
+                "  4. In the desktop app: Join a team, then \"I'm setting up this server\": paste the setup string."
             );
-            println!(
-                "     (or restore a sealed host archive: crewline restore <archive> --data-dir {})",
-                rep.data_dir.display()
-            );
-            println!("  2. Start the server: crewline serve --data-dir {}", rep.data_dir.display());
-            println!("  3. Reserve a static DHCP lease for {} on your router.", rep.ip);
             Ok(ExitCode::SUCCESS)
+        }
+        Cmd::AdminKey { dir } => {
+            let d = dir.resolve_lan()?;
+            admin_key(&d)
         }
         Cmd::Tls { cmd } => run_tls(cmd),
     }
@@ -223,4 +249,72 @@ fn run_tls(cmd: TlsCmd) -> anyhow::Result<ExitCode> {
             Ok(ExitCode::SUCCESS)
         }
     }
+}
+
+/// Does the server in `dir` have an owner? (A missing file: no.)
+pub fn owner_exists(dir: &Path) -> bool {
+    let p = ops::db_path(dir);
+    p.is_file()
+        && crewline_core::db::connect_untrusted(&p).ok().and_then(|c| store::owner_ready(&c).ok()).unwrap_or(false)
+}
+
+fn colon_hex(b: &[u8]) -> String {
+    b.iter().map(|x| format!("{x:02X}")).collect::<Vec<_>>().join(":")
+}
+
+/// Prints a freshly made admin key with the setup string and browser link.
+pub fn print_admin_key(
+    dir: &Path,
+    host: &str,
+    port: u16,
+    instance_id: Option<&str>,
+    k: &setup_key::Issued,
+) -> anyhow::Result<()> {
+    let tls = TlsManager::open(dir)?;
+    let link = ClaimLink {
+        host: host.to_string(),
+        port,
+        key: k.key.clone(),
+        ca: Some(tls.ca_pin()),
+        instance_id: instance_id.map(str::to_string),
+    };
+    let cert_sha = setup_key::sha256(tls.ca_der().as_ref());
+    println!("ADMIN KEY (shown once, works once, valid until {}):", k.expires_at);
+    println!();
+    println!("  {}", k.key);
+    println!();
+    println!("Setup string: paste it into the desktop app (Join a team, then \"I'm setting up this server\"):");
+    println!();
+    println!("  {}", link.to_url());
+    println!();
+    println!("Or open that same link in a browser on this network. The browser warns about the certificate;");
+    println!("continue only if its issuer \"Crewline team CA\" has this SHA-256 certificate fingerprint:");
+    println!("  {}", colon_hex(&cert_sha));
+    println!();
+    println!("Keep the key private: whoever uses it first becomes the owner. Only its hash is stored here;");
+    println!("a new one (`crewline admin-key`) replaces it.");
+    Ok(())
+}
+
+pub fn admin_key(d: &Path) -> anyhow::Result<ExitCode> {
+    if !ops::db_path(d).is_file() || !TlsManager::exists(d) {
+        anyhow::bail!("{} is not an office LAN box: run `crewline init --lan` first", d.display());
+    }
+    if owner_exists(d) {
+        eprintln!(
+            "crewline: this box already has an owner, so there is no admin key to make. Sign in, or run \
+             `crewline admin reset-password <email> --data-dir {}`.",
+            d.display()
+        );
+        return Ok(ExitCode::from(1));
+    }
+    let c = crewline_core::db::connect_untrusted(&ops::db_path(d))?;
+    let url = store::setting(&c, "public_url")?.and_then(|v| v.as_str().map(str::to_string));
+    let iid: Option<String> = c.query_row("SELECT instance_id FROM instance LIMIT 1", [], |r| r.get(0)).ok();
+    drop(c);
+    let url = url.ok_or_else(|| anyhow::anyhow!("this box has no public address yet: run `crewline init --lan`"))?;
+    let (host, port, _) = crewline_core::features::lan::join_routes::parse_host_port(&url)?;
+    let k = setup_key::issue(d)?;
+    print_admin_key(d, &host, port, iid.as_deref(), &k)?;
+    Ok(ExitCode::SUCCESS)
 }
