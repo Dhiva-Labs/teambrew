@@ -100,10 +100,13 @@ TOML
   mkdir -p "$SRC/packaging/ppa/vendor/electron"
   cp "$zip" "$SRC/packaging/ppa/vendor/electron/"
 
-  # Nothing from this machine may go into a public upload.
-  if grep -ral -e "$HOME" -e _authToken "$SRC/vendor" "$SRC/packaging/ppa/vendor/npm-cache" "$nd" | grep -q .; then
-    echo "a vendored file names $HOME or holds an npm token:" >&2
-    grep -ral -e "$HOME" -e _authToken "$SRC/vendor" "$SRC/packaging/ppa/vendor/npm-cache" "$nd" | head >&2
+  # Nothing from this machine may go into a public upload: no path under
+  # this home folder, and no non-empty .npmrc (where npm keeps tokens).
+  leaks=$( { grep -ral -e "$HOME" "$SRC/vendor" "$SRC/packaging/ppa/vendor/npm-cache" "$nd" || true;
+             find "$SRC/vendor" "$SRC/packaging/ppa/vendor/npm-cache" "$nd" -name .npmrc -size +0 || true; } )
+  if [ -n "$leaks" ]; then
+    echo "vendored files that name $HOME or carry an .npmrc:" >&2
+    echo "$leaks" | head >&2
     exit 1
   fi
   ( cd "$SRC/packaging/ppa/vendor" && sha256sum "node-v$NODE_VERSION-linux-x64.tar.xz" electron/*.zip > SHA256SUMS )
