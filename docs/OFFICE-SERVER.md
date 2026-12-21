@@ -178,4 +178,33 @@ post-quantum: [SECURITY-PQ.md](SECURITY-PQ.md).
 
 ## Tested
 
-See the end of this file for the two-machine test run.
+2026-12-21, branch `feat/office-server`.
+
+**The ThinkPad (192.168.0.133) was offline** for the whole session (no ARP
+answer, "No route to host"; nothing on the subnet answered SSH as it), so
+the planned laptop run did not happen. The stand-in was a second network
+host on this machine: a Debian container on Docker's bridge (its own
+address, 172.17.0.2), running the **static release binary** built by
+`scripts/build-static.sh`, reached from the desktop (172.17.0.1) over the
+bridge, exactly as across a LAN. Run the same spec against the laptop with:
+
+```bash
+# on the server machine
+crewline init --lan --data-dir ~/crewline-office-test && crewline serve --data-dir ~/crewline-office-test
+# on the desktop machine, with the setup string it printed
+CREWLINE_OFFICE_SETUP='https://<ip>:47300/setup-server#token=…&ca=…&id=…' \
+  npx --prefix ui playwright test e2e/office-remote.spec.ts --project=chromium
+```
+
+What ran, and passed:
+
+| Check | Result |
+|---|---|
+| `crewline init --lan` in the container, no flags but the data folder | Picked 172.17.0.2:47300 itself; printed the address, fingerprint, admin key, setup string, browser certificate fingerprint. `crewline serve --data-dir …` started with no other flags. |
+| Claim with the desktop core's pinned client (`/api/lan/claim`) | Wrong key: *That admin key is not right*. Wrong typed fingerprint and a wrong `ca=` in the setup string: *Fingerprint mismatch* naming both. Closed port: *Can't reach … port … firewall*. Right string: team saved, first window opens `/setup-server#token=…`. Used key afterwards: *already used*. |
+| `e2e/office-remote.spec.ts` (Chromium, `--ignore-certificate-errors-spki-list` with the pinned CA key only) | Claimed from the desktop UI, owner set up in the pinned window, invite created, a second person joined in another pinned window, the owner's new task appeared for the teammate live, and the teammate's rename appeared for the owner live. |
+| The real desktop app (Electron 45 under a private Xvfb `:92`, its own `--profile-dir` and `--data-dir`) | First screen "I set up an office server", pasted the setup string; Electron opened the team in its pinned partition; owner setup to the end; Admin → Keys and ownership showed the fingerprint, instance key and key exchange. |
+| Key exchange (box run with `CREWLINE_TLS_DEBUG=1`) | Every connection from Electron, Chromium and the desktop core's pinned client: **X25519MLKEM768**. One `secp384r1` per run: the server's own Step 4 self-check, which uses the general (ring) client. `openssl s_client -groups X25519MLKEM768` negotiates it; `-groups X25519` and `-groups P-256` still connect. |
+| `e2e/office.spec.ts` (a box on this machine's LAN address) | Claim, wrong key, wrong fingerprint, owner setup, Admin, Keys: a new admin key with a wrong then right password; the used key refused. |
+| Rust | `server_admin_key` (single use, regeneration, expiry, wrong key, two racing claims make one owner), `server_keys` (fresh password and 2FA code, new admin key kills the old, CA and instance key rotation logged, ownership handed over with one owner at every moment, owner can't be demoted or disabled, several admins), `server_roles`, `log_rules`, `server_setup`, `server_accounts`, `integration_lan_join`, `integration_lan_host`, `lan_tls`, `lan_listener`, the core unit tests; `clippy -D warnings`. |
+| Static binary | `scripts/build-static.sh` builds with aws-lc (a small shim for glibc's C23 names when there is no musl-gcc); the static binary served the container box. |

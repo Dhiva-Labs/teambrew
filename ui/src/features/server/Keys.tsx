@@ -129,7 +129,7 @@ export function KeysPanel({ me }: { me: Me }) {
           {keys.ca && (
             <>
               <dt>Team CA fingerprint</dt><dd className="mono">{keys.ca.fingerprint}</dd>
-              <dt>CA certificate SHA-256 (what browsers show)</dt><dd className="mono small">{keys.ca.certificate_sha256}</dd>
+              <dt>CA certificate SHA-256 (what browsers show)</dt><dd className="mono small">{keys.ca.certificate_sha256.toUpperCase().match(/../g)?.join(':')}</dd>
               <dt>CA valid until</dt><dd>{keys.ca.not_after}</dd>
             </>
           )}
