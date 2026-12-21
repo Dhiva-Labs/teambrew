@@ -1,10 +1,2 @@
-# The orig tarball carries the vendored payloads (Rust crates, the npm
-# cache, Node and the Electron zip). Nothing below is a patch to them.
-tar-ignore = ".git"
-tar-ignore = "target"
-tar-ignore = "node_modules"
-tar-ignore = "ui/dist"
-tar-ignore = "desktop/dist"
-tar-ignore = "desktop/resources"
-tar-ignore = "debian/.home"
-tar-ignore = ".ppa-build"
+# Build outputs that debian/rules makes and removes again on clean.
+extend-diff-ignore = "^(\.ppa-build|target|ui/node_modules|ui/dist|desktop/node_modules|desktop/dist|desktop/resources)(/|$)"

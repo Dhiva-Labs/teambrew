@@ -44,7 +44,7 @@ else
   rm -rf "$SRC/spikes" "$SRC/packaging/snap"
 
   echo "== Rust crates (cargo vendor)"
-  cargo vendor --locked --versioned-dirs "$SRC/vendor" > "$WORK/cargo-config.toml"
+  cargo vendor --locked --versioned-dirs "$SRC/vendor" > "$WORK/cargo-config.toml" 2> "$WORK/cargo-vendor.log"
   mkdir -p "$SRC/.cargo"
   cat > "$SRC/.cargo/config.toml" <<'TOML'
 # Written by packaging/ppa/make-source.sh: build from vendor/ only.
@@ -62,7 +62,8 @@ TOML
   # lockfile, drop their sources.
   cargo tree --locked --target x86_64-unknown-linux-gnu -e normal,build \
       --prefix none -p teambrew --format '{p}' \
-    | sed -E 's/ \(.*//' | awk '{print $1"-"substr($2,2)}' | sort -u > "$WORK/used.txt"
+    | sed -E 's/ \(.*//' | awk '{print $1"-"substr($2,2)}' \
+    | grep -vE '^teambrew(-core)?-[0-9]' | sort -u > "$WORK/used.txt"
   python3 "$repo/packaging/ppa/stub-crates.py" "$SRC/vendor" "$WORK/used.txt"
 
   echo "== npm cache for ui/ and desktop/"
@@ -101,7 +102,7 @@ TOML
 
   echo "== orig tarball"
   tar -C "$OUT" --sort=name --owner=0 --group=0 --numeric-owner --mtime=@0 \
-      --exclude=debian -cf - "teambrew-$UPSTREAM" | xz -T0 -6 > "$ORIG"
+      --anchored --exclude="teambrew-$UPSTREAM/debian" -cf - "teambrew-$UPSTREAM" | xz -T0 -6 > "$ORIG"
   rm -rf "$WORK"
 fi
 

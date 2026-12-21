@@ -141,5 +141,11 @@ override_dh_dwz:
 override_dh_shlibdeps:
 	dh_shlibdeps -l$(CURDIR)/$(DESKTOP_PKG)/opt/Teambrew -- --ignore-missing-info
 
+override_dh_clean:
+	# dh_clean deletes *.orig, *.rej, *~ and *.bak anywhere in the tree,
+	# which takes the vendored crates' Cargo.toml.orig (and with it their
+	# checksums). Leave both vendor folders alone.
+	dh_clean -X/vendor/
+
 override_dh_auto_clean:
 	rm -rf $(B) target ui/node_modules ui/dist desktop/node_modules desktop/dist desktop/resources
