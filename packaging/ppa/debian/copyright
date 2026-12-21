@@ -24,7 +24,7 @@ License: AGPL-3.0-only
 
 Files: vendor/*
 Copyright: The authors of each crate, as named in its Cargo.toml.
-License: MIT or Apache-2.0, and others
+License: various-crates
 Comment:
  Compiled into /usr/bin/teambrew. Licences of the crates that are built
  for Linux (count of crates): MIT OR Apache-2.0 (149), MIT (46),
@@ -42,7 +42,7 @@ Comment:
 
 Files: packaging/ppa/vendor/npm-cache/*
 Copyright: The authors of each npm package.
-License: MIT, and others
+License: various-npm
 Comment:
  Used at build time only. What ships in the binary packages:
  react and react-dom (MIT, Meta Platforms), bundled into the web UI;
@@ -104,10 +104,15 @@ License: MIT
  TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
  SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
-License: MIT or Apache-2.0, and others
- Each crate carries its licence text in its own directory under vendor/.
- On Debian and Ubuntu systems the Apache License 2.0 is in
- /usr/share/common-licenses/Apache-2.0.
+License: Apache-2.0
+ On Debian and Ubuntu systems the full text of the Apache License 2.0 is
+ in /usr/share/common-licenses/Apache-2.0.
 
-License: MIT, and others
- Each npm package carries its licence text in its tarball in the cache.
+License: various-crates
+ Each crate carries its licence text in its own directory under vendor/;
+ the licences are summarised in the Comment of the vendor/* paragraph.
+ Most are MIT (above) or Apache-2.0 (above).
+
+License: various-npm
+ Each npm package carries its licence text in its tarball in the cache;
+ the ones that ship are summarised in the Comment of that paragraph.
