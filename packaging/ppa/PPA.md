@@ -26,11 +26,11 @@ packaging/ppa/make-source.sh
 It writes, under `out/` (gitignored):
 
 ```
-out/teambrew-0.3.0~pre2/                       the source tree, debian/ included
-out/teambrew_0.3.0~pre2.orig.tar.xz            ~245 MB
-out/teambrew_0.3.0~pre2-1~ppa1.dsc             unsigned, for a local test build
-out/teambrew_0.3.0~pre2-1~ppa1.debian.tar.xz
-out/teambrew_0.3.0~pre2-1~ppa1_source.changes  unsigned
+out/teambrew-0.3.0~pre.3/                       the source tree, debian/ included
+out/teambrew_0.3.0~pre.3.orig.tar.xz            ~245 MB
+out/teambrew_0.3.0~pre.3-1~ppa1.dsc             unsigned, for a local test build
+out/teambrew_0.3.0~pre.3-1~ppa1.debian.tar.xz
+out/teambrew_0.3.0~pre.3-1~ppa1_source.changes  unsigned
 ```
 
 What goes into the orig tarball (see `debian/rules` for how each is used):
@@ -67,39 +67,40 @@ the Node pin changes. Bump `NODE_VERSION` in both `make-source.sh` and
 ## 2. Test it like Launchpad (optional, recommended)
 
 A clean Ubuntu 24.04 container with its network removed after the build
-dependencies are in. This is how 0.3.0~pre2-1~ppa1 was checked:
+dependencies are in. This is how 0.3.0~pre.3-1~ppa1 was checked:
 
 ```bash
 lxc launch ubuntu:24.04 tb-ppa-build
-lxc file push out/teambrew_0.3.0~pre2.orig.tar.xz out/teambrew_0.3.0~pre2-1~ppa1.debian.tar.xz \
-    out/teambrew_0.3.0~pre2-1~ppa1.dsc tb-ppa-build/build/ --create-dirs
+lxc file push out/teambrew_0.3.0~pre.3.orig.tar.xz out/teambrew_0.3.0~pre.3-1~ppa1.debian.tar.xz \
+    out/teambrew_0.3.0~pre.3-1~ppa1.dsc tb-ppa-build/build/ --create-dirs
 lxc exec tb-ppa-build -- bash -c '
   apt-get update && apt-get install -y build-essential devscripts equivs
   useradd -m builder && chown -R builder /build && cd /build
-  su builder -c "dpkg-source -x teambrew_0.3.0~pre2-1~ppa1.dsc src"
+  su builder -c "dpkg-source -x teambrew_0.3.0~pre.3-1~ppa1.dsc src"
   cd src && mk-build-deps -i -r -t "apt-get -y --no-install-recommends" debian/control'
 lxc config device add tb-ppa-build eth0 none        # masks the profile's NIC: no network from here
 lxc exec tb-ppa-build -- curl -sS -m 10 https://crates.io   # must fail: Could not resolve host
 lxc exec tb-ppa-build -- su builder -c 'cd /build/src && dpkg-buildpackage -b -us -uc'
-lxc file pull tb-ppa-build/build/teambrew_0.3.0~pre2-1~ppa1_amd64.deb tb-ppa-build/build/teambrew-desktop_0.3.0~pre2-1~ppa1_amd64.deb out/
+lxc file pull tb-ppa-build/build/teambrew_0.3.0~pre.3-1~ppa1_amd64.deb tb-ppa-build/build/teambrew-desktop_0.3.0~pre.3-1~ppa1_amd64.deb out/
 lxc delete --force tb-ppa-build
 ```
 
-What that check showed for 0.3.0~pre2-1~ppa1 (2026-12-21): the build
-from the `.dsc` passed with no network (UI, `cargo build` with
-rustc 1.91.1 from noble-updates, electron-builder `--dir` from the
-vendored zip; the Electron fuses match the GitHub .deb), about 10 minutes
-on 6 cores. It also passed in a buildd-style chroot like Launchpad's
+What that check showed for 0.3.0~pre.3-1~ppa1 (2026-12-21): the binary
+build from the `.dsc` passed in a buildd-style chroot like Launchpad's
 (`debootstrap --variant=buildd noble`, then only build-essential and
 `apt-get build-dep --no-install-recommends ./teambrew_*.dsc`: no git, curl,
-unzip or node), with the network masked. In a fresh 24.04 container `apt install ./teambrew_*.deb
-./teambrew-desktop_*.deb` worked, `teambrew --version` printed 0.3.0-pre.2,
-`teambrew serve --desktop` answered 401 without the launch secret and
-served the UI with it, the AppArmor profile loaded, both units stayed
-disabled, the app started under Xvfb with the sandbox on and launched
-`resources/teambrew`. Upgrading over the GitHub electron-builder .deb
-(with `--allow-downgrades`, see Known limits) and purging both packages
-were clean too.
+unzip or node) with the network masked: the UI, `cargo build` with rustc
+1.91.1 from noble-updates, electron-builder `--dir` from the vendored zip
+(the Electron fuses match the GitHub .deb), about 10 minutes on 6 cores.
+In a fresh 24.04 container `apt install ./teambrew_*.deb
+./teambrew-desktop_*.deb` worked and `ldd` found every library the
+Electron tree needs; `teambrew --version` printed 0.3.0-pre.3, `teambrew
+serve --desktop` answered 401 without the launch secret and served the UI
+with it, the AppArmor profile loaded, both units stayed disabled, the
+office unit ran after `teambrew init --lan`, and the app started under
+Xvfb with the sandbox on and launched `resources/teambrew`. A plain `apt
+install` over the GitHub 0.3.0~pre.3 .deb upgraded it (no
+`--allow-downgrades`), and purging both packages was clean.
 
 ## 3. Sign and upload (owner only)
 
@@ -108,22 +109,22 @@ The key is the Dhiva-Labs one (`gpg --list-secret-keys --keyid-format short`):
 Launchpad account that owns `~dhiva-labs`. The `dhiva-apps` stanza in
 `~/.dput.cf` already points at `~dhiva-labs/ubuntu/apps/`.
 
-1. Pick the series: edit the top line of `packaging/ppa/debian/changelog`
-   from `UNRELEASED` to `noble` (or run `dch -r -D noble` in the tree), and
-   regenerate the tree so `out/` has it:
+1. The series is the top line of `packaging/ppa/debian/changelog`
+   (`noble` for 0.3.0~pre.3-1~ppa1, already set). If you change anything
+   in `packaging/ppa/debian/`, regenerate the tree so `out/` has it (this
+   reuses the orig tarball):
 
    ```bash
    cd ~/dhiva-labs/crewline-wt/ppa       # the packaging/ppa branch (or main, once merged)
-   sed -i '1s/UNRELEASED/noble/' packaging/ppa/debian/changelog
-   SKIP_DSC=1 packaging/ppa/make-source.sh   # reuses out/teambrew_0.3.0~pre2.orig.tar.xz
+   SKIP_DSC=1 packaging/ppa/make-source.sh   # reuses out/teambrew_0.3.0~pre.3.orig.tar.xz
    ```
 
 2. Sign and upload:
 
    ```bash
-   cd ~/dhiva-labs/crewline-wt/ppa/out/teambrew-0.3.0~pre2
+   cd ~/dhiva-labs/crewline-wt/ppa/out/teambrew-0.3.0~pre.3
    debuild -S -sa -k11A6EF76 -d          # or -kAF4D50E6: whichever key Launchpad has
-   dput dhiva-apps ../teambrew_0.3.0~pre2-1~ppa1_source.changes
+   dput dhiva-apps ../teambrew_0.3.0~pre.3-1~ppa1_source.changes
    ```
 
    `-S` builds the source package only (Launchpad compiles), `-sa`
@@ -149,10 +150,10 @@ another series, add an entry on top with a version that sorts below the
 noble one for older series (and reuse the same orig tarball):
 
 ```bash
-cd ~/dhiva-labs/crewline-wt/ppa/out/teambrew-0.3.0~pre2
-dch -b -v 0.3.0~pre2-1~ppa1~jammy1 -D jammy "Build for Ubuntu 22.04."
+cd ~/dhiva-labs/crewline-wt/ppa/out/teambrew-0.3.0~pre.3
+dch -b -v 0.3.0~pre.3-1~ppa1~jammy1 -D jammy "Build for Ubuntu 22.04."
 debuild -S -sd -k11A6EF76 -d        # -sd: the orig is already on Launchpad
-dput dhiva-apps ../teambrew_0.3.0~pre2-1~ppa1~jammy1_source.changes
+dput dhiva-apps ../teambrew_0.3.0~pre.3-1~ppa1~jammy1_source.changes
 ```
 
 Check first that the series still has what `debian/control` asks for:
@@ -196,14 +197,12 @@ Team server behind a proxy: write `/etc/teambrew/teambrew.env` from
 - **amd64 only.** The vendored Electron zip and the npm native binaries
   (rolldown, the TypeScript 7 compiler) are x64. arm64 needs the arm64
   Electron zip and an npm cache filled on arm64.
-- **Version order against the GitHub .deb.** The electron-builder .deb on
-  GitHub Releases is `0.3.0~pre.2`; this package is `0.3.0~pre2-1~ppa1`,
-  which dpkg sorts **lower** (`~pre` < `~pre.`). Someone who installed the
-  GitHub .deb will not be moved to the PPA build by `apt upgrade` until
-  0.3.0 final (or until they `sudo apt install teambrew-desktop` with
-  `--allow-downgrades`). To avoid that for this pre-release, use the
-  version `0.3.0~pre.2-1~ppa1` instead: change the changelog, then run
-  `UPSTREAM=0.3.0~pre.2 REUSE_ORIG=0 packaging/ppa/make-source.sh`.
+- **Version order against the GitHub .deb.** The upstream version keeps
+  the pre-release dot (`0.3.0-pre.3` becomes `0.3.0~pre.3`, as
+  electron-builder writes it), so `0.3.0~pre.3-1~ppa1` sorts just above the
+  GitHub .deb `0.3.0~pre.3` and below `0.3.0`: `apt upgrade` moves people
+  from the GitHub .deb to the PPA build. Keep it that way for later
+  versions (`make-source.sh` does it by default).
 - **No bundled Google client.** The PPA build has no
   `TEAMBREW_GOOGLE_CLIENT_ID` and no `google-client.json`; Google Calendar
   sign-in needs the client set up as in docs/GOOGLE.md.
