@@ -108,15 +108,15 @@ Not renamed: the GitHub repository, the Google Cloud project, and
 | **Claude Code plugin** | `packaging/claude/plugin` (plugin + marketplace), `scripts/build-claude-plugin.sh`, `scripts/check-claude-plugin.py`; the `.mcpb` bundle; role refusals reach Claude with their reason | **Built** (no real install of the plugin or the `.mcpb` yet; publishing the marketplace is owner-only) | `ai_plugin_tools.rs`, `scripts/build-mcpb.sh`, `docs/CLAUDE-PLUGIN.md` |
 | **In-app Help** | Help centre (F1) with search and 22 articles on setup and everyday use (getting started, what's new, views, roles, My team, reports, Google, Claude, team servers, backups, privacy, shortcuts, troubleshooting, FAQ); one-time tips on each main page with "Learn more" links into Help, and "Don't show tips" | **Done** (two "Coming soon" items remain: time off on the team calendar, nudges by email) | `e2e/help.spec.ts` |
 
-## Verification Run (`0.3.0-pre.3`)
+## Verification Run (`0.3.0-pre.4`)
 
 Run on main at the version commit, 2026-12-21.
 
-- **Rust:** `cargo fmt --check` clean, `cargo clippy --workspace --all-targets -- -D warnings` clean, `cargo test --workspace` passed first time (97 test binaries and doc-tests: 672 passed, 4 ignored), including `server_visibility`.
+- **Rust:** `cargo fmt --check` clean, `cargo clippy --workspace --all-targets -- -D warnings` clean. `cargo test --workspace`: the first run stopped at `sync-s1_row_seq` (`access_version_follows_role_membership_disable`, an `updated_at` one millisecond after the command's, the known timing flake under load), which passed alone; the full rerun with `--no-fail-fast` passed (712 passed, 4 ignored, 0 failed).
 - **UI:** `npx tsc --noEmit` and `npm run build` clean.
-- **Playwright (`--workers=2`, one browser per run):** Chromium 73 passed, 2 skipped; Firefox 70 passed, 5 skipped.
-- **Desktop unit tests:** `cd desktop && npm test`, 24 of 24.
-- **Packages:** static musl binary `teambrew 0.3.0-pre.3` (39 MB): 401 without the launch secret, 200 with it, `/healthz` 200. Desktop `.deb` `teambrew-desktop_0.3.0-pre.3_amd64.deb` (version `0.3.0~pre.3`, Conflicts/Replaces `crewline-desktop`) with the bundled Google client: its binary reports `bundled: true`. Windows portable zip `teambrew-desktop-0.3.0-pre.3-win-x64.zip` (with the Google client file) and `teambrew.exe` (cross-built, not run on Windows). `.mcpb` validated by `mcpb validate` (not signed). Claude Code plugin 0.3.0-pre.3 validated by `scripts/build-claude-plugin.sh`.
+- **Playwright (`--workers=2`, one browser per run, throwaway HOME):** Chromium 79 passed, 2 skipped. Firefox: the first run had one failure, `help.spec.ts` (F1 pressed before the page's key handler was ready: still on `/people`), which passed 3 of 3 alone; the full rerun passed 75, 6 skipped. The real `~/.claude.json`, `~/.claude/skills`, `~/.config/Claude` and `~/.config/Code/User` were unchanged (no `teambrew` entry, same hashes).
+- **Desktop unit tests:** `cd desktop && npm test`, 28 of 28.
+- **Packages:** static musl binary `teambrew 0.3.0-pre.4` (39 MB): 401 without the launch secret, 200 with it, `/healthz` 200; `teambrew connect claude --status --json` under a temp HOME lists every app as not found with all paths under that HOME and writes nothing. Desktop `.deb` `teambrew-desktop_0.3.0-pre.4_amd64.deb` (version `0.3.0~pre.4`, Conflicts/Replaces `crewline-desktop`) with the bundled Google client: its binary reports `bundled: true`. Windows portable zip `teambrew-desktop-0.3.0-pre.4-win-x64.zip` (with the Google client file; `Teambrew.exe` carries the asar integrity resource) and `teambrew.exe` (cross-built, not run on Windows). `.mcpb` validated by `mcpb validate` (22 tools, not signed). Claude Code plugin 0.3.0-pre.4 validated by `scripts/build-claude-plugin.sh`.
 
 ## Known Limits in This Build
 
@@ -131,6 +131,7 @@ Run on main at the version commit, 2026-12-21.
 - Physical two-computer LAN and offline-sync test (all L1/L2/S1/S2 flows verified over real loopback TCP/TLS only).
 - Live Google Calendar two-way sync and Drive saves against a real Google account (`docs/GOOGLE.md`).
 - A real install of the Claude Code plugin and the `.mcpb` in Claude Desktop; publishing the `Dhiva-Labs/claude-plugins` marketplace.
+- One-click Connect Claude against real Claude Desktop, Claude Code and VS Code installs (tested against throwaway settings files only).
 - Live `claude.ai` / Claude Desktop OAuth connector test on a public HTTPS server, and the Anthropic connector directory submission (`docs/CONNECTOR-SUBMISSION.md`).
 - Production VPS deployment behind nginx (`docker/compose.proxy.yaml`, `docs/INSTALL-server.md`) and a real SMTP delivery check.
 - Windows, MSIX, Microsoft Store and snap builds and tests.
