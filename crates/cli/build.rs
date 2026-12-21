@@ -11,5 +11,13 @@ fn main() {
     if cc.is_empty() || cc.contains("musl") {
         return;
     }
-    cc::Build::new().file("shim/isoc23.c").flag("-std=gnu17").flag("-U_FORTIFY_SOURCE").compile("crewline_isoc23");
+    // An object, not an archive: the linker keeps it whatever the order.
+    let objs = cc::Build::new().file("shim/isoc23.c").flag("-std=gnu17").flag("-U_FORTIFY_SOURCE").compile_intermediates();
+    for o in objs {
+        println!("cargo:rustc-link-arg-bins={}", o.display());
+    }
+    // It comes after libc on the link line: ask for what it calls up front.
+    for f in ["strtol", "strtoul", "strtoll", "strtoull", "vsscanf"] {
+        println!("cargo:rustc-link-arg-bins=-Wl,-u,{f}");
+    }
 }

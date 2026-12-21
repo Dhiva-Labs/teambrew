@@ -4,8 +4,13 @@
  * such names, so they are forwarded to the plain functions here. With
  * musl-gcc (CI) none of this is used. */
 #include <stdarg.h>
-#include <stdio.h>
-#include <stdlib.h>
+
+/* Declared here, not from glibc's headers, which would rename them again. */
+long strtol(const char *, char **, int);
+unsigned long strtoul(const char *, char **, int);
+long long strtoll(const char *, char **, int);
+unsigned long long strtoull(const char *, char **, int);
+int vsscanf(const char *, const char *, va_list);
 
 long __isoc23_strtol(const char *s, char **end, int base) { return strtol(s, end, base); }
 unsigned long __isoc23_strtoul(const char *s, char **end, int base) { return strtoul(s, end, base); }

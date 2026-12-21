@@ -666,6 +666,7 @@ name = "crewline"
 version = "0.2.0-pre.1"
 dependencies = [
  "anyhow",
+ "cc",
  "chrono",
  "clap",
  "crewline-core",
