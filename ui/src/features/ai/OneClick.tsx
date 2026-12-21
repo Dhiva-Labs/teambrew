@@ -152,7 +152,7 @@ function StatusDot({ phase, state }: { phase?: Phase; state: ClientState }) {
   if (phase?.kind === 'working' || phase?.kind === 'waiting')
     return <span className="cc-dot cc-spin" aria-hidden="true" />;
   const tone =
-    phase?.kind === 'error' ? 'bad' : phase?.kind === 'done' || state === 'connected' ? 'ok' : state === 'not_found' ? 'off' : state === 'available' ? 'idle' : 'warn';
+    phase?.kind === 'error' ? (phase.code === 'needs_token' ? 'warn' : 'bad') : phase?.kind === 'done' || state === 'connected' ? 'ok' : state === 'not_found' ? 'off' : state === 'available' ? 'idle' : 'warn';
   return (
     <span className={`cc-dot cc-d-${tone}`} aria-hidden="true">
       {tone === 'ok' && <Icon d={icons.check} size={12} />}
@@ -623,7 +623,7 @@ export function OneClickClaude({ onStatus }: { onStatus?: (d: ClaudeClients | nu
                   <li key={c.id} data-client={c.id}>
                     <StatusDot phase={ph} state={c.state} />
                     <strong>{c.label}</strong>
-                    <span className={ph.kind === 'error' ? 'error-text' : 'muted'}>
+                    <span className={ph.kind === 'error' && ph.code !== 'needs_token' ? 'error-text' : 'muted'}>
                       {ph.kind === 'waiting'
                         ? 'Checking…'
                         : ph.kind === 'working'
