@@ -1,0 +1,11 @@
+[Desktop Entry]
+Name=Teambrew
+GenericName=Project planner
+Comment=A team project planner with offline copies and local-network sharing
+Exec=/opt/Teambrew/teambrew-desktop %U
+Terminal=false
+Type=Application
+Icon=teambrew-desktop
+StartupWMClass=teambrew-desktop
+Categories=Office;ProjectManagement;
+Keywords=plan;project;tasks;timeline;gantt;

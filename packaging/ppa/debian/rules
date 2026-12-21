@@ -1,0 +1,160 @@
+#!/usr/bin/make -f
+# Teambrew, built with no network: Launchpad's PPA builders cannot reach
+# crates.io, npm or GitHub. Everything comes from the orig tarball, which
+# packaging/ppa/make-source.sh fills:
+#   vendor/                                   Rust crates (cargo vendor)
+#   .cargo/config.toml                        points cargo at vendor/
+#   packaging/ppa/vendor/node-*.tar.xz        Node.js (noble's 18 is too old for vite 8)
+#   packaging/ppa/vendor/npm-cache/           npm cache for ui/ and desktop/ lockfiles
+#   packaging/ppa/vendor/electron/*.zip       the Electron runtime
+# See packaging/ppa/PPA.md.
+
+include /usr/share/dpkg/architecture.mk
+
+export DH_VERBOSE = 1
+
+RUST_VERSION := 1.91
+NODE_VERSION := 24.13.0
+ELECTRON_VERSION := 45.7.0
+
+B := $(CURDIR)/.ppa-build
+VENDOR := $(CURDIR)/packaging/ppa/vendor
+NODE_DIR := $(B)/node
+
+export HOME := $(B)/home
+export CARGO_HOME := $(B)/cargo-home
+export CARGO_NET_OFFLINE := true
+export CARGO_BUILD_JOBS ?= $(or $(patsubst parallel=%,%,$(filter parallel=%,$(DEB_BUILD_OPTIONS))),4)
+export CARGO_TARGET_DIR := $(CURDIR)/target
+export PATH := $(NODE_DIR)/bin:/usr/lib/rust-$(RUST_VERSION)/bin:$(PATH)
+# npm: only the vendored cache, never the registry.
+export npm_config_cache := $(B)/npm-cache
+export npm_config_offline := true
+export npm_config_audit := false
+export npm_config_fund := false
+export npm_config_update_notifier := false
+export npm_config_progress := false
+export npm_config_loglevel := warn
+# electron and electron-builder: no downloads, no telemetry.
+export ELECTRON_SKIP_BINARY_DOWNLOAD := 1
+export ELECTRON_BUILDER_CACHE := $(B)/electron-builder-cache
+export ELECTRON_CACHE := $(B)/electron-cache
+export ELECTRON_BUILDER_OFFLINE := true
+export CSC_IDENTITY_AUTO_DISCOVERY := false
+export USE_HARD_LINKS := false
+# Reproducible-ish: the build date the app reports comes from the changelog.
+export SOURCE_DATE_EPOCH
+
+DESKTOP_PKG := debian/teambrew-desktop
+SERVER_PKG := debian/teambrew
+
+%:
+	dh $@
+
+override_dh_auto_configure:
+	mkdir -p $(HOME) $(CARGO_HOME) $(B)
+	test -f $(CURDIR)/.cargo/config.toml
+	test -d $(CURDIR)/vendor
+	# Node.js
+	if [ ! -x "$(NODE_DIR)/bin/node" ]; then \
+		rm -rf $(NODE_DIR) && mkdir -p $(NODE_DIR) && \
+		tar --no-same-owner -xJf $(VENDOR)/node-v$(NODE_VERSION)-linux-x64.tar.xz -C $(NODE_DIR) --strip-components=1; \
+	fi
+	node --version
+	npm --version
+	cargo --version
+	rustc --version
+	# A writable copy of the npm cache (npm writes its index as it reads).
+	rm -rf $(npm_config_cache) && cp -a $(VENDOR)/npm-cache $(npm_config_cache)
+
+override_dh_auto_build:
+	# 1. The web UI (ui/dist), embedded into the teambrew binary by rust-embed.
+	cd ui && npm ci --offline --ignore-scripts
+	cd ui && npm run build
+	# 2. The teambrew program (glibc target; SQLite is compiled in).
+	cargo build --release --locked --offline -p teambrew
+	$(CARGO_TARGET_DIR)/release/teambrew --version
+	# 3. The desktop app, unpacked (electron-builder --dir) from the
+	#    vendored Electron zip.
+	cd desktop && npm ci --offline --ignore-scripts
+	mkdir -p desktop/resources
+	install -m 0755 $(CARGO_TARGET_DIR)/release/teambrew desktop/resources/teambrew
+	cd desktop && ./node_modules/.bin/electron-builder --linux dir --x64 \
+		--config ../packaging/electron-builder.yml --publish never \
+		-c.electronDist=$(VENDOR)/electron \
+		-c.electronVersion=$(ELECTRON_VERSION) \
+		-c.npmRebuild=false
+	test -x desktop/dist/linux-unpacked/teambrew-desktop
+	test -f desktop/dist/linux-unpacked/resources/app.asar
+
+override_dh_auto_test:
+	# The Rust and UI test suites run in CI (they need the dev-dependency
+	# crates and a browser); the package build only checks the binary runs.
+	$(CARGO_TARGET_DIR)/release/teambrew --help >/dev/null
+
+override_dh_auto_install:
+	# teambrew: the program.
+	install -D -m 0755 $(CARGO_TARGET_DIR)/release/teambrew $(SERVER_PKG)/usr/bin/teambrew
+	install -D -m 0644 packaging/systemd/teambrew.env.example \
+		$(SERVER_PKG)/usr/share/doc/teambrew/examples/teambrew.env.example
+	# teambrew-desktop: the Electron app in /opt/Teambrew.
+	mkdir -p $(DESKTOP_PKG)/opt
+	cp -a desktop/dist/linux-unpacked $(DESKTOP_PKG)/opt/Teambrew
+	# Left over from the stock Electron zip (electron-builder drops them
+	# when it downloads Electron itself, not with electronDist).
+	rm -f $(DESKTOP_PKG)/opt/Teambrew/resources/default_app.asar $(DESKTOP_PKG)/opt/Teambrew/version
+	# The window starts resources/teambrew; point it at the one the
+	# teambrew package installs, so there is one copy and one /usr/bin/teambrew.
+	rm -f $(DESKTOP_PKG)/opt/Teambrew/resources/teambrew
+	ln -s /usr/bin/teambrew $(DESKTOP_PKG)/opt/Teambrew/resources/teambrew
+	install -D -m 0644 debian/teambrew-desktop.desktop \
+		$(DESKTOP_PKG)/usr/share/applications/teambrew-desktop.desktop
+	for s in 16 32 48 64 128 256 512; do \
+		install -D -m 0644 packaging/icons/$${s}x$${s}.png \
+			$(DESKTOP_PKG)/usr/share/icons/hicolor/$${s}x$${s}/apps/teambrew-desktop.png; \
+	done
+
+override_dh_install:
+	dh_install
+	# /etc/apparmor.d/opt.Teambrew.teambrew-desktop, loaded by postinst. Not
+	# named teambrew-desktop: electron-builder's .deb copied its profile to
+	# that path and its postrm deletes it on upgrade.
+	install -D -m 0644 debian/teambrew-desktop.apparmor \
+		$(DESKTOP_PKG)/etc/apparmor.d/opt.Teambrew.teambrew-desktop
+	dh_apparmor -pteambrew-desktop --profile-name=opt.Teambrew.teambrew-desktop
+
+override_dh_installsystemd:
+	# Neither unit can run before it is set up (teambrew init), so the
+	# package installs them disabled and stopped.
+	dh_installsystemd -pteambrew --name=teambrew --no-enable --no-start
+	dh_installsystemd -pteambrew --name=teambrew-office --no-enable --no-start
+
+override_dh_fixperms:
+	dh_fixperms
+	# chrome-sandbox: postinst makes it setuid only where user namespaces
+	# are unavailable, as electron-builder's own .deb does.
+	chmod 0755 $(DESKTOP_PKG)/opt/Teambrew/chrome-sandbox
+
+override_dh_strip:
+	# Electron's binaries ship as Electron built them (the fuses are set
+	# in the main binary); only teambrew is stripped.
+	dh_strip -X/opt/Teambrew
+
+override_dh_dwz:
+	dh_dwz -X/opt/Teambrew
+
+override_dh_shlibdeps:
+	# Electron's libraries are listed by hand in debian/control (as
+	# electron-builder's .deb does): computing them would need all of GTK
+	# and Chromium's runtime installed on the builder, under names that
+	# differ between series (the 24.04 t64 renames).
+	dh_shlibdeps -X/opt/Teambrew
+
+override_dh_clean:
+	# dh_clean deletes *.orig, *.rej, *~ and *.bak anywhere in the tree,
+	# which takes the vendored crates' Cargo.toml.orig (and with it their
+	# checksums). Leave both vendor folders alone.
+	dh_clean -X/vendor/
+
+override_dh_auto_clean:
+	rm -rf $(B) target ui/node_modules ui/dist desktop/node_modules desktop/dist desktop/resources

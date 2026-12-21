@@ -1,0 +1,14 @@
+#!/bin/sh
+set -e
+
+# Unload the AppArmor profile while its file is still there (dpkg keeps
+# conffiles until purge); dh_apparmor's part only tidies up files.
+if [ "$1" = remove ] && [ -f /etc/apparmor.d/opt.Teambrew.teambrew-desktop ]; then
+    if aa-enabled --quiet 2>/dev/null && command -v apparmor_parser >/dev/null 2>&1; then
+        apparmor_parser -R /etc/apparmor.d/opt.Teambrew.teambrew-desktop >/dev/null 2>&1 || true
+    fi
+fi
+
+#DEBHELPER#
+
+exit 0

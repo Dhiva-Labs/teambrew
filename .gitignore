@@ -15,3 +15,6 @@ node_modules/
 google-client.json
 /dist-release/
 /dist/
+
+# Launchpad PPA source trees and artifacts (packaging/ppa/make-source.sh)
+/out/

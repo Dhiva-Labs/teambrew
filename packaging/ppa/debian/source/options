@@ -1,0 +1,2 @@
+# Build outputs that debian/rules makes and removes again on clean.
+extend-diff-ignore = "^(\.ppa-build|target|ui/node_modules|ui/dist|desktop/node_modules|desktop/dist|desktop/resources)(/|$)"
