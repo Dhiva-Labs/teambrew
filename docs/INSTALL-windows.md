@@ -15,7 +15,7 @@ run. Report what fails, with the text of any error box.
 
 | File | What it is |
 | --- | --- |
-| `crewline-desktop-<version>-win-x64-setup.exe` | NSIS installer. Per user, no administrator rights; Start menu and desktop shortcuts. |
+| `crewline-desktop-<version>-win-x64-setup.exe` | NSIS installer. Per user, no administrator rights; Start menu and desktop shortcuts. Built on Windows (section 5). |
 | `crewline-desktop-<version>-win-x64.zip` | Portable copy: unzip anywhere, run `Crewline.exe`. |
 | `crewline-desktop-<version>-win-x64.appx` | Microsoft Store package, built on Windows (section 5). |
 
@@ -187,10 +187,13 @@ scripts/build-windows.sh --package
 
 It builds `target/x86_64-pc-windows-gnullvm/release/crewline.exe` with the
 C runtime linked statically, checks that it imports only Windows' own DLLs,
-copies it to `desktop/resources/crewline.exe`, then runs
-`npm --prefix desktop run dist:win`. That makes the zip and the NSIS
-installer in `desktop/dist/` without wine. Building the `.appx` needs
-Windows (section 5).
+copies it to `desktop/resources/crewline.exe`, then packages the desktop
+app. Without wine it makes only the zip. electron-builder runs the NSIS
+uninstaller stub under wine, so the installer is built on Windows
+(`npm run dist:win`, section 5) or on a Linux machine that has wine. The
+`.appx` always needs Windows. The script also checks that the packaged
+`Crewline.exe` carries the `ELECTRONASAR` integrity resource; without it,
+the integrity fuse would stop the app from starting.
 
 ## 7. Test on Windows (first run checklist)
 

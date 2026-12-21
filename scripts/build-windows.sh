@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Cross-builds crewline.exe (x86_64 Windows) on Linux, copies it where the
 # desktop package expects it, and with --package also builds the Windows
-# desktop zip and NSIS installer. docs/INSTALL-windows.md.
+# desktop zip, plus the NSIS installer when wine is installed (electron-
+# builder runs the uninstaller stub under wine). docs/INSTALL-windows.md.
 #
 # The C parts (bundled SQLite, ring) are compiled with llvm-mingw, a
 # user-space MinGW-w64 toolchain built on LLVM (Apache-2.0 with LLVM
@@ -11,7 +12,8 @@
 # does not link with it.
 #
 #   scripts/build-windows.sh              crewline.exe only
-#   scripts/build-windows.sh --package    and desktop/dist/*.zip, *-setup.exe
+#   scripts/build-windows.sh --package    and desktop/dist/*-win-x64.zip
+#                                         (and *-setup.exe with wine)
 #
 # Environment:
 #   LLVM_MINGW=<dir>   the extracted llvm-mingw (default: the newest
@@ -99,7 +101,16 @@ sha256sum "$exe"
 
 if [ "$package" = 1 ]; then
   [ -d desktop/node_modules ] || npm --prefix desktop ci --no-audit --no-fund
-  npm --prefix desktop run dist:win
-  ls -l desktop/dist/*win* 2>/dev/null || true
+  if command -v wine >/dev/null 2>&1; then
+    npm --prefix desktop run dist:win
+  else
+    echo "No wine here: building the zip only. Build the installer on Windows (npm run dist:win)."
+    npm --prefix desktop run dist:win-zip
+  fi
+  # The packaged Crewline.exe must carry the asar integrity resource, or the
+  # integrity fuse stops it from starting on Windows.
+  resources=$(llvm-readobj --coff-resources desktop/dist/win-unpacked/Crewline.exe)
+  grep -q ELECTRONASAR <<<"$resources" || { echo "Crewline.exe has no ELECTRONASAR integrity resource"; exit 1; }
+  ls -l desktop/dist/*win*.zip desktop/dist/*setup.exe 2>/dev/null || true
   (cd desktop/dist && sha256sum ./*win*.zip ./*win*setup.exe 2>/dev/null) || true
 fi

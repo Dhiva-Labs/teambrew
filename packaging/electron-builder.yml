@@ -1,7 +1,9 @@
 # The desktop packages (plan, section 14: packaging/). Run from desktop/:
 #   npm run dist        the Linux .deb (after scripts/build-static.sh)
 #   npm run dist:win    the Windows zip and NSIS installer (after
-#                       scripts/build-windows.sh; docs/INSTALL-windows.md)
+#                       scripts/build-windows.sh; docs/INSTALL-windows.md).
+#                       The installer needs Windows or wine.
+#   npm run dist:win-zip  the Windows zip only (what Linux without wine makes)
 #   npm run dist:appx   the Microsoft Store package (on Windows only)
 appId: com.dhivalabs.crewline
 productName: Crewline

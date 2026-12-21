@@ -12,6 +12,7 @@
     "test": "node --test \"test/*.test.js\"",
     "dist": "electron-builder --linux deb --config ../packaging/electron-builder.yml",
     "dist:win": "electron-builder --win zip nsis --x64 --config ../packaging/electron-builder.yml",
+    "dist:win-zip": "electron-builder --win zip --x64 --config ../packaging/electron-builder.yml",
     "dist:appx": "electron-builder --win appx --x64 --config ../packaging/electron-builder.yml"
   },
   "devDependencies": {
