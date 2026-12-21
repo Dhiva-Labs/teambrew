@@ -89,7 +89,10 @@ What that check showed for 0.3.0~pre2-1~ppa1 (2026-12-21): the build
 from the `.dsc` passed with no network (UI, `cargo build` with
 rustc 1.91.1 from noble-updates, electron-builder `--dir` from the
 vendored zip; the Electron fuses match the GitHub .deb), about 10 minutes
-on 6 cores. In a fresh 24.04 container `apt install ./teambrew_*.deb
+on 6 cores. It also passed in a buildd-style chroot like Launchpad's
+(`debootstrap --variant=buildd noble`, then only build-essential and
+`apt-get build-dep --no-install-recommends ./teambrew_*.dsc`: no git, curl,
+unzip or node), with the network masked. In a fresh 24.04 container `apt install ./teambrew_*.deb
 ./teambrew-desktop_*.deb` worked, `teambrew --version` printed 0.3.0-pre.2,
 `teambrew serve --desktop` answered 401 without the launch secret and
 served the UI with it, the AppArmor profile loaded, both units stayed
