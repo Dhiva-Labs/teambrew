@@ -697,11 +697,17 @@ pub fn weekly(svc: &Service, st: &GoogleState, kind: AppKind, today: chrono::Nai
         let from = (monday - chrono::Duration::days(7)).to_string();
         let to = (monday - chrono::Duration::days(1)).to_string();
         let actor = Actor { user_id: Some(uid.clone()), via: Via::System, agent: None };
-        // Each person's weekly report counts what their own Reports may.
+        // Each person's weekly report counts what their own Reports may,
+        // and is saved only for someone whose access takes in exports.
         let report = svc.store().read(|c| {
-            let reach = crate::features::server::roles::actor_reach(c, Some(&uid))?;
-            crate::features::calendar::report::done_report_in(c, &from, &to, today, &reach)
+            use crate::features::server::roles::{self, Area};
+            if roles::check_area(c, Some(&uid), Area::Exports).is_err() {
+                return Ok(None);
+            }
+            let reach = roles::actor_reach_in(c, Some(&uid), Area::Reports)?;
+            crate::features::calendar::report::done_report_in(c, &from, &to, today, &reach).map(Some)
         })?;
+        let Some(report) = report else { continue };
         let html = crate::features::calendar::report::done_html(&report);
         let csv = crate::features::calendar::report::done_csv(&report)?;
         let base = format!("teambrew-done-{from}-to-{to}");

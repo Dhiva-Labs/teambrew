@@ -346,7 +346,8 @@ pub async fn workload(
     to_json(
         read(&app, move |c| {
             let mut w = query::workload(c, from, weeks)?;
-            let reach = crate::features::server::roles::actor_reach(c, actor.user_id.as_deref())?;
+            use crate::features::server::roles::{Area, actor_reach_in};
+            let reach = actor_reach_in(c, actor.user_id.as_deref(), Area::Workload)?;
             query::narrow_workload(c, &mut w, &reach)?;
             Ok(w)
         })

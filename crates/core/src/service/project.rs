@@ -199,7 +199,45 @@ pub fn update(w: &mut W<'_>, id: &str, patch: &Map<String, Value>) -> Result<()>
     }
     fields::apply(w.tx, "project", fields::PROJECT, id, &changes, &w.at)?;
     w.event("project", id, Some(id), "updated", &changes)?;
+    if let Some(c) = changes.iter().find(|c| c.field == "lead_id") {
+        named_lead(w, id, c.new.as_str())?;
+    }
     Ok(())
+}
+
+/// Keeps Members to a lead named through the project, so the header and
+/// Members never disagree. A row that says otherwise becomes a lead row;
+/// someone with no row, named while others have lead rows, is given one
+/// (it was asked for). A guest with no row is never let in this way: the
+/// name goes back to Members. Naming nobody leaves the name to Members.
+fn named_lead(w: &mut W<'_>, project_id: &str, lead: Option<&str>) -> Result<()> {
+    use crate::features::server::roles::ProjectRole;
+    use crate::features::server::service::{set_membership, sync_lead};
+    let pid = project_id.to_string();
+    let Some(lead) = lead.map(str::to_string) else { return sync_lead(w, &pid, None) };
+    let role: String = w.tx.query_row("SELECT role FROM user WHERE id = ?1", [&lead], |r| r.get(0))?;
+    let row: Option<String> =
+        w.tx.query_row(
+            "SELECT role FROM membership WHERE project_id = ?1 AND user_id = ?2 AND deleted_at IS NULL",
+            [&pid, &lead],
+            |r| r.get(0),
+        )
+        .optional()?;
+    let other_leads = w
+        .tx
+        .query_row(
+            "SELECT 1 FROM membership WHERE project_id = ?1 AND role = 'lead' AND deleted_at IS NULL AND user_id != ?2 LIMIT 1",
+            [&pid, &lead],
+            |_| Ok(()),
+        )
+        .optional()?
+        .is_some();
+    match row {
+        Some(r) if r != "lead" => set_membership(w, &pid, &lead, Some(ProjectRole::Lead)),
+        None if role == "guest" => sync_lead(w, &pid, Some(&lead)),
+        None if other_leads => set_membership(w, &pid, &lead, Some(ProjectRole::Lead)),
+        _ => Ok(()),
+    }
 }
 
 pub fn set_deleted(w: &mut W<'_>, id: &str, deleted: bool) -> Result<()> {

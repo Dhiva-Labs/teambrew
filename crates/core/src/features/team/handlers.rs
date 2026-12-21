@@ -16,6 +16,7 @@ use crate::api::App;
 use crate::api::actor::CurrentActor;
 use crate::api::handlers::{ApiError, ApiResult, blocking, command, read, service, task_id, to_json};
 use crate::error::{Error, invalid};
+use crate::features::server::roles::{Area, Reach};
 
 fn me(actor: &crate::service::Actor) -> Result<String, ApiError> {
     actor.user_id.clone().ok_or_else(|| ApiError(Error::Refused("Set up the workspace first.".into())))
@@ -34,14 +35,25 @@ async fn log_limits(app: &Arc<App>, actor: &crate::service::Actor, f: &mut Audit
     use crate::features::server::roles::{self, WsRole};
     f.within = scope(app, actor).await?;
     let a = actor.clone();
-    let admin = read(app, move |c| {
-        Ok(a.user_id.is_none() || roles::principal_for(c, &a)?.is_some_and(|p| p.role >= WsRole::Admin))
+    let (admin, reach) = read(app, move |c| {
+        let admin = a.user_id.is_none() || roles::principal_for(c, &a)?.is_some_and(|p| p.role >= WsRole::Admin);
+        Ok((admin, roles::actor_reach_in(c, a.user_id.as_deref(), Area::Audit)?))
     })
     .await?;
     if !admin {
         f.hide_types = query::ACCESS_TYPES.iter().map(|s| s.to_string()).collect();
     }
+    if let roles::Reach::Some { projects, people } = reach {
+        f.reach = Some((projects.into_iter().collect(), people.into_iter().collect()));
+    }
     Ok(())
+}
+
+/// What of the log the actor's own "What they can see" takes in, as
+/// [`log_limits`] narrows it.
+async fn audit_reach(app: &Arc<App>, actor: &crate::service::Actor) -> Result<Reach, ApiError> {
+    let a = actor.clone();
+    read(app, move |c| crate::features::server::roles::actor_reach_in(c, a.user_id.as_deref(), Area::Audit)).await
 }
 
 #[derive(Deserialize)]
@@ -62,6 +74,8 @@ pub async fn list_people(
     if scope(&app, &actor).await?.is_some() {
         for p in people.iter_mut().filter(|p| actor.user_id.as_deref() != Some(p.id.as_str())) {
             p.email = None;
+            p.visibility = None;
+            p.can_see = String::new();
         }
     }
     to_json(people)
@@ -333,7 +347,20 @@ pub async fn batches(
         .take(query::MAX_BATCHES)
         .map(str::to_string)
         .collect();
+    let reach = audit_reach(&app, &actor).await?;
     let mut out = read(&app, move |c| query::batches(c, &ids)).await?;
+    if let Reach::Some { projects, people } = &reach {
+        // Someone whose audit log is narrowed learns only what the batch did
+        // within it.
+        for b in out.values_mut() {
+            b.events.retain(|e| {
+                e.event.project_id.as_deref().is_some_and(|p| projects.contains(p))
+                    || e.event.actor_id.as_deref().is_some_and(|a| people.contains(a))
+            });
+            b.total = b.events.len() as i64;
+        }
+        out.retain(|_, b| b.total > 1);
+    }
     if within.is_some() {
         // A guest learns only what the batch did in their own projects.
         for b in out.values_mut() {

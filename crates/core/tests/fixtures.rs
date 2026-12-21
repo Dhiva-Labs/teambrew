@@ -95,6 +95,26 @@ fn write_fixture_for_this_build() {
         .command(o, None, |w| task::create(w, &ops, &NewTask { title: "Duplicate entry".into(), rest: Map::new() }))
         .unwrap();
     s.command(o, None, |w| task::delete(w, &dup)).unwrap();
+    // Schema 19: Mia leads WEB in Members (so WEB's named lead is her) and
+    // has her own "What they can see".
+    let mia = s
+        .command(o, None, |w| {
+            teambrew_core::features::team::service::people::create(
+                w,
+                &teambrew_core::features::team::service::people::NewPerson { name: "Mia".into(), ..Default::default() },
+            )
+        })
+        .unwrap();
+    s.command(o, None, |w| teambrew_core::features::team::service::lead::set_member(w, &web, &mia, Some("lead")))
+        .unwrap();
+    s.command(o, None, |w| {
+        teambrew_core::features::team::service::people::update(
+            w,
+            &mia,
+            &obj(json!({ "visibility": { "scope": "led", "reports": true, "workload": true, "audit": false, "exports": false } })),
+        )
+    })
+    .unwrap();
 
     let out = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../tests/fixtures")

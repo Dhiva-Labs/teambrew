@@ -13,7 +13,7 @@ Linux) or any browser.
 On the office machine, as the person who will look after it (no root needed):
 
 ```bash
-git clone https://github.com/Dhiva-Labs/crewline
+git clone https://github.com/Dhiva-Labs/teambrew
 cd crewline
 ./scripts/install-server.sh --start
 ```

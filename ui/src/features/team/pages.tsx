@@ -7,6 +7,7 @@ import { linkProps } from '../../router';
 import { useAct, useFetch, useStore } from '../../store';
 import { PermissionsPanel } from './permissions';
 import type { PersonRow } from './types';
+import { CanSee, VisibilityEditor, hasVisibility, suggestedScope, useSetsVisibility } from './visibility';
 
 /** Suggestions for a job title; any text is fine. */
 export const JOB_TITLES = ['Developer', 'Designer', 'QA', 'Product manager', 'Engineering manager', 'Lead', 'Analyst', 'Support'];
@@ -28,7 +29,12 @@ function ColourPicker({ value, onChange, name }: { value: string; onChange: (c: 
   );
 }
 
-function PersonForm({ person, people, onDone }: { person?: PersonRow; people: PersonRow[]; onDone: () => void }) {
+function PersonForm({ person, people, onDone }: {
+  person?: PersonRow;
+  people: PersonRow[];
+  /** Called with the manager they now report to, when that changed. */
+  onDone: (newManager?: string) => void;
+}) {
   const act = useAct();
   const { app } = useStore();
   const [name, setName] = useState(person?.name ?? '');
@@ -50,7 +56,7 @@ function PersonForm({ person, people, onDone }: { person?: PersonRow; people: Pe
         const placement = { job_title: jobTitle || null, team: team || null, manager_id: manager || null };
         const body = placementOnly ? placement : { name, email, colour, ...placement };
         const ok = await act(() => (person ? api.patch(`/api/people/${person.id}`, body) : api.post('/api/people', body)));
-        if (ok) onDone();
+        if (ok) onDone(manager && manager !== (person?.manager_id ?? '') ? manager : undefined);
       }}>
       {!placementOnly && (
         <div className="grid">
@@ -90,7 +96,7 @@ function PersonForm({ person, people, onDone }: { person?: PersonRow; people: Pe
       <datalist id="team-names">{teams.map((t) => <option key={t} value={t} />)}</datalist>
       {!placementOnly && <ColourPicker value={colour} onChange={setColour} name={`${idp}-colour`} />}
       <div className="row end">
-        <button type="button" className="btn" onClick={onDone}>Cancel</button>
+        <button type="button" className="btn" onClick={() => onDone()}>Cancel</button>
         <button type="submit" className="btn primary">{person ? 'Save' : 'Add person'}</button>
       </div>
     </form>
@@ -106,7 +112,17 @@ export function PeoplePage() {
   const [adding, setAdding] = useState(false);
   const [editing, setEditing] = useState<string | null>(null);
   const [teamFilter, setTeamFilter] = useState('');
+  // Whose "What they can see" is open, and whether they were just made a manager.
+  const [seeing, setSeeing] = useState<{ id: string; madeManager: boolean } | null>(null);
+  const setsVisibility = useSetsVisibility();
   const act = useAct();
+  const doneEditing = (newManager?: string) => {
+    setEditing(null);
+    setAdding(false);
+    // Someone now has a report: an owner or admin chooses what they can see.
+    const m = newManager ? everyone.find((p) => p.id === newManager) : undefined;
+    if (setsVisibility && m && hasVisibility(m) && !m.visibility) setSeeing({ id: m.id, madeManager: true });
+  };
   const everyone = data ?? [];
   const people = teamFilter ? everyone.filter((p) => (p.team ?? '') === (teamFilter === '-' ? '' : teamFilter)) : everyone;
   const byId = new Map(everyone.map((p) => [p.id, p]));
@@ -123,7 +139,7 @@ export function PeoplePage() {
         </div>
         <button type="button" className="btn primary push" onClick={() => setAdding(true)} disabled={adding}>Add person</button>
       </header>
-      {adding && <PersonForm people={everyone} onDone={() => setAdding(false)} />}
+      {adding && <PersonForm people={everyone} onDone={doneEditing} />}
       <div className="toolbar">
         <label className="check">
           <input type="checkbox" checked={showRemoved} onChange={(e) => setShowRemoved(e.target.checked)} />
@@ -144,7 +160,7 @@ export function PeoplePage() {
       <ul className="panel plain-list people-list" aria-label="People">
         {people.map((p) =>
           editing === p.id ? (
-            <li key={p.id}><PersonForm person={p} people={everyone} onDone={() => setEditing(null)} /></li>
+            <li key={p.id}><PersonForm person={p} people={everyone} onDone={doneEditing} /></li>
           ) : (
             <li key={p.id} className={p.deleted_at ? 'removed' : undefined}>
               <Avatar name={p.name} colour={p.colour} size={32} />
@@ -166,6 +182,18 @@ export function PeoplePage() {
                   {p.email ?? 'No email'} · {ROLE[p.role] ?? p.role} ·{' '}
                   {p.can_sign_in ? 'Can sign in' : p.role === 'owner' ? 'Opens this workspace on this computer' : 'No sign-in'}
                 </div>
+                {!p.deleted_at && ((p.leads ?? 0) > 0 || (p.reports ?? 0) > 0 || p.visibility || p.role !== 'member') && (
+                  <div className="small"><CanSee person={p} /></div>
+                )}
+                {seeing?.id === p.id && (
+                  <>
+                    {seeing.madeManager && (
+                      <p className="small">{p.name} now has people reporting to them. Choose what they can see.</p>
+                    )}
+                    <VisibilityEditor person={p} suggest={seeing.madeManager ? suggestedScope({ ...p, reports: Math.max(p.reports ?? 0, 1) }) : undefined}
+                      onDone={() => setSeeing(null)} />
+                  </>
+                )}
               </div>
               <span className="small muted">
                 {p.open_tasks} open task{p.open_tasks === 1 ? '' : 's'}
@@ -177,6 +205,11 @@ export function PeoplePage() {
               ) : (
                 <>
                   <button type="button" className="btn small" onClick={() => setEditing(p.id)}>Edit {p.name}</button>
+                  {setsVisibility && hasVisibility(p) && seeing?.id !== p.id && (
+                    <button type="button" className="btn small" onClick={() => setSeeing({ id: p.id, madeManager: false })}>
+                      What {p.name} can see
+                    </button>
+                  )}
                   {p.role !== 'owner' && p.id !== app?.me?.id && (
                     <button type="button" className="btn small danger" onClick={() => act(() => api.del(`/api/people/${p.id}`))}>
                       Remove {p.name}

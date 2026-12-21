@@ -59,6 +59,7 @@ pub const USER: &[Col] = &[
     c("job_title", Text),
     c("team", Text),
     c("manager_id", Text),
+    c("visibility", Json),
 ];
 pub const USER_ACCESS: &[Col] = &[c("role", Text), c("can_sign_in", Bool), c("disabled", Bool)];
 

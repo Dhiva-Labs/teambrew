@@ -2,7 +2,7 @@
 title: Roles and permissions
 summary: Who can see and change what: workspace roles, project roles, leads, managers and reviewers.
 group: Team
-keywords: role, permission, owner, admin, member, guest, lead, editor, commenter, viewer, manager, reviewer, access, who can, rights
+keywords: role, permission, owner, admin, member, guest, lead, editor, commenter, viewer, manager, reviewer, access, who can, rights, visibility, can see, restrict, scope
 ---
 ## On your own computer
 
@@ -30,7 +30,7 @@ Inside a project, a person can be:
 | **Commenter** | Reads and comments. |
 | **Viewer** | Reads only. |
 
-Set them in the project's Settings, under **Members**: **Add member**, pick the role, and see who leads. Only the lead (or an admin) changes members. The project header shows the lead.
+Set them in the project's Settings, under **Members**: **Add member**, pick the role, and see who leads. Only the lead (or an admin) changes members. The project header and [Portfolio](/portfolio) show the lead Members shows: make someone lead there and the header names them; when they stop leading, the header follows. A project can have more than one lead; the header names the first.
 
 The server checks these on every request, not just in the page. Claude's tokens are never more than their person: a viewer's token only reads. See [Connecting Claude](help:connecting-claude).
 
@@ -63,7 +63,24 @@ Set who someone **Reports to** on the [People](/people) page. Their manager then
 
 ## What Reports and Workload show you
 
-On a team server, [Reports](/reports) and [Workload](/workload) show owners and admins everything. A lead sees the projects they lead, a manager sees the tasks of the people who report to them, and everyone sees their own tasks. Someone who neither leads a project nor manages anyone can't open these pages, unless the workspace gives them to editors. Reports you save to Google Drive, and what Claude reports for you, count only what you may see.
+On a team server, [Reports](/reports) and [Workload](/workload) show owners and admins everything. By default a lead sees the projects they lead, a manager sees the tasks of the people who report to them, and everyone sees their own tasks. Someone who neither leads a project nor manages anyone can't open these pages, unless the workspace gives them to editors. Reports you save to Google Drive, and what Claude reports for you, count only what you may see.
+
+## What they can see
+
+Owners and admins can give each lead or manager their own **What they can see**, so two leads can see the same, or one can see less. It's offered when you make someone a lead (under **Members**) or give someone a report (**Reports to** on [People](/people)), and you can change it any time with **What … can see** on People, or under **Manage** in Admin. Pick one:
+
+| Choice | Reports, Workload and the audit log show |
+|---|---|
+| **Workspace default** | What **See Workload and Reports for everyone** gives them (above) |
+| **Their own work only** | Their own tasks and changes |
+| **Projects they lead** | The projects they lead, and their own work |
+| **People who report to them** | The tasks of the people who report to them (and their reports' reports), and their own |
+| **Both projects they lead and people who report to them** | Both; suggested for someone who leads and manages |
+| **Whole workspace** | Everything, as an admin sees it |
+
+Then turn each place on or off: **Reports & charts**, **Workload**, **Audit log** and **Exports**. Where a switch is off they see only their own work there; with **Exports** off they can't download reports, the log or tasks CSV, or save reports to Google Drive. Claude, working for them, sees the same. Their profile shows it as **Can see: …**.
+
+Only owners and admins change it, so nobody widens their own. Owners and admins always see the whole workspace, and guests only the projects they are in. Every change is in the log with what it was before.
 
 ## Reviewers
 

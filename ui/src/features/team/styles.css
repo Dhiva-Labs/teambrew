@@ -298,3 +298,9 @@ ul.events { list-style: none; margin: 0; padding: 0; }
 .audit-detail > .log-head, .audit-detail > p { padding: 0 16px; margin: 0; }
 .audit-detail .event { padding: 10px 16px; }
 .audit-detail .who { flex-basis: 100%; flex-direction: row; flex-wrap: wrap; gap: 6px; }
+
+/* "What they can see" (visibility.tsx) */
+.can-see { display: inline-block; margin-top: 2px; }
+.visibility-editor { margin-top: 8px; padding: 10px 12px; border: 1px solid var(--input-border); border-radius: 8px; background: var(--panel); }
+.visibility-editor legend { font-weight: 600; padding: 0 4px; }
+.visibility-areas { gap: 12px; margin: 6px 0; }

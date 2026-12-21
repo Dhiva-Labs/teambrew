@@ -6,6 +6,7 @@ import { linkProps } from '../router';
 import { useAct, useFetch, useStore } from '../store';
 import { signOut, useMe } from '../features/server';
 import { Avatar } from './bits';
+import { CanSee } from '../features/team/visibility';
 
 const AVATAR_COLOURS = ['#E8D9C4', '#CFE0D8', '#DCD3EC', '#F1D4C2', '#CBDDF0', '#FBE3CF', '#D7EBDD', '#E4E1F7'];
 
@@ -98,6 +99,7 @@ export function ProfilePage() {
               </>
             )}
           </div>
+          {fullMe?.can_see && <div className="small"><CanSee person={fullMe} /></div>}
         </div>
         <a {...linkProps('/my-work')} className="btn small">
           View My Work

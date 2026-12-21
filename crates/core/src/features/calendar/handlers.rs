@@ -889,6 +889,12 @@ pub async fn drive_save(
 ) -> ApiResult {
     let a = actor.clone();
     let (file_kind, name, mime, body) = read(&app, move |c| {
+        // Saving to Drive is an export, as the downloads are.
+        crate::features::server::roles::check_area(
+            c,
+            a.user_id.as_deref(),
+            crate::features::server::roles::Area::Exports,
+        )?;
         let today = b.today.as_deref().and_then(util::date).unwrap_or_else(util::today);
         let period = || -> crate::Result<(String, String)> {
             match (&b.from, &b.to) {

@@ -1,8 +1,33 @@
-# Teambrew 1.0 Status (`0.3.0-pre.2`)
+# Teambrew 1.0 Status (`0.3.0-pre.3`)
 
 Date: 2026-12-21  
 Branch: `main` (migrations 1–18; the roles, two-way-sync, charts, claude-plugin-build and help branches merged with `--no-ff`)  
 Licence: AGPL-3.0-only (`LICENSE`, `NOTICE`; named in `Cargo.toml`, both `package.json` files, the snap, the plugin and the `.mcpb`)
+
+## What 0.3.0-pre.3 changes
+
+**What a lead or manager can see, per person.** Owners and admins give
+each member a "What they can see" (`user.visibility`, schema step 19,
+logged): their own work only, projects they lead, people who report to
+them, both, or the whole workspace, with switches for Reports & charts,
+Workload, the audit log and exports. Unset follows the workspace's "See
+Workload and Reports for everyone". Only owners and admins set it, so
+nobody widens their own. Enforced in the route guard, reports, the
+delivered report, Workload, the weekly Drive report, the audit log and its
+export, and the MCP `done_report`, `get_workload` and `get_activity` tools.
+Offered in the UI when someone is made a lead (Members) or given a first
+report (People); editable from People and Admin -> Manage.
+
+**The header's lead is the Members lead.** `project.lead_id` (header,
+Portfolio) follows the Members tab on every path, including PATCH
+`lead_id`; drifted projects are fixed by a logged system command on open.
+
+**README** rewritten for non-technical readers (copy-paste install for the
+desktop apps and a bare Linux server); developer notes moved to
+`docs/DEVELOPING.md`. **Claude Code plugin:** starts the MCP server through
+a shipped launcher (`bin/teambrew-mcp.sh`, settings passed as
+`CLAUDE_PLUGIN_OPTION_*`), plainer setting and skill wording, and points at
+`Dhiva-Labs/teambrew`.
 
 ## What 0.3.0-pre.2 changes
 
@@ -42,17 +67,15 @@ Not renamed: the GitHub repository, the Google Cloud project, and
 | **Claude Code plugin** | `packaging/claude/plugin` (plugin + marketplace), `scripts/build-claude-plugin.sh`, `scripts/check-claude-plugin.py`; the `.mcpb` bundle; role refusals reach Claude with their reason | **Built** (no real install of the plugin or the `.mcpb` yet; publishing the marketplace is owner-only) | `ai_plugin_tools.rs`, `scripts/build-mcpb.sh`, `docs/CLAUDE-PLUGIN.md` |
 | **In-app Help** | Help centre (F1) with search and 22 articles on setup and everyday use (getting started, what's new, views, roles, My team, reports, Google, Claude, team servers, backups, privacy, shortcuts, troubleshooting, FAQ); one-time tips on each main page with "Learn more" links into Help, and "Don't show tips" | **Done** (two "Coming soon" items remain: time off on the team calendar, nudges by email) | `e2e/help.spec.ts` |
 
-## Verification Run (`0.3.0-pre.2`)
+## Verification Run (`0.3.0-pre.3`)
 
-Run on main after the rename commits (db262d9, 5db920d), 2026-12-21.
+Run on main at the version commit, 2026-12-21.
 
-- **Rust:** `cargo fmt --check` clean, `cargo clippy --workspace --all-targets -- -D warnings` clean (one new-toolchain lint in `platform.rs` allowed), `cargo test --workspace` passed (96 test binaries), including the new data-folder move tests in `config.rs`.
+- **Rust:** `cargo fmt --check` clean, `cargo clippy --workspace --all-targets -- -D warnings` clean, `cargo test --workspace` passed first time (97 test binaries and doc-tests: 672 passed, 4 ignored), including `server_visibility`.
 - **UI:** `npx tsc --noEmit` and `npm run build` clean.
-- **Playwright (`--workers=2`, one browser per run):** Chromium 72 passed, 2 skipped; Firefox 69 passed, 5 skipped. Running both browsers in one run against the shared test server makes them trip over each other's data (8 Firefox failures there); per-browser runs are the reliable form.
-- **Desktop unit tests:** `cd desktop && npm test`, 24 of 24 (with the profile-move tests).
-- **Migration, in a temporary HOME:** a workspace made by the installed 0.1.0 `crewline`, with a sample project and a backup, moved to `~/.local/share/teambrew` on the new binary's first start, opened with its projects, and kept listing its `crewline-backup-*` archive beside the new `teambrew-backup-*` one. While the old folder's lock was held, the new app refused and moved nothing. `CREWLINE_DATA_DIR` still works, with a notice. The owner's real folders were not touched.
-- **Packages:** static musl binary `teambrew 0.3.0-pre.2` (39 MB): 401 without the launch secret, 200 with it, `/healthz` 200. Desktop `.deb` `teambrew-desktop_0.3.0-pre.2_amd64.deb` (Conflicts/Replaces `crewline-desktop`, licence AGPL-3.0-only, `/usr/bin/teambrew`), with the bundled Google client: its binary reports `bundled: true`. Windows portable zip `teambrew-desktop-0.3.0-pre.2-win-x64.zip` and `teambrew.exe` (cross-built, not run on Windows). `.mcpb` validated by `mcpb validate` (not signed). Claude Code plugin validated by `scripts/build-claude-plugin.sh`.
-- **Screenshots** with sample data at 1440x900: Reports, the delivered report, Audit, People, Members, My team, team calendar, Settings → Connections, Admin → Keys and ownership (office box), Help centre.
+- **Playwright (`--workers=2`, one browser per run):** Chromium 73 passed, 2 skipped; Firefox 70 passed, 5 skipped.
+- **Desktop unit tests:** `cd desktop && npm test`, 24 of 24.
+- **Packages:** static musl binary `teambrew 0.3.0-pre.3` (39 MB): 401 without the launch secret, 200 with it, `/healthz` 200. Desktop `.deb` `teambrew-desktop_0.3.0-pre.3_amd64.deb` (version `0.3.0~pre.3`, Conflicts/Replaces `crewline-desktop`) with the bundled Google client: its binary reports `bundled: true`. Windows portable zip `teambrew-desktop-0.3.0-pre.3-win-x64.zip` (with the Google client file) and `teambrew.exe` (cross-built, not run on Windows). `.mcpb` validated by `mcpb validate` (not signed). Claude Code plugin 0.3.0-pre.3 validated by `scripts/build-claude-plugin.sh`.
 
 ## Known Limits in This Build
 

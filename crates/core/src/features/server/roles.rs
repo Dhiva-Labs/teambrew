@@ -503,9 +503,10 @@ pub fn authorize(
         // Views of the whole workspace: not for guests.
         (Some("schedule"), Some("portfolio"), _) => require_workspace(who, WsRole::Member),
         // Everyone's workload: leads, managers and admins by default.
+        // Someone with their own "What they can see" may open it, narrowed.
         (Some("schedule"), Some("workload"), _) => {
             require_workspace(who, WsRole::Member)?;
-            require_action(c, who, Action::SeeEveryone, None)
+            require_area(c, who, Area::Workload)
         }
         // Team roles (team slice): a task's nudges and the like; a project's
         // members, which its lead sets; the workspace's permissions.
@@ -526,6 +527,8 @@ pub fn authorize(
             let pid = project_of_comment(c, cm)?;
             require_in(c, who, &pid, ProjectRole::Commenter, "comment")
         }
+        // The audit log as a download.
+        (Some("events"), Some("export"), None) => require_area(c, who, Area::Exports),
         // Reverting an event: editor in its project (the handler checks every
         // project the revert touches); an event of no project (a person, the
         // workspace) is the admins'.
@@ -538,15 +541,32 @@ pub fn authorize(
         (Some("calendar"), Some("google"), Some("policy" | "client")) => require_workspace(who, WsRole::Admin),
         (Some("calendar"), Some("export"), Some("workspace.json")) => {
             require_workspace(who, WsRole::Member)?;
-            require_action(c, who, Action::ExportImport, None)
+            require_action(c, who, Action::ExportImport, None)?;
+            require_area(c, who, Area::Exports)
         }
         // Reports and exports across every project: not for guests.
-        // Reports across everyone: leads, managers and admins by default.
-        (Some("calendar"), Some("report" | "report.csv"), _) => {
+        // Reports across everyone: leads, managers and admins by default,
+        // and anyone with their own "What they can see"; its downloads are
+        // exports too.
+        (Some("calendar"), Some(r @ ("report" | "report.csv")), sub) => {
             require_workspace(who, WsRole::Member)?;
-            require_action(c, who, Action::SeeEveryone, None)
+            require_area(c, who, Area::Reports)?;
+            if r == "report.csv" || matches!(sub, Some("delivered.csv" | "delivered.html")) {
+                require_area(c, who, Area::Exports)?;
+            }
+            Ok(())
         }
-        (Some("calendar"), Some("people" | "export.ics" | "export"), _) => require_workspace(who, WsRole::Member),
+        (Some("calendar"), Some("export"), _) => {
+            require_workspace(who, WsRole::Member)?;
+            require_area(c, who, Area::Exports)
+        }
+        (Some("calendar"), Some("people" | "export.ics"), _) => require_workspace(who, WsRole::Member),
+        // Reports saved to Google Drive are exports (the handler checks the
+        // weekly report's owner too).
+        (Some("calendar"), Some("drive"), Some("save")) if write => {
+            require_workspace(who, WsRole::Member)?;
+            require_area(c, who, Area::Exports)
+        }
         // Project export and merge import: owners and admins only.
         // (Personal email-match confirmation under /api/imports/people is in is_personal.)
         (Some("imports"), _, _) => {
@@ -849,11 +869,29 @@ pub fn led_projects(c: &Connection, user_id: &str) -> Result<std::collections::H
     Ok(ids)
 }
 
-/// What `who`'s reports may count.
+/// What `who`'s Reports and charts may count.
 pub fn reach(c: &Connection, who: &Principal) -> Result<Reach> {
+    reach_in(c, who, Area::Reports)
+}
+
+/// What `who` may see in `area`: their own "What they can see" when they
+/// have one, else the workspace's default.
+pub fn reach_in(c: &Connection, who: &Principal, area: Area) -> Result<Reach> {
     if who.role == WsRole::Owner {
         return Ok(Reach::All);
     }
+    if let Some(v) = visibility_for(c, who)? {
+        return v.reach(c, who, area);
+    }
+    if area == Area::Audit {
+        // The audit log, by default, shows a member every project they see.
+        return Ok(Reach::All);
+    }
+    default_reach(c, who)
+}
+
+/// The workspace's default reach (today's rules, from the permission list).
+fn default_reach(c: &Connection, who: &Principal) -> Result<Reach> {
     let list = who_for(c, Action::SeeEveryone)?;
     let has = |k: &str| list.iter().any(|x| x == k);
     if (who.role >= WsRole::Admin && (has("admin") || has("lead"))) || (has("editor") && who.role >= WsRole::Member) {
@@ -869,13 +907,269 @@ pub fn reach(c: &Connection, who: &Principal) -> Result<Reach> {
 /// [`reach`] for an actor id. The system, the desktop before setup and the
 /// server's own admin see everything; an unknown person sees nothing.
 pub fn actor_reach(c: &Connection, actor_id: Option<&str>) -> Result<Reach> {
+    actor_reach_in(c, actor_id, Area::Reports)
+}
+
+/// [`reach_in`] for an actor id, as [`actor_reach`].
+pub fn actor_reach_in(c: &Connection, actor_id: Option<&str>, area: Area) -> Result<Reach> {
     let Some(id) = actor_id else { return Ok(Reach::All) };
     if id == crate::service::SERVER_ADMIN {
         return Ok(Reach::All);
     }
     let actor = crate::service::Actor { user_id: Some(id.to_string()), via: crate::service::Via::System, agent: None };
     match principal_for(c, &actor)? {
-        Some(p) => reach(c, &p),
+        Some(p) => reach_in(c, &p, area),
         None => Ok(Reach::Some { projects: Default::default(), people: Default::default() }),
+    }
+}
+
+// --- What a lead or manager can see (docs/dev/PLAN-reports-roles.md, D) ---
+//
+// Each person may have their own "What they can see", set by owners and
+// admins: a scope, and a switch for each area. A person with none follows
+// the workspace's "See Workload and Reports for everyone" (above). It
+// applies to members: owners and admins always see the whole workspace,
+// and guests only ever see the projects they are in.
+
+/// What a scope takes in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Scope {
+    /// Their own work only.
+    Own,
+    /// The projects they lead.
+    Led,
+    /// The people who report to them (and their reports' reports).
+    Reports,
+    /// Both the projects they lead and the people who report to them.
+    Both,
+    /// The whole workspace.
+    All,
+}
+
+impl Scope {
+    pub const ALL: &'static [Scope] = &[Scope::Own, Scope::Led, Scope::Reports, Scope::Both, Scope::All];
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Scope::Own => "own",
+            Scope::Led => "led",
+            Scope::Reports => "reports",
+            Scope::Both => "both",
+            Scope::All => "all",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Scope> {
+        Scope::ALL.iter().copied().find(|x| x.key() == s)
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Scope::Own => "Their own work only",
+            Scope::Led => "Projects they lead",
+            Scope::Reports => "People who report to them",
+            Scope::Both => "Both projects they lead and people who report to them",
+            Scope::All => "Whole workspace",
+        }
+    }
+}
+
+/// The places a person's scope applies to, each with its own switch.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Area {
+    /// Reports, their charts and "What we delivered", and the MCP report tool.
+    Reports,
+    /// Workload, and the MCP workload tool.
+    Workload,
+    /// The audit log, its timeline and its batches.
+    Audit,
+    /// Report and log downloads, task CSV, and reports saved to Drive.
+    Exports,
+}
+
+impl Area {
+    pub const ALL: &'static [Area] = &[Area::Reports, Area::Workload, Area::Audit, Area::Exports];
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Area::Reports => "reports",
+            Area::Workload => "workload",
+            Area::Audit => "audit",
+            Area::Exports => "exports",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Area::Reports => "Reports & charts",
+            Area::Workload => "Workload",
+            Area::Audit => "Audit log",
+            Area::Exports => "Exports",
+        }
+    }
+}
+
+/// One person's "What they can see".
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Visibility {
+    pub scope: Scope,
+    pub reports: bool,
+    pub workload: bool,
+    pub audit: bool,
+    pub exports: bool,
+}
+
+impl Visibility {
+    /// Reads the stored JSON. Anything it doesn't know reads as the
+    /// narrowest choice: their own work, every switch off.
+    pub fn from_json(v: &serde_json::Value) -> Option<Visibility> {
+        let o = v.as_object()?;
+        let on = |k: &str| o.get(k).and_then(|x| x.as_bool()).unwrap_or(false);
+        Some(Visibility {
+            scope: o.get("scope").and_then(|x| x.as_str()).and_then(Scope::parse).unwrap_or(Scope::Own),
+            reports: on("reports"),
+            workload: on("workload"),
+            audit: on("audit"),
+            exports: on("exports"),
+        })
+    }
+
+    pub fn to_json(self) -> serde_json::Value {
+        serde_json::json!({
+            "scope": self.scope.key(),
+            "reports": self.reports,
+            "workload": self.workload,
+            "audit": self.audit,
+            "exports": self.exports,
+        })
+    }
+
+    pub fn allows(self, area: Area) -> bool {
+        match area {
+            Area::Reports => self.reports,
+            Area::Workload => self.workload,
+            Area::Audit => self.audit,
+            Area::Exports => self.exports,
+        }
+    }
+
+    /// What `who` sees in `area`: the scope where its switch is on, and
+    /// only their own work where it is off.
+    pub fn reach(self, c: &Connection, who: &Principal, area: Area) -> Result<Reach> {
+        let scope = if self.allows(area) { self.scope } else { Scope::Own };
+        if scope == Scope::All {
+            return Ok(Reach::All);
+        }
+        let projects =
+            if matches!(scope, Scope::Led | Scope::Both) { led_projects(c, &who.user_id)? } else { Default::default() };
+        let mut people = if matches!(scope, Scope::Reports | Scope::Both) {
+            reports_of(c, &who.user_id)?
+        } else {
+            Default::default()
+        };
+        people.insert(who.user_id.clone());
+        Ok(Reach::Some { projects, people })
+    }
+
+    /// "Projects they lead · Reports & charts, Workload", as profiles show it.
+    pub fn summary(self) -> String {
+        let on: Vec<&str> = Area::ALL.iter().filter(|a| self.allows(**a)).map(|a| a.label()).collect();
+        let areas = if on.is_empty() { "nothing beyond their own work".to_string() } else { on.join(", ") };
+        format!("{} · {areas}", self.scope.label())
+    }
+}
+
+/// A person's own "What they can see", or None when they follow the
+/// workspace default.
+pub fn visibility_of(c: &Connection, user_id: &str) -> Result<Option<Visibility>> {
+    let raw: Option<String> =
+        c.query_row("SELECT visibility FROM user WHERE id = ?1", [user_id], |r| r.get(0)).optional()?.flatten();
+    Ok(raw.and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok()).and_then(|v| Visibility::from_json(&v)))
+}
+
+/// [`visibility_of`] where it applies: to members only.
+pub fn visibility_for(c: &Connection, who: &Principal) -> Result<Option<Visibility>> {
+    if who.role != WsRole::Member {
+        return Ok(None);
+    }
+    visibility_of(c, &who.user_id)
+}
+
+/// What is suggested when someone is made a lead or a manager: what the
+/// workspace default gives them today, written out.
+pub fn suggested_scope(c: &Connection, user_id: &str) -> Result<Scope> {
+    Ok(match (leads_any(c, user_id)?, manages_anyone(c, user_id)?) {
+        (true, true) => Scope::Both,
+        (true, false) => Scope::Led,
+        (false, true) => Scope::Reports,
+        (false, false) => Scope::Own,
+    })
+}
+
+/// "Can see: …" for a person's profile: what their Reports, Workload and
+/// audit log take in.
+pub fn can_see(c: &Connection, user_id: &str, role: &str) -> Result<String> {
+    let role = WsRole::parse(role).unwrap_or(WsRole::Guest);
+    if role >= WsRole::Admin {
+        return Ok("Whole workspace (owners and admins see everything)".into());
+    }
+    if role == WsRole::Guest {
+        return Ok("Only the projects they are in".into());
+    }
+    if let Some(v) = visibility_of(c, user_id)? {
+        return Ok(v.summary());
+    }
+    let list = who_for(c, Action::SeeEveryone)?;
+    let has = |k: &str| list.iter().any(|x| x == k);
+    if has("editor") {
+        return Ok("Whole workspace (workspace default)".into());
+    }
+    let lead = has("lead") && leads_any(c, user_id)?;
+    let manager = has("manager") && manages_anyone(c, user_id)?;
+    let what = match (lead, manager) {
+        (true, true) => Scope::Both,
+        (true, false) => Scope::Led,
+        (false, true) => Scope::Reports,
+        (false, false) => Scope::Own,
+    };
+    Ok(format!("{} (workspace default)", what.label()))
+}
+
+/// Whether `who` may open `area`'s page at all. Someone with their own
+/// "What they can see" always may (it narrows what they see); everyone else
+/// as the workspace's "See Workload and Reports for everyone" says.
+pub fn may_open(c: &Connection, who: &Principal, area: Area) -> Result<bool> {
+    if who.role >= WsRole::Admin {
+        return Ok(true);
+    }
+    match visibility_for(c, who)? {
+        Some(v) => Ok(area != Area::Exports || v.exports),
+        None if area == Area::Reports || area == Area::Workload => may(c, who, Action::SeeEveryone, None),
+        None => Ok(true),
+    }
+}
+
+/// The refusal for an area someone may not open.
+pub fn area_refusal(area: Area) -> &'static str {
+    match area {
+        Area::Exports => "Your access doesn't include exports. Ask an owner or admin.",
+        _ => Action::SeeEveryone.refusal(),
+    }
+}
+
+/// Refuses `who` an area they may not open.
+pub fn require_area(c: &Connection, who: &Principal, area: Area) -> Result<(), Denied> {
+    if may_open(c, who, area)? { Ok(()) } else { Err(Denied(area_refusal(area).into())) }
+}
+
+/// [`require_area`] for an actor id, as `Error::Forbidden`. The system, the
+/// desktop before setup and the server's own admin are not limited.
+pub fn check_area(c: &Connection, actor_id: Option<&str>, area: Area) -> Result<()> {
+    let Some(id) = actor_id else { return Ok(()) };
+    let actor = crate::service::Actor { user_id: Some(id.to_string()), via: crate::service::Via::System, agent: None };
+    match principal_for(c, &actor)? {
+        Some(p) => require_area(c, &p, area).map_err(denied),
+        None if id == crate::service::SERVER_ADMIN => Ok(()),
+        None => Err(Error::Forbidden("Sign in first.".into())),
     }
 }
