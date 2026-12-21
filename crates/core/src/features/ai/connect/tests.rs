@@ -232,7 +232,9 @@ fn teams_get_their_own_entry_with_the_bridge_and_keep_skills_shared() {
     install(&f, c);
     let team = Target { team: Some(Team { id: "t-42".into(), name: "Northwind Office!".into() }), ..f.target.clone() };
     assert_eq!(team.entry_name(), "teambrew-northwind-office");
-    assert_eq!(connect(&f.env, c, &team, &tokens, &NO_CLI).unwrap_err().code, ErrorCode::NeedsToken);
+    // Signed out of the team (the window can't make a key): asks for one.
+    let signed_out = FakeTokens { fail_mint: true, ..Default::default() };
+    assert_eq!(connect(&f.env, c, &team, &signed_out, &NO_CLI).unwrap_err().code, ErrorCode::NeedsToken);
     let tok = &format!("{}{}", "crw_", "ab12".repeat(16));
     let opts = Options { team_token: Some(tok.into()), ..NO_CLI };
     connect(&f.env, c, &f.target, &tokens, &NO_CLI).unwrap();
@@ -359,4 +361,42 @@ fn connecting_again_when_healthy_keeps_the_token_and_refreshes_skills() {
     assert!(out.changed && out.notes[0].contains("refreshed the skills"));
     assert_eq!(tokens.live.borrow().keys().collect::<Vec<_>>(), ["tok1"], "no new token");
     assert_eq!(status_of(&f.env, Client::ClaudeCode, &f.target, &tokens, &NO_CLI).state, State::Connected);
+}
+
+#[test]
+fn app_start_refreshes_old_skills_only_while_connected() {
+    let f = fixture(Os::Linux);
+    let tokens = FakeTokens::default();
+    install(&f, Client::ClaudeCode);
+    assert_eq!(refresh_skills(&f.env), None, "nothing of ours yet");
+    connect(&f.env, Client::ClaudeCode, &f.target, &tokens, &NO_CLI).unwrap();
+    assert_eq!(refresh_skills(&f.env), None, "already current");
+    let marker = f.env.claude_skills().join("teambrew-reschedule").join(skills::MARKER_FILE);
+    std::fs::write(&marker, "version=0.0.1\n").unwrap();
+    let before = std::fs::read_to_string(f.env.claude_json()).unwrap();
+    assert_eq!(refresh_skills(&f.env).unwrap().len(), 5);
+    assert_eq!(std::fs::read_to_string(f.env.claude_json()).unwrap(), before, "the entry and its token stay");
+    assert_eq!(status_of(&f.env, Client::ClaudeCode, &f.target, &tokens, &NO_CLI).state, State::Connected);
+    // Disconnected (skills left by hand, say): left alone.
+    disconnect(&f.env, Client::ClaudeCode, &f.target, &tokens, &NO_CLI).unwrap();
+    skills::install(&f.env.claude_skills(), "0.0.1").unwrap();
+    assert_eq!(refresh_skills(&f.env), None);
+}
+
+#[test]
+fn a_team_key_made_by_the_window_is_revoked_on_disconnect() {
+    let f = fixture(Os::Linux);
+    let team_tokens = FakeTokens::default();
+    let c = Client::VsCode;
+    install(&f, c);
+    let team = Target { team: Some(Team { id: "t-1".into(), name: "Ops".into() }), ..f.target.clone() };
+    connect(&f.env, c, &team, &team_tokens, &NO_CLI).unwrap();
+    let v = read_json(c, &f);
+    assert_eq!(v["servers"]["teambrew-ops"]["env"][TOKEN_ID], "tok1");
+    assert_eq!(team_tokens.live.borrow()["tok1"], "VS Code on testbox (Ops)");
+    // Connecting again while it works makes no second key.
+    assert!(!connect(&f.env, c, &team, &team_tokens, &NO_CLI).unwrap().changed);
+    let out = disconnect(&f.env, c, &team, &team_tokens, &NO_CLI).unwrap();
+    assert!(out.changed && out.notes.is_empty());
+    assert_eq!(team_tokens.revoked.borrow().as_slice(), ["tok1"]);
 }

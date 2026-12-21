@@ -238,6 +238,97 @@ impl Tokens for ServiceTokens<'_> {
     }
 }
 
+/// [`Tokens`] on a joined team: the desktop window makes and revokes them
+/// with the team window's signed-in session (`api::window`, request
+/// `claude.team`), as the person, with their rights on the team. Without a
+/// window, or signed out of the team, `mint` says why and the person pastes
+/// a key instead.
+pub struct TeamTokens {
+    pub team_id: String,
+}
+
+/// What the window may take to answer: a sign-in check and one request.
+const TEAM_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(25);
+
+impl TeamTokens {
+    fn ask(&self, op: &str, extra: Value) -> Result<Value, String> {
+        let mut m = serde_json::Map::new();
+        m.insert("op".into(), json!(op));
+        m.insert("team_id".into(), json!(self.team_id));
+        if let Value::Object(e) = extra {
+            m.extend(e);
+        }
+        let r = crate::api::window::ask("claude.team", m, TEAM_TIMEOUT).map_err(|e| {
+            if e == "no window" {
+                "Teambrew can't make a key for the team from here. Paste one from the team instead.".to_string()
+            } else {
+                e
+            }
+        })?;
+        if r.get("ok") == Some(&Value::Bool(true)) {
+            Ok(r)
+        } else {
+            Err(match r.get("error").and_then(Value::as_str) {
+                Some("not_signed_in") => "Sign in to the team first: open it, sign in, then connect again.".to_string(),
+                Some(e) => e.to_string(),
+                None => "The team did not make a key.".to_string(),
+            })
+        }
+    }
+}
+
+impl Tokens for TeamTokens {
+    fn mint(&self, label: &str) -> Result<(String, String), String> {
+        let r = self.ask("mint", json!({ "name": label }))?;
+        let secret = r.get("secret").and_then(Value::as_str).filter(|s| crate::features::ai::tokens::well_formed(s));
+        let id = r.get("token_id").and_then(Value::as_str);
+        match (id, secret) {
+            (Some(id), Some(secret)) => Ok((id.to_string(), secret.to_string())),
+            _ => Err("The team's answer had no key in it.".into()),
+        }
+    }
+    fn revoke(&self, id: &str, _reason: &str) -> Result<(), String> {
+        self.ask("revoke", json!({ "token_id": id })).map(|_| ())
+    }
+    fn live(&self, _id: &str) -> bool {
+        // Checked by the team on every call; not from here.
+        true
+    }
+}
+
+/// Whether the desktop window can make team keys (so the screen offers
+/// one click for teams, not a key to paste).
+pub fn window_makes_team_keys() -> bool {
+    crate::api::window::can("claude.team")
+}
+
+/// At app start: Claude Code's Teambrew skills from an older version are
+/// refreshed, quietly and keeping the token, while Claude Code still has a
+/// Teambrew entry. Returns the skills written, if any.
+pub fn refresh_skills(env: &Env) -> Option<Vec<String>> {
+    let dir = env.claude_skills();
+    if skills::ours(&dir).is_empty() || skills::state(&dir, crate::ops::upgrade::VERSION).outdated.is_empty() {
+        return None;
+    }
+    let read = read_config(Client::ClaudeCode, env).ok()?;
+    if !entries(Client::ClaudeCode, read.text.as_deref()).iter().any(|(_, v)| mark_of(v).is_some()) {
+        return None;
+    }
+    let _busy = BUSY.lock().unwrap_or_else(|e| e.into_inner());
+    skills::install(&dir, crate::ops::upgrade::VERSION).ok().map(|s| s.installed)
+}
+
+/// [`refresh_skills`] for this process's home, on its own thread.
+pub fn refresh_skills_in_background() {
+    std::thread::spawn(|| {
+        if let Some(env) = Env::from_process()
+            && let Some(done) = refresh_skills(&env)
+        {
+            eprintln!("teambrew: refreshed {} Teambrew skills for Claude Code", done.len());
+        }
+    });
+}
+
 /// The local target for a data folder, run by this program.
 pub fn local_target(data_dir: &Path) -> Target {
     let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("teambrew"));
@@ -441,7 +532,7 @@ fn claude_cli(env: &Env, client: Client, opts: &Options) -> Option<PathBuf> {
     if client != Client::ClaudeCode || opts.no_cli || env.os == Os::Windows {
         return None;
     }
-    env.which("claude")
+    env.find_claude()
 }
 
 /// The state of one client for one target.
@@ -511,7 +602,11 @@ pub fn status(env: &Env, target: &Target, tokens: &dyn Tokens, opts: &Options) -
 /// process's own HOME or CLAUDE_* settings. Ok(stdout) on exit 0.
 fn run_claude(bin: &Path, env: &Env, args: &[&str], stdin: Option<&str>) -> Result<String, String> {
     let mut cmd = Command::new(bin);
-    cmd.args(args).env_clear().env("HOME", &env.home).env("PATH", std::env::join_paths(&env.path).unwrap_or_default());
+    // Its own folder first: an npm-installed claude starts with
+    // `#!/usr/bin/env node`, and node sits beside it (nvm).
+    let mut path = bin.parent().map(|p| vec![p.to_path_buf()]).unwrap_or_default();
+    path.extend(env.path.iter().cloned());
+    cmd.args(args).env_clear().env("HOME", &env.home).env("PATH", std::env::join_paths(&path).unwrap_or_default());
     if let Some(x) = &env.xdg_config {
         cmd.env("XDG_CONFIG_HOME", x);
     }
@@ -618,7 +713,7 @@ pub fn connect(
 
     // Already connected and working, with only Claude Code's skills out of
     // date (a Teambrew update): refresh the skills, keep the token.
-    if target.team.is_none()
+    if opts.team_token.is_none()
         && !opts.dry_run
         && let Some(v) = &existing
         && entry_info(target, v, tokens, &name).ours
@@ -641,27 +736,23 @@ pub fn connect(
         return Ok(out);
     }
 
-    // The token: a fresh one per client for this computer's workspace; the
-    // person's own team token for a team.
-    let (secret, new_id) = match (&target.team, opts.dry_run) {
-        (Some(_), _) => match opts.team_token.as_deref().map(str::trim).filter(|t| !t.is_empty()) {
-            Some(t) if crate::features::ai::tokens::well_formed(t) => (t.to_string(), None),
-            Some(_) => return fail(ErrorCode::NeedsToken, "That does not look like a Teambrew token."),
-            None if opts.dry_run => (REDACTED.to_string(), None),
-            None => {
-                return fail(
-                    ErrorCode::NeedsToken,
-                    "Paste a personal token from the team (its Settings → Claude → Personal tokens).",
-                );
+    // The token: a fresh one per client, made in this workspace, or on the
+    // team through the team window's sign-in (`tokens`). A key the person
+    // pasted is used as it is (and is theirs to revoke on the team).
+    let pasted = opts.team_token.as_deref().map(str::trim).filter(|t| !t.is_empty());
+    let (secret, new_id) = match (pasted, opts.dry_run) {
+        (Some(t), _) if target.team.is_some() => {
+            if !crate::features::ai::tokens::well_formed(t) {
+                return fail(ErrorCode::NeedsToken, "That does not look like a Teambrew key.");
             }
-        },
-        (None, true) => (REDACTED.to_string(), Some("<new token id>".to_string())),
-        (None, false) => {
-            let (id, secret) = tokens
-                .mint(&target.token_label(client, &env.hostname))
-                .map_err(|m| ConnectError { code: ErrorCode::Token, message: m })?;
-            (secret, Some(id))
+            (t.to_string(), None)
         }
+        (_, true) => (REDACTED.to_string(), Some("<new token id>".to_string())),
+        (_, false) => match tokens.mint(&target.token_label(client, &env.hostname)) {
+            Ok((id, secret)) => (secret, Some(id)),
+            Err(m) if target.team.is_some() => return fail(ErrorCode::NeedsToken, m),
+            Err(m) => return fail(ErrorCode::Token, m),
+        },
     };
     let entry = target.entry(client.format(), &secret, new_id.as_deref());
     out.entry = Some(redact(serde_json::to_value(&entry).expect("an entry serializes")));
@@ -673,9 +764,7 @@ pub fn connect(
     }
 
     let undo_token = |why: &str| {
-        if target.team.is_none()
-            && let Some(id) = &new_id
-        {
+        if let Some(id) = &new_id {
             let _ = tokens.revoke(id, why);
         }
     };
@@ -805,8 +894,8 @@ pub fn disconnect(
         if let Some(id) = token_id_of(v) {
             let _ = tokens.revoke(id, &format!("disconnected from {}", client.label()));
         }
-        if target.team.is_some() {
-            out.notes.push("The team token stays on the team: revoke it there under Settings → Claude.".into());
+        if target.team.is_some() && token_id_of(v).is_none() {
+            out.notes.push("The key you pasted stays on the team: revoke it there under Settings → Claude.".into());
         }
     }
     if client == Client::ClaudeCode && !others_left {

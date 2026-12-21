@@ -26,6 +26,7 @@ fn fake_env(root: &Path) -> Env {
         path: vec![],
         hostname: "laptop".into(),
         probe_processes: false,
+        system_bin: vec![],
     }
 }
 

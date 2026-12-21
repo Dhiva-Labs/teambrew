@@ -113,8 +113,21 @@ terminal, set up every Claude app found on the computer:
   `TEAMBREW_TOKEN_ID` (to revoke it). An entry of that name without the mark
   is someone else's: it is replaced only with `replace` / `--replace`.
 - A joined team gets `teambrew-<slug>`, running `teambrew mcp --team <id>`
-  with an `http` token the person made on the team (the bridge keeps the
-  team's pinned CA working for Claude).
+  (the bridge keeps the team's pinned CA working for Claude) with an `http`
+  token of its own on the team. The desktop window makes it with the team
+  window's signed-in session: `teambrew` asks over stdout
+  (`{"event":"claude.team","op":"mint"|"revoke",...}`, `api/window.rs`) and the
+  window answers on its stdin (`desktop/src/claude-teams.js`), posting to the
+  team's own `POST /api/ai/tokens` (or `/revoke`) as the person, so the team
+  enforces their rights; no new server route. Signed out, or without the
+  window (CLI, a plain `serve --desktop`), the person pastes a key instead.
+  Verified in real Electron against a throwaway team server
+  (`desktop/test/claude-teams-driver.js`, 2026-12-21).
+- `claude` is found on PATH, else in `~/.local/bin`, `~/.claude/local`,
+  `~/.npm-global/bin`, the newest `~/.nvm/versions/node/*/bin`,
+  `/usr/local/bin` (`/opt/homebrew/bin` on macOS) and `%APPDATA%\npm`.
+- At start the app refreshes Claude Code's Teambrew skills from an older
+  version, keeping the entry and its token.
 - Claude Code also gets the plugin's five skills in
   `~/.claude/skills/teambrew-<name>/`, each with a `.teambrew-managed`
   marker holding the version; only marked folders are updated or removed.

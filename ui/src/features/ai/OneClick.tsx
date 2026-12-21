@@ -4,6 +4,7 @@
 // details say MCP, stdio, token or JSON.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../../api';
+import { openTeam } from '../moves/movesApi';
 import { Icon, icons } from '../../components/bits';
 
 export type ClientId = 'claude-desktop' | 'claude-code' | 'vscode' | 'vscode-insiders' | 'vscodium';
@@ -42,6 +43,8 @@ export type ClaudeClients =
       program: string;
       data_dir: string;
       entry_name: string;
+      /** The desktop window makes team keys with its sign-in to each team. */
+      team_keys: boolean;
       clients: ClientStatus[];
       teams: TeamStatus[];
     }
@@ -290,53 +293,78 @@ function ClientCard({
   );
 }
 
-/** A joined team: the same entries, run through Teambrew's bridge, with a
- * key the person makes on the team. */
-function TeamCard({ team, data, onChanged }: { team: TeamStatus; data: Extract<ClaudeClients, { available: true }>; onChanged: () => void }) {
+/** A joined team: the same entries, run through Teambrew's bridge. The
+ * window makes a key for each app on the team with its sign-in there; a
+ * pasted key is the fallback. */
+type TeamResult = { label: string; ok: boolean; text: string };
+
+function TeamCard({
+  team,
+  data,
+  onChanged,
+  signIn,
+}: {
+  team: TeamStatus;
+  data: Extract<ClaudeClients, { available: true }>;
+  onChanged: () => void;
+  /** Connect Claude found that the team isn't signed in. */
+  signIn?: boolean;
+}) {
   const found = team.clients.filter((c) => c.installed);
   const connected = found.filter((c) => c.state === 'connected');
-  const [open, setOpen] = useState(false);
+  const [mode, setMode] = useState<'idle' | 'signin' | 'paste'>(signIn ? 'signin' : 'idle');
+  useEffect(() => {
+    if (signIn) setMode('signin');
+  }, [signIn]);
   const [key, setKey] = useState('');
   const [busy, setBusy] = useState(false);
-  const [results, setResults] = useState<{ label: string; ok: boolean; text: string }[]>([]);
-  const run = async (undo: boolean) => {
+  const [results, setResults] = useState<TeamResult[]>([]);
+  const run = async (undo: boolean, pasted?: string) => {
     setBusy(true);
-    const out: { label: string; ok: boolean; text: string }[] = [];
-    const list = undo ? connected : found.filter((c) => c.state !== 'foreign' && c.state !== 'problem');
+    const out: TeamResult[] = [];
+    const list = undo ? connected : found.filter((c) => c.state !== 'foreign' && c.state !== 'problem' && (pasted || c.state !== 'connected'));
+    let needSignIn = false;
     for (const c of list) {
       try {
-        const r = await change(c.id, undo, { team: team.id, token: undo ? undefined : key.trim() });
+        const r = await change(c.id, undo, { team: team.id, token: pasted });
         if (!r.ok && r.error?.code === 'needs_token') {
-          out.push({ label: c.label, ok: false, text: 'That key doesn’t look right. Copy it again from the team.' });
+          if (pasted) out.push({ label: c.label, ok: false, text: 'That key doesn’t look right. Copy it again from the team.' });
+          else needSignIn = true;
           break;
         }
-        out.push({ label: c.label, ok: r.ok, text: r.ok ? (undo ? 'Removed.' : 'Done.') : plainError(r.error!.code, c.label) });
+        out.push({ label: c.label, ok: r.ok, text: r.ok ? (undo ? 'Removed, and its key revoked on the team.' : 'Done.') : plainError(r.error!.code, c.label) });
       } catch (e) {
         out.push({ label: c.label, ok: false, text: e instanceof Error ? e.message : String(e) });
       }
     }
     setResults(out);
     setBusy(false);
-    if (out.every((r) => r.ok)) {
-      setOpen(false);
+    if (needSignIn) setMode('signin');
+    else if (out.every((r) => r.ok)) {
+      setMode('idle');
       setKey('');
     }
     onChanged();
   };
+  const connectLabel = connected.length ? 'Reconnect' : 'Connect';
   return (
     <article className="cc-card cc-team" data-team={team.id} aria-labelledby={`cc-team-${team.id}`}>
       <div className="cc-card-head">
         <span className={`cc-dot ${connected.length ? 'cc-d-ok' : 'cc-d-idle'}`} aria-hidden="true">{connected.length > 0 && <Icon d={icons.check} size={12} />}</span>
         <h3 id={`cc-team-${team.id}`} className="cc-ellipsis" title={team.name}>{team.name}</h3>
         <span className={`chip cc-chip cc-chip-${connected.length ? 'ok' : 'plain'}`}>
-          {connected.length ? `Connected in ${connected.length} of ${found.length}` : 'Not connected'}
+          {connected.length === 0
+            ? 'Not connected'
+            : connected.length === found.length
+              ? found.length === 1 ? 'Connected' : `Connected in all ${found.length}`
+              : `Connected in ${connected.length} of ${found.length}`}
         </span>
       </div>
       <p className="muted small cc-ellipsis" title={team.origin}>{team.origin.replace(/^https?:\/\//, '')}</p>
       {team.reachable === false && (
-        <p className="small cc-warn">Teambrew can’t reach this team right now. You can still connect: Claude reads your offline copy until the team is back.</p>
+        <p className="small cc-warn">Teambrew can’t reach this team right now. Connect it once it’s back; until then Claude reads your offline copy.</p>
       )}
-      {found.length === 0 && <p className="small muted">Connect a Claude app above first.</p>}
+      {found.length === 0 && <p className="small muted">Install a Claude app first, then connect this team to it.</p>}
       {results.length > 0 && (
         <ul className="cc-results" role="status">
           {results.map((r) => (
@@ -346,8 +374,18 @@ function TeamCard({ team, data, onChanged }: { team: TeamStatus; data: Extract<C
           ))}
         </ul>
       )}
-      {open ? (
-        <form className="cc-key" onSubmit={(e) => { e.preventDefault(); void run(false); }}>
+      {mode === 'signin' && (
+        <div className="cc-signin" role="status">
+          <p className="small cc-warn">Sign in to {team.name} first, then connect again. Teambrew makes a key for each app with your sign-in there.</p>
+          <div className="cc-actions">
+            <button type="button" className="btn small primary" onClick={() => openTeam(team.id)}>Open {found.length ? 'the team' : team.name} to sign in</button>
+            <button type="button" className="btn small" disabled={busy} onClick={() => void run(false)}>{busy ? 'Connecting…' : 'Connect again'}</button>
+            <button type="button" className="btn small" onClick={() => setMode('paste')}>Paste a key instead</button>
+          </div>
+        </div>
+      )}
+      {mode === 'paste' && (
+        <form className="cc-key" onSubmit={(e) => { e.preventDefault(); void run(false, key.trim()); }}>
           <label className="field">
             <span>Key from the team</span>
             <input type="password" autoComplete="off" spellCheck={false} value={key} onChange={(e) => setKey(e.target.value)} placeholder="crw_…" autoFocus />
@@ -359,14 +397,20 @@ function TeamCard({ team, data, onChanged }: { team: TeamStatus; data: Extract<C
             <button type="submit" className="btn small primary" disabled={busy || !key.trim()}>
               {busy ? 'Connecting…' : `Connect ${found.length === 1 ? found[0].label : `${found.length} apps`}`}
             </button>
-            <button type="button" className="btn small" onClick={() => setOpen(false)}>Cancel</button>
+            <button type="button" className="btn small" onClick={() => setMode(data.team_keys ? 'signin' : 'idle')}>Cancel</button>
           </div>
         </form>
-      ) : (
+      )}
+      {mode === 'idle' && (
         <div className="cc-actions">
           {found.length > 0 && (
-            <button type="button" className="btn small primary" onClick={() => setOpen(true)}>
-              {connected.length ? 'Reconnect' : 'Connect'}
+            <button
+              type="button"
+              className="btn small primary"
+              disabled={busy}
+              onClick={() => (data.team_keys ? void run(false) : setMode('paste'))}
+            >
+              {busy ? 'Connecting…' : connectLabel}
             </button>
           )}
           {connected.length > 0 && (
@@ -382,7 +426,11 @@ function TeamCard({ team, data, onChanged }: { team: TeamStatus; data: Extract<C
           <dt>Runs</dt>
           <dd className="mono">{data.program} mcp --data-dir {data.data_dir} --team {team.id}</dd>
           <dt>How</dt>
-          <dd>Teambrew’s bridge forwards to the team’s /mcp over its pinned certificate, and reads the offline copy when the team can’t be reached. The team token stays on the team: revoke it there.</dd>
+          <dd>
+            Teambrew’s bridge forwards to the team’s /mcp over its pinned certificate, and reads the offline copy when the
+            team can’t be reached. Each app gets its own http token on the team, made with your sign-in there; Disconnect
+            revokes it.
+          </dd>
         </dl>
       </details>
     </article>
@@ -393,6 +441,9 @@ function TeamCard({ team, data, onChanged }: { team: TeamStatus; data: Extract<C
 export function OneClickClaude({ onStatus }: { onStatus?: (d: ClaudeClients | null) => void }) {
   const { data, error, loading, load, setData } = useClaudeClients();
   const [phases, setPhases] = useState<Partial<Record<ClientId, Phase>>>({});
+  /** Team rows of the progress list: `${team}:${client}`. */
+  const [teamPhases, setTeamPhases] = useState<Record<string, Phase>>({});
+  const [needSignIn, setNeedSignIn] = useState<Set<string>>(new Set());
   const [running, setRunning] = useState(false);
   const live = useRef(true);
   useEffect(() => {
@@ -430,13 +481,42 @@ export function OneClickClaude({ onStatus }: { onStatus?: (d: ClaudeClients | nu
   const todo = found.filter((c) => c.state === 'available' || c.state === 'needs_reconnect');
   const connected = found.filter((c) => c.state === 'connected');
   const blocked = found.filter((c) => c.state === 'foreign' || c.state === 'problem');
+  // Teams join the one click when the window can make their keys.
+  const teamTodo = ready?.team_keys
+    ? ready.teams.flatMap((t) =>
+        t.clients.filter((c) => c.installed && (c.state === 'available' || c.state === 'needs_reconnect')).map((c) => ({ team: t, c })),
+      )
+    : [];
+  const teamsTodo = [...new Set(teamTodo.map((x) => x.team.id))].length;
 
   const connectAll = async () => {
     setRunning(true);
     const ids = todo.map((c) => c.id);
     setPhases((p) => ({ ...p, ...Object.fromEntries(ids.map((id) => [id, { kind: 'waiting' } as Phase])) }));
+    setTeamPhases(Object.fromEntries(teamTodo.map(({ team, c }) => [`${team.id}:${c.id}`, { kind: 'waiting' } as Phase])));
     for (const id of ids) await runOne(id, false);
+    const signIn = new Set<string>();
+    for (const { team, c } of teamTodo) {
+      const k = `${team.id}:${c.id}`;
+      if (signIn.has(team.id)) {
+        setTeamPhases((p) => ({ ...p, [k]: { kind: 'error', code: 'needs_token', message: '', undo: false } }));
+        continue;
+      }
+      setTeamPhases((p) => ({ ...p, [k]: { kind: 'working', undo: false } }));
+      try {
+        const r = await change(c.id, false, { team: team.id });
+        if (!r.ok && r.error?.code === 'needs_token') signIn.add(team.id);
+        setTeamPhases((p) => ({
+          ...p,
+          [k]: r.ok ? { kind: 'done', outcome: r.outcome!, undo: false } : { kind: 'error', code: r.error!.code, message: r.error!.message, undo: false },
+        }));
+      } catch (e) {
+        setTeamPhases((p) => ({ ...p, [k]: { kind: 'error', code: 'write_failed', message: e instanceof Error ? e.message : String(e), undo: false } }));
+      }
+    }
+    setNeedSignIn(signIn);
     setRunning(false);
+    if (teamTodo.length) void load();
   };
 
   if (loading && !data) {
@@ -460,14 +540,49 @@ export function OneClickClaude({ onStatus }: { onStatus?: (d: ClaudeClients | nu
   }
 
   const shown = found.length ? found : [];
+  const n = found.length;
+  const allLocalDone = todo.length === 0 && blocked.length === 0;
   const headline =
-    found.length === 0
+    n === 0
       ? 'No Claude apps found on this computer'
-      : todo.length === 0 && blocked.length === 0
-        ? `Teambrew is connected to ${listNames(connected.map((c) => c.label))}`
-        : connected.length > 0
-          ? `Connected to ${listNames(connected.map((c) => c.label))}`
-          : `Found ${listNames(found.map((c) => c.label))}`;
+      : allLocalDone
+        ? n === 1
+          ? `Connected to ${found[0].label}`
+          : n === 2
+            ? `Connected to ${found[0].label} and ${found[1].label}`
+            : `Connected to all ${n} of your Claude apps`
+        : connected.length === 0
+          ? n === 1 ? `Found ${found[0].label}` : `Found ${n} Claude apps`
+          : `Connected to ${connected.length} of ${n} Claude apps`;
+  const what = 'to plan, report and reschedule in this workspace. Every change Claude makes shows in History and can be undone.';
+  const teamLine = teamsTodo > 0 ? ` ${teamsTodo === 1 ? 'Your team connects' : `Your ${teamsTodo} teams connect`} too.` : '';
+  const body =
+    n === 0
+      ? 'Install Claude Desktop, Claude Code or VS Code, then check again. Teambrew sets them up for you in one click.'
+      : todo.length > 0
+        ? connected.length === 0
+          ? `One click sets up ${todo.length === 1 ? todo[0].label : todo.length === 2 ? 'both' : `all ${todo.length}`} ${what}${teamLine}`
+          : `${todo.length === 1 ? `${todo[0].label} isn’t` : `${todo.length} more aren’t`} connected yet. One click sets ${todo.length === 1 ? 'it' : 'them'} up.${teamLine}`
+        : blocked.length > 0
+          ? blocked.every((c) => c.state === 'problem')
+            ? `Teambrew can’t change ${listNames(blocked.map((c) => c.label))} by itself: see below.`
+            : `${blocked.length === 1 ? 'One app needs' : `${blocked.length} apps need`} your OK before Teambrew changes ${blocked.length === 1 ? 'it' : 'them'}: see below.`
+          : teamsTodo > 0
+            ? `${teamsTodo === 1 ? 'A team you’ve joined isn’t' : `${teamsTodo} teams you’ve joined aren’t`} connected yet.`
+            : 'Ask Claude about your work in plain words, for example “What’s slipping this week?”';
+  const button =
+    todo.length > 0
+      ? connected.length === 0
+        ? 'Connect Claude'
+        : todo.length === 1
+          ? `Connect ${todo[0].label}`
+          : `Connect the other ${todo.length}`
+      : teamsTodo > 0
+        ? teamsTodo === 1
+          ? `Connect ${teamTodo[0].team.name.length > 28 ? 'your team' : teamTodo[0].team.name}`
+          : `Connect your ${teamsTodo} teams`
+        : null;
+  const teamRows = Object.entries(teamPhases);
 
   return (
     <>
@@ -475,22 +590,12 @@ export function OneClickClaude({ onStatus }: { onStatus?: (d: ClaudeClients | nu
         <div className="cc-hero-head">
           <div className="cc-hero-text">
             <h2 id="h-oneclick">{headline}</h2>
-            <p className="muted">
-              {found.length === 0
-                ? 'Install Claude Desktop, Claude Code or VS Code, then check again. Teambrew sets them up for you in one click.'
-                : todo.length > 0
-                  ? `One click sets up ${todo.length === 1 ? todo[0].label : todo.length === 2 ? 'both' : `all ${todo.length}`} to plan, report and reschedule in this workspace. Every change Claude makes shows in History and can be undone.`
-                  : blocked.length > 0
-                    ? blocked.every((c) => c.state === 'problem')
-                      ? `Teambrew can’t change ${listNames(blocked.map((c) => c.label))} by itself: see below.`
-                      : `${blocked.length === 1 ? 'One app needs' : `${blocked.length} apps need`} your OK before Teambrew changes ${blocked.length === 1 ? 'it' : 'them'}: see below.`
-                    : 'Ask Claude about your work in plain words, for example “What’s slipping this week?”'}
-            </p>
+            <p className="muted">{body}</p>
           </div>
           <div className="cc-hero-actions">
-            {todo.length > 0 && (
+            {button && (
               <button type="button" className="btn primary big" disabled={running} onClick={() => void connectAll()}>
-                {running ? 'Connecting…' : connected.length ? 'Connect the rest' : 'Connect Claude'}
+                {running ? 'Connecting…' : button}
               </button>
             )}
             <button type="button" className="btn" disabled={running || loading} onClick={() => { setPhases({}); void load(); }}>
@@ -508,7 +613,7 @@ export function OneClickClaude({ onStatus }: { onStatus?: (d: ClaudeClients | nu
             ))}
           </ul>
         )}
-        {Object.keys(phases).length > 0 && (
+        {(Object.keys(phases).length > 0 || teamRows.length > 0) && (
           <ol className="cc-progress" aria-label="Progress">
             {shown
               .filter((c) => phases[c.id])
@@ -533,6 +638,29 @@ export function OneClickClaude({ onStatus }: { onStatus?: (d: ClaudeClients | nu
                   </li>
                 );
               })}
+            {teamRows.map(([k, ph]) => {
+              const [tid, cid] = k.split(':');
+              const t = ready.teams.find((x) => x.id === tid);
+              const c = t?.clients.find((x) => x.id === cid);
+              if (!t || !c) return null;
+              return (
+                <li key={k} data-team={tid} data-client={cid}>
+                  <StatusDot phase={ph} state={c.state} />
+                  <strong className="cc-ellipsis" title={`${c.label} · ${t.name}`}>{c.label} · {t.name}</strong>
+                  <span className={ph.kind === 'error' ? 'error-text' : 'muted'}>
+                    {ph.kind === 'waiting'
+                      ? 'Checking…'
+                      : ph.kind === 'working'
+                        ? 'Connecting…'
+                        : ph.kind === 'done'
+                          ? 'Done.'
+                          : ph.code === 'needs_token'
+                            ? `Sign in to ${t.name.length > 32 ? 'the team' : t.name} first: see below.`
+                            : plainError(ph.code, c.label)}
+                  </span>
+                </li>
+              );
+            })}
           </ol>
         )}
       </section>
@@ -562,7 +690,7 @@ export function OneClickClaude({ onStatus }: { onStatus?: (d: ClaudeClients | nu
         <section className="cc-section" aria-labelledby="h-teams">
           <h2 id="h-teams" className="cc-section-title">Teams you’ve joined</h2>
           <div className="cc-grid">
-            {ready.teams.map((t) => <TeamCard key={t.id} team={t} data={ready} onChanged={() => void load()} />)}
+            {ready.teams.map((t) => <TeamCard key={t.id} team={t} data={ready} signIn={needSignIn.has(t.id)} onChanged={() => void load()} />)}
           </div>
         </section>
       )}

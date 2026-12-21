@@ -105,6 +105,16 @@ code { font-family: 'IBM Plex Mono', monospace; font-size: 12.5px; background: v
 
 /* Shell */
 .shell { display: flex; min-height: 100%; }
+/* The sidebar is sticky at the window's height; the shell paints its column
+   the whole way down, so a long page never shows a gap under it. */
+@media screen {
+  .shell { background: linear-gradient(90deg, var(--sidebar) 0 247px, var(--border) 247px 248px, transparent 248px); }
+  .settings-layout { background: linear-gradient(90deg, transparent 0 227px, var(--border-soft) 227px 228px, transparent 228px); }
+}
+@media screen and (max-width: 1100px) and (min-width: 961px) {
+  .settings-layout { background: linear-gradient(90deg, transparent 0 195px, var(--border-soft) 195px 196px, transparent 196px); }
+}
+@media screen and (max-width: 960px) { .settings-layout { background: none; } }
 .sidebar {
   flex: 0 0 248px; background: var(--sidebar); border-right: 1px solid var(--border);
   padding: 18px 12px 14px; display: flex; flex-direction: column; gap: 18px;

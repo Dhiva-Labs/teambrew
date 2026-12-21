@@ -44,6 +44,9 @@ pub struct Env {
     pub hostname: String,
     /// Look for running apps in /proc (off in tests).
     pub probe_processes: bool,
+    /// Folders outside the home where `claude` may be when PATH is short
+    /// (an app started from the desktop menu): /usr/local/bin and the like.
+    pub system_bin: Vec<PathBuf>,
 }
 
 fn nonempty(v: Option<std::ffi::OsString>) -> Option<PathBuf> {
@@ -68,6 +71,11 @@ impl Env {
             path: std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default(),
             hostname: crate::platform::hostname().filter(|h| !h.is_empty()).unwrap_or_else(|| "this computer".into()),
             probe_processes: true,
+            system_bin: match os {
+                Os::Windows => vec![],
+                Os::Macos => vec!["/usr/local/bin".into(), "/opt/homebrew/bin".into()],
+                Os::Linux => vec!["/usr/local/bin".into()],
+            },
             home,
         })
     }
@@ -100,6 +108,28 @@ impl Env {
         None
     }
 
+    /// Where `claude` is: on PATH, or where its installers put it, for an
+    /// app started from the desktop menu with a short PATH: ~/.local/bin,
+    /// ~/.claude/local, ~/.npm-global/bin, the newest ~/.nvm node, the
+    /// system folders, and %APPDATA%\\npm on Windows.
+    pub fn find_claude(&self) -> Option<PathBuf> {
+        if let Some(p) = self.which("claude") {
+            return Some(p);
+        }
+        let mut dirs = vec![
+            self.home.join(".local").join("bin"),
+            self.home.join(".claude").join("local"),
+            self.home.join(".npm-global").join("bin"),
+        ];
+        dirs.extend(newest_nvm_bin(&self.home));
+        dirs.extend(self.system_bin.iter().cloned());
+        if self.os == Os::Windows {
+            dirs.push(self.app_config().join("npm"));
+        }
+        let probe = Env { path: dirs, ..self.clone() };
+        probe.which("claude")
+    }
+
     /// Claude Code's user config file.
     pub fn claude_json(&self) -> PathBuf {
         match &self.claude_config_dir {
@@ -115,6 +145,22 @@ impl Env {
             None => self.home.join(".claude").join("skills"),
         }
     }
+}
+
+/// `~/.nvm/versions/node/<newest>/bin`.
+fn newest_nvm_bin(home: &Path) -> Option<PathBuf> {
+    let root = home.join(".nvm").join("versions").join("node");
+    let parse =
+        |n: &str| -> Option<Vec<u64>> { n.trim_start_matches('v').split('.').map(|x| x.parse().ok()).collect() };
+    std::fs::read_dir(&root)
+        .ok()?
+        .flatten()
+        .filter_map(|e| {
+            let name = e.file_name().to_string_lossy().into_owned();
+            Some((parse(&name)?, e.path().join("bin")))
+        })
+        .max_by(|a, b| a.0.cmp(&b.0))
+        .map(|(_, p)| p)
 }
 
 fn is_executable(p: &Path) -> bool {
@@ -235,7 +281,7 @@ impl Client {
     /// for Claude Code, `claude` on PATH or `~/.claude.json`.
     pub fn installed(self, env: &Env) -> bool {
         match self {
-            Client::ClaudeCode => env.which("claude").is_some() || env.claude_json().is_file(),
+            Client::ClaudeCode => env.find_claude().is_some() || env.claude_json().is_file(),
             _ => self.config_path(env).is_file() || self.app_dir(env).is_some_and(|d| d.is_dir()),
         }
     }
@@ -300,6 +346,7 @@ pub(crate) fn fake_env(os: Os, root: &Path) -> Env {
         path: vec![],
         hostname: "testbox".into(),
         probe_processes: false,
+        system_bin: vec![],
     }
 }
 
@@ -372,6 +419,41 @@ mod tests {
         std::fs::create_dir_all(&env.home).unwrap();
         std::fs::write(env.claude_json(), "{}").unwrap();
         assert!(Client::ClaudeCode.installed(&env));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn claude_is_found_where_its_installers_put_it() {
+        use std::os::unix::fs::PermissionsExt;
+        let t = tempfile::tempdir().unwrap();
+        let env = fake_env(Os::Linux, t.path());
+        assert_eq!(env.find_claude(), None);
+        let put = |dir: &Path| {
+            std::fs::create_dir_all(dir).unwrap();
+            std::fs::write(dir.join("claude"), "#!/bin/sh\n").unwrap();
+            std::fs::set_permissions(dir.join("claude"), std::fs::Permissions::from_mode(0o755)).unwrap();
+            dir.join("claude")
+        };
+        let nvm = env.home.join(".nvm/versions/node");
+        put(&nvm.join("v9.11.2/bin"));
+        let newest = put(&nvm.join("v24.13.0/bin"));
+        put(&nvm.join("v22.1.0/bin"));
+        assert_eq!(env.find_claude(), Some(newest), "the newest node, by number");
+        let local = put(&env.home.join(".claude/local"));
+        assert_eq!(env.find_claude(), Some(local));
+        let first = put(&env.home.join(".local/bin"));
+        assert_eq!(env.find_claude(), Some(first.clone()));
+        assert!(Client::ClaudeCode.installed(&env));
+        // PATH comes first.
+        let on_path = put(&t.path().join("p"));
+        let env2 = Env { path: vec![t.path().join("p")], ..env.clone() };
+        assert_eq!(env2.find_claude(), Some(on_path));
+        let win = fake_env(Os::Windows, t.path());
+        std::fs::create_dir_all(win.app_config().join("npm")).unwrap();
+        std::fs::write(win.app_config().join("npm/claude.cmd"), "").unwrap();
+        std::fs::set_permissions(win.app_config().join("npm/claude.cmd"), std::fs::Permissions::from_mode(0o755))
+            .unwrap();
+        assert_eq!(win.find_claude(), Some(win.app_config().join("npm/claude.cmd")));
     }
 
     #[test]

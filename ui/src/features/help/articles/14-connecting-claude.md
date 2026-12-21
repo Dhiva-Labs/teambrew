@@ -13,7 +13,7 @@ Open [Settings → Claude](/settings/claude) and press **Connect Claude**. Teamb
 | App | What Teambrew changes | How to undo it |
 |---|---|---|
 | **Claude Desktop** | Adds a `teambrew` server to `claude_desktop_config.json` (Linux `~/.config/Claude/`, macOS `~/Library/Application Support/Claude/`, Windows `%APPDATA%\Claude\`). | **Disconnect** on its card. |
-| **Claude Code** (the terminal, and its VS Code and JetBrains extensions) | Adds a `teambrew` server for your user to `~/.claude.json` (with `claude mcp add-json` when the `claude` command is installed), and five skills in `~/.claude/skills/teambrew-*/`. | **Disconnect** removes the server and the five skill folders. |
+| **Claude Code** (the terminal, and its VS Code and JetBrains extensions) | Adds a `teambrew` server for your user to `~/.claude.json` (with `claude mcp add-json` when the `claude` command is installed: Teambrew also looks in `~/.local/bin`, `~/.claude/local`, `~/.npm-global/bin`, nvm and `/usr/local/bin`), and five skills in `~/.claude/skills/teambrew-*/`. | **Disconnect** removes the server and the five skill folders. |
 | **VS Code**, VS Code Insiders, VSCodium | Adds a `teambrew` server to the user `mcp.json` (Linux `~/.config/Code/User/`, macOS `~/Library/Application Support/Code/User/`, Windows `%APPDATA%\Code\User\`). | **Disconnect** on its card. |
 
 What Teambrew is careful about:
@@ -23,13 +23,17 @@ What Teambrew is careful about:
 - **It never replaces what it didn't add.** If an app already has a `teambrew` server that Teambrew didn't add, its card says **Needs your OK**: choose **Replace it**, or leave it.
 - **It never touches a file it can't read** (one with a mistake in it, or a link to another file). The card says **Can't change it**; **Details** shows why, and **Other ways to connect** shows what to add by hand.
 
+After a Teambrew update, the skills are refreshed when the app starts, keeping the connection as it is.
+
 A card that says **Needs reconnecting** has a connection that no longer works: its access was revoked, or Teambrew was moved or reinstalled. Press **Reconnect**.
 
 On a computer without a screen, the same works from a terminal: `teambrew connect claude` sets up every app found, `--desktop`, `--code` or `--vscode` picks some, `--dry-run` shows what would change, `--status` shows where things stand, and `--disconnect` undoes it.
 
 ## Teams you've joined
 
-Each team you've joined has its own card. Press **Connect** and paste a key you make on the team (open the team, then **Settings → Claude → Advanced → Personal tokens**, a new **http** token). Teambrew adds a `teambrew-<team>` server to each Claude app that runs Teambrew's own bridge to the team: it checks the team's certificate for Claude, and when the team can't be reached, Claude reads your offline copy. **Disconnect** removes the servers; revoke the key on the team.
+**Connect Claude** connects your teams too. For each Claude app it makes a key on the team with your sign-in there ("Claude Code on laptop (Office)"), so Claude acts as you, with your rights on the team. Teambrew adds a `teambrew-<team>` server to each app that runs Teambrew's own bridge to the team: it checks the team's certificate for Claude, and when the team can't be reached, Claude reads your offline copy. **Disconnect** removes the servers and revokes their keys on the team.
+
+If you aren't signed in to a team, its card says so: choose **Open the team to sign in**, sign in, then **Connect again**. Or choose **Paste a key instead**, and paste a key you make on the team (**Settings → Claude → Advanced → Personal tokens**, a new **http** token); revoke that one on the team yourself.
 
 ## On a team server in the browser, or a Mac
 

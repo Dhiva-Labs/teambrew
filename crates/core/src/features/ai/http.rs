@@ -757,6 +757,8 @@ pub fn claude_status(
         "program": connect::path_text(&local.program),
         "data_dir": connect::path_text(&local.data_dir),
         "entry_name": local.entry_name(),
+        // The window makes team keys with its sign-in to each team.
+        "team_keys": connect::window_makes_team_keys(),
         "clients": connect::status(&env, &local, &tokens, &opts),
         "teams": teams,
     }))
@@ -801,12 +803,17 @@ async fn claude_change(app: Arc<App>, actor: Actor, body: ClaudeBody, undo: bool
                 .ok_or(Error::NotFound("team"))?,
         };
         let opts = connect::Options { replace_foreign: body.replace, team_token: body.token, ..Default::default() };
-        let r = if undo {
-            connect::disconnect(&env, client, &target, &tokens, &opts)
-        } else {
-            connect::connect(&env, client, &target, &tokens, &opts)
+        let team_tokens = target.team.as_ref().map(|t| connect::TeamTokens { team_id: t.id.clone() });
+        let tokens: &dyn connect::Tokens = match &team_tokens {
+            Some(t) => t,
+            None => &tokens,
         };
-        let status = connect::status_of(&env, client, &target, &tokens, &opts);
+        let r = if undo {
+            connect::disconnect(&env, client, &target, tokens, &opts)
+        } else {
+            connect::connect(&env, client, &target, tokens, &opts)
+        };
+        let status = connect::status_of(&env, client, &target, tokens, &opts);
         Ok(match r {
             Ok(out) => json!({ "ok": true, "outcome": out, "status": status }),
             Err(e) => json!({ "ok": false, "error": e, "status": status }),

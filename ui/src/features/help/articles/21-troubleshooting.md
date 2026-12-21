@@ -18,10 +18,11 @@ The sidebar's **Teams** group says **Can't reach** when the team's computer or s
 | You see | What to do |
 |---|---|
 | **Done**, but Claude has no Teambrew | Restart the app: quit and reopen Claude Desktop, reload the VS Code window, or start a new Claude Code session. Claude Code's `/mcp` lists `teambrew`. |
-| **No Claude apps found** | Install Claude Desktop, Claude Code or VS Code, open it once, then press **Check again**. |
+| **No Claude apps found** | Install Claude Desktop, Claude Code or VS Code, open it once, then press **Check again**. Claude Code is found on your PATH and where its installers put it (`~/.local/bin`, `~/.claude/local`, `~/.npm-global/bin`, nvm, `/usr/local/bin`); elsewhere, Teambrew still sets it up through `~/.claude.json` once you've run `claude` once. |
 | **Needs your OK** | The app already has a `teambrew` server Teambrew didn't add (an older setup by hand, perhaps). **Replace it**, or keep yours. |
 | **Can't change it**, or **couldn't save** | Open **Details** for the reason. A settings file with a mistake in it, or one that's a link, is left alone: fix it, or add the entry by hand from **Other ways to connect**. The snap version may not be allowed to write these files: use the `.deb`, or the commands. |
 | **Needs reconnecting** | Its access was revoked, or Teambrew moved. Press **Reconnect**. |
+| A team says **Sign in to … first** | Teambrew makes each app's key on the team with your sign-in there. Open the team, sign in, then **Connect again**; or **Paste a key instead**. |
 | A team says it can't be reached | Claude reads your offline copy until the team is back, and can't change anything meanwhile. |
 
 To undo everything by hand, remove the `teambrew` entries from the files listed in [Connect Claude](help:connecting-claude), delete `~/.claude/skills/teambrew-*`, and revoke the tokens under **Advanced**. The `.teambrew-backup` next to each file is that file as it was before Teambrew first changed it.

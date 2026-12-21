@@ -119,19 +119,15 @@ pub async fn run(opts: Options) -> Result<()> {
     crate::features::release_ops::wiring::start_desktop(&app);
     // S1 offline copies: tidy half-built copies and resume enabled workers.
     crate::features::sync_s1::wiring::start_desktop(&app);
+    // Claude Code's Teambrew skills, refreshed after an update (one-click Claude).
+    crate::features::ai::connect::refresh_skills_in_background();
     let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
 
     // Keep reading stdin; when it closes, the window is gone.
     let stdin_stop = stop_tx.clone();
     std::thread::spawn(move || {
-        let mut sink = [0u8; 256];
-        let mut stdin = std::io::stdin().lock();
-        loop {
-            match stdin.read(&mut sink) {
-                Ok(0) | Err(_) => break,
-                Ok(_) => {}
-            }
-        }
+        // The window's own requests' answers come in on stdin too.
+        crate::api::window::read_stdin_until_closed();
         let _ = stdin_stop.send(true);
     });
     let sig_stop = stop_tx.clone();

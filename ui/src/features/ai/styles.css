@@ -129,7 +129,7 @@ table.ai-skills tbody th { font-weight: 500; }
   border-top: 1px solid var(--border-soft);
 }
 .cc-progress li {
-  display: grid; grid-template-columns: 18px minmax(120px, max-content) minmax(0, 1fr) auto; align-items: center;
+  display: grid; grid-template-columns: 18px fit-content(40%) minmax(0, 1fr) auto; align-items: center;
   gap: 4px 10px; padding: 9px 0; border-bottom: 1px solid var(--border-soft); font-size: 13px;
 }
 .cc-progress li:last-child { border-bottom: 0; }
@@ -206,3 +206,5 @@ details.cc-more > summary:focus-visible { outline: 2px solid var(--action); outl
 .cc-skills li { display: flex; flex-direction: column; gap: 4px; padding: 12px 14px; border: 1px solid var(--border-soft); border-radius: 8px; background: var(--bg); font-size: 13px; line-height: 1.45; min-width: 0; }
 .cc-skill-name { font-weight: 600; color: var(--ink); overflow-wrap: anywhere; }
 .cc-actions:empty { display: none; }
+.cc-signin { display: flex; flex-direction: column; gap: 8px; }
+.cc-progress li > strong { min-width: 0; }

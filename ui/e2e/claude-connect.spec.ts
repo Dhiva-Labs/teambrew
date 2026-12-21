@@ -59,14 +59,14 @@ test('one click connects every Claude app found, and Disconnect undoes it', asyn
   writeFileSync(codeFile, '{\n  "numStartups": 1,\n  "theme": "dark"\n}\n');
   await page.goto('/settings/claude');
   const hero = page.getByTestId('one-click');
-  await expect(hero.getByRole('heading', { name: 'Found Claude Desktop and Claude Code' })).toBeVisible();
+  await expect(hero.getByRole('heading', { name: 'Found 2 Claude apps' })).toBeVisible();
   await noJargon(page);
 
   await hero.getByRole('button', { name: 'Connect Claude' }).click();
   const progress = hero.getByRole('list', { name: 'Progress' });
   await expect(progress.locator('li[data-client="claude-desktop"]')).toContainText('Done');
   await expect(progress.locator('li[data-client="claude-code"]')).toContainText('Done');
-  await expect(hero.getByRole('heading', { name: 'Teambrew is connected to Claude Desktop and Claude Code' })).toBeVisible();
+  await expect(hero.getByRole('heading', { name: 'Connected to Claude Desktop and Claude Code' })).toBeVisible();
   await expect(page.locator('article[data-client="claude-desktop"]')).toHaveAttribute('data-state', 'connected');
 
   const data = realpathSync(process.env.TEAMBREW_E2E_DATA!);
@@ -146,8 +146,9 @@ function client(id: string, state: string, extra: S = {}): S {
   };
 }
 
-function clients(states: Record<string, string>, host = 'laptop', teams: S[] = []) {
+function clients(states: Record<string, string>, host = 'laptop', teams: S[] = [], teamKeys = false) {
   return {
+    team_keys: teamKeys,
     available: true,
     os: 'linux',
     host,
@@ -221,6 +222,19 @@ const SCENARIOS: Scenario[] = [
     },
   },
   {
+    name: 'four-found',
+    status: clients({ 'claude-desktop': 'available', 'claude-code': 'available', vscode: 'available', vscodium: 'available' }),
+  },
+  {
+    name: 'team-sign-in',
+    status: clients({ 'claude-desktop': 'connected', 'claude-code': 'connected' }, 'laptop', [{ ...LONG_TEAM, reachable: true, clients: IDS.map((id) => client(id, id === 'claude-code' || id === 'claude-desktop' ? 'available' : 'not_found')) }], true),
+    connect: (b) => ({ ok: false, error: { code: 'needs_token', message: 'Sign in to the team first: open it, sign in, then connect again.' }, status: client(b.client, 'available') }),
+    act: async (page) => {
+      await page.getByTestId('one-click').getByRole('button', { name: 'Connect your team' }).click();
+      await expect(page.locator('article[data-team="team-1"]')).toContainText('Sign in to');
+    },
+  },
+  {
     name: 'browser-build',
     status: { available: false, reason: 'This page comes from a team server.' },
     server: {
@@ -268,6 +282,10 @@ async function checkLayout(page: Page) {
       const r = el.getBoundingClientRect();
       const box = el.closest('.cc-card, .cc-hero, .panel')?.getBoundingClientRect();
       if (box && r.width > 0 && r.right > box.right + 1) out.push(`"${el.textContent?.slice(0, 30)}" sticks out of its box`);
+    }
+    // Every line of the progress list keeps room for its message.
+    for (const el of document.querySelectorAll<HTMLElement>('.cc-progress li > span:not(.cc-dot)')) {
+      if (el.getBoundingClientRect().width < 120) out.push(`a progress message is squeezed to ${Math.round(el.getBoundingClientRect().width)}px`);
     }
     // No empty gaps inside a panel: its content fills it, less its padding.
     for (const el of document.querySelectorAll<HTMLElement>('.cc-page > .panel, .cc-page > section, .cc-hero, .cc-card')) {
@@ -326,14 +344,28 @@ test('states: what each one says and offers', async ({ page }) => {
   await expect(hero.getByRole('button', { name: 'Check again' })).toBeVisible();
 
   await at('already-connected');
-  await expect(hero.getByRole('heading', { name: /^Teambrew is connected to Claude Desktop, Claude Code and VS Code$/ })).toBeVisible();
+  await expect(hero.getByRole('heading', { name: 'Connected to all 3 of your Claude apps' })).toBeVisible();
   await expect(hero.getByRole('button', { name: 'Connect Claude' })).toHaveCount(0);
 
   await at('problem-only');
   await expect(hero).toContainText('Teambrew can’t change Claude Desktop by itself');
 
+  await at('four-found');
+  await expect(hero.getByRole('heading', { name: 'Found 4 Claude apps' })).toBeVisible();
+  await expect(hero).toContainText('One click sets up all 4');
+  await expect(hero.getByRole('button', { name: 'Connect Claude' })).toBeVisible();
+
+  await at('team-sign-in');
+  await expect(hero.getByRole('heading', { name: 'Connected to Claude Desktop and Claude Code' })).toBeVisible();
+  await expect(hero).toContainText('A team you’ve joined isn’t connected yet.');
+  await hero.getByRole('button', { name: 'Connect your team' }).click();
+  const signTeam = page.locator('article[data-team="team-1"]');
+  await expect(signTeam.getByRole('button', { name: /to sign in$/ })).toBeVisible();
+  await signTeam.getByRole('button', { name: 'Paste a key instead' }).click();
+  await expect(signTeam.getByLabel('Key from the team')).toBeVisible();
+
   await at('mixed');
-  await expect(hero.getByRole('button', { name: 'Connect the rest' })).toBeVisible();
+  await expect(hero.getByRole('button', { name: 'Connect the other 2' })).toBeVisible();
   await expect(page.locator('article[data-client="claude-code"]').getByRole('button', { name: 'Reconnect' })).toBeVisible();
   await expect(page.locator('article[data-client="vscodium"]')).toContainText('can’t read its settings file');
 

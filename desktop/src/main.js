@@ -18,6 +18,7 @@ const { pinTeamSession } = require('./lan-pin');
 const { createSharingController } = require('./sharing');
 const { migrateLegacyProfile } = require('./legacy-profile');
 const { checkTeam, gestureGate, inviteLinkFromArgv, isTeamUrl, teamOpenRequest, withTeamCsp } = require('./teams');
+const { answerClaudeTeam } = require('./claude-teams');
 
 const HEADER = 'X-Crewline-Launch';
 
@@ -124,7 +125,18 @@ function startCore() {
       if (msg.event === 'sync.view' && typeof msg.port === 'number' && typeof msg.secret === 'string') {
         openCopyViewWindow(msg);
       }
-      if (msg.event === 'ready') resolve(msg);
+      if (msg.event === 'claude.team' && typeof msg.id === 'string') {
+        // Settings → Claude: a Claude key on a joined team, made with the
+        // team window's sign-in (claude-teams.js). Answered on stdin.
+        answerClaudeTeam(msg, { teamSession: prepareTeamSession }).then((answer) => {
+          if (core && core.exitCode === null) core.stdin.write(`${JSON.stringify({ event: 'reply', id: msg.id, ...answer })}\n`);
+        });
+      }
+      if (msg.event === 'ready') {
+        // What this window can do for teambrew (api/window.rs).
+        core.stdin.write(`${JSON.stringify({ event: 'window.hello', can: ['claude.team'] })}\n`);
+        resolve(msg);
+      }
       else if (msg.event === 'error') reject(new Error(msg.message));
     });
     core.on('exit', (code, signal) => {
@@ -308,6 +320,30 @@ async function openInviteUrl(inviteUrl) {
   }
 }
 
+/** A joined team's own session, set up as its window has it (its origin
+ * only, no launch secret, its pinned CA), with no window opened. */
+async function prepareTeamSession(id) {
+  const answer = await askCore(`/api/moves/teams/${encodeURIComponent(id)}/open?json=1`);
+  const team = checkTeam(answer, id, { allowLoopbackHttp: !app.isPackaged });
+  if (!team) throw new Error('That team\'s address is not one Teambrew opens.');
+  return { ses: setUpTeamSession(id, team), origin: team.origin, team };
+}
+
+function setUpTeamSession(id, team) {
+  const ses = session.fromPartition(team.partition);
+  const firstSetup = !teamSessions.has(ses);
+  teamSessions.set(ses, { id, origin: team.origin, ca_pin: team.ca_pin });
+  if (firstSetup) {
+    hardenTeamSession(ses);
+  }
+  if (team.ca_pin) {
+    // LAN teams pin strictly to their team CA in their own partition: system
+    // roots are never trusted here (plan 2.7, section 10).
+    pinTeamSession(ses, { pin: team.ca_pin }, (msg) => process.stderr.write(`teambrew: team ${id}: ${msg}\n`));
+  }
+  return ses;
+}
+
 async function openTeamWindow(id) {
   let team;
   try {
@@ -321,17 +357,7 @@ async function openTeamWindow(id) {
     dialog.showErrorBox('Could not open the team', 'That team\'s address is not one Teambrew opens. Join it again with its https:// address.');
     return;
   }
-  const ses = session.fromPartition(team.partition);
-  const firstSetup = !teamSessions.has(ses);
-  teamSessions.set(ses, { id, origin: team.origin, ca_pin: team.ca_pin });
-  if (firstSetup) {
-    hardenTeamSession(ses);
-  }
-  if (team.ca_pin) {
-    // LAN teams pin strictly to their team CA in their own partition: system
-    // roots are never trusted here (plan 2.7, section 10).
-    pinTeamSession(ses, { pin: team.ca_pin }, (msg) => process.stderr.write(`teambrew: team ${id}: ${msg}\n`));
-  }
+  setUpTeamSession(id, team);
   const open = teamWindows.get(id);
   if (open && !open.isDestroyed()) {
     if (team.url !== `${team.origin}/` || open.webContents.getURL() !== team.url) open.loadURL(team.url);
@@ -497,6 +523,9 @@ function main() {
     if (initialInvite) openInviteUrl(initialInvite);
     if (!app.isPackaged && process.env.TEAMBREW_SPIKE_OUT) {
       require('../test/spike-driver')({ app, win, ready, coreLog, corePid: core.pid });
+    }
+    if (!app.isPackaged && process.env.TEAMBREW_CLAUDE_PROBE_OUT) {
+      require('../test/claude-teams-driver')({ app, win, prepareTeamSession });
     }
     if (!app.isPackaged && process.env.TEAMBREW_TEAMS_PROBE_OUT) {
       require('../test/teams-driver')({ app, win, session });

@@ -5,6 +5,7 @@ pub mod desktop;
 pub mod guard;
 pub(crate) mod handlers;
 mod ui;
+pub mod window;
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
