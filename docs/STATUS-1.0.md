@@ -1,7 +1,8 @@
-# Crewline 1.0 Status (`0.2.0-pre.1`)
+# Crewline 1.0 Status (`0.3.0-pre.1`)
 
-Date: 2026-12-19  
-Branch: `main` (migrations 1–15 consolidated; all integration branches merged with `--no-ff`)
+Date: 2026-12-21  
+Branch: `main` (migrations 1–18; the roles, two-way-sync, charts, claude-plugin-build and help branches merged with `--no-ff`)  
+Licence: AGPL-3.0 (`LICENSE`, `NOTICE`)
 
 ## Summary
 
@@ -18,32 +19,43 @@ Branch: `main` (migrations 1–15 consolidated; all integration branches merged 
 | **L2** | LAN join: invite links & QR, pinned Electron sessions via `desktop/src/lan-pin.js` (never trusting system roots), typed-address fingerprint check, "Reach at a new address…", mDNS discovery, duplicate-host detection, sidebar reachability | **Done** (real two-machine hardware test not run — ThinkPad offline) | `integration_lan_join` + `desktop/test/lan-pin.test.js` + `desktop/test/teams.test.js` (21 desktop tests), security fixes for CA anchor expiry check, fail-closed invite/key verification, parsed fragment detection, confirmation dialog on CLI invites |
 | **S1** | Read-only offline copies: `row_seq`, device sign-in (with 2FA step/recovery consumption & rate limiting), Devices pages & CLI, offline-copies policy & `access_version`, desktop copy workers, read-only copy view ("Offline copy as of …"), wipe on revoke, archive + "Export what the server lost" on restore, `crewline mcp --team`, "Move and keep a synced copy" & "Link this computer to the server" | **Done** (real two-machine hardware test not run — ThinkPad offline) | `sync-s1_*` + `integration_sync_s1` (62 tests) |
 | **S2** | Offline edits: protocol 2 (serving 1 & 2), HTTP push transport over pinned client, real `schedule` & `team` hooks, outbox & working copy, copy-view write intercept, holds & Changes to review UI, pending badges & provisional keys, Ctrl+Z undo, `include_pending` for MCP reads | **Done** (real two-machine hardware test not run — ThinkPad offline) | `sync-s2_*` + `integration_sync_s2` (68 tests) |
+| **Roles** | Job title, team and manager in People; per-project Members tab (lead, editor, commenter, viewer) and "Who may do what" permissions; a task's reviewer, Ready for review / Approve and Blocked flag; My team (follow-ups, Nudge, team calendar with drop to assign); reports, Workload and Claude tools limited to what the reader may see (owners/admins everything, a lead their projects, a manager their people, everyone their own tasks) | **Done** (Nudge sends no email yet; personal time off not built) | `team_roles.rs` (incl. `reports_show_a_lead_their_projects_and_a_manager_their_people`), `ai_plugin_tools.rs` (`tools_follow_the_lead_and_report_rules`), `e2e/roles.spec.ts` |
+| **Charts & year-end report** | Reports overview charts (finished per week, on time against late, burn-up, workload, slippage) with project, person, Team and "Reports to" filters, tables for screen readers; "What we delivered" for any period with Present mode, print, CSV, a saved HTML page and Drive save | **Done** (Team / "Reports to" filters have Rust tests, no Playwright test) | `calendar_report.rs`, `e2e/reports.spec.ts` |
+| **Two-way Google dates** | Date changes made in Google Calendar come back to tasks (sync tokens, 410 reset), alongside the push and Drive saves | **Done** against the two fakes (real Google account run is owner-only) | `calendar_google_fake.rs`, `calendar_drive.rs`, `docs/GOOGLE.md` |
+| **Claude Code plugin** | `packaging/claude/plugin` (plugin + marketplace), `scripts/build-claude-plugin.sh`, `scripts/check-claude-plugin.py`; the `.mcpb` bundle; role refusals reach Claude with their reason | **Built** (no real install of the plugin or the `.mcpb` yet; publishing the marketplace is owner-only) | `ai_plugin_tools.rs`, `scripts/build-mcpb.sh`, `docs/CLAUDE-PLUGIN.md` |
+| **In-app Help** | Help centre (F1) with search and 22 articles on setup and everyday use (getting started, what's new, views, roles, My team, reports, Google, Claude, team servers, backups, privacy, shortcuts, troubleshooting, FAQ); one-time tips on each main page with "Learn more" links into Help, and "Don't show tips" | **Done** (two "Coming soon" items remain: time off on the team calendar, nudges by email) | `e2e/help.spec.ts` |
 
-## Verification Run (`0.2.0-pre.1`)
+## Verification Run (`0.3.0-pre.1`)
 
-- **Rust workspace tests:** `cargo test --workspace` — all unit, integration, migration, log-completeness (`log_rules`, `one_write_path`, `server_log`), and role-enforcement (`server_roles`) suites passed across schemas 1–15 (including upgrade tests from `schema2.db`, `schema9.db`, and `schema15.db`).
-- **Rust static analysis & formatting:** `cargo clippy --workspace --all-targets -- -D warnings` (0 warnings), `cargo fmt --check` (clean).
-- **UI build:** `cd ui && npx tsc --noEmit && npm run build` (clean).
-- **Playwright E2E:**
-  - Chromium (`--workers=1`): **51 passed, 0 failed**.
-  - Firefox (`--workers=1`): **49 passed, 2 skipped (Chromium-only checks), 0 failed**.
-  - WebKit: skipped (`libavif16` / `libmanette-0.2-0` not installed on build host).
-- **Desktop unit tests:** `cd desktop && npm test` — **21 passed, 0 failed**.
-- **Packages & artifacts:**
-  - Static musl binary: `target/x86_64-unknown-linux-musl/release/crewline` (33 MB, `crewline 0.2.0-pre.1`).
-  - Desktop `.deb`: `desktop/dist/crewline-desktop_0.2.0-pre.1_amd64.deb`.
-  - Docker image: `crewline:0.2.0-pre.1` (`FROM scratch`, non-root `65532:65532`, `/healthz` OK, Host guard verified).
-  - Screenshots & walkthrough GIF: `docs/screens-0.2/`.
+Code checks ran on the merged main (161e60c) just before the version commit; the version commit changes only version numbers.
+
+- **Rust:** `cargo fmt --check` clean, `cargo clippy --workspace --all-targets -- -D warnings` clean, `cargo test --workspace` passed four times in a row (one earlier run exited 101 and its output was not kept, so a flaky test may exist). Upgrades from the schema 1, 2, 15, 16, 17 and 18 fixtures are tested.
+- **UI:** `npx tsc --noEmit` and `npm run build` clean.
+- **Playwright (`--workers=2`):** Chromium 70 passed, 1 skipped (screenshots only); Firefox 67 passed, 4 skipped (3 Chromium-only Claude checks and the screenshots test). Audit, team and reports specs with `--repeat-each=3`: 36 of 36. WebKit not run (missing system libraries on the build host).
+- **Desktop unit tests:** `cd desktop && npm test`, 21 of 21.
+- **Packages (built from the version commit):**
+  - Static musl binary: `crewline 0.3.0-pre.1` (36 MB, static-pie). Smoke test of `serve --desktop` with a launch secret: 401 without the secret, 200 with it, `/healthz` 200.
+  - Desktop `.deb`: `crewline-desktop_0.3.0-pre.1_amd64.deb` (112 MB), with the Dhiva Labs Google desktop client bundled as `resources/google-client.json`. The packaged binary reports `bundled: true` at `GET /api/calendar/google`.
+  - Claude Desktop extension: `crewline-0.3.0-pre.1-linux-x86_64.mcpb` (14 MB, validated by `mcpb validate`, not signed).
+  - Screenshots of the main screens with the sample project and seeded roles, nudges and late work: Reports and charts, the year-end report, Audit, People, Members, My team, team calendar, Settings → Connections, Help centre and articles.
+
+## Known Limits in This Build
+
+- On a team server a plain member (who leads no project and manages no one) now gets only their own tasks from Claude's `done_report` and `get_workload` and in reports saved to Drive.
+- The team calendar's drop to assign needs the person to be on screen: a long "Not assigned" list can push the people out of reach.
+- On a narrowed Workload, each person's total hours stay whole, so they can include work in projects the reader cannot see.
+- Not built yet: Nudge emails, personal time off, "Ask the lead" in the move dialog, the new columns in the offline-copy sync feed, job title on the profile page, avatar hovers and Workload, saved audit filters across computers. Slip reasons are each task's latest comment.
+- `claude plugin validate --profile directory` fails until `plugin.json` and `mcpb.rs` name the AGPL-3.0 licence.
+- Builds made by CI from the tag do not carry the Google client; only the locally built `.deb` does.
 
 ## Not Verified Here / Owner-Only Steps
 
-- **Physical two-computer LAN & offline sync test:** ThinkPad (`192.168.0.133`) was unreachable (`100% packet loss`) during this run; all L1/L2/S1/S2 flows were verified end-to-end over real loopback TCP/TLS, and physical two-machine verification on LAN remains to be run once the ThinkPad is online.
-- **Owner-only steps (not executed by agent):**
-  - Live Google Calendar sync against a real Google account (`docs/GOOGLE.md`).
-  - Production VPS deployment behind nginx (`docker/compose.proxy.yaml`, `docs/INSTALL-server.md`).
-  - Real SMTP email delivery check.
-  - Live `claude.ai` / Claude Desktop OAuth connector test on a public HTTPS server and Anthropic connector directory submission (`docs/CONNECTOR-SUBMISSION.md`).
-  - Choosing the software licence and final product name before making the repository public.
-  - Windows, MSIX, Microsoft Store, and snap package builds/tests.
-  - External security review before tagging 1.0 and running a real team project for a week.
-  - Pushing commits, tagging `v0.2.0-pre.1`, publishing the GitHub pre-release, and archiving to CloudDrop (kept local until explicitly requested).
+- Physical two-computer LAN and offline-sync test (all L1/L2/S1/S2 flows verified over real loopback TCP/TLS only).
+- Live Google Calendar two-way sync and Drive saves against a real Google account (`docs/GOOGLE.md`).
+- A real install of the Claude Code plugin and the `.mcpb` in Claude Desktop; publishing the `Dhiva-Labs/claude-plugins` marketplace.
+- Live `claude.ai` / Claude Desktop OAuth connector test on a public HTTPS server, and the Anthropic connector directory submission (`docs/CONNECTOR-SUBMISSION.md`).
+- Production VPS deployment behind nginx (`docker/compose.proxy.yaml`, `docs/INSTALL-server.md`) and a real SMTP delivery check.
+- Windows, MSIX, Microsoft Store and snap builds and tests.
+- Final product-name clearance before the repository goes public.
+- The offline release key and signing `SHA256SUMS` (`docs/RELEASING.md`), an external security review before 1.0, and running a real team project for a week.
+- Publishing the GitHub pre-release for `v0.3.0-pre.1` with the `.deb`, the static binary, the `.mcpb` and `SHA256SUMS`.
