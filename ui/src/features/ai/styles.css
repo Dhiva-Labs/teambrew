@@ -205,3 +205,4 @@ details.cc-more > summary:focus-visible { outline: 2px solid var(--action); outl
 .cc-skills { margin: 0; padding: 0; list-style: none; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr)); gap: 10px; }
 .cc-skills li { display: flex; flex-direction: column; gap: 4px; padding: 12px 14px; border: 1px solid var(--border-soft); border-radius: 8px; background: var(--bg); font-size: 13px; line-height: 1.45; min-width: 0; }
 .cc-skill-name { font-weight: 600; color: var(--ink); overflow-wrap: anywhere; }
+.cc-actions:empty { display: none; }

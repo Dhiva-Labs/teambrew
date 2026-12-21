@@ -244,6 +244,8 @@ async function checkLayout(page: Page) {
       if (pr && (r.right > pr.right + 1 || r.left < pr.left - 1)) out.push(`${el.className} leaves the page column`);
     }
     for (const el of document.querySelectorAll<HTMLElement>('.cc-page h2, .cc-page h3, .cc-page p, .cc-page .btn')) {
+      // Tables scroll sideways in their own wrapper, by design.
+      if (el.closest('.table-wrap') || el.closest('details:not([open]) > :not(summary)')) continue;
       const r = el.getBoundingClientRect();
       const box = el.closest('.cc-card, .cc-hero, .panel')?.getBoundingClientRect();
       if (box && r.width > 0 && r.right > box.right + 1) out.push(`"${el.textContent?.slice(0, 30)}" sticks out of its box`);
