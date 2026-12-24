@@ -60,6 +60,13 @@ export function Shell({ route, children, onNewProject, onNewTask, onShortcuts }:
           </button>
         </div>
         <TeamsGroup />
+        {app?.kept_on?.toLowerCase().includes('computer') && (
+          <div className="sidebar-prompt">
+            <strong>Keep working together</strong>
+            <span>Share this workspace or connect it to a team server.</span>
+            <a className="btn small" {...linkProps('/where')}>Share or sync…</a>
+          </div>
+        )}
         <div className="group bottom">
           <a {...linkProps('/audit')} className="nav-item" aria-current={route.name === 'audit' ? 'page' : undefined}>
             <Icon d={icons.log} />
@@ -70,6 +77,10 @@ export function Shell({ route, children, onNewProject, onNewTask, onShortcuts }:
             Deleted projects
           </a>
           <ServerNav route={route} />
+          <a {...linkProps('/settings/calendar')} className="nav-item" aria-current={route.name === 'settings' ? 'page' : undefined}>
+            <Icon d={icons.grid} />
+            Integrations
+          </a>
           <a {...linkProps('/settings')} className="nav-item" aria-current={route.name === 'settings' ? 'page' : undefined}>
             <Icon d={icons.gear} />
             Settings
@@ -83,6 +94,11 @@ export function Shell({ route, children, onNewProject, onNewTask, onShortcuts }:
       </nav>
       <main className="main">
         <div className="topbar">
+          {route.name !== 'home' && (
+            <button type="button" className="btn small" onClick={() => history.back()}>
+              ← Back
+            </button>
+          )}
           <SyncHeader />
           <div className="push" />
           <NotificationsBell />

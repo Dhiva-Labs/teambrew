@@ -9,6 +9,7 @@ import { linkProps, navigate } from '../../router';
 import { useFetch, useStore } from '../../store';
 import { ReplaceDialog } from './ReplaceDialog';
 import { JoinTeamDialog, TeamList } from './Teams';
+import { ShareOnNetworkForm } from '../lan';
 import type { MovesStatus } from './movesApi';
 
 const I_COMPUTER = <><rect x="3" y="4" width="18" height="12" rx="2" /><path d="M8 20h8M12 16v4" /></>;
@@ -85,6 +86,7 @@ export function FirstLaunchPage() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [join, setJoin] = useState<null | 'network' | 'server'>(null);
+  const [sharing, setSharing] = useState(false);
   const [opening, setOpening] = useState(false);
   const nameRef = useRef<HTMLInputElement>(null);
   const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
@@ -110,6 +112,29 @@ export function FirstLaunchPage() {
       setBusy(false);
     }
   };
+  const shareThisComputer = async () => {
+    if (!hasWorkspace) {
+      setBusy(true);
+      setError(null);
+      try {
+        await api.post('/api/moves/start', {
+          your_name: name.trim() || 'Workspace owner',
+          workspace_name: ws.trim() || 'My team workspace',
+          timezone: tz,
+          working_days: week.join(','),
+          sample: false,
+        });
+        await refresh();
+      } catch (err) {
+        setError(err instanceof Error ? err.message : String(err));
+        setBusy(false);
+        return;
+      }
+    }
+    setBusy(false);
+    setSharing(true);
+  };
+
   const setUpServerLater = () => {
     setLater(true);
     nameRef.current?.focus();
@@ -191,9 +216,9 @@ export function FirstLaunchPage() {
           <p className="muted">One machine on the local network holds the workspace, and teammates sign in to it.</p>
           <KeptOn where="Asha’s laptop" />
           <div className="place-actions">
-            <button type="button" className="mv-choice" disabled aria-describedby="share-later">
+            <button type="button" className="mv-choice" onClick={shareThisComputer} disabled={busy}>
               <span className="mv-choice-title">Share from this computer</span>
-              <span className="mv-choice-line" id="share-later">Comes in a later version of Crewline. Start just on this computer for now; nothing is lost.</span>
+              <span className="mv-choice-line">Create the local workspace if needed, then set an owner email and password.</span>
             </button>
             <button type="button" className="mv-choice" onClick={() => setJoin('network')}>
               <span className="mv-choice-title">Join a team on this network</span>
@@ -227,6 +252,13 @@ export function FirstLaunchPage() {
           ]} />
         </section>
       </div>
+
+      {sharing && (
+        <ShareOnNetworkForm
+          onCancel={() => setSharing(false)}
+          onDone={() => { setSharing(false); refresh(); }}
+        />
+      )}
 
       <div className="welcome-foot">
         {status?.desktop !== false && <UpdateCheckNote />}

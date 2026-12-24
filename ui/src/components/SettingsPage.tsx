@@ -52,12 +52,42 @@ export function SettingsPage() {
         </p>
       </section>
       <section className="panel form" aria-labelledby="h-connect">
-        <h2 id="h-connect">Connections</h2>
-        <ul className="link-list">
-          <li><a {...linkProps('/settings/sharing')}>Sharing on my network</a></li>
-          <li><a {...linkProps('/settings/calendar')}>Calendar feeds and Google Calendar</a></li>
-          <li><a {...linkProps('/settings/claude')}>Connect Claude</a></li>
-        </ul>
+        <h2 id="h-connect">Connections & integrations</h2>
+        <p className="muted small">Connect Crewline to calendars, teammates and tools. These stay optional.</p>
+        <div className="connection-grid">
+          <article className="connection-card">
+            <div>
+              <span className="connection-kicker">Calendar</span>
+              <h3>Google Calendar</h3>
+              <p className="muted small">Push tasks to a dedicated calendar or subscribe with a private feed.</p>
+            </div>
+            <a className="btn primary" {...linkProps('/settings/calendar')}>Connect calendar</a>
+          </article>
+          <article className="connection-card">
+            <div>
+              <span className="connection-kicker">Local team</span>
+              <h3>Share on my network</h3>
+              <p className="muted small">Host this workspace for teammates on the same Wi-Fi or office network.</p>
+            </div>
+            <a className="btn" {...linkProps('/settings/sharing')}>Set up sharing</a>
+          </article>
+          <article className="connection-card">
+            <div>
+              <span className="connection-kicker">Server & sync</span>
+              <h3>Team server</h3>
+              <p className="muted small">Move to a server or keep a synced offline copy with a team connection.</p>
+            </div>
+            <a className="btn" {...linkProps('/where')}>Set up or connect</a>
+          </article>
+          <article className="connection-card">
+            <div>
+              <span className="connection-kicker">AI assistant</span>
+              <h3>Claude</h3>
+              <p className="muted small">Let Claude read and update this workspace through Crewline’s MCP tools.</p>
+            </div>
+            <a className="btn" {...linkProps('/settings/claude')}>Connect Claude</a>
+          </article>
+        </div>
       </section>
       <section className="panel form" aria-labelledby="h-holidays">
         <h2 id="h-holidays">Holidays</h2>

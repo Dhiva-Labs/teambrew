@@ -337,3 +337,47 @@ dl.changes { margin: 0; display: flex; flex-direction: column; gap: 3px; }
 /* Slots a slice has not built yet (docs/dev/SLICES.md). */
 .not-built { margin: 0; }
 .link-list { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 6px; }
+
+.connection-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.connection-card {
+  min-height: 150px;
+  padding: 16px;
+  border: 1px solid var(--border-soft);
+  border-radius: 10px;
+  background: var(--bar);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+.connection-card h3 { margin: 4px 0 6px; font-size: 16px; }
+.connection-card p { margin: 0; }
+.connection-kicker {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: var(--ink-3);
+}
+.sidebar-prompt {
+  margin: 10px 8px 0;
+  padding: 10px;
+  border: 1px solid var(--border-soft);
+  border-radius: 8px;
+  background: var(--panel);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--ink-2);
+}
+.sidebar-prompt strong { color: var(--ink); }
+.sidebar-prompt .btn { width: 100%; justify-content: center; }
+@media (max-width: 760px) {
+  .connection-grid { grid-template-columns: 1fr; }
+}

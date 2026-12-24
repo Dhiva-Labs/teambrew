@@ -289,7 +289,7 @@ export function WherePage() {
             </>
           ) : (
             <>
-              <Route title="Move to a server" action={<button type="button" className="btn primary" onClick={() => { setMoving(true); setWritten(null); }}>Move to a server…</button>}>
+              <Route title="Set up a team server" action={<button type="button" className="btn primary" onClick={() => { setMoving(true); setWritten(null); }}>Set up a team server…</button>}>
                 <li>The workspace moves, with every project, person and change in its history, to a fresh server you or your admin set up.</li>
                 <li>This copy locks read-only when the file is written, so two copies never drift apart.</li>
                 <li>People without sign-in become invites on the server; nobody loses their tasks.</li>
@@ -313,6 +313,7 @@ export function WherePage() {
 
       {status.desktop && (
         <section className="panel form" aria-labelledby="h-teams-joined">
+          <p className="muted small"><strong>About offline copies:</strong> you can keep a local copy of a joined team for use when the server is unavailable. Choose <em>Read-only</em> or <em>Read and edit</em> in the team list below; changes only sync while the team server is reachable.</p>
           <div className="row">
             <h2 id="h-teams-joined" className="grow">Teams</h2>
             <button type="button" className="btn small" onClick={() => setJoining(true)}>Join a team…</button>
